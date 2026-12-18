@@ -240,7 +240,11 @@ export function PastaActivityStudy({
                             <Collapsible>
                                 <CollapsibleTrigger
                                     render={
-                                        <Button variant="ghost" size="sm" />
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="[&[data-panel-open]>svg]:rotate-90 [&>svg]:transition-transform motion-reduce:[&>svg]:transition-none"
+                                        />
                                     }>
                                     <Icon iconNode={ArrowRight01Icon} />
                                     Earlier recorded activity ·{" "}

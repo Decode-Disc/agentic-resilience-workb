@@ -248,7 +248,7 @@ export function ConversationThreadLog({
                         behavior={reduceMotion ? "instant" : "smooth"}
                         className="absolute left-1/2 -translate-x-1/2 rounded-full disabled:hidden border! border-primary"
                         style={{
-                            bottom: "calc(var(--conversation-dock-height, 0px) + var(--conversation-jump-gap, 25px))",
+                            bottom: "calc(var(--conversation-dock-height, 0px) + var(--conversation-dock-bottom, 0px) + var(--conversation-jump-gap, 25px))",
                         }}>
                         {responding && respondingAgent ? (
                             <>

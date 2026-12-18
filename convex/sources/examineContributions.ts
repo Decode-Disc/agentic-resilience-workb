@@ -3,6 +3,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
@@ -16,7 +17,6 @@ import {
     examineDocumentaryContributions,
 } from "@convex/integrations/documentaryControl";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
-import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
 import { simulatedDocumentaryControl } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
@@ -103,7 +103,11 @@ export async function examineContributions(
         );
         if (batch.status !== "ready" || batch.kind !== "contexts") {
             if (batch.status === "unavailable")
-                return { kind: "unavailable" as const, code: batch.reason };
+                return sourcesRefusals.has(batch.reason) ||
+                    documentaryRefusals.has(batch.reason) ||
+                    commonRefusals.has(batch.reason)
+                    ? { kind: "unavailable" as const, code: batch.reason }
+                    : documentaryRefusals.unavailable("capture_unavailable");
             return sourcesRefusals.unavailable("documentary_quote_invalid");
         }
         for (const reference of references.values()) {
@@ -123,16 +127,6 @@ export async function examineContributions(
             )
                 return sourcesRefusals.unavailable("documentary_quote_invalid");
             evidence.push(reading);
-            if (
-                new TextEncoder().encode(
-                    JSON.stringify({
-                        contributions,
-                        evidence,
-                        needs: needContext,
-                    }),
-                ).length > MAX_CONTEXT_BYTES
-            )
-                return sourcesRefusals.unavailable("model_input_capacity");
         }
     }
     const examination = { contributions, evidence, needs: needContext };
@@ -210,11 +204,18 @@ export async function examineContributions(
                 "documentary_control_unfinished",
                 refusalIssues,
             );
-        return {
-            kind: "unavailable" as const,
-            code: outcome.reasonCode,
-            ...refusalIssues,
-        };
+        return sourcesRefusals.has(outcome.reasonCode) ||
+            documentaryRefusals.has(outcome.reasonCode) ||
+            commonRefusals.has(outcome.reasonCode)
+            ? {
+                  kind: "unavailable" as const,
+                  code: outcome.reasonCode,
+                  ...refusalIssues,
+              }
+            : sourcesRefusals.unavailable(
+                  "documentary_control_unfinished",
+                  refusalIssues,
+              );
     }
     if (outcome.result.status !== "succeeded")
         return sourcesRefusals.unavailable("documentary_control_unfinished");

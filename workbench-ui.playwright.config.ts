@@ -27,6 +27,8 @@ export default defineConfig({
         baseURL,
         deviceScaleFactor: 1,
         contextOptions: { reducedMotion: "reduce" },
+        // CI keeps the trace of a failed test so an intermittent failure can be inspected rather than rerun.
+        trace: process.env.CI ? "retain-on-failure" : "off",
         launchOptions: process.env.WORKBENCH_UI_BROWSER_PATH
             ? { executablePath: process.env.WORKBENCH_UI_BROWSER_PATH }
             : {},

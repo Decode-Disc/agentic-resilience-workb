@@ -82,8 +82,10 @@ test("the handoff attributes a false resource explanation to Sources while retai
     expect(handoff.allowance.searches).toMatchObject({
         used: 2,
         limit: 6,
-        blockCode: null,
+        exhaustedCode: null,
     });
+    expect(handoff.material).toHaveProperty("needListRevision");
+    expect(handoff.allowance.searches).not.toHaveProperty("blockCode");
     const context = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         assert(run);
@@ -134,7 +136,7 @@ test("historical material has explicitly unknown assessment authorship without r
         assert(preparation?.sourcesMission);
         await completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: preparation.sourcesMission.needsRevision,
+            needListRevision: preparation.sourcesMission.needListRevision,
             needs: preparation.sourcesMission.needs.map((need) => ({
                 needId: need.id,
                 unfinished: ["Historical documentary assessment."],

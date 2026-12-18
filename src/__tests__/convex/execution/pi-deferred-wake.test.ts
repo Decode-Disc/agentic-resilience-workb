@@ -300,7 +300,7 @@ test("adopting an uncertain acquisition leaves a later result eligible for an im
         requestId: discovery,
         expectedGeneration: 4,
         epoch: 1,
-        outcome: { kind: "unavailable", code: "fixture_result" },
+        outcome: { kind: "unavailable", code: "discovery_unavailable" },
     });
     await t.mutation(internal.execution.piControl.closeWorker, {
         ...scope,
@@ -714,7 +714,7 @@ test("a retained scheduled result resumes immediately after an unchanged fallbac
         requestId: f.requestId,
         expectedGeneration: 4,
         epoch: 1,
-        outcome: { kind: "unavailable", code: "fixture_result" },
+        outcome: { kind: "unavailable", code: "discovery_unavailable" },
     });
     const ready = await f.t.run((ctx) => ctx.db.get(f.missionId));
     expect(ready?.piWakeAt).toBe(Date.now());

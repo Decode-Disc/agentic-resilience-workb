@@ -533,6 +533,7 @@ test("a reopened current worker completes a retained read with its admitted mode
 
 test("an analyst edit during read continuation is delivered before the next provider request", async () => {
     const requests: NativeWireRequest[] = [];
+    const startedAt = Date.now();
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
@@ -607,12 +608,20 @@ test("an analyst edit during read continuation is delivered before the next prov
     )?.content;
     assert(
         typeof section === "string" &&
-            section.startsWith("Required current mission state:\n"),
+            section.includes("Required current mission state:\n"),
     );
     const state = JSON.parse(
         section
-            .slice("Required current mission state:\n".length)
+            .slice(
+                section.indexOf("Required current mission state:\n") +
+                    "Required current mission state:\n".length,
+            )
             .split("\n\n")[0] ?? "",
+    );
+    // Rendered when this provider request was prepared, after the test started.
+    expect(state.constraints.remainingMs).toBeGreaterThan(0);
+    expect(state.constraints.remainingMs).toBeLessThanOrEqual(
+        state.constraints.deadlineAt - startedAt,
     );
     expect(state.domain.framing).toMatchObject({
         revision: 2,
@@ -1218,7 +1227,8 @@ test("native reopen and compaction preserve Sources assessment authorship and co
     assert(system);
     const state = JSON.parse(
         system.slice(
-            system.indexOf("\n") + 1,
+            system.indexOf("Required current mission state:\n") +
+                "Required current mission state:\n".length,
             system.indexOf("\n\n<instructions>"),
         ),
     );
@@ -1228,7 +1238,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
             searches: {
                 used: 2,
                 limit: 6,
-                blockCode: null,
+                exhaustedCode: null,
             },
         },
         documentaryAssessment: {
@@ -1727,12 +1737,15 @@ test("native Workbench consultation preserves captured and retained sets through
     );
     expect(requests).toHaveLength(3);
     const required = requests[0]?.messages.find((message) =>
-        message.content?.startsWith("Required current mission state:\n"),
+        message.content?.includes("Required current mission state:\n"),
     )?.content;
     assert(required);
     const state = JSON.parse(
         required
-            .slice("Required current mission state:\n".length)
+            .slice(
+                required.indexOf("Required current mission state:\n") +
+                    "Required current mission state:\n".length,
+            )
             .split("\n\n")[0] ?? "",
     );
     expect(state.domain.availableMaterials).toHaveLength(5);
@@ -1752,7 +1765,7 @@ test("native Workbench consultation preserves captured and retained sets through
                             contentHash: document.contentHash,
                         },
                         retainedSnapshot: {
-                            needsRevision: frozen.needsRevision,
+                            needListRevision: frozen.needListRevision,
                             captureId: document.captureId,
                             contentHash: document.contentHash,
                             qualificationTaskId: document.qualificationTaskId,
@@ -1828,7 +1841,8 @@ test("native Workbench consultation preserves captured and retained sets through
         kind: "success",
         value: {
             preparationId: f.preparationId,
-            needsRevision: before.preparation?.sourcesMission?.needsRevision,
+            needListRevision:
+                before.preparation?.sourcesMission?.needListRevision,
             outcome: {
                 needId,
                 unfinished: [

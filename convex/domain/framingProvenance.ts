@@ -5,6 +5,7 @@ import {
     executionError,
     executionFailureCode,
     executionFailureIssues,
+    persistedExecutionError,
 } from "@convex/execution/errors";
 import {
     READ_IN_CONTEXT,
@@ -267,7 +268,12 @@ async function requireFreshDocumentaryReferences(
             );
         }
     }
-    if (code) throw executionError(code, issues);
+    if (code)
+        throw persistedExecutionError(
+            code,
+            "framing_event_basis_invalid",
+            issues,
+        );
     return associations;
 }
 
@@ -1135,7 +1141,12 @@ export async function prepareUnresolvedFraming(
                 expected: `Describe the economic stake without restating ${JSON.stringify(match)}.`,
             });
     }
-    if (issues.length) throw executionError(code, issues);
+    if (issues.length)
+        throw persistedExecutionError(
+            code,
+            "framing_event_basis_invalid",
+            issues,
+        );
     return {
         kind: basis.kind,
         activityExcerpt,

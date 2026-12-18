@@ -1,129 +1,166 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { ApprovalCard } from "@/components/chat/approval-card";
+import {
+    ApprovalCard,
+    type ApprovalCardOption,
+} from "@/components/chat/approval-card";
 
-test("renders the default choices in order and reports the chosen value", () => {
+const timeLimitOptions: ApprovalCardOption<
+    "alternative" | "once" | "always"
+>[] = [
+    {
+        value: "alternative",
+        label: "Use what's prepared",
+        consequence: "Finishes preparation with the sources already captured.",
+    },
+    {
+        value: "once",
+        label: "Continue preparation",
+        consequence: "Keeps gathering sources in another preparation window.",
+        standing: { value: "always", label: "Always continue" },
+    },
+];
+
+function renderTimeLimit(
+    overrides: Partial<Parameters<typeof ApprovalCard>[0]> = {},
+) {
     const onChoose = vi.fn();
     render(
         <ApprovalCard
-            title="Pause research"
-            description="Suspends research progression."
+            title="The Sources Agent reached its time limit"
             state="request"
+            options={timeLimitOptions}
             onChoose={onChoose}
+            {...overrides}
         />,
     );
-    const buttons = screen.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual([
-        "Deny",
-        "Always allow",
-        "Allow once",
-    ]);
-    fireEvent.click(screen.getByRole("button", { name: "Always allow" }));
+    return onChoose;
+}
+
+const confirm = () => screen.getByRole("button", { name: /^Confirm/ });
+
+test("nothing is chosen until the analyst selects an outcome and confirms it", () => {
+    const onChoose = renderTimeLimit();
+    expect(screen.getByText("Needs your decision")).toBeTruthy();
+    expect(confirm()).toHaveProperty("disabled", true);
+    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Use what's prepared/ }),
+    );
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(confirm().textContent).toBe("Confirm: Use what's prepared");
+    fireEvent.click(confirm());
+    expect(onChoose).toHaveBeenCalledWith("alternative");
+});
+
+test("each outcome shows its consequence before it is chosen", () => {
+    renderTimeLimit();
+    const option = screen.getByRole("button", {
+        name: /^Continue preparation/,
+    });
+    expect(option.textContent).toContain(
+        "Keeps gathering sources in another preparation window.",
+    );
+});
+
+test("a standing permission is offered only beside the outcome that allows it, unchecked", () => {
+    const onChoose = renderTimeLimit();
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Use what's prepared/ }),
+    );
+    expect(screen.queryByRole("checkbox")).toBeNull();
+
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Continue preparation/ }),
+    );
+    const remember = screen.getByRole("checkbox", {
+        name: "Don’t ask again for this dossier",
+    });
+    expect(remember.getAttribute("aria-checked")).toBe("false");
+    expect(confirm().textContent).toBe("Confirm: Continue preparation");
+
+    fireEvent.click(remember);
+    expect(confirm().textContent).toBe("Confirm: Always continue");
+    fireEvent.click(confirm());
     expect(onChoose).toHaveBeenCalledWith("always");
 });
 
-test("replaces the default choices", () => {
-    const onChoose = vi.fn();
-    render(
-        <ApprovalCard
-            title="The Sources Agent reached its time limit"
-            state="request"
-            choices={[
-                {
-                    value: "alternative",
-                    label: "Use what's prepared",
-                    variant: "outline",
-                },
-                {
-                    value: "once",
-                    label: "Continue once",
-                    variant: "outline",
-                },
-                {
-                    value: "always",
-                    label: "Always continue",
-                    variant: "default",
-                },
-            ]}
-            onChoose={onChoose}
-        />,
+test("a standing permission does not carry over to another outcome", () => {
+    const onChoose = renderTimeLimit();
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Continue preparation/ }),
     );
-    const buttons = screen.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual([
-        "Use what's prepared",
-        "Continue once",
-        "Always continue",
-    ]);
-    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Continue once" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Use what's prepared/ }),
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Continue preparation/ }),
+    );
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+        "false",
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Use what's prepared/ }),
+    );
+    fireEvent.click(confirm());
+    expect(onChoose).toHaveBeenCalledWith("alternative");
+});
+
+test("number keys choose an outcome and Enter on the chosen outcome confirms it", () => {
+    const onChoose = renderTimeLimit();
+    const first = screen.getByRole("button", { name: /^Use what's prepared/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: "2" });
+    const second = screen.getByRole("button", {
+        name: /^Continue preparation/,
+    });
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith("once");
 });
 
-test("a disabled choice exposes its reason", () => {
+test("a blocked outcome explains why and cannot be chosen", () => {
     const reason =
         "Another of your analyses is running. Continue when it finishes, or use what's prepared now.";
-    render(
-        <ApprovalCard
-            title="The Sources Agent reached its time limit"
-            state="request"
-            choices={[
-                {
-                    value: "alternative",
-                    label: "Use what's prepared",
-                    variant: "outline",
-                },
-                {
-                    value: "once",
-                    label: "Continue once",
-                    variant: "outline",
-                    disabledReason: reason,
-                },
-                {
-                    value: "always",
-                    label: "Always continue",
-                    variant: "default",
-                    disabledReason: reason,
-                },
-            ]}
-            onChoose={vi.fn()}
-        />,
-    );
-    const once = screen.getByRole("button", { name: "Continue once" });
-    const always = screen.getByRole("button", { name: "Always continue" });
-    expect(once).toHaveProperty("disabled", true);
-    expect(always).toHaveProperty("disabled", true);
-    const describedBy = once.getAttribute("aria-describedby");
-    expect(describedBy).toBeTruthy();
-    const ids = (describedBy ?? "").split(/\s+/).filter(Boolean);
-    const text = ids
+    renderTimeLimit({
+        options: [
+            timeLimitOptions[0] as ApprovalCardOption<
+                "alternative" | "once" | "always"
+            >,
+            {
+                ...(timeLimitOptions[1] as ApprovalCardOption<
+                    "once" | "always"
+                >),
+                disabledReason: reason,
+            },
+        ],
+    });
+    const blocked = screen.getByRole("button", {
+        name: /^Continue preparation/,
+    });
+    expect(blocked).toHaveProperty("disabled", true);
+    const text = (blocked.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
         .map((id) => document.getElementById(id)?.textContent ?? "")
         .join(" ");
     expect(text).toContain(reason);
     expect(
-        screen.getByRole("button", { name: "Use what's prepared" }),
+        screen.getByRole("button", { name: /^Use what's prepared/ }),
     ).toHaveProperty("disabled", false);
 });
 
-test("a superseded request shows no choices", () => {
-    render(
-        <ApprovalCard
-            title="The Sources Agent reached its time limit"
-            state="superseded"
-            statusLabel="Superseded: Continue preparation was not applied."
-            choices={[
-                {
-                    value: "once",
-                    label: "Continue once",
-                    variant: "outline",
-                },
-            ]}
-            onChoose={vi.fn()}
-        />,
-    );
+test("a decided request collapses to its receipt without choices", () => {
+    renderTimeLimit({
+        state: "superseded",
+        statusLabel: "Superseded: Continue preparation was not applied.",
+    });
     expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(
-        screen.getByText("Superseded: Continue preparation was not applied."),
-    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+        "Superseded: Continue preparation was not applied.",
+    );
 });
 
 test.each([
@@ -134,9 +171,16 @@ test.each([
         <>
             <button type="button">Another task</button>
             <ApprovalCard
-                title="Pause research"
+                title="Pause research?"
                 state={state}
                 statusLabel={state === "done" ? "Research paused." : undefined}
+                options={[
+                    {
+                        value: "once",
+                        label: "Pause research",
+                        consequence: "Suspends research progression.",
+                    },
+                ]}
                 onChoose={vi.fn()}
             />
         </>
@@ -145,11 +189,13 @@ test.each([
     const otherTask = screen.getByRole("button", { name: "Another task" });
     (outside
         ? otherTask
-        : screen.getByRole("button", { name: "Allow once" })
+        : screen.getByRole("button", { name: /^Pause research/ })
     ).focus();
     rerender(view("done"));
     const receipt = screen.getByRole("status");
     expect(receipt.textContent).toBe("Research paused.");
-    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(
+        screen.queryByRole("button", { name: /^Pause research/ }),
+    ).toBeNull();
     expect(document.activeElement).toBe(outside ? otherTask : receipt);
 });

@@ -107,7 +107,7 @@
         &:has(.chat-composer-mode) {
             --pending-body-max-height: 26cqh;
         }
-        &:has([data-slot="agent-question"]) {
+        &[data-composer-inset] {
             --pending-body-max-height: min(42dvh, 66cqh);
         }
     }
@@ -249,20 +249,6 @@
     font-size: 12.5px;
     font-weight: 500;
 }
-/* A contextual composer shares the outer border and appears before the footer. */
-[data-slot="conversation-pending-panel"]:has([data-composer-action]) {
-    border: var(--pending-border);
-    border-radius: var(--pending-radius);
-    background: var(--pending-surface);
-    > [data-slot="conversation-pending-details"],
-    > [data-slot="conversation-pending-footer"] {
-        border: 0;
-        background: transparent;
-    }
-    > [data-slot="conversation-pending-footer"] {
-        order: 3;
-    }
-}
 [data-slot="conversation-pending-details"] > summary::-webkit-details-marker {
     display: none;
 }
@@ -349,6 +335,12 @@
     flex-shrink: 0;
     color: var(--muted-foreground);
 }
+[data-slot="conversation-reference"] > svg:last-child {
+    transition: transform 160ms ease-out;
+}
+[data-slot="conversation-reference"][data-panel-open] > svg:last-child {
+    transform: rotate(90deg);
+}
 [data-slot="conversation-assistant-turn"] {
     display: flex;
     flex-direction: column;
@@ -363,7 +355,8 @@
     transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
-    .chat-pending-toggle svg {
+    .chat-pending-toggle svg,
+    [data-slot="conversation-reference"] > svg:last-child {
         transition: none;
     }
 }
@@ -481,28 +474,29 @@
     }
 }
 
-@supports (interpolate-size: allow-keywords) {
-    [data-slot="conversation-pending-details"] {
-        interpolate-size: allow-keywords;
-    }
+/* The panel springs its height (see the resizing rule below); the questions fade in as it unfolds. */
+[data-slot="conversation-pending-details"]::details-content {
+    opacity: 0;
+    /* No content-visibility transition: it would keep the questions out of layout for the panel's first measure. */
+    transition: opacity 180ms ease-out 60ms;
+}
+[data-slot="conversation-pending-details"][open]::details-content {
+    opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
     [data-slot="conversation-pending-details"]::details-content {
-        height: 0;
-        opacity: 0;
-        overflow: clip;
-        transition:
-            height 200ms cubic-bezier(0.16, 1, 0.3, 1),
-            opacity 120ms ease-out,
-            content-visibility 200ms allow-discrete;
+        transition: none;
     }
-    [data-slot="conversation-pending-details"][open]::details-content {
-        height: auto;
-        opacity: 1;
-    }
-    @media (prefers-reduced-motion: reduce) {
-        [data-slot="conversation-pending-details"]::details-content {
-            transition: none;
-        }
-    }
+}
+/*
+ * While its height springs, the panel clips vertically and keeps its content at the bottom edge, beside the
+ * composer; the composer's wider shell still overflows sideways.
+ */
+[data-slot="conversation-pending-panel"][data-resizing] {
+    overflow-x: visible;
+    overflow-y: clip;
+    justify-content: flex-end;
+    align-content: end;
 }
 
 @media (max-width: 640px) and (max-height: 560px) {
@@ -1114,10 +1108,11 @@
 }
 
 /*
- * The conversation composer is one card: the draft sits on the card itself above a footer of tools, with no inner
- * field colour or divider. It opens at one line and grows with the draft, never with focus alone.
+ * The conversation composer sizes the shared composer surface for a chat dock: it opens at one line and grows with
+ * the draft, never with focus alone.
  */
 [data-slot="conversation-composer"] {
+    --composer-content-align: flex-end;
     --composer-field-min-height: 48px;
     --composer-field-max-height: 200px;
     --composer-field-padding: 14px 16px 4px;
@@ -1139,7 +1134,6 @@
         --composer-field-min-height: 48px;
         --composer-field-max-height: 84px;
         --composer-field-padding: 10px 12px;
-        margin-inline: 14px;
 
         .chat-composer-mode {
             padding: 0 0 6px;
@@ -1149,7 +1143,6 @@
             --composer-field-min-height: 44px;
             --composer-field-max-height: 72px;
             --composer-field-padding: 8px 10px;
-            margin-inline: 12px;
         }
     }
 
@@ -1166,10 +1159,6 @@
             }
         }
     }
-}
-[data-slot="conversation-pending-panel"]:has([data-slot="agent-question"])
-    > [data-composer-placement][data-composer-action] {
-    margin-bottom: 12px;
 }
 [data-slot="conversation-composer"][data-composer-placement="docked-program"] {
     &[data-composer-action] [data-slot="prompt-composer-submit"] {
@@ -1471,15 +1460,26 @@ summary:hover > .chat-pending-toggle {
     margin-bottom: 0.6em;
     line-height: 1.45;
 }
+/* The rendered Markdown sits in one wrapper, so its own first and last blocks drop their outer margins too. */
 [data-slot="conversation-thread"]
     [data-role="assistant"]
     [data-slot="message-content"]
+    > :first-child,
+[data-slot="conversation-thread"]
+    [data-role="assistant"]
+    [data-slot="message-content"]
+    > :first-child
     > :first-child {
     margin-top: 0;
 }
 [data-slot="conversation-thread"]
     [data-role="assistant"]
     [data-slot="message-content"]
+    > :last-child,
+[data-slot="conversation-thread"]
+    [data-role="assistant"]
+    [data-slot="message-content"]
+    > :last-child
     > :last-child {
     margin-bottom: 0;
 }
@@ -1590,8 +1590,10 @@ summary:hover > .chat-pending-toggle {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
+    /* The row's regions give up their surface and border, so the panel carries both, as it does when unfolded. */
     border: var(--pending-border);
     border-bottom: 0;
+    background: var(--pending-surface);
 
     > [data-slot="conversation-pending-details"],
     > [data-slot="conversation-pending-footer"] {
@@ -1657,5 +1659,94 @@ summary:hover > .chat-pending-toggle {
 @media (prefers-reduced-motion: reduce) {
     [data-slot="conversation-jump-activity"] {
         animation: none;
+    }
+}
+
+/*
+ * A question answered in place holds its composer inside the card, inset by the composer's outer ring so the corners
+ * stay concentric; a research program keeps the conversation composer docked beneath it as a separate channel.
+ * Listed last above the folded row's specificity: the card carries the one border and surface whether folded or not.
+ */
+[data-slot="conversation-pending-panel"][data-composer-inset][data-expanded]:has(
+    > [data-slot="conversation-composer"]
+) {
+    --pending-composer-inset: 6px;
+    --pending-radius: calc(
+        16px *
+        var(--radius-scale) +
+        2px +
+        var(--pending-composer-inset)
+    );
+    border: var(--pending-border);
+    border-radius: var(--pending-radius);
+    background: var(--pending-surface);
+
+    > [data-slot="conversation-pending-details"],
+    > [data-slot="conversation-pending-summary"],
+    > [data-slot="conversation-pending-footer"] {
+        border: 0;
+        background: transparent;
+    }
+    > [data-slot="conversation-composer"] {
+        margin: 0 var(--pending-composer-inset) var(--pending-composer-inset);
+    }
+}
+
+/*
+ * A research program is a deliverable, not a prompt: its card closes on all sides and stands above the conversation
+ * composer, which docks beneath it as a separate channel.
+ */
+[data-slot="conversation-pending-panel"]:not(
+    [data-composer-inset]
+)[data-expanded]:has(> [data-slot="conversation-composer"]) {
+    --pending-card-radius: var(--pending-radius);
+    --pending-surface: var(--card);
+    border: 0;
+
+    > [data-slot="conversation-pending-details"],
+    > [data-slot="conversation-pending-summary"],
+    > [data-slot="conversation-pending-footer"] {
+        /* The raised token's ring would draw a seam between regions; the regions' borders already outline the card. */
+        box-shadow: 0 10px 22px -16px
+            color-mix(in oklab, var(--foreground) 40%, transparent);
+    }
+    background: transparent;
+    gap: 0;
+
+    > [data-slot="conversation-composer"] {
+        margin: 8px 0 0;
+    }
+    > :is(
+            [data-slot="conversation-pending-details"],
+            [data-slot="conversation-pending-summary"]
+        ):not(:has(~ [data-slot="conversation-pending-footer"])),
+    > [data-slot="conversation-pending-footer"] {
+        border-bottom: var(--pending-border);
+        border-radius: 0 0 var(--pending-card-radius) var(--pending-card-radius);
+    }
+    > :is(
+            [data-slot="conversation-pending-details"],
+            [data-slot="conversation-pending-summary"]
+        ):not(:has(~ [data-slot="conversation-pending-footer"])) {
+        border-radius: var(--pending-card-radius);
+    }
+    &[data-expanded="false"] {
+        > [data-slot="conversation-pending-details"] {
+            border: var(--pending-border);
+            border-right: 0;
+            border-radius: var(--pending-card-radius) 0 0
+                var(--pending-card-radius);
+            background: var(--pending-surface);
+        }
+        > [data-slot="conversation-pending-footer"] {
+            align-self: stretch;
+            display: flex;
+            align-items: center;
+            border: var(--pending-border);
+            border-left: 0;
+            border-radius: 0 var(--pending-card-radius)
+                var(--pending-card-radius) 0;
+            background: var(--pending-surface);
+        }
     }
 }

@@ -92,10 +92,29 @@ export const internalAction = internalActionGeneric;
  */
 export const httpAction = httpActionGeneric;
 
+const getEnv = () => process.env;
+
 /**
  * Typesafe environment variables.
  *
  * This includes platform-provided env vars and any variables declared in
  * `convex.config.ts`.
  */
-export const env = process.env;
+export const env = new Proxy(
+  {},
+  {
+    get: (_target, key) => Reflect.get(getEnv(), key),
+    has: (_target, key) => Reflect.has(getEnv(), key),
+    ownKeys: () => Reflect.ownKeys(getEnv()),
+    getOwnPropertyDescriptor: (_target, key) => {
+      const descriptor = Reflect.getOwnPropertyDescriptor(getEnv(), key);
+      return descriptor && { ...descriptor, configurable: true };
+    },
+    set: (_target, key, value) => Reflect.set(getEnv(), key, value),
+    deleteProperty: (_target, key) => Reflect.deleteProperty(getEnv(), key),
+    defineProperty: (_target, key, descriptor) =>
+      descriptor.configurable === true &&
+      Reflect.defineProperty(getEnv(), key, descriptor),
+    preventExtensions: () => false,
+  },
+);

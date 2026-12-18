@@ -28,6 +28,7 @@ import {
     researchSlotBlock,
 } from "./authority";
 import { executionError } from "./errors";
+import type { ExecutionErrorCode } from "./refusalCodes";
 import { recordContextObservation } from "./journal";
 import {
     generationInterruption,
@@ -384,7 +385,16 @@ export async function readResearchControlReadiness(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
     action: "pause" | "resume",
-) {
+): Promise<{
+    block: ExecutionErrorCode | null;
+    transition:
+        | "cancel_pause"
+        | "human_review"
+        | "time_limit"
+        | "renew_window"
+        | "execute"
+        | null;
+}> {
     if (!supportsResearchControl(run))
         return { block: "research_control_not_supported", transition: null };
     if (action === "pause")

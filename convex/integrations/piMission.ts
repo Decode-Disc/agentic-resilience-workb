@@ -16,6 +16,7 @@ import {
     classifyDispatchFailure,
     executionError,
     executionFailureCode,
+    persistedExecutionError,
     protectedDiagnostic,
 } from "@convex/execution/errors";
 import type { AgentGenerationBackend } from "@convex/execution/executionProtocol";
@@ -146,13 +147,29 @@ function nativePreparation(
     let inputJson = section?.startsWith(prefix)
         ? section.slice(prefix.length)
         : undefined;
-    if (inputJson?.includes('"draftResponseHash"')) {
+    if (
+        inputJson !== undefined &&
+        (inputJson.includes('"draftResponseHash"') ||
+            inputJson.includes('"remainingMs"'))
+    ) {
         const snapshot = JSON.parse(inputJson);
+        let changed = false;
         const control = snapshot.domain?.responseControl;
         if (typeof control?.draftResponseHash === "string") {
             delete control.draft;
-            inputJson = JSON.stringify(snapshot);
+            changed = true;
         }
+        // remainingMs is render-time only; the hashed canonical input excludes it.
+        const constraints = snapshot.constraints;
+        if (
+            constraints &&
+            typeof constraints === "object" &&
+            "remainingMs" in constraints
+        ) {
+            delete constraints.remainingMs;
+            changed = true;
+        }
+        if (changed) inputJson = JSON.stringify(snapshot);
     }
     return {
         inputHash:
@@ -659,7 +676,7 @@ export async function runPiMission(
                                     definition.instructions,
                                     inputJson,
                                     [],
-                                    0,
+                                    Date.now(),
                                     definition.nativeConversation,
                                     definition.contextRendering,
                                 );
@@ -785,7 +802,8 @@ export async function runPiMission(
             ...args,
             correctionAdmission: true,
         });
-        if (current.kind === "blocked") throw executionError(current.code);
+        if (current.kind === "blocked")
+            throw persistedExecutionError(current.code, "mission_blocked");
         return current;
     }
     async function refreshTools() {
@@ -1050,7 +1068,7 @@ export async function runPiMission(
                     "The preceding model call ended without a confirmed result and was not sent again. Do not repeat completed operations.";
                 return fauxAssistantMessage([]);
             }
-            throw executionError(begun.code);
+            throw persistedExecutionError(begun.code, "mission_blocked");
         }
         if (begun.kind !== "ready_reference")
             throw executionError("native_state_unavailable");
@@ -1700,10 +1718,11 @@ export async function runPiMission(
             )
                 message = fauxAssistantMessage([]);
             if (!message)
-                throw executionError(
+                throw persistedExecutionError(
                     reply.response.kind === "blocked"
                         ? reply.response.code
-                        : "retained_response_invalid",
+                        : undefined,
+                    "retained_response_invalid",
                 );
         }
         await drainRetainedOperations();
@@ -1851,8 +1870,9 @@ export async function runPiMission(
                     return message.stopReason === "error"
                         ? fauxAssistantMessage([])
                         : message;
-                throw executionError(
-                    adopted.code ?? "continuation_unavailable",
+                throw persistedExecutionError(
+                    adopted.code,
+                    "continuation_unavailable",
                 );
             }
         }

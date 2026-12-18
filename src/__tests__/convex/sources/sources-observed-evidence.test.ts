@@ -618,7 +618,7 @@ test("Sources completes from semantic need outcomes while the domain supplies th
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(preparation?.sourcesMission?.result).toMatchObject({
         outcome: "complete",
-        needsRevision: 1,
+        needListRevision: 1,
         needs: [
             {
                 needId: "common-context",

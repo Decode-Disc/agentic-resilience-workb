@@ -17,6 +17,7 @@ import {
     insertAiTaskResult,
 } from "@convex/aiTaskResults";
 import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
@@ -81,13 +82,17 @@ import {
     requireRunAuthority,
     requireSettlementAuthority,
 } from "@convex/execution/authority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import {
     operationHasStarted,
     operationOutcomeValidator,
     ownsScheduledEpoch,
 } from "@convex/execution/executionProtocol";
-import { recordContextObservation } from "@convex/execution/journal";
+import {
+    readAdmittedInput,
+    recordContextObservation,
+} from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { operationSuccess } from "@convex/execution/operationResults";
 import { registerOperationWaitEvent } from "@convex/execution/operations";
@@ -232,7 +237,7 @@ async function workContext(
     else await requireRunAuthority(ctx, state.run._id, args.expectedGeneration);
     if (
         request.runId !== state.run._id ||
-        request.pin.needsRevision > state.data.needsRevision
+        request.pin.needListRevision > state.data.needListRevision
     )
         throw executionError("sources_version_conflict");
     return {
@@ -334,8 +339,9 @@ export const reserve = internalMutation({
                   ? "acquisitions"
                   : "controls";
         const resources = sourcesResourceStatus(data);
-        const block = resources[field].blockCode ?? resources.work.blockCode;
-        if (block && !priorWork) throw executionError(block);
+        const exhausted =
+            resources[field].exhaustedCode ?? resources.work.exhaustedCode;
+        if (exhausted && !priorWork) throw executionError(exhausted);
         const discovery =
             input.kind === "discover_sources_for_need"
                 ? authorizeDocumentaryDiscovery(
@@ -625,14 +631,9 @@ export const reserve = internalMutation({
         let originalExaminationJson: string | undefined;
         if (firstInvocationId) {
             const original = await ctx.db.get(firstInvocationId);
-            if (
-                original?.preparationInputHash !== inputHash ||
-                !priorWork ||
-                !original.inputJson ||
-                sha256Hex(original.inputJson) !== original.inputContentHash
-            )
+            if (original?.preparationInputHash !== inputHash || !priorWork)
                 throw executionError("version_conflict");
-            originalExaminationJson = original.inputJson;
+            originalExaminationJson = await readAdmittedInput(ctx, original);
         } else
             await ctx.db.patch(preparation._id, { sourcesMission: nextData });
         const mission = await ctx.db.get(request.missionId);
@@ -1207,12 +1208,15 @@ export const recoverScheduledControl = internalMutation({
         )
             return null;
         if (invocation.status === "blocked" && invocation.blockCode)
-            return {
-                kind: "unavailable" as const,
-                code: invocation.blockCode,
-            };
-        if (invocation.status !== "returned" || !invocation.inputJson)
-            return null;
+            return sourcesRefusals.has(invocation.blockCode) ||
+                documentaryRefusals.has(invocation.blockCode) ||
+                commonRefusals.has(invocation.blockCode)
+                ? {
+                      kind: "unavailable" as const,
+                      code: invocation.blockCode,
+                  }
+                : sourcesRefusals.unavailable("documentary_control_unfinished");
+        if (invocation.status !== "returned") return null;
         const run = await ctx.db.get(runId);
         if (
             run?.executionStatus !== "running" ||
@@ -1233,7 +1237,9 @@ export const recoverScheduledControl = internalMutation({
         }
         if (!output) return null;
         const observed: unknown = JSON.parse(output);
-        const original: unknown = JSON.parse(invocation.inputJson);
+        const original: unknown = JSON.parse(
+            await readAdmittedInput(ctx, invocation),
+        );
         if (
             !validate(
                 v.object({
@@ -1266,7 +1272,13 @@ export const recoverScheduledControl = internalMutation({
             );
         } catch (error) {
             const code = executionFailureCode(error);
-            if (!code) throw error;
+            if (
+                !code ||
+                (!sourcesRefusals.has(code) &&
+                    !documentaryRefusals.has(code) &&
+                    !commonRefusals.has(code))
+            )
+                throw error;
             return { kind: "refused" as const, code };
         }
     },
@@ -1567,7 +1579,7 @@ export const finish = internalMutation({
                 preparation._id,
                 {
                     kind: "complete",
-                    needsRevision: current.data.needsRevision,
+                    needListRevision: current.data.needListRevision,
                     needs: current.data.needs.map((need) => ({
                         needId: need.id,
                         unfinished: [settlementNote],
@@ -1591,7 +1603,7 @@ export const finish = internalMutation({
             stepKey: "sources_prepared",
         });
         await recordContextObservation(ctx, run._id, {
-            key: `sources-handoff:${preparation._id}:${material.needsRevision}`,
+            key: `sources-handoff:${preparation._id}:${material.needListRevision}`,
             topic: "documentary",
             actor: { type: "system" },
             value: {

@@ -21,6 +21,7 @@ import {
     SEARCH_AVAILABLE_MATERIAL,
     SUBMIT_DOCUMENTARY_QUALIFICATION,
 } from "@convex/execution/operationNames";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
@@ -35,6 +36,7 @@ import {
 import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
+import { documentaryRefusals } from "./documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryFindingFor,
@@ -75,7 +77,6 @@ import {
     type sourcesCompletionValidator,
     type sourcesCoverage,
 } from "./sourcesContracts";
-import { sourcesRefusals } from "./sourcesRefusals";
 import {
     admittedDocumentaryReading,
     documentaryContributionEvidenceAvailable,
@@ -112,7 +113,7 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
     ) => ({
         used,
         limit,
-        blockCode:
+        exhaustedCode:
             used >= limit ? SOURCES_RESOURCE_LIMIT_CODES[resource] : null,
     });
     return {
@@ -281,9 +282,9 @@ export function sourcesContinuationAvailable(
         return false;
     const status = sourcesResourceStatus(data);
     if (
-        status.work.blockCode ||
+        status.work.exhaustedCode ||
         [status.searches, status.acquisitions, status.controls].every(
-            (resource) => resource.blockCode,
+            (resource) => resource.exhaustedCode,
         )
     )
         return false;
@@ -352,7 +353,7 @@ export async function initializeSources(
     const data: SourcesPreparation = {
         protocol: SOURCES_PROTOCOL,
         phase: "initial",
-        needsRevision: 1,
+        needListRevision: 1,
         needs,
         envelope,
         ...(run.sourcesCoveragePolicyVersion && run.coveragePreset
@@ -594,7 +595,7 @@ export function summarizeSourcesPreparation(
     return {
         preparationId: preparation._id,
         executionStop: observation?.executionStop ?? null,
-        needsRevision: data.needsRevision,
+        needListRevision: data.needListRevision,
         phase: data.phase,
         detailsHash: sha256Hex(
             stableStringify({
@@ -782,7 +783,7 @@ export async function readPreparedNeed(
         (entry) => entry.needId === needId,
     );
     if (!need || !outcome)
-        return sourcesRefusals.unavailable("documentary_need_unavailable");
+        return documentaryRefusals.unavailable("documentary_need_unavailable");
     const qualifications = new Set(
         outcome.contributions.map((entry) => entry.qualificationTaskId),
     );
@@ -810,7 +811,7 @@ export async function readPreparedNeed(
     }
     const value = {
         preparationId: prepared.preparationId,
-        needsRevision: prepared.material.needsRevision,
+        needListRevision: prepared.material.needListRevision,
         ...(prepared.documentaryAssessment
             ? { documentaryAssessment: prepared.documentaryAssessment }
             : {}),
@@ -1351,13 +1352,17 @@ export function sourcesCompletionAccounting(
         "requestId"
     >[] = data.work,
 ) {
-    const issues: { path: string; expected: string; code: string }[] = [];
-    const add = (path: string, expected: string, code: string) =>
+    const issues: {
+        path: string;
+        expected: string;
+        code: ExecutionErrorCode;
+    }[] = [];
+    const add = (path: string, expected: string, code: ExecutionErrorCode) =>
         issues.push({ path, expected, code });
-    if (response.needsRevision !== data.needsRevision)
+    if (response.needListRevision !== data.needListRevision)
         add(
-            "needsRevision",
-            `Current revision ${data.needsRevision}.`,
+            "needListRevision",
+            `Current need-list revision ${data.needListRevision}.`,
             "sources_needs_unaccounted",
         );
     const actual = response.needs.map((need) => need.needId);
@@ -1569,7 +1574,7 @@ export async function prepareSourcesMaterial(
     const issues = [...accounting.issues];
     const invalid = (
         outcome: (typeof response.needs)[number],
-        code: string,
+        code: ExecutionErrorCode,
         expected: string,
     ) =>
         issues.push({
@@ -1790,7 +1795,7 @@ export async function prepareSourcesMaterial(
         typeof import("./sourcesContracts").preparedMaterialValidator
     > = {
         version: 1 as const,
-        needsRevision: data.needsRevision,
+        needListRevision: data.needListRevision,
         outcome: response.needs.some((n) => n.unfinished.length)
             ? documents.length
                 ? "partial"
@@ -1943,7 +1948,7 @@ export function projectSourceDocumentState(input: {
         retainedSnapshot:
             retained && result
                 ? {
-                      needsRevision: result.needsRevision,
+                      needListRevision: result.needListRevision,
                       captureId: retained.captureId,
                       contentHash: retained.contentHash,
                       qualificationTaskId: retained.qualificationTaskId,

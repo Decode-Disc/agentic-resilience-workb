@@ -104,7 +104,8 @@ test("new definitions keep stable instructions at the root independently of conv
         expect(messages).toEqual([
             {
                 role: "system",
-                content: 'Required current mission state:\n{"domain":{}}',
+                content:
+                    'The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.\nRequired current mission state:\n{"domain":{}}',
                 timestamp: 0,
             },
         ]);
@@ -123,6 +124,61 @@ test("new definitions keep stable instructions at the root independently of conv
     }
 });
 
+test("rendered mission state states its time order and carries the system-computed remaining time for this model call", async () => {
+    const f = await seedCapturedSources();
+    const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    assert(mission);
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: mission.generation,
+        correctionAdmission: true,
+    });
+    assert(context.kind === "ready");
+    const canonical = JSON.parse(context.inputJson) as {
+        constraints: { deadlineAt: number; remainingMs?: number };
+    };
+    expect(canonical.constraints.deadlineAt).toBe(mission.deadlineAt);
+    const definition = getAgentDefinition("sources_v1");
+    const renderAt = (now: number) => {
+        const messages = piMissionMessages(
+            definition.instructions,
+            context.inputJson,
+            [],
+            now,
+            definition.nativeConversation,
+            definition.contextRendering,
+        );
+        const [first] = messages;
+        assert(first?.role === "system" && typeof first.content === "string");
+        return first.content;
+    };
+    const oneMillisecondLeft = renderAt(mission.deadlineAt - 1);
+    expect(oneMillisecondLeft).toContain(
+        "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.",
+    );
+    const parsedAtOneMs = JSON.parse(
+        oneMillisecondLeft.split("Required current mission state:\n")[1] ?? "",
+    ) as { constraints: { deadlineAt: number; remainingMs: number } };
+    expect(parsedAtOneMs.constraints.deadlineAt).toBe(mission.deadlineAt);
+    expect(parsedAtOneMs.constraints.remainingMs).toBe(1);
+    // A later model call in the same invocation renders a smaller remaining time.
+    const earlier = JSON.parse(
+        renderAt(mission.deadlineAt - 60_000).split(
+            "Required current mission state:\n",
+        )[1] ?? "",
+    ) as { constraints: { remainingMs: number } };
+    expect(earlier.constraints.remainingMs).toBe(60_000);
+    expect(earlier.constraints.remainingMs).toBeGreaterThan(
+        parsedAtOneMs.constraints.remainingMs,
+    );
+    const afterDeadline = JSON.parse(
+        renderAt(mission.deadlineAt + 5).split(
+            "Required current mission state:\n",
+        )[1] ?? "",
+    ) as { constraints: { remainingMs: number } };
+    expect(afterDeadline.constraints.remainingMs).toBe(0);
+});
+
 test("current Sources context exposes task obligations rather than its persistence record", async () => {
     const f = await seedCapturedSources();
     const context = await f.t.run(async (ctx) => {
@@ -137,7 +193,7 @@ test("current Sources context exposes task obligations rather than its persisten
     assert(context.kind === "ready");
     expect(context.context.activeWork).toMatchObject({
         preparationId: f.preparationId,
-        needsRevision: 1,
+        needListRevision: 1,
         allowance: expect.any(Object),
         needs: expect.any(Array),
         work: expect.any(Array),
@@ -197,7 +253,8 @@ test("Sources reports all detectable accounting defects in one bounded correctio
             inputJson: JSON.stringify({
                 activeWork: {
                     preparationId: f.preparationId,
-                    needsRevision: preparation.sourcesMission.needsRevision,
+                    needListRevision:
+                        preparation.sourcesMission.needListRevision,
                     work: preparation.sourcesMission.work,
                 },
             }),
@@ -221,7 +278,8 @@ test("Sources reports all detectable accounting defects in one bounded correctio
             {
                 activeWork: {
                     preparationId: f.preparationId,
-                    needsRevision: preparation.sourcesMission.needsRevision,
+                    needListRevision:
+                        preparation.sourcesMission.needListRevision,
                     work: preparation.sourcesMission.work,
                 },
             },
@@ -380,7 +438,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
         await ctx.db.patch(f.preparationId, {
             sourcesMission: {
                 ...preparation.sourcesMission,
-                needsRevision: 2,
+                needListRevision: 2,
                 needs,
                 envelope: {
                     ...preparation.sourcesMission.envelope,
@@ -440,7 +498,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
         await f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 2,
+                needListRevision: 2,
                 needs: needs.map((need) => ({
                     needId: need.id,
                     workRequestIds: [],

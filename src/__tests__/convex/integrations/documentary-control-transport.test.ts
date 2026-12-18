@@ -723,13 +723,21 @@ test("the examiner gets the documentary method and can retain a restriction with
     expect(JSON.stringify(system)).toContain("A title alone");
 });
 
+/**
+ * The 64,000-token window must keep room for a reply as long as the refused one:
+ * a 56,000-character reply needs about 16,000 tokens, leaving about 48,000 tokens
+ * (roughly 168,000 characters) for the whole request. Evidence sizes sit far
+ * enough on either side of that room to stay independent of instruction size.
+ */
 test.each([
-    ["the previous reply", 100_000, 64_000, true],
-    ["all feedback", 130_000, 1, false],
-] as const)("a retry whose input has no room for %s is still sent", async (_omitted, evidenceBytes, replyBytes, explained) => {
+    ["all of it", 20_000, 10, "full"],
+    ["the previous reply", 130_000, 10, "explained"],
+    ["any feedback", 160_000, 30_000, "none"],
+] as const)("a retry whose model window has room for %s keeps the refused reply's output room and is still sent", async (_fitting, evidenceCharacters, explanationCharacters, expected) => {
     const prompts: string[] = [];
+    const reply = "r".repeat(56_000);
     await examineDocumentaryContributions(
-        { ...input, evidence: ["e".repeat(evidenceBytes)] },
+        { ...input, evidence: ["e".repeat(evidenceCharacters)] },
         currentRoute,
         {
             apiKey: "offline-only",
@@ -744,18 +752,52 @@ test.each([
         null,
         {
             reason: "json_invalid",
-            explanation: "x".repeat(explained ? 10 : 2_000),
-            output: "r".repeat(replyBytes),
-            originalBytes: 80_000,
-            truncated: true,
+            explanation: "x".repeat(explanationCharacters),
+            output: reply,
+            originalBytes: reply.length,
+            truncated: false,
         },
     );
     expect(prompts).toHaveLength(1);
-    const { retryFeedback } = JSON.parse(prompts[0] ?? "");
-    if (explained)
+    const { retryFeedback, ...examination } = JSON.parse(prompts[0] ?? "");
+    expect(examination.evidence).toEqual(["e".repeat(evidenceCharacters)]);
+    const explained = {
+        reason: "json_invalid",
+        explanation: "x".repeat(explanationCharacters),
+    };
+    if (expected === "full")
         expect(retryFeedback).toEqual({
+            ...explained,
+            previousReply: reply,
+            truncated: false,
+        });
+    else if (expected === "explained") expect(retryFeedback).toEqual(explained);
+    else expect(retryFeedback).toBeUndefined();
+});
+
+test("a retry reserves output room for the refused reply's original length, not its retained excerpt", async () => {
+    const prompts: string[] = [];
+    await examineDocumentaryContributions(
+        { ...input, evidence: ["e".repeat(100_000)] },
+        currentRoute,
+        {
+            apiKey: "offline-only",
+            authority: modelAttemptAuthority(),
+            fetch: async (_url: unknown, init?: RequestInit) => {
+                prompts.push(
+                    JSON.parse(String(init?.body)).messages.at(-1).content,
+                );
+                return new Response("Unavailable", { status: 503 });
+            },
+        },
+        null,
+        {
             reason: "json_invalid",
             explanation: "x".repeat(10),
-        });
-    else expect(retryFeedback).toBeUndefined();
+            output: "r".repeat(1_000),
+            originalBytes: 200_000,
+            truncated: true,
+        },
+    );
+    expect(JSON.parse(prompts[0] ?? "").retryFeedback).toBeUndefined();
 });

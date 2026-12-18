@@ -21,6 +21,7 @@ import { agentScopeValidator } from "./agentSchemas";
 import {
     canAdoptRetainedResponse,
     executionError,
+    persistedExecutionError,
     recordMissionEvent,
     requireDossierAuthority,
     requireMissionAuthority,
@@ -153,7 +154,10 @@ export const start = internalMutation({
         if (retained) {
             await definition.requireAuthority(ctx, retained, run);
             if (!previous && retained.status === "blocked")
-                throw executionError(retained.blockCode ?? "mission_blocked");
+                throw persistedExecutionError(
+                    retained.blockCode,
+                    "mission_blocked",
+                );
             return retained._id;
         }
         const backend = args.generationBackend ?? DEFAULT_AGENT_BACKEND;

@@ -52,6 +52,10 @@
 .row > svg {
     flex: none;
     margin-top: 4px;
+    transition: transform 160ms ease-out;
+}
+.row[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
 }
 .mark {
     position: relative;
@@ -234,6 +238,7 @@
     .mark[data-state="completed"][data-changed="true"] path {
         animation: none;
     }
+    .row > svg,
     .groupTrigger > svg {
         transition: none;
     }

@@ -35,7 +35,7 @@ export function resolveGenerationAuthority(
     if (authority?.resourcePolicy !== RESOURCE_POLICY_VERSION)
         return {
             kind: "blocked" as const,
-            code: "resource_policy_unsupported",
+            code: "resource_policy_unsupported" as const,
         };
     const deadlineAt = authority.deadlineAt;
     if (
@@ -43,13 +43,19 @@ export function resolveGenerationAuthority(
         !Number.isSafeInteger(deadlineAt) ||
         deadlineAt <= now
     )
-        return { kind: "blocked" as const, code: "execution_deadline" };
+        return {
+            kind: "blocked" as const,
+            code: "execution_deadline" as const,
+        };
     if (
         executionDeadlineAt !== undefined &&
         (!Number.isSafeInteger(executionDeadlineAt) ||
             executionDeadlineAt <= now)
     )
-        return { kind: "blocked" as const, code: "node_action_deadline" };
+        return {
+            kind: "blocked" as const,
+            code: "node_action_deadline" as const,
+        };
     const effectiveDeadlineAt = Math.min(
         deadlineAt,
         executionDeadlineAt ?? Infinity,
@@ -191,7 +197,6 @@ export const HISTORY_PAGE_SIZE = 20;
 export const WORKBENCH_OPERATION_PREVIEW_SIZE = 32;
 /** Completed operations one Workbench turn may record; reaching it blocks the turn as out of context capacity. */
 export const MAX_WORKBENCH_TURN_OPERATIONS = 128;
-export const MAX_CONTEXT_BYTES = 128 * 1024;
 export const MAX_OBSERVABLE_OUTPUT_BYTES = 512 * 1024;
 export const MAX_WORKING_NOTES_BYTES = 16 * 1024;
 export const MAX_CONVERSATION_SCAN = 4096;

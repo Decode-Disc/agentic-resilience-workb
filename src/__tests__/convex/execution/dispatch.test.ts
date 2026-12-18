@@ -7,6 +7,8 @@ import {
 } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
+import { persistOperationRequest } from "@convex/execution/operations";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
 import {
@@ -1075,4 +1077,210 @@ test("a framing write and its receipt roll back together before failure settleme
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
     ).toMatchObject({ revision: 1 });
+});
+
+test("rejects internal and cross-domain error codes at operation admission and pin revalidation boundaries", async () => {
+    const f = await seedHistoryMission();
+    const operation = commonOperations.consult_run_state;
+    const countRequests = () =>
+        f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+                .collect()
+                .then((rows) => rows.length),
+        );
+    const initialCount = await countRequests();
+
+    // 1. Internal code thrown during operation.pin at admission must rethrow with its code and persist no request.
+    vi.spyOn(operation, "pin").mockRejectedValueOnce(
+        executionError("mission_unavailable"),
+    );
+    const internalErr = await f.t
+        .mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "internal-pin-failure",
+            input: { kind: "consult_run_state" },
+        })
+        .catch((error: unknown) => error);
+    expect(executionFailureCode(internalErr)).toBe("mission_unavailable");
+    expect(await countRequests()).toBe(initialCount);
+
+    // 2. Cross-domain refusal code thrown OR returned by operation.pin must not be admitted as a model refusal.
+    vi.spyOn(operation, "pin").mockRejectedValueOnce(
+        executionError("framing_read_only"),
+    );
+    const crossDomainThrow = await f.t
+        .mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "cross-domain-pin-throw",
+            input: { kind: "consult_run_state" },
+        })
+        .catch((error: unknown) => error);
+    expect(executionFailureCode(crossDomainThrow)).toBe("framing_read_only");
+    expect(await countRequests()).toBe(initialCount);
+
+    vi.spyOn(operation, "pin").mockResolvedValueOnce({
+        kind: "unavailable",
+        code: "framing_read_only",
+    });
+    const crossDomainReturn = await f.t
+        .mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "cross-domain-pin-return",
+            input: { kind: "consult_run_state" },
+        })
+        .catch((error: unknown) => error);
+    expect(executionFailureCode(crossDomainReturn)).toBe(
+        "mission_contract_invalid",
+    );
+    expect(await countRequests()).toBe(initialCount);
+
+    // 3. Internal code thrown during pin revalidation at dispatch claim must rethrow, never persist as an authority refusal.
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "revalidation-internal-failure",
+            input: { kind: "consult_run_state" },
+        },
+    );
+    vi.spyOn(operation, "pin").mockRejectedValueOnce(
+        executionError("mission_unavailable"),
+    );
+    const revalErr = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    }).catch((error: unknown) => error);
+    expect(executionFailureCode(revalErr)).toBe("mission_unavailable");
+    const retained = await f.t.run((ctx) => ctx.db.get(requestId));
+    expect(retained?.status).toBe("pending");
+    expect(retained?.outcome).toBeUndefined();
+
+    // 4. Invalid input with a non-admitted refusalCode normalizes consistently across admission and dispatch, preserving issues.
+    const invalidRequestId = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        return persistOperationRequest(ctx, mission, {
+            actor: "agent",
+            cause: "invalid-non-admitted-code",
+            input: {
+                kind: "invalid",
+                name: "consult_run_state",
+                inputJson: "{}",
+                refusalCode: "framing_read_only",
+                issues: [{ path: "x", expected: "Provide valid x." }],
+            },
+        });
+    });
+    const invalidOutcome = await dispatchFixtureOperation(f.t, {
+        requestId: invalidRequestId,
+        expectedGeneration: 1,
+    });
+    expect(invalidOutcome).toEqual({
+        kind: "refused",
+        code: "invalid_operation_input",
+        issues: [{ path: "x", expected: "Provide valid x." }],
+    });
+
+    // 5. Blocked mission with a non-admitted legacy blockCode refuses late settlement as mission_blocked without rolling back observation.
+    await claimFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.missionId, {
+            status: "blocked",
+            blockCode: "legacy_unadmitted_block_code",
+        }),
+    );
+    const lateOutcome = await f.t.mutation(
+        internal.execution.operations.recordResult,
+        {
+            requestId,
+            expectedGeneration: 1,
+            outcome: { kind: "success", valueJson: "{}" },
+        },
+    );
+    expect(lateOutcome).toEqual({
+        kind: "refused",
+        code: "mission_blocked",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "observed",
+    });
+});
+
+test("recordResult rejects uncatalogued, internal and cross-domain refusal codes without persisting them", async () => {
+    for (const [index, code] of [
+        "definitely_not_a_code",
+        "mission_unavailable",
+        "framing_read_only",
+    ].entries()) {
+        const f = await seedHistoryMission();
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause: `bad-code-${index}-${code}`,
+                input: { kind: "consult_run_state" },
+            },
+        );
+        await claimFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 1,
+        });
+        const error = await f.t
+            .mutation(internal.execution.operations.recordResult, {
+                requestId,
+                expectedGeneration: 1,
+                outcome: { kind: "refused", code },
+            })
+            .catch((caught: unknown) => caught);
+        expect(executionFailureCode(error), code).toBe(
+            "operation_contract_invalid",
+        );
+        const retained = await f.t.run((ctx) => ctx.db.get(requestId));
+        expect(retained?.outcome, code).toBeUndefined();
+        expect(retained?.adoptionRefusalCode, code).toBeUndefined();
+        expect(retained?.status, code).toBe("running");
+    }
+});
+
+test("validateOutcome returning a non-admitted code becomes operation_adoption_failed instead of leaking the raw code", async () => {
+    const f = await seedHistoryMission();
+    const operation = commonOperations.consult_run_state;
+    vi.spyOn(operation, "validateOutcome").mockImplementation(async () => ({
+        kind: "refused",
+        code: "framing_read_only",
+    }));
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "validate-outcome-bad-code",
+            input: { kind: "consult_run_state" },
+        },
+    );
+    const outcome = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(outcome).toEqual({
+        kind: "refused",
+        code: "operation_adoption_failed",
+    });
+    const retained = await f.t.run((ctx) => ctx.db.get(requestId));
+    expect(retained?.adoptionRefusalCode).toBe("operation_adoption_failed");
+    expect(retained?.status).toBe("completed");
+    expect(JSON.stringify(retained)).not.toContain("framing_read_only");
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        blockCode: "operation_adoption_failed",
+    });
 });

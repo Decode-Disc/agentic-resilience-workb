@@ -161,8 +161,8 @@ for (const { definition, viewport } of cases) {
                             message.role === "system"
                                 ? message.sections?.workbench_current_state
                                 : undefined;
-                        return state?.startsWith(marker)
-                            ? [state.slice(marker.length)]
+                        return state?.includes(marker)
+                            ? [state.slice(state.indexOf(marker) + marker.length)]
                             : [];
                     },
                 );

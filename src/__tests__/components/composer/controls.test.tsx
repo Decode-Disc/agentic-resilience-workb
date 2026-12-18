@@ -73,3 +73,42 @@ test("the Commands tool opens the command list without changing the draft and pr
     expect((input as HTMLTextAreaElement).value).toBe("Keep this unsent draft");
     expect(screen.queryByRole("option", { name: /^\/model/ })).toBeNull();
 });
+
+function SubmissionHarness({
+    disabled,
+    onSubmit,
+}: {
+    disabled: boolean;
+    onSubmit: () => void;
+}) {
+    const [draft, setDraft] = useState("");
+    const conversation = useWorkbenchConversation({
+        messages: [],
+        draft,
+        onDraftChange: setDraft,
+        onSend: vi.fn(),
+    });
+    return (
+        <AssistantRuntimeProvider runtime={conversation.runtime}>
+            <ConversationComposer
+                label="Or describe another scope"
+                submission={{ disabled, onSubmit }}
+            />
+        </AssistantRuntimeProvider>
+    );
+}
+
+test.each([
+    false,
+    true,
+])("Enter continues a pending answer only when Continue is available (disabled=%s)", (disabled) => {
+    const onSubmit = vi.fn();
+    render(<SubmissionHarness disabled={disabled} onSubmit={onSubmit} />);
+    const input = screen.getByRole("textbox", {
+        name: "Or describe another scope",
+    });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(disabled ? 0 : 1);
+});

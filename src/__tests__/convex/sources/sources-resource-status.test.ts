@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { sourcesResourceStatus } from "@convex/domain/sources";
 import { SOURCES_PROTOCOL } from "@convex/domain/sourcesContracts";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -256,7 +257,7 @@ test("Sources and Workbench expose the same phase-bound discovery allowance", as
     expect(allowance.searches).toEqual({
         used: 2,
         limit: 3,
-        blockCode: null,
+        exhaustedCode: null,
         operation: "discover_sources_for_need",
     });
     const operationNames = Object.keys(
@@ -267,6 +268,34 @@ test("Sources and Workbench expose the same phase-bound discovery allowance", as
     expect(workbench.context).toMatchObject({
         documentaryPreparation: { allowance },
     });
+});
+
+test("an exhausted discovery allowance reports exhaustedCode without the internal blockCode wording", async () => {
+    const f = await seedCapturedSources();
+    const allowance = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                searches: 6,
+                envelope: {
+                    ...preparation.sourcesMission.envelope,
+                    initialSearches: 6,
+                },
+            },
+        });
+        const updated = await ctx.db.get(f.preparationId);
+        assert(updated?.sourcesMission);
+        return sourcesResourceStatus(updated.sourcesMission);
+    });
+    expect(allowance.searches).toEqual({
+        used: 6,
+        limit: 6,
+        exhaustedCode: "sources_discovery_limit",
+        operation: "discover_sources_for_need",
+    });
+    expect(allowance.searches).not.toHaveProperty("blockCode");
 });
 
 /** Spends the whole allowance of one resource the way a long mission would, without running that many operations. */
@@ -731,7 +760,7 @@ test("discovery on a completed preparation is refused on the Sources operation p
                 ...preparation.sourcesMission,
                 result: {
                     version: 1,
-                    needsRevision: 1,
+                    needListRevision: 1,
                     outcome: "complete",
                     documents: [],
                     needs: [],

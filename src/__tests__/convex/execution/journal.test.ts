@@ -804,58 +804,48 @@ test("prepared requests persist once with immutable content and a dossier event"
     ).toHaveLength(1);
 });
 
-test("oversized request snapshots retain an explicit incomplete marker without an excerpt", async () => {
-    const { t, invocationId } = await oneShotFixture();
-    const result = await retainFixtureRequest(t, {
-        invocationId,
-        expectedGeneration: 3,
-        requestJson: JSON.stringify({
-            version: 1,
-            text: "x".repeat(512 * 1024),
-        }),
-    });
-    expect(result).toEqual({
-        kind: "blocked",
-        code: "journal_request_capacity",
-    });
-    const payload = await t.run((ctx) =>
-        ctx.db.query("agentInvocationPayloads").unique(),
-    );
-    expect(payload).toMatchObject({
-        state: "incomplete",
-        code: "journal_request_capacity",
-    });
-    expect(payload?.json).toBeUndefined();
-    expect(payload?.contentHash).toHaveLength(64);
-});
-
-test("an oversized observable reply does not discard the normalized result or pretend an excerpt is complete", async () => {
+test.each([
+    "request",
+    "reply",
+] as const)("a one-shot %s above one observable page is retained completely as verified fragments", async (part) => {
     const { t, invocationId, attempt } = await oneShotFixture();
-    await t.mutation(internal.execution.invocations.finishOneShot, {
-        invocationId,
-        outputJson: '{"status":"succeeded"}',
-        observableReplyJson: JSON.stringify({
-            version: 1,
-            text: "x".repeat(512 * 1024),
-        }),
-        attempt: {
-            ...attempt,
-            status: "succeeded",
-            dispatchOutcome: "response_received",
-        },
+    const contentJson = JSON.stringify({
+        version: 1,
+        text: "x".repeat(512 * 1024),
     });
+    if (part === "request")
+        expect(
+            await retainFixtureRequest(t, {
+                invocationId,
+                expectedGeneration: 3,
+                requestJson: contentJson,
+            }),
+        ).toEqual({ kind: "ready" });
+    else
+        await t.mutation(internal.execution.invocations.finishOneShot, {
+            invocationId,
+            outputJson: '{"status":"succeeded"}',
+            observableReplyJson: contentJson,
+            attempt: {
+                ...attempt,
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            },
+        });
     const payload = await t.run((ctx) =>
         ctx.db.query("agentInvocationPayloads").unique(),
     );
-    expect(payload).toMatchObject({
-        state: "incomplete",
-        code: "journal_reply_capacity",
-    });
+    expect(payload).toMatchObject({ part, state: "complete" });
     expect(payload?.json).toBeUndefined();
-    expect(await t.run((ctx) => ctx.db.get(invocationId))).toMatchObject({
-        status: "returned",
-        outputJson: '{"status":"succeeded"}',
-    });
+    assert(payload?.textId);
+    expect(JSON.parse(await readRetainedBody(t, payload.textId))).toEqual(
+        JSON.parse(contentJson),
+    );
+    if (part === "reply")
+        expect(await t.run((ctx) => ctx.db.get(invocationId))).toMatchObject({
+            status: "returned",
+            outputJson: '{"status":"succeeded"}',
+        });
 });
 
 test("one-shot settlement links a large result and provider reply without hydrating their fragments", async () => {

@@ -566,7 +566,7 @@ test("steering beyond one history page preserves every instruction and completes
     ).not.toBe(turnId);
 }, 30_000);
 
-test("a steer exceeding the assembled context rolls back without stranding the active turn", async () => {
+test("steering beyond the former 128 KiB byte cutoff keeps every instruction in the active turn", async () => {
     const f = await fixture(true);
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
@@ -579,78 +579,34 @@ test("a steer exceeding the assembled context rolls back without stranding the a
         { runId: f.runId },
     );
     if (!turnId) throw new Error("Expected active turn");
-    const largeText = "x".repeat(64 * 1024 - 1);
-    await f.client.mutation(api.execution.conversations.submit, {
-        runId: f.runId,
-        requestKey: "fits",
-        text: largeText,
-        delivery: "steer",
-        turnId,
-    });
-    const before = await f.client.query(api.execution.conversations.get, {
-        runId: f.runId,
-    });
-    const tooLarge = {
-        runId: f.runId,
-        requestKey: "too-large",
-        text: largeText,
-        delivery: "steer" as const,
-        turnId,
-    };
-    await expect(
-        f.client.mutation(api.execution.conversations.submit, tooLarge),
-    ).rejects.toThrow("context_capacity");
-    expect(
-        await f.client.query(api.execution.conversations.get, {
+    const largeText = "x".repeat(64 * 1024);
+    for (const requestKey of ["first-large", "second-large"])
+        await f.client.mutation(api.execution.conversations.submit, {
             runId: f.runId,
-        }),
-    ).toEqual(before);
-    expect(
-        await f.t.run((ctx) =>
-            ctx.db
-                .query("agentMessageDeliveries")
-                .withIndex("by_run_and_key", (q) =>
-                    q.eq("runId", f.runId).eq("requestKey", "too-large"),
-                )
-                .unique(),
-        ),
-    ).toBeNull();
-    expect(
-        await f.t
-            .run((ctx) =>
-                ctx.db
-                    .query("agentExecutionEvents")
-                    .withIndex("by_run", (q) => q.eq("runId", f.runId))
-                    .collect(),
-            )
-            .then((events) =>
-                events.filter((event) => event.kind === "turn_steered"),
-            ),
-    ).toHaveLength(1);
-    await f.client.mutation(api.execution.conversations.submit, {
-        ...tooLarge,
-        text: "A smaller refinement",
-    });
+            requestKey,
+            text: largeText,
+            delivery: "steer",
+            turnId,
+        });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
         runId: f.runId,
         definitionId: "conversation_validation_v1",
         scope: { kind: "conversation_validation_v1" },
         conversationTurnId: turnId,
-        requestKey: "byte-budget",
+        requestKey: "beyond-byte-cutoff",
         expectedGeneration: 1,
     });
     const begun = await beginFixtureInvocation(f.t, {
         missionId,
         expectedGeneration: 1,
-        taskKey: "after-refusal",
+        taskKey: "beyond-byte-cutoff",
         provenance: "simulation",
     });
     expect(begun.kind).toBe("ready");
-    if (begun.kind !== "ready")
-        throw new Error("Expected unchanged usable turn");
+    if (begun.kind !== "ready") throw new Error("Expected a usable turn");
     const instructions = JSON.parse(begun.inputJson).conversationInstructions;
     expect(
         instructions.messages.map((message: { text: string }) => message.text),
-    ).toEqual(["Original instruction", largeText, "A smaller refinement"]);
+    ).toEqual(["Original instruction", largeText, largeText]);
     expect(instructions.instructionVersion).toBe(3);
 }, 30_000);

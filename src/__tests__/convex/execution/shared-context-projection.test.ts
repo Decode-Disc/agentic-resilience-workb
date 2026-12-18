@@ -1,6 +1,6 @@
 import { internal } from "@convex/_generated/api";
-import { recordContextObservation } from "@convex/execution/journal";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
+import { recordContextObservation } from "@convex/execution/journal";
 import { assert, expect, test } from "vitest";
 import {
     authorizeFixtureDispatch,
@@ -235,7 +235,7 @@ test("native completion requirements come from the registered contract in requir
     expect(JSON.stringify(schema)).toContain("readRequestIds");
     expect(JSON.stringify(schema)).toContain("unfinished");
     expect(JSON.stringify(schema)).not.toContain("workRequestIds");
-    expect(JSON.stringify(schema)).not.toContain("needsRevision");
+    expect(JSON.stringify(schema)).not.toContain("needListRevision");
 });
 
 test("every compact successful observation points to its retained result rather than only admission", async () => {

@@ -269,7 +269,7 @@ test.each([
     else simulatePublisher(() => new Response(null, { status: 403 }));
     expect(await f.execute()).toEqual({
         kind: "unavailable",
-        code: "http_503",
+        code: "capture_unavailable",
     });
 
     expect(await f.reading()).toBe("unavailable");
@@ -406,7 +406,7 @@ test("a failed reading stays failed until the analyst resumes research", async (
     const f = await framedReading();
     const exa = exaAfter(2, serviceUnavailable);
     simulatePublisher(() => new Response(null, { status: 403 }));
-    const failure = { kind: "unavailable", code: "http_503" };
+    const failure = { kind: "unavailable", code: "capture_unavailable" };
     expect(await f.execute()).toEqual(failure);
 
     expect(await f.read("same-mission")).toEqual(failure);

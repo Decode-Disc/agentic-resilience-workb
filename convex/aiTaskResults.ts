@@ -1,6 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import { CONVEX_MAX_DOCUMENT_BYTES } from "@convex/resourcePolicy";
 import type { WithoutSystemFields } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
@@ -13,7 +14,7 @@ export type AiTaskResultInsert = WithoutSystemFields<Doc<"aiTaskResults">>;
  */
 export function assertAiTaskResultFitsDocumentLimit(
     record: AiTaskResultInsert | Record<string, Value>,
-    errorCode = "ai_task_result_capacity",
+    errorCode: ExecutionErrorCode = "ai_task_result_capacity",
 ): void {
     if (
         getDocumentSize(record as Record<string, Value>) >
@@ -26,7 +27,7 @@ export function assertAiTaskResultFitsDocumentLimit(
 export async function insertAiTaskResult(
     ctx: Pick<MutationCtx, "db">,
     record: AiTaskResultInsert,
-    errorCode = "ai_task_result_capacity",
+    errorCode: ExecutionErrorCode = "ai_task_result_capacity",
 ): Promise<Id<"aiTaskResults">> {
     assertAiTaskResultFitsDocumentLimit(record, errorCode);
     return ctx.db.insert("aiTaskResults", record);
@@ -37,7 +38,7 @@ export async function patchAiTaskResultOutput(
     ctx: Pick<MutationCtx, "db">,
     id: Id<"aiTaskResults">,
     output: AiTaskResultInsert["output"],
-    errorCode = "ai_task_result_capacity",
+    errorCode: ExecutionErrorCode = "ai_task_result_capacity",
 ): Promise<void> {
     const existing = await ctx.db.get(id);
     if (!existing) throw executionError("ai_task_result_unavailable");

@@ -282,3 +282,36 @@ test("the shared event and suggestion action are reachable by scrolling the prog
     await expect(trigger).toBeInViewport();
     await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
 });
+
+test("tapping the folded composer opens it for writing without triggering the tool that takes the field's place", async ({
+    browser,
+    baseURL,
+}) => {
+    const page = await browser.newPage({
+        baseURL,
+        viewport: { width: 390, height: 780 },
+        hasTouch: true,
+        isMobile: true,
+    });
+    try {
+        const errors = collectPageErrors(page);
+        await page.goto("/?layout=start&screen=framing&theme=light");
+        const field = page.getByRole("textbox", {
+            name: "Refine the framing in your own words",
+            exact: true,
+        });
+        const surface = page.locator(
+            '[data-slot="conversation-composer"] [data-slot="composer-surface"]',
+        );
+        await expect(surface).toHaveAttribute("data-folded", "true");
+        const box = await field.boundingBox();
+        if (!box) throw new Error("Missing composer field");
+        await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+        await expect(surface).not.toHaveAttribute("data-folded");
+        await expect(field).toBeFocused();
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+});

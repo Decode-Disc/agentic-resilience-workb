@@ -15,12 +15,14 @@ import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import {
     ArrowDown01Icon,
     ArrowRight01Icon,
+    ArrowUp01Icon,
     Cancel01Icon,
     CommandIcon,
     File01Icon,
     Task01Icon,
 } from "@hugeicons/core-free-icons";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
+import { animate, useReducedMotion } from "motion/react";
 import {
     type CSSProperties,
     createContext,
@@ -300,6 +302,7 @@ function ConversationComposerContent({
     const aui = useAui();
     const text = useAuiState((s) => s.composer.text);
     const triggers = unstable_useTriggerPopoverRootContext();
+    const isRunning = useAuiState((state) => state.thread.isRunning);
     const hasDeliveryTools = useAuiState(
         (state) =>
             state.thread.isRunning &&
@@ -416,11 +419,6 @@ function ConversationComposerContent({
                     }
                 />
             )}
-            {onCancel && (
-                <div className="chat-composer-mode">
-                    <span>{label}</span>
-                </div>
-            )}
             <ConversationQueue />
             <ComposerPrimitive.Root
                 data-slot="prompt-composer"
@@ -440,6 +438,22 @@ function ConversationComposerContent({
                           }
                 }>
                 <ComposerSurface
+                    context={
+                        onCancel ? (
+                            <span className="chat-composer-mode">{label}</span>
+                        ) : undefined
+                    }
+                    foldable={
+                        !text.trim() &&
+                        !isRunning &&
+                        !actionLabel &&
+                        !onCancel &&
+                        !failed &&
+                        !pending &&
+                        !commandPending &&
+                        !commandsOpen &&
+                        !commandError
+                    }
                     input={
                         <ComposerPrimitive.Input
                             render={<Textarea />}
@@ -978,6 +992,7 @@ export function ConversationPendingPanel({
     children,
     footer,
     composer,
+    composerInset = false,
     headerAction,
     open: controlledOpen,
     onOpenChange,
@@ -991,6 +1006,8 @@ export function ConversationPendingPanel({
     children?: ReactNode;
     footer?: ReactNode;
     composer?: ReactNode;
+    /** A question answered in place holds its composer inside the card; other pending actions keep the conversation composer docked beneath. */
+    composerInset?: boolean;
     headerAction?: ReactNode;
 }) {
     const [expanded, setExpanded] = useControllableState({
@@ -1007,9 +1024,13 @@ export function ConversationPendingPanel({
     );
     const [bodyRef, overflow] = useScrollEdges<HTMLDivElement>(expanded);
     const bodySize = usePendingBodySize(bodyRef, Boolean(children) && expanded);
+    const panelRef = useRef<HTMLElement>(null);
+    usePendingPanelSpring(panelRef, expanded);
     return (
         <section
+            ref={panelRef}
             data-slot="conversation-pending-panel"
+            data-composer-inset={composerInset || undefined}
             data-expanded={expanded}>
             {children && expanded && (
                 // biome-ignore lint/a11y/useSemanticElements: a focusable window splitter; an hr cannot take focus or keys.
@@ -1044,7 +1065,8 @@ export function ConversationPendingPanel({
                                     ? toggleLabels.open
                                     : toggleLabels.closed}
                             </span>
-                            <Icon iconNode={ArrowDown01Icon} size={14} />
+                            {/* The panel docks above the composer and unfolds upward, so the chevron points up while folded. */}
+                            <Icon iconNode={ArrowUp01Icon} size={14} />
                         </span>
                     </summary>
                     <div
@@ -1068,6 +1090,74 @@ export function ConversationPendingPanel({
             {composer}
         </section>
     );
+}
+
+/** Damped with no overshoot: the dock's top edge travels to its new height instead of jumping. */
+const PENDING_PANEL_SPRING = {
+    type: "spring",
+    visualDuration: 0.32,
+    bounce: 0,
+} as const;
+
+/**
+ * Folding or unfolding the panel springs its height from the previous layout to the new one, then returns the
+ * height to the layout so the dock's bounds keep governing it. The content settles at the bottom edge while the
+ * height travels, so the composer and footer stay put. Reduced motion keeps the instant change.
+ */
+function usePendingPanelSpring(
+    panelRef: { current: HTMLElement | null },
+    expanded: boolean,
+) {
+    const reduceMotion = useReducedMotion();
+    const settledHeight = useRef(0);
+    const running = useRef<ReturnType<typeof animate>>(undefined);
+    const wasExpanded = useRef(expanded);
+    useEffect(() => {
+        const panel = panelRef.current;
+        if (!panel) return;
+        const remember = () => {
+            if (!running.current) settledHeight.current = panel.offsetHeight;
+        };
+        remember();
+        const observer = new ResizeObserver(remember);
+        observer.observe(panel);
+        return () => {
+            observer.disconnect();
+            running.current?.stop();
+        };
+    }, [panelRef]);
+    useLayoutEffect(() => {
+        const panel = panelRef.current;
+        if (!panel || wasExpanded.current === expanded) return;
+        wasExpanded.current = expanded;
+        // Mid-spring, the panel still shows its animated height; otherwise the layout already moved on.
+        const from = running.current
+            ? panel.offsetHeight
+            : settledHeight.current;
+        running.current?.stop();
+        running.current = undefined;
+        panel.style.height = "";
+        panel.removeAttribute("data-resizing");
+        const to = panel.offsetHeight;
+        settledHeight.current = to;
+        if (reduceMotion || !from || from === to) return;
+        // Pinned now, so no frame paints the new height before the spring's first one.
+        panel.style.height = `${from}px`;
+        panel.setAttribute("data-resizing", "");
+        running.current = animate(
+            panel,
+            { height: [from, to] },
+            {
+                ...PENDING_PANEL_SPRING,
+                onComplete: () => {
+                    panel.style.height = "";
+                    panel.removeAttribute("data-resizing");
+                    running.current = undefined;
+                    settledHeight.current = panel.offsetHeight;
+                },
+            },
+        );
+    }, [expanded, panelRef, reduceMotion]);
 }
 
 /** An inspectable input in the context card; opening it does not imply that it has been read. */

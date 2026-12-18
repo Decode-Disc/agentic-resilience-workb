@@ -19,6 +19,7 @@ import { framingReadingEntry } from "@convex/domain/documentReadingPlan";
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
+    persistedSourcePreparationError,
     preparationFailureCode,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
@@ -28,7 +29,6 @@ import {
     modelSourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
-import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     executionError as executionFailure,
@@ -204,7 +204,10 @@ export async function capturePreparedSource(
                     .then(() => undefined),
         });
         if (reading.kind === "unavailable")
-            throw sourcePreparationError(reading.code);
+            throw persistedSourcePreparationError(
+                reading.code,
+                "source_read_unavailable",
+            );
         const read = reading.value;
         const partial = read.representationCompleteness === "partial";
         let representation = read.text;
@@ -481,7 +484,9 @@ export const acquireDocument = internalAction({
                     result.status === "unavailable" ||
                     !result.sourceCaptureId
                 ) {
-                    return result.reasonCode
+                    return result.reasonCode &&
+                        (documentaryRefusals.has(result.reasonCode) ||
+                            commonRefusals.has(result.reasonCode))
                         ? {
                               kind: "unavailable" as const,
                               code: result.reasonCode,
@@ -527,7 +532,9 @@ export const acquireDocument = internalAction({
                     throw error;
                 });
             if (!reservation)
-                return sourcesRefusals.unavailable("source_candidate_limit");
+                return documentaryRefusals.unavailable(
+                    "source_candidate_limit",
+                );
             const { capture, source, shouldExecute } = reservation;
             if (!shouldExecute) {
                 if (capture.status === "committed") {
@@ -542,12 +549,17 @@ export const acquireDocument = internalAction({
                         indexed,
                     );
                 }
-                return capture.failureCode
+                if (!capture.failureCode)
+                    return documentaryRefusals.unavailable(
+                        "inspection_in_progress",
+                    );
+                return documentaryRefusals.has(capture.failureCode) ||
+                    commonRefusals.has(capture.failureCode)
                     ? {
                           kind: "unavailable" as const,
                           code: capture.failureCode,
                       }
-                    : documentaryRefusals.unavailable("inspection_in_progress");
+                    : documentaryRefusals.unavailable("capture_unavailable");
             }
 
             const owner = {
@@ -794,7 +806,11 @@ export async function readFramingDocument(
         },
     );
     if (result.kind === "unavailable")
-        return { kind: "unavailable" as const, code: result.code };
+        return documentaryRefusals.has(result.code)
+            ? documentaryRefusals.unavailable(result.code)
+            : commonRefusals.has(result.code)
+              ? commonRefusals.unavailable(result.code)
+              : documentaryRefusals.unavailable("capture_unavailable");
     return {
         kind: "observed" as const,
         value: {

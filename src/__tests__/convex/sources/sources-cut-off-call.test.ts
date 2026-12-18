@@ -338,7 +338,7 @@ test.each([
                         requestId,
                         expectedGeneration: 4,
                     }),
-                ).toEqual({ kind: "unavailable", code: "http_503" });
+                ).toEqual({ kind: "unavailable", code: "capture_unavailable" });
             },
             async () => {
                 callsBeforeReading = f.network.mock.calls.length;

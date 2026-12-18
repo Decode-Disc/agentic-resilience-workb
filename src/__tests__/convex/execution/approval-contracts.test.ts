@@ -283,8 +283,9 @@ test("approval copy provides action data and distinguishes requests from applied
         const entry = approvalActionCopy[action];
         expect(entry.label.length).toBeGreaterThan(0);
         expect(entry.consequence.length).toBeGreaterThan(0);
-        expect(entry.onceLabel.length).toBeGreaterThan(0);
         expect(entry.alwaysLabel.length).toBeGreaterThan(0);
+        expect(entry.declineLabel.length).toBeGreaterThan(0);
+        expect(entry.declineConsequence.length).toBeGreaterThan(0);
         expect(entry.grantedLabel.length).toBeGreaterThan(0);
     }
 
@@ -392,7 +393,7 @@ test("approval copy provides action data and distinguishes requests from applied
     expect(supersededText).toBe(
         "Superseded: Continue preparation was not applied.",
     );
-    expect(deniedText).toBe("Denied: Continue preparation was not applied.");
+    expect(deniedText).toBe("Not applied: Continue preparation.");
     expect(approvedNoEffectText).toBe("Approved: no action was applied.");
     expect(appliedOnceText).toBe("Applied: Continue preparation.");
     expect(appliedAlternativeText).toBe("Applied: Use what's prepared.");
@@ -407,8 +408,9 @@ test("approval copy provides action data and distinguishes requests from applied
             return [
                 c.label,
                 c.consequence,
-                c.onceLabel,
                 c.alwaysLabel,
+                c.declineLabel,
+                c.declineConsequence,
                 c.grantedLabel,
                 c.systemTitle ?? "",
             ];

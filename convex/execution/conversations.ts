@@ -82,7 +82,11 @@ import {
     agentScopeValidator,
 } from "./agentSchemas";
 import { requireDossierAuthority, requireMissionAuthority } from "./authority";
-import { executionError, executionFailureCode } from "./errors";
+import {
+    executionError,
+    executionFailureCode,
+    persistedExecutionError,
+} from "./errors";
 import { cancelPendingWake, missionStatusValidator } from "./executionProtocol";
 import { nextNativeInputSequence } from "./journal";
 import { schedulePiMission } from "./piControl";
@@ -264,7 +268,8 @@ export async function submitAuthorizedMessage(
                     expectedGeneration: mission.generation,
                 },
             );
-            if (context.kind === "blocked") throw executionError(context.code);
+            if (context.kind === "blocked")
+                throw persistedExecutionError(context.code, "mission_blocked");
         } else {
             await readTurnInstructions(ctx, {
                 ...turn,
@@ -715,7 +720,10 @@ export const startTurn = internalMutation({
             { missionId, expectedGeneration: turn.generation },
         );
         if (initialContext.kind === "blocked")
-            throw executionError(initialContext.code);
+            throw persistedExecutionError(
+                initialContext.code,
+                "mission_blocked",
+            );
         await requireConversationCapacity(
             ctx,
             missionId,
@@ -797,7 +805,8 @@ export const appendQueuedToTurn = internalMutation({
             internal.execution.context.build,
             args,
         );
-        if (context.kind === "blocked") throw executionError(context.code);
+        if (context.kind === "blocked")
+            throw persistedExecutionError(context.code, "mission_blocked");
         await requireConversationCapacity(
             ctx,
             mission._id,
@@ -896,7 +905,8 @@ export const promoteQueued = mutation({
                     expectedGeneration: mission.generation,
                 },
             );
-            if (context.kind === "blocked") throw executionError(context.code);
+            if (context.kind === "blocked")
+                throw persistedExecutionError(context.code, "mission_blocked");
         }
         await event(ctx, args.runId, "turn_steered", turn._id, message._id);
         return null;

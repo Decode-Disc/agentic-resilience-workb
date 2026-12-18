@@ -351,25 +351,469 @@ export function checkRefusalCodesInSource(
     return findings;
 }
 
-/** Run both rules over the repository rooted at `root`. */
+/** Files allowed to construct raw `new ConvexError(...)` (canonical error owners and non-agent UI/campaign envelopes). */
+export const RAW_CONVEX_ERROR_ALLOWED_FILES = new Set([
+    "convex/execution/errors.ts",
+    "convex/domain/sourcePreparationAuthority.ts",
+    "convex/qualificationCampaigns.ts",
+    "convex/qualificationAccess.ts",
+    "convex/sources.ts",
+    "convex/sourceActions.ts",
+    "convex/sourceIntake.ts",
+    "convex/researchLaunch.ts",
+    "convex/providerCalls.ts",
+    "convex/exaDiscoveryActions.ts",
+]);
+
+const TYPED_ERROR_CONSTRUCTORS: ReadonlyMap<string, number> = new Map([
+    ["executionError", 0],
+    ["operationPinRefusalError", 0],
+    ["sourcePreparationError", 0],
+    ["buildOperationRefusal", 1],
+]);
+
+const PERSISTED_ERROR_CONSTRUCTORS = new Set([
+    "persistedExecutionError",
+    "persistedSourcePreparationError",
+]);
+
+function importAliasMap(source: ts.SourceFile): Map<string, string> {
+    const aliases = new Map<string, string>();
+    for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement)) continue;
+        const bindings = statement.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) continue;
+        for (const element of bindings.elements) {
+            if (element.isTypeOnly) continue;
+            if (element.propertyName)
+                aliases.set(element.name.text, element.propertyName.text);
+        }
+    }
+    return aliases;
+}
+
+function isConstAssertion(type: ts.TypeNode): boolean {
+    return (
+        ts.isTypeReferenceNode(type) &&
+        ts.isIdentifier(type.typeName) &&
+        type.typeName.text === "const"
+    );
+}
+
+/**
+ * Minimal checker surface for symbol-identity resolution: the batch overload
+ * of `Project.checker.getSymbolAtLocation`, as used by
+ * `scripts/check-execution-boundaries.ts`.
+ */
+export interface SymbolIdentityChecker {
+    getSymbolAtLocation(
+        nodes: readonly ts.Node[],
+    ): readonly ({ readonly id: number } | undefined)[];
+}
+
+type CastLocalResolution = (node: ts.Identifier) => string | undefined;
+
+function isScopeNode(node: ts.Node): boolean {
+    return (
+        ts.isSourceFile(node) ||
+        ts.isBlock(node) ||
+        ts.isCaseBlock(node) ||
+        ts.isModuleBlock(node) ||
+        ts.isCatchClause(node) ||
+        ts.isForStatement(node) ||
+        ts.isForInStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isConstructorDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node)
+    );
+}
+
+type LocalDeclarations = {
+    scopes: Map<ts.Node, Map<string, string | undefined>>;
+    castDeclarations: { nameNode: ts.Identifier; cast: string }[];
+};
+
+/**
+ * Lexical declarations grouped by scope node. A name maps to its unchecked
+ * cast text, or to `undefined` for a clean binding (which shadows any
+ * cast-bound binding of the same name in an outer scope).
+ */
+function collectLocalDeclarations(source: ts.SourceFile): LocalDeclarations {
+    const scopes = new Map<ts.Node, Map<string, string | undefined>>();
+    const castDeclarations: LocalDeclarations["castDeclarations"] = [];
+    const visit = (node: ts.Node, stack: Map<string, string | undefined>[]) => {
+        const pushed = isScopeNode(node);
+        if (pushed) {
+            const scope = new Map<string, string | undefined>();
+            scopes.set(node, scope);
+            stack.push(scope);
+        }
+        const current = stack[stack.length - 1];
+        if (current) {
+            if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+                const cast = node.initializer
+                    ? uncheckedCastText(node.initializer)
+                    : undefined;
+                current.set(node.name.text, cast);
+                if (cast) castDeclarations.push({ nameNode: node.name, cast });
+            } else if (
+                ts.isParameterDeclaration(node) &&
+                ts.isIdentifier(node.name)
+            ) {
+                if (!current.has(node.name.text))
+                    current.set(node.name.text, undefined);
+            }
+        }
+        node.forEachChild((child) => visit(child, stack));
+        if (pushed) stack.pop();
+    };
+    visit(source, []);
+    return { scopes, castDeclarations };
+}
+
+function lexicalCastResolution(
+    stack: readonly Map<string, string | undefined>[],
+): CastLocalResolution {
+    return (node) => {
+        for (let index = stack.length - 1; index >= 0; index--) {
+            const scope = stack[index];
+            if (scope?.has(node.text)) return scope.get(node.text);
+        }
+        return undefined;
+    };
+}
+
+function symbolCastResolution(
+    source: ts.SourceFile,
+    castDeclarations: LocalDeclarations["castDeclarations"],
+    checker: SymbolIdentityChecker,
+): CastLocalResolution {
+    const identifiers: ts.Identifier[] = [];
+    const collect = (node: ts.Node) => {
+        if (ts.isIdentifier(node)) identifiers.push(node);
+        node.forEachChild(collect);
+    };
+    collect(source);
+    const symbols = checker.getSymbolAtLocation(identifiers);
+    const symbolIdByNode = new Map<ts.Identifier, number>();
+    identifiers.forEach((node, index) => {
+        const id = symbols[index]?.id;
+        if (id !== undefined) symbolIdByNode.set(node, id);
+    });
+    const castBySymbol = new Map<number, string>();
+    for (const declaration of castDeclarations) {
+        const id = symbolIdByNode.get(declaration.nameNode);
+        if (id !== undefined) castBySymbol.set(id, declaration.cast);
+    }
+    return (node) => {
+        const id = symbolIdByNode.get(node);
+        return id !== undefined ? castBySymbol.get(id) : undefined;
+    };
+}
+
+function uncheckedCastText(
+    node: ts.Node,
+    resolveCastLocal?: CastLocalResolution,
+): string | undefined {
+    let found: string | undefined;
+    const scan = (current: ts.Node) => {
+        if (found) return;
+        if (ts.isTypeNode(current)) return;
+        if (
+            ts.isAssertionExpression(current) &&
+            !isConstAssertion(current.type)
+        ) {
+            found = current.type.getText();
+            return;
+        }
+        if (ts.isAssertionExpression(current)) {
+            scan(current.expression);
+            return;
+        }
+        // Only the branches produce the code value; the condition does not.
+        if (ts.isConditionalExpression(current)) {
+            scan(current.whenTrue);
+            scan(current.whenFalse);
+            return;
+        }
+        // Property names are not value references to a same-named local.
+        if (ts.isPropertyAccessExpression(current)) {
+            scan(current.expression);
+            return;
+        }
+        if (ts.isPropertyAssignment(current)) {
+            scan(current.initializer);
+            return;
+        }
+        if (ts.isComputedPropertyName(current)) return;
+        if (ts.isShorthandPropertyAssignment(current)) {
+            scan(current.name);
+            if (current.objectAssignmentInitializer)
+                scan(current.objectAssignmentInitializer);
+            return;
+        }
+        if (
+            ts.isVariableDeclaration(current) ||
+            ts.isParameterDeclaration(current) ||
+            ts.isBindingElement(current)
+        ) {
+            if (current.initializer) scan(current.initializer);
+            return;
+        }
+        if (ts.isIdentifier(current)) {
+            if (resolveCastLocal) found = resolveCastLocal(current);
+            return;
+        }
+        current.forEachChild(scan);
+    };
+    scan(node);
+    return found;
+}
+
+function hasLiteralOrTemplateCode(node: ts.Node): string | undefined {
+    const current = unwrap(node);
+    if (
+        ts.isStringLiteral(current) ||
+        ts.isNoSubstitutionTemplateLiteral(current)
+    )
+        return current.text;
+    if (ts.isTemplateExpression(current)) return current.getText();
+    if (
+        ts.isBinaryExpression(current) &&
+        (current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+            current.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    )
+        return (
+            hasLiteralOrTemplateCode(current.left) ??
+            hasLiteralOrTemplateCode(current.right)
+        );
+    if (ts.isConditionalExpression(current))
+        return (
+            hasLiteralOrTemplateCode(current.whenTrue) ??
+            hasLiteralOrTemplateCode(current.whenFalse)
+        );
+    return undefined;
+}
+
+/**
+ * Rule 3: disallow unchecked type-assertion casts on error code arguments
+ * (including aliased imports, angle-bracket casts, and cast-bound locals),
+ * literal/template codes passed to persisted-error helpers, and raw
+ * `new ConvexError(...)` outside explicit owner modules.
+ */
+export function checkErrorConstructorsInSource(
+    source: ts.SourceFile,
+    file: string,
+    checker?: SymbolIdentityChecker,
+): ModelContractFinding[] {
+    const findings: ModelContractFinding[] = [];
+    const allowRawConvexError = RAW_CONVEX_ERROR_ALLOWED_FILES.has(file);
+    const aliases = importAliasMap(source);
+    const localDeclarations = collectLocalDeclarations(source);
+    const symbolResolution = checker
+        ? symbolCastResolution(
+              source,
+              localDeclarations.castDeclarations,
+              checker,
+          )
+        : undefined;
+    const canonicalCallee = (expression: ts.Node) => {
+        const raw = calleeName(expression);
+        return raw ? (aliases.get(raw) ?? raw) : undefined;
+    };
+    const visit = (node: ts.Node, stack: Map<string, string | undefined>[]) => {
+        if (ts.isTypeNode(node)) return;
+        const resolveCastLocal: CastLocalResolution =
+            symbolResolution ?? lexicalCastResolution(stack);
+        if (ts.isCallExpression(node)) {
+            const name = canonicalCallee(node.expression);
+            if (name) {
+                const codeArgIndex = TYPED_ERROR_CONSTRUCTORS.get(name);
+                if (codeArgIndex !== undefined) {
+                    const codeArg = node.arguments[codeArgIndex];
+                    const cast = codeArg
+                        ? uncheckedCastText(codeArg, resolveCastLocal)
+                        : undefined;
+                    if (cast && codeArg)
+                        findings.push({
+                            file,
+                            line: lineOf(source, codeArg),
+                            rule: "unchecked-error-code-cast",
+                            message: `Unchecked cast "as ${cast}" in ${name}(); narrow the code at its producer or use persistedExecutionError for serialized records`,
+                        });
+                }
+                if (PERSISTED_ERROR_CONSTRUCTORS.has(name)) {
+                    const codeArg = node.arguments[0];
+                    const literal = codeArg
+                        ? hasLiteralOrTemplateCode(codeArg)
+                        : undefined;
+                    if (literal !== undefined && codeArg)
+                        findings.push({
+                            file,
+                            line: lineOf(source, codeArg),
+                            rule: "persisted-error-literal-code",
+                            message: `Literal/template code "${literal}" passed to ${name}(); use executionError or sourcePreparationError for authored codes`,
+                        });
+                    const fallbackArg = node.arguments[1];
+                    const fallbackCast = fallbackArg
+                        ? uncheckedCastText(fallbackArg, resolveCastLocal)
+                        : undefined;
+                    if (fallbackCast && fallbackArg)
+                        findings.push({
+                            file,
+                            line: lineOf(source, fallbackArg),
+                            rule: "unchecked-error-code-cast",
+                            message: `Unchecked cast "as ${fallbackCast}" in ${name}() fallback; supply a typed ExecutionErrorCode literal`,
+                        });
+                }
+            }
+        }
+        if (
+            !allowRawConvexError &&
+            ts.isNewExpression(node) &&
+            canonicalCallee(node.expression) === "ConvexError"
+        ) {
+            findings.push({
+                file,
+                line: lineOf(source, node),
+                rule: "raw-convex-error-code",
+                message:
+                    "Raw new ConvexError(...) outside canonical error owners; use executionError or sourcePreparationError",
+            });
+        }
+        const pushed = isScopeNode(node);
+        if (pushed)
+            stack.push(
+                localDeclarations.scopes.get(node) ??
+                    new Map<string, string | undefined>(),
+            );
+        node.forEachChild((child) => visit(child, stack));
+        if (pushed) stack.pop();
+    };
+    visit(source, []);
+    return findings;
+}
+
+/** File that unions every refusal catalog code into `CatalogRefusalCode`. */
+export const REFUSAL_CODES_FILE = "convex/execution/refusalCodes.ts";
+
+/** File defining `defineRefusalCatalog` itself; excluded from completeness. */
+export const REFUSAL_CATALOG_FILE = "convex/execution/refusalCatalog.ts";
+
+function definesRefusalCatalog(source: ts.SourceFile): boolean {
+    const localNames = new Set<string>(["defineRefusalCatalog"]);
+    for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement)) continue;
+        const bindings = statement.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) continue;
+        for (const element of bindings.elements) {
+            const original = element.propertyName?.text ?? element.name.text;
+            if (original === "defineRefusalCatalog")
+                localNames.add(element.name.text);
+        }
+    }
+    let found = false;
+    const visit = (node: ts.Node) => {
+        if (found) return;
+        if (
+            ts.isCallExpression(node) &&
+            localNames.has(calleeName(node.expression) ?? "")
+        ) {
+            found = true;
+            return;
+        }
+        node.forEachChild(visit);
+    };
+    visit(source);
+    return found;
+}
+
+function joinPosix(directory: string, specifier: string): string {
+    const parts: string[] = [];
+    for (const part of `${directory}/${specifier}`.split("/")) {
+        if (part === "" || part === ".") continue;
+        if (part === "..") parts.pop();
+        else parts.push(part);
+    }
+    return parts.join("/");
+}
+
+function importedModuleFiles(source: ts.SourceFile, file: string): Set<string> {
+    const imported = new Set<string>();
+    const directory = file.includes("/")
+        ? file.slice(0, file.lastIndexOf("/"))
+        : ".";
+    for (const statement of source.statements) {
+        if (
+            !ts.isImportDeclaration(statement) &&
+            !ts.isExportDeclaration(statement)
+        )
+            continue;
+        const specifierNode = statement.moduleSpecifier;
+        if (!specifierNode || !ts.isStringLiteral(specifierNode)) continue;
+        const specifier = specifierNode.text;
+        let resolved: string | undefined;
+        if (specifier.startsWith("@convex/"))
+            resolved = `convex/${specifier.slice("@convex/".length)}`;
+        else if (specifier.startsWith("."))
+            resolved = joinPosix(directory, specifier);
+        if (!resolved) continue;
+        if (!resolved.endsWith(".ts")) resolved += ".ts";
+        imported.add(resolved);
+    }
+    return imported;
+}
+
+/**
+ * Every file under `convex/` that calls `defineRefusalCatalog(...)` must be
+ * imported by `convex/execution/refusalCodes.ts`, otherwise its codes never
+ * join `CatalogRefusalCode`.
+ */
+export function checkRefusalCatalogCompleteness(
+    sources: ReadonlyMap<string, ts.SourceFile>,
+): ModelContractFinding[] {
+    const codesSource = sources.get(REFUSAL_CODES_FILE);
+    const imported = codesSource
+        ? importedModuleFiles(codesSource, REFUSAL_CODES_FILE)
+        : new Set<string>();
+    const findings: ModelContractFinding[] = [];
+    for (const [file, source] of sources) {
+        if (file === REFUSAL_CATALOG_FILE) continue;
+        if (!definesRefusalCatalog(source)) continue;
+        if (imported.has(file)) continue;
+        findings.push({
+            file: REFUSAL_CODES_FILE,
+            line: 1,
+            rule: "missing-refusal-catalog-import",
+            message: `Refusal catalog ${file} calls defineRefusalCatalog(...) but is not imported by ${REFUSAL_CODES_FILE}; import it there so its codes join CatalogRefusalCode`,
+        });
+    }
+    return findings.sort((a, b) => a.message.localeCompare(b.message));
+}
+
+/** Run all model-contract rules over the repository rooted at `root`. */
 export function checkModelContracts(
     root: string,
 ): readonly ModelContractFinding[] {
     const modelVisible = MODEL_VISIBLE_FILES.filter((file) =>
         existsSync(join(root, file)),
     );
-    const refusalScan = [...tsSources(resolve(root, "convex"))]
+    const allConvex = [...tsSources(resolve(root, "convex"))]
         .map((path) => relative(root, path).replaceAll("\\", "/"))
-        .filter(
-            (file) =>
-                !REFUSAL_CODE_EXCLUDED_FILES.has(file) &&
-                !file.startsWith("convex/_generated/"),
-        );
+        .filter((file) => !file.startsWith("convex/_generated/"));
+    const refusalScan = allConvex.filter(
+        (file) => !REFUSAL_CODE_EXCLUDED_FILES.has(file),
+    );
     const files = [
         ...new Set([
             ...modelVisible.map((file) => join(root, file)),
             join(root, OPERATION_NAMES_FILE),
-            ...refusalScan.map((file) => join(root, file)),
+            ...allConvex.map((file) => join(root, file)),
         ]),
     ];
     const findings: ModelContractFinding[] = [];
@@ -377,11 +821,14 @@ export function checkModelContracts(
     try {
         const snapshot = api.updateSnapshot({ openFiles: files });
         const sources = new Map<string, ts.SourceFile>();
+        const checkers = new Map<string, SymbolIdentityChecker>();
         for (const path of files) {
             const project = snapshot.getDefaultProjectForFile(path);
             const source = project?.program.getSourceFile(path);
             if (!source) throw new Error(`Cannot parse ${path}`);
-            sources.set(relative(root, path).replaceAll("\\", "/"), source);
+            const file = relative(root, path).replaceAll("\\", "/");
+            sources.set(file, source);
+            if (project) checkers.set(file, project.checker);
         }
         const operationNamesSource = sources.get(OPERATION_NAMES_FILE);
         if (!operationNamesSource)
@@ -404,6 +851,18 @@ export function checkModelContracts(
             const source = sources.get(file);
             if (source)
                 findings.push(...checkRefusalCodesInSource(source, file));
+        }
+        findings.push(...checkRefusalCatalogCompleteness(sources));
+        for (const file of allConvex) {
+            const source = sources.get(file);
+            if (source)
+                findings.push(
+                    ...checkErrorConstructorsInSource(
+                        source,
+                        file,
+                        checkers.get(file),
+                    ),
+                );
         }
     } finally {
         api.close();

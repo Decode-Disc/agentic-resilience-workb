@@ -9,6 +9,7 @@ import {
 import { workflow } from "@convex/workflow";
 import { v } from "convex/values";
 import { getAgentDefinition } from "./agentCatalog";
+import { isAdmittedRefusalCode } from "./agentDefinition";
 import { recordMissionEvent, requireMissionAuthority } from "./authority";
 import { commonRefusals } from "./commonRefusals";
 import { executionError, executionFailureCode } from "./errors";
@@ -53,10 +54,8 @@ export const startChild = internalMutation({
             );
         } catch (error) {
             const code = executionFailureCode(error);
-            if (!code) throw error;
-            return commonRefusals.has(code)
-                ? commonRefusals.refused(code)
-                : { kind: "refused" as const, code };
+            if (!code || !commonRefusals.has(code)) throw error;
+            return commonRefusals.refused(code);
         }
         const { mission, run } = state;
         const operation = getAgentDefinition(
@@ -94,6 +93,16 @@ export const startChild = internalMutation({
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
+            if (
+                !isAdmittedRefusalCode(
+                    getAgentDefinition(
+                        mission.definitionId,
+                        mission.definitionVersion,
+                    ),
+                    code,
+                )
+            )
+                throw error;
             return commonRefusals.has(code)
                 ? commonRefusals.refused(code)
                 : { kind: "refused" as const, code };

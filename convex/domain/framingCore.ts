@@ -40,8 +40,10 @@ import {
     executionError,
     executionFailureCode,
     executionFailureIssues,
+    persistedExecutionError,
     protectedDiagnostic,
 } from "@convex/execution/errors";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import { recordContextObservation } from "@convex/execution/journal";
 import type { OperationAdvisory } from "@convex/execution/operationContracts";
 import {
@@ -539,7 +541,8 @@ export async function prepareWorkbenchFraming(
         throw executionError("framing_event_basis_required");
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
     const fieldIssues = framingDocumentaryFieldIssues(content);
-    let contentCode = "framing_documentary_reference_in_text";
+    let contentCode: ExecutionErrorCode =
+        "framing_documentary_reference_in_text";
     if (v20) {
         if (!unresolved && inheritedOpenBasis?.kind !== "unresolved_event") {
             for (const [i, question] of content.questions.entries()) {
@@ -699,10 +702,11 @@ export async function prepareWorkbenchFraming(
     } catch (error) {
         const issues = executionFailureIssues(error);
         if (!v20 || !issues || !fieldIssues.length) throw error;
-        throw executionError(executionFailureCode(error) ?? contentCode, [
-            ...issues,
-            ...fieldIssues,
-        ]);
+        throw persistedExecutionError(
+            executionFailureCode(error),
+            contentCode,
+            [...issues, ...fieldIssues],
+        );
     }
     if (fieldIssues.length)
         throw executionError(

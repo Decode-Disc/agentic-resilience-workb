@@ -42,7 +42,6 @@ import { readWorkbenchQualificationDeadline } from "@convex/qualificationAccess"
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
     HISTORY_PAGE_SIZE,
-    MAX_CONTEXT_BYTES,
     MAX_OBSERVABLE_OUTPUT_BYTES,
     SOURCE_COMPARISON_MAX_OUTPUT_BYTES,
 } from "@convex/resourcePolicy";
@@ -680,9 +679,7 @@ export const begin = internalMutation({
                     code: "native_input_changed",
                 };
         }
-        const fragmentInput =
-            new TextEncoder().encode(context.inputJson).length >
-            MAX_OBSERVABLE_OUTPUT_BYTES;
+        const input = invocationInputStorage(context.inputJson);
         const invocationId = await ctx.db.insert("agentInvocations", {
             purpose: args.purpose,
             conversationTurnId: mission.conversationTurnId,
@@ -698,7 +695,7 @@ export const begin = internalMutation({
             taskKey,
             provenance: args.provenance,
             status: "started",
-            inputJson: fragmentInput ? "" : context.inputJson,
+            inputJson: input.inline,
             inputContentHash: inputHash,
             ...(definition.id === "workbench_v1" && !args.purpose
                 ? {
@@ -745,17 +742,7 @@ export const begin = internalMutation({
             progressCount: mission.progressKeys.length,
             createdAt: Date.now(),
         });
-        if (fragmentInput) {
-            const { manifest, parts } = retainedTextParts(context.inputJson);
-            let inputTextId: Id<"retainedTexts"> | undefined;
-            for (const [index, content] of parts.entries())
-                inputTextId = await stageRetainedText(
-                    ctx,
-                    `${invocationId}:input`,
-                    { ...manifest, index, content },
-                );
-            await ctx.db.patch(invocationId, { inputTextId });
-        }
+        await input.retainFragments(ctx, invocationId);
         if (!args.purpose)
             await ctx.db.patch(mission._id, {
                 lastInvocationId: invocationId,
@@ -1254,6 +1241,31 @@ export const recordModelReply = internalMutation({
     },
 });
 
+/** Inputs above one observable page are retained as verified fragments instead of inline on the invocation document. */
+function invocationInputStorage(inputJson: string) {
+    const fragmented =
+        new TextEncoder().encode(inputJson).length >
+        MAX_OBSERVABLE_OUTPUT_BYTES;
+    return {
+        inline: fragmented ? "" : inputJson,
+        async retainFragments(
+            ctx: MutationCtx,
+            invocationId: Id<"agentInvocations">,
+        ) {
+            if (!fragmented) return;
+            const { manifest, parts } = retainedTextParts(inputJson);
+            let inputTextId: Id<"retainedTexts"> | undefined;
+            for (const [index, content] of parts.entries())
+                inputTextId = await stageRetainedText(
+                    ctx,
+                    `${invocationId}:input`,
+                    { ...manifest, index, content },
+                );
+            await ctx.db.patch(invocationId, { inputTextId });
+        },
+    };
+}
+
 export const beginOneShot = internalMutation({
     args: { providerCallId: v.id("providerCalls"), inputJson: v.string() },
     returns: v.id("agentInvocations"),
@@ -1281,8 +1293,6 @@ export const beginOneShot = internalMutation({
                 sourceId: receipt.sourceId,
                 now: Date.now(),
             });
-        if (new TextEncoder().encode(args.inputJson).length > MAX_CONTEXT_BYTES)
-            throw executionError("context_capacity");
         const runId = receipt.runId;
         const existing = await ctx.db
             .query("agentInvocations")
@@ -1290,31 +1300,34 @@ export const beginOneShot = internalMutation({
                 q.eq("runId", runId).eq("taskKey", receipt.operationKey),
             )
             .unique();
+        const inputContentHash = sha256Hex(args.inputJson);
         if (existing) {
             if (
-                existing.inputJson !== args.inputJson ||
+                existing.inputContentHash !== inputContentHash ||
                 existing.providerCallId !== receipt._id
             )
                 throw executionError("invocation_identity_conflict");
             return existing._id;
         }
+        const input = invocationInputStorage(args.inputJson);
         const id = await ctx.db.insert("agentInvocations", {
             generationBackend: AI_SDK_BACKEND,
-            journalVersion: 1,
+            journalVersion: 1 as const,
             runId: receipt.runId,
             corpusRevisionId: receipt.corpusRevisionId,
             generation: receipt.executionGeneration,
             definitionVersion: receipt.workflowVersion ?? 1,
             taskKey: receipt.operationKey,
-            provenance: "live",
-            status: "started",
-            inputJson: args.inputJson,
-            inputContentHash: sha256Hex(args.inputJson),
+            provenance: "live" as const,
+            status: "started" as const,
+            inputJson: input.inline,
+            inputContentHash,
             preparationInputHash: receipt.inputHash,
             structuredOutputPolicy: receipt.structuredOutputPolicy,
             providerCallId: receipt._id,
             createdAt: Date.now(),
         });
+        await input.retainFragments(ctx, id);
         await ctx.db.patch(receipt._id, { invocationId: id });
         const invocation = await ctx.db.get(id);
         if (!invocation) throw executionError("invocation_unavailable");

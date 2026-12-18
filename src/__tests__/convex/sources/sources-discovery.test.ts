@@ -183,7 +183,8 @@ test.each([
     {
         failure: "Exa refuses",
         answer: async () => new Response(null, { status: 503 }),
-        code: "http_503",
+        errorCode: "http_503",
+        outcomeCode: "discovery_unavailable",
         dispatchOutcome: "response_received",
     },
     {
@@ -191,12 +192,14 @@ test.each([
         answer: async () => {
             throw new TypeError("fetch failed");
         },
-        code: "discovery_unavailable",
+        errorCode: "discovery_unavailable",
+        outcomeCode: "discovery_unavailable",
         dispatchOutcome: "unknown",
     },
 ])("a search fails without stopping its mission when $failure", async ({
     answer,
-    code,
+    errorCode,
+    outcomeCode,
     dispatchOutcome,
 }) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
@@ -210,14 +213,14 @@ test.each([
             requestId,
             expectedGeneration: 4,
         }),
-    ).toEqual({ kind: "unavailable", code });
+    ).toEqual({ kind: "unavailable", code: outcomeCode });
 
     expect(exa).toHaveBeenCalledTimes(1);
     expect(
         (await f.t.run(({ db }) => db.query("providerCalls").collect())).find(
             ({ operation }) => operation === "source_need_search",
         ),
-    ).toMatchObject({ status: "failed", errorCode: code, dispatchOutcome });
+    ).toMatchObject({ status: "failed", errorCode, dispatchOutcome });
     await expectNextSearchToSucceed(f);
 });
 
@@ -371,7 +374,7 @@ test.each([
         f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: [
                     {
                         needId: "common-context",

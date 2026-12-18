@@ -35,12 +35,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "The preparation cannot admit more registered documentary work. This is a work-capacity limit, not an exhausted saved-material reading allowance.",
     },
-    source_candidate_limit: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The candidate limit for this preparation is reached, so no further candidate was admitted. Continue with already admitted material.",
-    },
     preparation_completed: {
         defaultKind: "refused",
         nature: "permanent",
@@ -58,12 +52,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         nature: "temporary",
         diagnostic:
             "The documentary examination did not complete. No contribution from this submission was adopted and no absence of support was established. Inspect the validation feedback and retained examination before choosing another action; do not treat a malformed examination as a rejected proposition.",
-    },
-    source_index_unavailable: {
-        defaultKind: "unavailable",
-        nature: "temporary",
-        diagnostic:
-            "The source index is unavailable right now, so no passage was obtained. Retry after fresh context or continue with other authorized material.",
     },
     qualification_version_conflict: {
         defaultKind: "refused",
@@ -92,17 +80,17 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "A discovery reservation is unavailable right now, so no candidates were obtained. Inspect current preparation state before retrying discovery.",
     },
+    discovery_unavailable: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "Discovery is unavailable right now, so no candidates were obtained. This failure says nothing about documentary coverage; retry later or continue with other authorized material.",
+    },
     invalid_provider_response: {
         defaultKind: "unavailable",
         nature: "temporary",
         diagnostic:
             "The discovery provider returned an invalid response, so no candidates were adopted. Reformulate if useful or retry later; this establishes nothing about documentary coverage.",
-    },
-    documentary_need_unavailable: {
-        defaultKind: "unavailable",
-        nature: "temporary",
-        diagnostic:
-            "The documentary need is not available in the prepared material yet. Inspect documentary preparation and retry once the need is shown.",
     },
     sources_scope_invalid: {
         defaultKind: "unavailable",
@@ -110,23 +98,11 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "This operation needs a valid Sources preparation scope, which the current request does not have. No change was applied.",
     },
-    model_input_capacity: {
-        defaultKind: "unavailable",
-        nature: "permanent",
-        diagnostic:
-            "The model input exceeds the retained capacity for this control. Narrow the submitted material and retry; no contribution was adopted.",
-    },
     source_not_owned: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
             "The selected source is not owned by this preparation, so it was not examined. Select a source from the current preparation observations.",
-    },
-    discovery_query_invalid: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "No discovery was performed. Supply a valid discovery query within the tool limits; this refusal cannot establish a documentary gap.",
     },
     qualification_capacity: {
         defaultKind: "refused",
@@ -179,5 +155,71 @@ export const sourcesRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "The prepared material version changed. Inspect current documentary preparation before choosing another action.",
+    },
+    sources_version_conflict: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The Sources preparation version changed since this operation was pinned. Inspect current preparation state before retrying.",
+    },
+    documentary_control_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The documentary control payload is invalid and was not adopted. Inspect the reported validation feedback and current examination state before resubmitting.",
+    },
+    sources_work_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "One or more cited workRequestIds do not belong to this need and preparation. Use only work belonging to this need and preparation, or exact saved-material reads within its retained captures.",
+    },
+    sources_work_unfinished: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "Unfinished, failed, or unknown work must be explained explicitly in unfinished; unperformed work cannot be reported as a documentary gap.",
+    },
+    sources_need_unresolved: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "Each need must provide usable controlled material, a supported examined gap, or an explicit unfinished explanation.",
+    },
+    documentary_gap_not_examined: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to examined material or record unfinished work.",
+    },
+    sources_need_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The Sources completion references an unknown, duplicated, or missing need. Account for every preparation need exactly once using its observed needId.",
+    },
+    sources_work_unaccounted: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "One or more admitted work requests were omitted from the Sources completion. Account for every admitted workRequestId under its corresponding need or unfinished explanation.",
+    },
+    sources_needs_unaccounted: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "One or more preparation needs were omitted from the Sources completion. Account for every observed needId in needs before resubmitting.",
+    },
+    source_review_capacity: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The source-review retention capacity for this preparation was reached, so no further examination was admitted. Preserve retained qualifications and explain the capacity limit.",
+    },
+    sources_replay_hash_mismatch: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The frozen Sources replay corpus hash does not match the recorded preparation, so discovery was refused without network I/O.",
     },
 });

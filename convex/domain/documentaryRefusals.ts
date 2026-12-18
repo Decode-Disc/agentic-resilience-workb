@@ -223,6 +223,90 @@ export const documentaryRefusals = defineRefusalCatalog({
         diagnostic:
             "The model attempt limit for this scope has been reached, so this request was not dispatched. This limit is not retryable within the current scope; continue with already-retained material or explain the coverage limit.",
     },
+    corpus_not_approved: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The active corpus revision is not approved for documentary reading in this scope. Explain the limitation instead of reading unapproved material.",
+    },
+    documentary_material_unavailable: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Documentary material is not available for this scope right now. Explain the limitation instead of assuming what the underlying material contains.",
+    },
+    observed_destination_unavailable: {
+        defaultKind: "refused",
+        nature: "permanent_for_reference",
+        diagnostic:
+            "The selected observed destination is no longer available or was rejected in this scope. Choose another observed reference from current results.",
+    },
+    incident_budget_exhausted: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The incident allowance for this scope has been exhausted, so this request was not dispatched. This limit is not retryable within the current scope; continue with already-retained material or explain the coverage limit.",
+    },
+    documentary_need_unavailable: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The documentary need is not available in the prepared material yet. Inspect documentary preparation and retry once the need is shown.",
+    },
+    capture_corrupt: {
+        defaultKind: "unavailable",
+        nature: "permanent_for_reference",
+        diagnostic:
+            "The retained capture failed integrity verification and cannot be read. Explain this limitation for this capture and continue with other authorized material.",
+    },
+    retrieval_index_invalid: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The retrieval index for this capture is invalid right now, so no passage was obtained. Continue with other authorized material or retry after index recovery.",
+    },
+    retrieval_candidate_limit: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The retrieval search reached its candidate limit. Narrow the query or target specific documents, then retry.",
+    },
+    source_candidate_limit: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The candidate limit for this preparation is reached, so no further candidate was admitted. Continue with already admitted material.",
+    },
+    no_prepared_capture: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "No prepared capture is available for this material, so nothing was read. Explain that limitation and continue with other authorized material.",
+    },
+    material_continuation_unavailable: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The continuation of this material is unavailable right now, so no further passage was obtained. This establishes nothing about the underlying material; retry later or begin a new reading.",
+    },
+    discovery_query_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "No discovery was performed. Supply a valid discovery query within the tool limits; this refusal cannot establish a documentary gap.",
+    },
+    documentary_import_in_progress: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The retained document is already being imported into documentary storage, so no passage was obtained yet. Retry after fresh context or continue with other authorized material.",
+    },
+    source_index_unavailable: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The source index is unavailable right now, so no passage was obtained. Retry after fresh context or continue with other authorized material.",
+    },
 });
 
 /** Documentary diagnostic, optionally naming acquisition as the next step for `no_saved_material`. */

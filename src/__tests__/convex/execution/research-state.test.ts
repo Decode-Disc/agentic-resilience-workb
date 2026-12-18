@@ -685,7 +685,7 @@ test("same-source capture does not inherit another capture's qualification", asy
         capture: { captureId, contentHash: "another-hash" },
         qualification: { status: "not_recorded" },
         contributions: null,
-        retainedSnapshot: { captureId: f.captureId, needsRevision: 1 },
+        retainedSnapshot: { captureId: f.captureId, needListRevision: 1 },
     });
     expect((await facts(f)).availableMaterials).toEqual(
         expect.arrayContaining([
@@ -1472,7 +1472,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
         // Insert 33 admitted search_available_material readings to exercise incomplete window (> 32)
         const readWindowPreparation = await ctx.db.get(f.preparationId);
         const readWindowNeedsRevision =
-            readWindowPreparation?.sourcesMission?.needsRevision ?? 1;
+            readWindowPreparation?.sourcesMission?.needListRevision ?? 1;
         const readWindowSource = await ctx.db.get(capFull.sourceId);
         const dummyWorkRequestIds: Id<"agentOperationRequests">[] = [];
         for (const sourceId of [
@@ -1518,7 +1518,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                         scope: {
                             kind: "sources",
                             preparationId: f.preparationId,
-                            needsRevision: readWindowNeedsRevision,
+                            needListRevision: readWindowNeedsRevision,
                         },
                         target: {
                             kind: "capture",

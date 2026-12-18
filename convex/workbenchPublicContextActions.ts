@@ -273,10 +273,17 @@ export const execute = internalAction({
                         args,
                     );
                     if (continued.status === "unavailable")
-                        return {
-                            kind: "unavailable" as const,
-                            code: continued.reason,
-                        };
+                        return documentaryRefusals.has(continued.reason)
+                            ? documentaryRefusals.unavailable(continued.reason)
+                            : commonRefusals.has(continued.reason)
+                              ? commonRefusals.unavailable(continued.reason)
+                              : workbenchRefusals.has(continued.reason)
+                                ? workbenchRefusals.unavailable(
+                                      continued.reason,
+                                  )
+                                : documentaryRefusals.unavailable(
+                                      "capture_unavailable",
+                                  );
                     const { page } = continued;
                     const previous = authority.retainedRead;
                     if (!previous.reference || !previous.document)
@@ -481,9 +488,15 @@ export const execute = internalAction({
                 },
             );
             if (found.kind === "unavailable")
-                return found.code.startsWith("http_")
-                    ? workbenchRefusals.unavailable("framing_provider_failed")
-                    : found;
+                return workbenchRefusals.has(found.code)
+                    ? workbenchRefusals.unavailable(found.code)
+                    : documentaryRefusals.has(found.code)
+                      ? documentaryRefusals.unavailable(found.code)
+                      : commonRefusals.has(found.code)
+                        ? commonRefusals.unavailable(found.code)
+                        : workbenchRefusals.unavailable(
+                              "framing_provider_failed",
+                          );
             if (authority.operation === "search_public_context") {
                 await ctx.runQuery(
                     internal.workbenchPublicContext.forExecution,
@@ -524,7 +537,16 @@ export const execute = internalAction({
                 ),
                 { entry: "exa_batch", candidates: found.value.slice(0, limit) },
             );
-            if (contents.kind === "unavailable") return contents;
+            if (contents.kind === "unavailable")
+                return workbenchRefusals.has(contents.code)
+                    ? workbenchRefusals.unavailable(contents.code)
+                    : documentaryRefusals.has(contents.code)
+                      ? documentaryRefusals.unavailable(contents.code)
+                      : commonRefusals.has(contents.code)
+                        ? commonRefusals.unavailable(contents.code)
+                        : workbenchRefusals.unavailable(
+                              "framing_provider_failed",
+                          );
             const references: FramingReading[] = [];
             for (const reading of contents.value) {
                 if (reading.kind === "unavailable") continue;
@@ -556,7 +578,12 @@ export const execute = internalAction({
             return publicContextOutcome(references);
         } catch (error) {
             const code = executionFailureCode(error);
-            if (code) {
+            if (
+                code &&
+                (workbenchRefusals.has(code) ||
+                    documentaryRefusals.has(code) ||
+                    commonRefusals.has(code))
+            ) {
                 const issues = executionFailureIssues(error);
                 return {
                     kind: "unavailable" as const,

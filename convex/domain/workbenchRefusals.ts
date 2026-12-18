@@ -10,12 +10,6 @@ const framingEventBasisDiagnostic =
 
 /** Workbench-specific framing, approval and source-request refusal codes. */
 export const workbenchRefusals = defineRefusalCatalog({
-    paid_work_disabled: {
-        defaultKind: "unavailable",
-        nature: "permanent",
-        diagnostic:
-            "Paid external work is not enabled for this dossier, so no public search was performed. This is a configuration state, not evidence that no public sources exist. Do not retry in this turn; continue with saved material and tell the analyst that public search is not enabled here.",
-    },
     framing_public_context_required: {
         defaultKind: "refused",
         nature: "permanent",
@@ -84,12 +78,6 @@ export const workbenchRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "The original request's framing authority cannot be established within the retained revision boundary. Preserve the current program and explain that a new analyst request is needed before changing it.",
-    },
-    stale_instructions: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The analyst changed the active instructions. Read the current state before choosing another action.",
     },
     framing_version_conflict: {
         defaultKind: "unavailable",
@@ -201,5 +189,23 @@ export const workbenchRefusals = defineRefusalCatalog({
         nature: "temporary",
         diagnostic:
             "The framing provider failed for this reading, so no passage from it was obtained. This establishes nothing about the underlying material; continue with other authorized material.",
+    },
+    framing_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The proposed research program is invalid and was not saved. Repair the framing fields using the reported validation feedback and current state.",
+    },
+    framing_identity_conflict: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "This framing request conflicts with an already retained framing revision under the same identity. Inspect the current saved program before proposing a new change.",
+    },
+    response_review_stale: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Dossier facts changed before the response review completed, so the pending check is stale. Re-read current dossier state before answering.",
     },
 });

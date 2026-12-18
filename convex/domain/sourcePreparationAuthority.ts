@@ -1,5 +1,6 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
@@ -525,8 +526,19 @@ export function reservedSourcesCaptures(
         .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
 }
 
-export function sourcePreparationError(code: string) {
+export function sourcePreparationError(code: ExecutionErrorCode) {
     return new ConvexError({ area: "source_preparation", code });
+}
+
+/** Rethrows a source-preparation failure code already serialized across a Convex validator boundary. */
+export function persistedSourcePreparationError(
+    code: string | undefined,
+    fallback: ExecutionErrorCode,
+) {
+    return new ConvexError({
+        area: "source_preparation",
+        code: code && code.length > 0 ? code : fallback,
+    });
 }
 
 /** Reads only application-owned failure codes; raw provider errors never become UI copy. */

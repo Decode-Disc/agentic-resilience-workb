@@ -301,7 +301,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
     const material = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: needIds.map((needId) => ({
                 needId,
                 unfinished: [],

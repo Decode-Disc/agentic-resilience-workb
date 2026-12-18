@@ -153,7 +153,7 @@ export const documentaryPin = v.object({
         v.object({
             kind: v.literal("sources"),
             preparationId: v.id("sourceSelectionProposalRebuilds"),
-            needsRevision: v.number(),
+            needListRevision: v.number(),
         }),
         v.object({
             kind: v.literal("inspection"),

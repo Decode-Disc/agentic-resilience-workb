@@ -4,8 +4,8 @@ import {
     ComposerPrimitive,
 } from "@assistant-ui/react";
 import {
-    ArrowDown01Icon,
     ArrowRight01Icon,
+    ArrowUp01Icon,
     ArrowUp02Icon,
     CheckmarkCircle02Icon,
     File01Icon,
@@ -205,7 +205,7 @@ function PendingPanel({
                 <span className="cm-pending-summary">
                     {proposal ? "Photo-led claims · 3 questions" : answer}
                 </span>
-                <Icon iconNode={ArrowDown01Icon} size={14} />
+                <Icon iconNode={ArrowUp01Icon} size={14} />
             </CollapsibleTrigger>
             <CollapsibleContent>
                 <div className="cm-pending-body">

@@ -16,7 +16,11 @@ import {
     agentToolSchemas,
     SUBMIT_COMPLETION_TOOL,
 } from "./agentDefinition";
-import { executionError, executionFailureCode } from "./authority";
+import {
+    executionError,
+    executionFailureCode,
+    persistedExecutionError,
+} from "./authority";
 import {
     type AgentGenerationBackend,
     type AgentGenerationObservation,
@@ -169,7 +173,10 @@ export async function invokeControlledGeneration(
     const inputHash = admittedInputHash(invocation);
     const read = internal.execution.invocationLifecycle.executionInputFragment;
     if (firstFragment.kind === "error")
-        throw executionError(firstFragment.code);
+        throw persistedExecutionError(
+            firstFragment.code,
+            "invocation_input_invalid",
+        );
     const first = firstFragment.fragment;
     const fragments = [first.content];
     for (let index = 1; index < first.fragmentCount; index++)
@@ -447,7 +454,10 @@ export async function invokeControlledGeneration(
                             },
                         );
                         if (retained.kind === "blocked")
-                            throw executionError(retained.code);
+                            throw persistedExecutionError(
+                                retained.code,
+                                "mission_blocked",
+                            );
                         if (!simulated) {
                             admitted = await ctx.runMutation(
                                 internal.execution.providerCallReceipts
@@ -455,9 +465,9 @@ export async function invokeControlledGeneration(
                                 { ...attempt, status: "started", piLease },
                             );
                             if (!admitted.shouldExecute)
-                                throw executionError(
-                                    admitted.errorCode ??
-                                        "attempt_already_recorded",
+                                throw persistedExecutionError(
+                                    admitted.errorCode,
+                                    "attempt_already_recorded",
                                 );
                         }
                         await ctx.runQuery(

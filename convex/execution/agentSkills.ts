@@ -127,10 +127,8 @@ export const readSkillOperation: NamedAgentOperation<typeof SKILL_READ> =
                 resolved = skillResource(binding, path);
             } catch (error) {
                 const code = executionFailureCode(error);
-                if (code?.startsWith("skill_"))
-                    return commonRefusals.has(code)
-                        ? commonRefusals.unavailable(code)
-                        : { kind: "unavailable", code };
+                if (code?.startsWith("skill_") && commonRefusals.has(code))
+                    return commonRefusals.unavailable(code);
                 throw error;
             }
             const { pkg, resource } = resolved;

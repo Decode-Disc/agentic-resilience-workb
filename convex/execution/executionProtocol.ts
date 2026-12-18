@@ -29,6 +29,7 @@ import {
     validationFeedbackValidator,
 } from "./operationContracts";
 import type { OperationName } from "./operationNames";
+import type { CatalogRefusalCode } from "./refusalCodes";
 
 export { isOneShotPreparationOperation } from "@convex/domain/sourcePreparationAuthority";
 
@@ -72,7 +73,7 @@ type AgentOperationContract = {
         | { kind: "available"; pin: import("./agentDefinition").OperationPin }
         | {
               kind: "unavailable";
-              code: string;
+              code: import("./refusalCodes").CatalogRefusalCode;
               issues?: Infer<typeof validationFeedbackValidator>[];
           }
     >;
@@ -153,7 +154,10 @@ export type AgentOperationDefinition = AgentOperationContract &
               effectKind: "durable_effect";
               executeInTransaction?: never;
               /** Only advisory observations may finish unavailable after an uncertain call; no effect is retried. */
-              unknownOutcome?: { kind: "unavailable"; code: string };
+              unknownOutcome?: {
+                  kind: "unavailable";
+                  code: CatalogRefusalCode;
+              };
               childMission?: never;
           } & (
               | {
@@ -189,7 +193,10 @@ export type AgentOperationDefinition = AgentOperationContract &
                     | {
                           scheduledRecovery?: never;
                           recoverScheduledResult?: never;
-                          unknownOutcome: { kind: "unavailable"; code: string };
+                          unknownOutcome: {
+                              kind: "unavailable";
+                              code: CatalogRefusalCode;
+                          };
                           /** Names the input that asks again for an unavailable result, or null when its owner's policy admits no retry. */
                           retryUnavailable?: (
                               ctx: QueryCtx,

@@ -3,12 +3,15 @@ import { MAX_VALIDATION_FEEDBACK_ISSUES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { ConvexError } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import type { commonRefusals } from "./commonRefusals";
 import {
     boundedOperationIssues,
     type dispatchFailureValidator,
     type protectedDiagnosticValidator,
     validationFeedbackValidator,
 } from "./operationContracts";
+import type { RefusalCatalogCode } from "./refusalCatalog";
+import type { CatalogRefusalCode, ExecutionErrorCode } from "./refusalCodes";
 
 type Diagnostic = Infer<typeof protectedDiagnosticValidator>;
 
@@ -50,14 +53,26 @@ export function protectedDiagnostic(
 }
 
 export function executionError(
-    code: string,
+    code: ExecutionErrorCode,
     issues?: { path: string; expected: string }[],
 ) {
     return new ConvexError({ code, ...(issues ? { issues } : {}) });
 }
 
+/** Rethrows a failure code already persisted in a Convex record, validator return, or caught ConvexError. */
+export function persistedExecutionError(
+    code: string | undefined,
+    fallback: ExecutionErrorCode,
+    issues?: { path: string; expected: string }[],
+) {
+    return new ConvexError({
+        code: code && code.length > 0 ? code : fallback,
+        ...(issues ? { issues } : {}),
+    });
+}
+
 /** Marks a deterministic pin refusal or revalidation mismatch so pre-callback settlement keeps its code without an incident diagnostic. */
-export function operationPinRefusalError(code: string) {
+export function operationPinRefusalError(code: CatalogRefusalCode) {
     return new ConvexError({
         code,
         pinRefusal: true,
@@ -119,7 +134,7 @@ export function refusalIssues(outcome: {
 
 export function buildOperationRefusal<K extends "refused" | "unavailable">(
     kind: K,
-    code: string,
+    code: CatalogRefusalCode,
     issues?: Feedback[],
 ) {
     return {
@@ -131,7 +146,9 @@ export function buildOperationRefusal<K extends "refused" | "unavailable">(
     };
 }
 
-const AUTHORITY_FAILURES = new Set([
+export const AUTHORITY_FAILURE_CODES: readonly RefusalCatalogCode<
+    typeof commonRefusals
+>[] = [
     "not_authorized",
     "stale_execution",
     "stale_instructions",
@@ -143,7 +160,11 @@ const AUTHORITY_FAILURES = new Set([
     "mission_completed",
     "mission_blocked",
     "operation_outcome_unknown",
-]);
+];
+
+const AUTHORITY_FAILURES: ReadonlySet<string> = new Set(
+    AUTHORITY_FAILURE_CODES,
+);
 
 /** An exception after an effectful callback starts cannot establish that nothing happened. */
 export function classifyDispatchFailure(

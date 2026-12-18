@@ -6,6 +6,7 @@ import { runPiMission } from "@convex/integrations/piMission";
 import { PiConvexStorage } from "@convex/integrations/piStorage";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { type FunctionArgs, getFunctionName } from "convex/server";
+import { ConvexError } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
 import {
@@ -290,7 +291,7 @@ test.each([
         ) {
             const mission = await t.run((ctx) => ctx.db.get(active.missionId));
             if (mission?.status === "completed")
-                throw executionError("simulated_native_tail_crash");
+                throw new ConvexError({ code: "simulated_native_tail_crash" });
             return commit.call(this, batches, receive, context);
         });
     try {
