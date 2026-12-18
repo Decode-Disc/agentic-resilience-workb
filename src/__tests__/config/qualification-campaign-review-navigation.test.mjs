@@ -191,6 +191,7 @@ async function digestFixture(t) {
     };
     place(failed, "failure.json", { step: "handoff" });
     return {
+        root,
         scenarios: manifest.scenarios.map((s) => s.id),
         failed,
         place,
@@ -621,4 +622,54 @@ test("campaign review navigation without digests does not read observation inspe
     const fixture = await digestFixture(t);
     fixture.raw("observations/after-cleanup-11111111", "inspection.json", "{");
     assert.deepEqual(fixture.digests(fixture.scenarios, false), {});
+});
+
+test("campaign review digest tells a run without source preparation from one whose preparation captured nothing", async (t) => {
+    const fixture = await digestFixture(t);
+    const [none, prepared, unknown] = fixture.scenarios;
+    // An unprepared run exports an empty, complete captures page just like a preparation without captures.
+    for (const scenario of [none, prepared])
+        fixture.exported(scenario, "captures", [[]]);
+    fixture.place(none, "snapshot.json", { run: { _id: "run-1" } });
+    fixture.place(prepared, "snapshot.json", {
+        run: { _id: "run-2", sourcePreparationId: "preparation-2" },
+    });
+    const digests = fixture.digests([none, prepared, unknown]);
+    assert.equal(digests[none].sourcePreparation, false);
+    assert.equal(digests[prepared].sourcePreparation, true);
+    assert.equal(digests[unknown].sourcePreparation, null);
+    assert.deepEqual(
+        digests[none].captureExport,
+        digests[prepared].captureExport,
+    );
+});
+
+test("campaign review milestones name only evidence in the frozen index", async (t) => {
+    const { campaignReviewNavigation } = await import(
+        "../../../scripts/evaluations/qualification/campaign.ts"
+    );
+    const fixture = await digestFixture(t);
+    const [frozen, later] = fixture.scenarios;
+    fixture.place(frozen, "agent-saved-framing.json", { content: {} });
+    fixture.place(frozen, "actual-start-input.json", {});
+    const template = campaignReviewTemplate(fixture.root);
+    // Written after the evidence revision was frozen, so the reviewer cannot read it.
+    fixture.place(later, "agent-saved-framing.json", { content: {} });
+    const { milestoneEvidence } = campaignReviewNavigation(
+        fixture.root,
+        template.evidenceHash,
+        [frozen, later],
+    );
+    assert.deepEqual(milestoneEvidence, {
+        [frozen]: {
+            savedFraming: `${frozen}/agent-saved-framing.json`,
+            firstSourcesInput: `${frozen}/actual-start-input.json`,
+            sourcesPrepared: null,
+        },
+        [later]: {
+            savedFraming: null,
+            firstSourcesInput: null,
+            sourcesPrepared: null,
+        },
+    });
 });

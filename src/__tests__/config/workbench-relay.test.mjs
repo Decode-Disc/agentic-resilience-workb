@@ -1369,3 +1369,24 @@ test("a malformed-response fault is reported unreachable when the model never ca
         },
     );
 });
+
+test("an unreadable relay ledger line fails naming the ledger and its line", () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-relay-ledger-"));
+    try {
+        writeFileSync(
+            join(root, "ledger.jsonl"),
+            `${JSON.stringify({ event: "dispatch", call: 1 })}\n{"event":"respo\n`,
+        );
+        assert.throws(() => readRelayContinuation(root), {
+            message: /ledger\.jsonl line 2 is not valid JSON/,
+        });
+        assert.throws(
+            () => readRelayFault(root, "claims-send", "fault_applied"),
+            {
+                message: /ledger\.jsonl line 2 is not valid JSON/,
+            },
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});

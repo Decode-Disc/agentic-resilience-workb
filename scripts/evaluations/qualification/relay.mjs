@@ -93,8 +93,16 @@ function readLedger(root) {
     if (!existsSync(path)) return null;
     return readFileSync(path, "utf8")
         .split("\n")
-        .filter(Boolean)
-        .map(JSON.parse);
+        .flatMap((line, index) => {
+            if (!line) return [];
+            try {
+                return [JSON.parse(line)];
+            } catch {
+                throw new Error(
+                    `Relay ledger ${path} line ${index + 1} is not valid JSON`,
+                );
+            }
+        });
 }
 
 /**

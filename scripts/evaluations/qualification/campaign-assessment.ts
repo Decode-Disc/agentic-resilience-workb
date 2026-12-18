@@ -555,6 +555,8 @@ export function campaignReviewNavigation(
                 );
             const lastMessage =
                 published?.lastMessage ?? snapshot()?.lastMessage;
+            // An unprepared run exports an empty, complete captures page, so the run says whether one exists.
+            const run = published?.run ?? snapshot()?.run;
             const characters = Array.from(typeof text === "string" ? text : "");
             const reply =
                 typeof text === "string"
@@ -605,17 +607,35 @@ export function campaignReviewNavigation(
                     reply,
                     files,
                     places,
+                    sourcePreparation: run
+                        ? typeof run.sourcePreparationId === "string"
+                        : null,
                     captureExport,
                     invocationExport,
                 },
             ];
         }),
     );
+    const indexed = (path: string) =>
+        Object.hasOwn(evidence, path) ? path : null;
+    const milestoneEvidence = Object.fromEntries(
+        scenarioIds.map((id) => [
+            id,
+            {
+                savedFraming: indexed(`${id}/agent-saved-framing.json`),
+                firstSourcesInput: indexed(`${id}/actual-start-input.json`),
+                sourcesPrepared: indexed(
+                    `${id}/sources-prepared-observation.json`,
+                ),
+            },
+        ]),
+    );
     return {
         observationPrefixes,
         scenarioStatuses,
         modelExchanges,
         scenarioDigests,
+        milestoneEvidence,
     };
 }
 

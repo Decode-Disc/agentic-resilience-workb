@@ -350,7 +350,8 @@ function findRetainedRequest(
         try {
             parsed = JSON.parse(readFileSync(file, "utf8"));
         } catch {
-            continue;
+            // The unreadable file may hold the requested invocation, so "not found" would be untrue.
+            throw new Error(`Replay evidence file ${file} is not valid JSON`);
         }
         if (
             !isRecord(parsed) ||

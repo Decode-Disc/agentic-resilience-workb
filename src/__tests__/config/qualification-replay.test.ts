@@ -457,6 +457,23 @@ test.each([
     expect(calls).toHaveLength(0);
 });
 
+test("refuses before dispatch, naming the file, when a retained invocation export is unreadable", async () => {
+    const fixture = makeFixture();
+    const path = join(fixture.lot, "framing", "invocations-1.json");
+    writeFileSync(path, readFileSync(path, "utf8").slice(0, 40));
+    writeSpec(fixture, baseSpec(fixture));
+    const { calls, fetchFn } = queueFetch([textResponse("must not run")]);
+    await expect(
+        runReplay(fixture.specPath, {
+            fetch: fetchFn,
+            lookupModel: goodLookup,
+            apiKey: "test-key",
+            log: () => {},
+        }),
+    ).rejects.toThrow(`Replay evidence file ${path} is not valid JSON`);
+    expect(calls).toHaveLength(0);
+});
+
 test("replays with the retained revision descriptor when it is no longer current", async () => {
     const fixture = makeFixture();
     writeSpec(
