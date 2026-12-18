@@ -9,11 +9,9 @@ import type {
 import { workbenchInstructionMessageIds } from "@convex/domain/workbenchInstructions";
 import {
     HISTORY_PAGE_SIZE,
-    MAX_CONTEXT_BYTES,
     RESPONSE_CONTROL_MAX_INPUT_BYTES,
     RETAINED_TEXT_INLINE_BYTES,
 } from "@convex/resourcePolicy";
-import { getAgentAuthority } from "./agentAuthorityCatalog";
 import { recordMissionEvent } from "./authority";
 import {
     analystTurnDeliveries,
@@ -258,13 +256,6 @@ export async function readTurnInstructions(
             text: string;
         }>,
     };
-    const mission = turn.missionId ? await ctx.db.get(turn.missionId) : null;
-    const native = mission
-        ? mission.executionRuntime === "pi-durable"
-        : conversation.definitionId
-          ? getAgentAuthority(conversation.definitionId).nativeConversation
-          : false;
-    let bytes = new TextEncoder().encode(JSON.stringify(result)).length;
     const batch: Doc<"agentMessageDeliveries">[] = [];
     const appendBatch = async () => {
         const texts = await readConversationWording(ctx, batch, loaded);
@@ -285,11 +276,6 @@ export async function readTurnInstructions(
                     : {}),
                 text: eventSelectionRevisionId ? selectionInstruction : text,
             };
-            bytes +=
-                new TextEncoder().encode(JSON.stringify(entry)).length +
-                (result.messages.length ? 1 : 0);
-            if (!native && bytes > MAX_CONTEXT_BYTES)
-                throw executionError("context_capacity");
             result.messages.push(entry);
         }
         batch.length = 0;

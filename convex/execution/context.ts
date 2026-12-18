@@ -11,7 +11,6 @@ import {
 } from "@convex/execution/modelConfigurationCore";
 import { agentInputByteLength } from "@convex/integrations/modelInput";
 import { SIMULATION_MODEL_ROUTE } from "@convex/integrations/modelRouting";
-import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
@@ -305,7 +304,6 @@ export async function buildMissionContext(
         ReturnType<typeof requestContext>
     >[] = [];
     const includedUses = new Set<string>();
-    let resultBytes = 0;
     const append = async (
         request: Doc<"agentOperationRequests">,
         callId?: string,
@@ -319,20 +317,12 @@ export async function buildMissionContext(
             causeId,
         );
         const useKey = stableStringify(view);
-        if (includedUses.has(useKey)) return true;
-        resultBytes += new TextEncoder().encode(JSON.stringify(view)).length;
-        if (
-            mission.executionRuntime !== "pi-durable" &&
-            resultBytes > MAX_CONTEXT_BYTES
-        )
-            return false;
+        if (includedUses.has(useKey)) return;
         includedUses.add(useKey);
         triggeringRequestsAndResults.push(view);
-        return true;
     };
     for (const { request, callId, causeId } of triggeringRequests)
-        if (!(await append(request, callId, causeId)))
-            return { kind: "blocked" as const, code: "context_capacity" };
+        await append(request, callId, causeId);
     for (const kind of causeKinds) {
         const nativeCauses = ctx.db
             .query("agentExecutionEvents")
@@ -352,8 +342,7 @@ export async function buildMissionContext(
                 : null;
             if (!request || request.missionId !== missionId)
                 throw executionError("continuation_request_unavailable");
-            if (!(await append(request, undefined, cause._id)))
-                return { kind: "blocked" as const, code: "context_capacity" };
+            await append(request, undefined, cause._id);
         }
     }
     const nativeRequests = ctx.db
@@ -364,9 +353,7 @@ export async function buildMissionContext(
                 ? query.gt("_creationTime", previousInvocation._creationTime)
                 : query;
         });
-    for await (const request of nativeRequests)
-        if (!(await append(request)))
-            return { kind: "blocked" as const, code: "context_capacity" };
+    for await (const request of nativeRequests) await append(request);
     const pending = await ctx.db
         .query("agentOperationRequests")
         .withIndex("by_mission_and_status", (q) =>
@@ -556,7 +543,8 @@ export async function buildMissionContext(
     );
     const inputJson = JSON.stringify(assembled);
     const effectiveModel = await missionModel(ctx, mission);
-    const inputBytes = await agentInputByteLength(
+    // Only the prepared native input profile is required here; model context capacity is enforced at dispatch.
+    await agentInputByteLength(
         {
             instructions: definition.instructions,
             prompt: inputJson,
@@ -581,11 +569,6 @@ export async function buildMissionContext(
                     .unique()
             )?.bytes,
     );
-    if (
-        mission.executionRuntime !== "pi-durable" &&
-        inputBytes > MAX_CONTEXT_BYTES
-    )
-        return { kind: "blocked" as const, code: "context_capacity" };
     return {
         kind: "ready" as const,
         inputJson,
