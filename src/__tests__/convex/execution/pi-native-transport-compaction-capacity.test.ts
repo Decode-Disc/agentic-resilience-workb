@@ -592,8 +592,12 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
     const { PI_MISSION_EXTENSION } = await import(
         "@convex/integrations/modelInput"
     );
-    const { MAX_CONVEX_DOCUMENT_ID_CHARS, MAX_OPERATION_RESULT_BYTES } =
-        await import("@convex/resourcePolicy");
+    const { MAX_OPERATION_RESULT_BYTES } = await import(
+        "@convex/resourcePolicy"
+    );
+    const { longestRequestId: requestId } = await import(
+        "@/__tests__/setup/rendered-request"
+    );
     const { BACKGROUND_CONTEXT } = await import(
         "@earendil-works/chord/context"
     );
@@ -608,10 +612,6 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
     } = await import("@earendil-works/pi-durable");
 
     const definition = getAgentDefinition("workbench_v1");
-    // The longest identifier the platform can issue leaves the least room for the result.
-    const requestId = "k".repeat(
-        MAX_CONVEX_DOCUMENT_ID_CHARS,
-    ) as import("@convex/_generated/dataModel").Id<"agentOperationRequests">;
 
     const runNativeToolOutcome = async (
         toolName: "consult_mission_state" | "consult_conversation",
@@ -766,6 +766,15 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
         expect(Buffer.byteLength(expectedRendered)).toBe(
             MAX_MODEL_OPERATION_OUTPUT_BYTES,
         );
+        targetEntry.content = `${exactContent}x`;
+        const oneByteOver = JSON.stringify(baseObj);
+        targetEntry.content = exactContent;
+        expect(() =>
+            modelOperationOutcome(definition, requestId, {
+                kind: "success",
+                valueJson: oneByteOver,
+            }),
+        ).toThrow(/operation_result_capacity/);
 
         const delivered = await runNativeToolOutcome(toolName, {
             kind: "success",

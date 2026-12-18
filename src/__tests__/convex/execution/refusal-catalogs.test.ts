@@ -32,7 +32,7 @@ import {
 } from "@convex/execution/operationNames";
 import type { RefusalCatalog } from "@convex/execution/refusalCatalog";
 import { describe, expect, it } from "vitest";
-import { renderedRequestId } from "@/__tests__/setup/agent-harness";
+import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 
 const catalogs: readonly {
     name: string;

@@ -21,12 +21,12 @@ import {
     claimFixturePiLease,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
+import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
-import { renderedRequestId } from "@/__tests__/setup/agent-harness";
 
 type InspectedEvidence = Awaited<ReturnType<typeof seedInspectedEvidence>>;
 

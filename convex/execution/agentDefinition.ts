@@ -347,7 +347,10 @@ const MODEL_OPERATION_SUCCESS_WRAPPER_OVERHEAD_BYTES =
         }),
     ).length - new TextEncoder().encode("null").length;
 
-/** Shared native tool-output allowance derived from canonical result capacity plus the largest success wrapper's byte overhead. */
+/**
+ * Shared native tool-output allowance derived from canonical result capacity plus the largest success wrapper's byte overhead.
+ * The completion tool shares it, although its results carry no request identity.
+ */
 export const MAX_MODEL_OPERATION_OUTPUT_BYTES =
     MAX_OPERATION_RESULT_BYTES + MODEL_OPERATION_SUCCESS_WRAPPER_OVERHEAD_BYTES;
 

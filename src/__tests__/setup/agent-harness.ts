@@ -1,14 +1,10 @@
 import { internal } from "@convex/_generated/api";
-import type { Doc, Id } from "@convex/_generated/dataModel";
+import type { Doc } from "@convex/_generated/dataModel";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import schema from "@convex/schema";
 import { convexTest, type TestConvex } from "convex-test";
 import { vi } from "vitest";
 import { seedSourcePreparation } from "./source-preparation";
-
-/** Identity for rendering a stored outcome in isolation; tests that dispatch a real request use its own identity. */
-export const renderedRequestId =
-    "renderedrequest" as Id<"agentOperationRequests">;
 
 /** Follows a refused call's immutable receipt instead of relying on duplicated argument storage. */
 export async function originalOperationArguments(

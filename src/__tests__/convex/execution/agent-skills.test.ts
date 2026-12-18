@@ -1,11 +1,11 @@
 import { internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { skillPackage, skillResource } from "@convex/execution/agentSkills";
 import packages from "@convex/integrations/agentSkillPackages.json";
@@ -19,12 +19,12 @@ import {
     nativeTextReply,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
+import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
-import { renderedRequestId } from "@/__tests__/setup/agent-harness";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const original = await importOriginal<typeof import("node:dns/promises")>();

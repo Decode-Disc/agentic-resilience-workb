@@ -39,12 +39,15 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import {
+    longestRequestId,
+    renderedRequestId,
+} from "@/__tests__/setup/rendered-request";
+import {
     dispatchSourcesOperation,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
-import { renderedRequestId } from "@/__tests__/setup/agent-harness";
 
 test("every registered operation declares its result schema", () => {
     for (const definition of registeredAgentDefinitions())
@@ -484,10 +487,10 @@ test("wrong-table and invalid passage inputs deliver both repairs to Sources", a
         ],
     });
     expect(
-        JSON.parse(
-            modelOperationOutcome(sourcesDefinition, renderedRequestId, result),
-        ),
+        JSON.parse(modelOperationOutcome(sourcesDefinition, requestId, result)),
     ).toMatchObject({
+        kind: "refused",
+        requestId,
         issues: [
             { path: "reference", expected: "string" },
             { path: "sourceId", expected: "nothing" },
@@ -498,7 +501,10 @@ test("wrong-table and invalid passage inputs deliver both repairs to Sources", a
     });
 });
 
-test("refusals with long escaped repair values still reach the native model", () => {
+test.each([
+    "refused",
+    "unavailable",
+] as const)("%s results with long escaped repair values still reach the native model under the longest identity", (kind) => {
     const issues = Array.from(
         { length: MAX_VALIDATION_FEEDBACK_ISSUES },
         (_, i) => ({
@@ -507,13 +513,14 @@ test("refusals with long escaped repair values still reach the native model", ()
         }),
     );
     const refusal = buildOperationRefusal(
-        "refused",
+        kind,
         "invalid_operation_input",
         issues,
     );
     const rendered = JSON.parse(
-        modelOperationOutcome(sourcesDefinition, renderedRequestId, refusal),
+        modelOperationOutcome(sourcesDefinition, longestRequestId, refusal),
     );
+    expect(rendered).toMatchObject({ kind, requestId: longestRequestId });
     expect(rendered.issues.length).toBeGreaterThan(0);
     expect(rendered.issues).toEqual(issues.slice(0, rendered.issues.length));
     expect(rendered.diagnostic).toContain("Repair questions[0]");

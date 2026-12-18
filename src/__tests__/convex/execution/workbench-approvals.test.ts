@@ -5,11 +5,15 @@ import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { approvalRequestIdFromOperation } from "@convex/domain/workbenchContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { agentToolSchemas } from "@convex/execution/agentDefinition";
+import {
+    agentToolSchemas,
+    modelOperationOutcome,
+} from "@convex/execution/agentDefinition";
 import { raiseApproval, readApprovalFacts } from "@convex/execution/approvals";
 import { buildMissionContext } from "@convex/execution/context";
 import { BROWSER_TEST_SLOT } from "@convex/runWorkspace";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     beginFixtureInvocation,
@@ -22,7 +26,6 @@ import {
     readConversationPageWithBodies,
     readWorkbenchPageWithBodies,
 } from "@/__tests__/setup/retained-messages";
-import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import {
     client,
     reachTimeLimit,
@@ -256,6 +259,16 @@ test("an interpreted request creates a pending approval instead of acting", asyn
         requestId: Id<"approvalRequests">;
     };
     expect(parsed.status).toBe("pending");
+    // The top-level identity names the operation; the approval keeps its own identity inside the value.
+    const rendered = JSON.parse(
+        modelOperationOutcome(workbenchDefinition, requestId, outcome),
+    );
+    expect(rendered).toEqual({
+        kind: "success",
+        requestId,
+        value: { status: "pending", requestId: parsed.requestId },
+    });
+    expect(parsed.requestId).not.toBe(requestId);
 
     const run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.executionStatus).toBe("running");

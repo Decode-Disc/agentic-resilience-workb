@@ -2,12 +2,18 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { internal } from "@convex/_generated/api";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/agentDefinition";
+import { MAX_CONVEX_DOCUMENT_ID_CHARS } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import { seedWorkflowOwnedSources } from "@/__tests__/setup/sources-workflow";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
+
+const DISCOVERY_QUERIES = [
+    "independent workflow evidence",
+    "customer switching constraints",
+];
 
 type RenderedMessage = {
     role: string;
@@ -23,7 +29,7 @@ function text(message: RenderedMessage): string {
               .join("");
 }
 
-test("a Sources tool result carries the identity under which the next rendered state records that operation", async () => {
+test("each Sources tool result carries the identity under which the next rendered state records that operation", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const f = await seedWorkflowOwnedSources(900_000);
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
@@ -37,10 +43,11 @@ test("a Sources tool result carries the identity under which the next rendered s
             if (target.startsWith("https://api.exa.ai/"))
                 return Response.json({ results: [], searchTime: 1 });
             bodies.push(String(init?.body));
-            return bodies.length === 1
+            const query = DISCOVERY_QUERIES[bodies.length - 1];
+            return query
                 ? nativeToolReply("discover_sources_for_need", {
                       needId: needs[0]?.id,
-                      query: "independent workflow evidence",
+                      query,
                   })
                 : nativeToolReply(SUBMIT_COMPLETION_TOOL, {
                       kind: "complete",
@@ -58,14 +65,17 @@ test("a Sources tool result carries the identity under which the next rendered s
     });
     await f.settle(300);
 
-    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    // The request after both discoveries holds both results and the state that records them.
+    expect(bodies.length).toBeGreaterThan(DISCOVERY_QUERIES.length);
     const messages = (
-        JSON.parse(bodies[1] ?? "{}") as { messages: RenderedMessage[] }
+        JSON.parse(bodies[DISCOVERY_QUERIES.length] ?? "{}") as {
+            messages: RenderedMessage[];
+        }
     ).messages;
-    const toolResults = messages
+    const toolResults: Array<{ kind: string; requestId: string }> = messages
         .filter((message) => message.role === "tool")
         .map((message) => JSON.parse(text(message)));
-    expect(toolResults).toHaveLength(1);
+    expect(toolResults).toHaveLength(DISCOVERY_QUERIES.length);
     const stateText = messages
         .map(text)
         .find((content) => content.includes("Required current mission state:"));
@@ -75,13 +85,20 @@ test("a Sources tool result carries the identity under which the next rendered s
             .split("Required current mission state:\n")[1]
             ?.split("\n")[0] ?? "null",
     );
-    const work: Array<{ requestId: string }> = state.activeWork.work;
-    expect(work).toHaveLength(1);
-    expect(toolResults[0]).toMatchObject({
-        kind: "success",
-        requestId: work[0]?.requestId,
-    });
-    expect(stateText).toContain(
-        "A tool result's requestId identifies the same operation wherever the state records a requestId.",
+    const work: Array<{ requestId: string; discovery: { query: string } }> =
+        state.activeWork.work;
+    // Distinct identities in call order: a result rendered under another request's identity fails here.
+    expect(toolResults.map(({ kind }) => kind)).toEqual(["success", "success"]);
+    expect(toolResults.map(({ requestId }) => requestId)).toEqual(
+        work.map(({ requestId }) => requestId),
     );
+    expect(new Set(work.map(({ requestId }) => requestId)).size).toBe(2);
+    expect(work.map(({ discovery }) => discovery.query)).toEqual(
+        DISCOVERY_QUERIES,
+    );
+    for (const { requestId } of work)
+        expect(requestId.length).toBeLessThanOrEqual(
+            MAX_CONVEX_DOCUMENT_ID_CHARS,
+        );
+    expect(stateText).toContain("top-level requestId");
 }, 60_000);
