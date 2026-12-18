@@ -1444,11 +1444,10 @@ test("Pi receives its original remaining request authority on every investigatio
     assert.deepEqual(pin.context.observationPrefixes, [
         "observations/after-cleanup/",
     ]);
-    assert(
-        Array.isArray(
-            pin.context.scenarioDigests[manifest.scenarios[0].id].places,
-        ),
-        "The reviewer context must carry each scenario's digest",
+    assert.deepEqual(
+        Object.keys(pin.context.scenarioDigests).toSorted(),
+        manifest.scenarios.map((scenario) => scenario.id).toSorted(),
+        "The reviewer context must carry a digest for each manifest scenario",
     );
     assert.equal(
         pin.context.scenarioStatuses[manifest.scenarios[0].id],

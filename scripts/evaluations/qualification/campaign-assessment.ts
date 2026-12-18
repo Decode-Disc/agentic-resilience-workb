@@ -396,7 +396,9 @@ export function campaignReviewNavigation(
                       finished,
                       at: finished
                           ? inspection.completedAt
-                          : (inspection.startedAt ?? 0),
+                          : typeof inspection.startedAt === "number"
+                            ? inspection.startedAt
+                            : 0,
                   };
               })
               .sort(
@@ -569,6 +571,7 @@ export function campaignReviewNavigation(
                               REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
                       }
                     : lastMessage?.role === "assistant" &&
+                        lastMessage.delivery === "reply" &&
                         typeof lastMessage.contentHash === "string"
                       ? {
                             // A reply was published, but its text is in no file the review holds.

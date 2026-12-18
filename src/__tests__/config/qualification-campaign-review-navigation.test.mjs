@@ -83,6 +83,7 @@ test("campaign review navigation classifies started and failure-artifact scenari
         JSON.stringify({
             lastMessage: {
                 role: "assistant",
+                delivery: "reply",
                 bodyTextId: "retained",
                 contentHash: "abc",
             },
@@ -97,6 +98,12 @@ test("campaign review navigation classifies started and failure-artifact scenari
         join(root, second, "published-backend.json"),
         JSON.stringify({
             publishedReply: { text: replyText, contentHash: sha256(replyText) },
+            lastMessage: {
+                _id: "message-2",
+                role: "assistant",
+                delivery: "reply",
+                contentHash: sha256(replyText),
+            },
         }),
     );
     const template = campaignReviewTemplate(root);
@@ -122,7 +129,7 @@ test("campaign review navigation classifies started and failure-artifact scenari
     writeFileSync(join(root, first, "published-backend.json"), "{}");
     assert.throws(
         () => campaignReviewNavigation(root, template.evidenceHash, [first]),
-        { code: "ERR_ASSERTION" },
+        { code: "ERR_ASSERTION", message: /Stale review evidence/ },
     );
     const invalidRoot = mkdtempSync(
         join(tmpdir(), "qualification-invalid-reply-"),
@@ -301,6 +308,11 @@ test("campaign review digest lists finished observations before interrupted ones
     assert.deepEqual(digest.invocationExport, { rows: 2, complete: true });
     assert.deepEqual(digest.captureExport, { rows: 2, complete: true });
     assert.equal(digest.framing.content.scope, "Interrupted capture");
+    assert.deepEqual(digest.files.toSorted(), [
+        `observations/after-cleanup-22222222/${failed}/snapshot.json`,
+        `observations/before-cleanup-11111111/${failed}/captures-1.json`,
+        `observations/before-cleanup-11111111/${failed}/invocations-1.json`,
+    ]);
     assert.deepEqual(
         digest.places.map(({ path, state }) => [path, state]),
         [
@@ -398,15 +410,45 @@ test("campaign review digest keeps an observation without an inspection as an in
     assert.deepEqual(digest.captureExport, { rows: 2, complete: true });
 });
 
+test("campaign review digest orders interrupted observations whose start time is not a number last", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    for (const [name, startedAt] of [
+        ["after-cleanup-aaaaaaaa", "unknown"],
+        ["after-cleanup-bbbbbbbb", 9],
+        ["after-cleanup-cccccccc", 5],
+    ])
+        fixture.retain(name, null, {
+            startedAt,
+            captures: [[{}]],
+            finished: false,
+        });
+    const digest = fixture.digests([failed])[failed];
+    assert.deepEqual(
+        digest.places.map(({ path }) => path.split("/")[1]),
+        [
+            "",
+            "after-cleanup-bbbbbbbb",
+            "after-cleanup-cccccccc",
+            "after-cleanup-aaaaaaaa",
+        ],
+    );
+});
+
 test("campaign review digest keeps the framing origin and the saved, published, snapshot precedence", async (t) => {
     const fixture = await digestFixture(t);
     const [saved, published, snapshot] = fixture.scenarios;
     const framing = (scope, origin) => ({
         content: { scope },
+        eventBasis: { kind: "none" },
         origin,
         revision: 1,
+        eventChoice: { kind: "none" },
     });
-    fixture.place(saved, "agent-saved-framing.json", framing("Saved", "agent"));
+    fixture.place(saved, "agent-saved-framing.json", {
+        ...framing("Saved", "agent"),
+        unprojected: "not for the digest",
+    });
     fixture.place(saved, "published-backend.json", {
         framing: framing("Published", "agent"),
     });
@@ -423,7 +465,12 @@ test("campaign review digest keeps the framing origin and the saved, published, 
         framing: framing("Snapshot", "initial"),
     });
     const digests = fixture.digests([saved, published, snapshot]);
-    assert.equal(digests[saved].framing.content.scope, "Saved");
+    assert.deepEqual(digests[saved].framing, framing("Saved", "agent"));
+    assert.deepEqual(digests[saved].files.toSorted(), [
+        `${saved}/agent-saved-framing.json`,
+        `${saved}/published-backend.json`,
+        `${saved}/snapshot.json`,
+    ]);
     assert.equal(digests[published].framing.content.scope, "Published");
     assert.equal(digests[snapshot].framing.content.scope, "Snapshot");
     assert.equal(digests[snapshot].framing.origin, "initial");
@@ -438,6 +485,7 @@ test("campaign review digest says a published reply exists when only its identit
         lastMessage: {
             _id: "message-1",
             role: "assistant",
+            delivery: "reply",
             bodyTextId: "text-1",
             contentHash: "hash-1",
         },
@@ -445,13 +493,49 @@ test("campaign review digest says a published reply exists when only its identit
     fixture.place(userOnly, "snapshot.json", {
         lastMessage: { role: "user", contentHash: "hash-2" },
     });
-    const digests = fixture.digests([failed, userOnly]);
+    const noHash = fixture.scenarios[1];
+    fixture.place(noHash, "snapshot.json", {
+        lastMessage: { role: "assistant", delivery: "reply" },
+    });
+    // The published message wins over the snapshot's when both name one.
+    const both = fixture.scenarios[2];
+    fixture.place(both, "published-backend.json", {
+        lastMessage: {
+            role: "assistant",
+            delivery: "reply",
+            contentHash: "published-hash",
+        },
+    });
+    fixture.place(both, "snapshot.json", {
+        lastMessage: {
+            role: "assistant",
+            delivery: "reply",
+            contentHash: "snapshot-hash",
+        },
+    });
+    // An approval notice is an assistant message but not a reply to the analyst.
+    const notice = "scenario-notice";
+    fixture.place(notice, "snapshot.json", {
+        lastMessage: {
+            _id: "notice-1",
+            role: "assistant",
+            delivery: "notice",
+            contentHash: "notice-hash",
+        },
+    });
+    const digests = fixture.digests([failed, userOnly, noHash, both, notice]);
+    assert.deepEqual(digests[notice].reply, { status: "unavailable" });
     assert.deepEqual(digests[failed].reply, {
         status: "published_text_not_retained",
         messageId: "message-1",
         contentHash: "hash-1",
     });
     assert.deepEqual(digests[userOnly].reply, { status: "unavailable" });
+    assert.deepEqual(digests[noHash].reply, { status: "unavailable" });
+    assert.deepEqual(digests[both].reply, {
+        status: "published_text_not_retained",
+        contentHash: "published-hash",
+    });
 });
 
 test("campaign review digest flags a reply excerpt cut at the preview limit without splitting a character", async (t) => {
@@ -491,6 +575,7 @@ test("campaign review digest tells an empty complete export from an absent one",
     const digests = fixture.digests([empty, failed]);
     assert.deepEqual(digests[empty].captureExport, { rows: 0, complete: true });
     assert.equal(digests[empty].invocationExport, null);
+    assert.equal(digests[empty].framing, null);
     assert.equal(digests[failed].captureExport, null);
     assert.equal(digests[failed].invocationExport, null);
 });
@@ -518,6 +603,17 @@ test("campaign review digest names the file of an exported page it cannot read",
     assert.throws(() => inspection.digests([first]), {
         code: "ERR_ASSERTION",
         message: /observations\/after-cleanup-11111111\/inspection\.json/,
+    });
+    const notAnObject = await digestFixture(t);
+    notAnObject.raw(
+        "observations/after-cleanup-11111111",
+        "inspection.json",
+        "null",
+    );
+    assert.throws(() => notAnObject.digests([first]), {
+        code: "ERR_ASSERTION",
+        message:
+            /observations\/after-cleanup-11111111\/inspection\.json holds no inspection/,
     });
 });
 
