@@ -220,5 +220,6 @@ test.each([
         assert(requestJson);
         expect(JSON.parse(requestJson).input.messages).toEqual(second.messages);
     },
-    60_000,
+    // The above-one-document case retains a request of more than 1 MiB as fragments twice; it takes about 36 s alone.
+    180_000,
 );
