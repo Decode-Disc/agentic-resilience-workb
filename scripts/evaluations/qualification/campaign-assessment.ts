@@ -532,8 +532,16 @@ export function campaignReviewNavigation(
             }
             const saved = verified("agent-saved-framing");
             const published = verified("published-backend");
-            const framing =
-                saved ?? published?.framing ?? verified("snapshot")?.framing;
+            let snapshotRead = false;
+            let snapshotValue: ReturnType<typeof verified>;
+            const snapshot = () => {
+                if (!snapshotRead) {
+                    snapshotValue = verified("snapshot");
+                    snapshotRead = true;
+                }
+                return snapshotValue;
+            };
+            const framing = saved ?? published?.framing ?? snapshot()?.framing;
             const captureExport = exported("captures");
             const invocationExport = exported("invocations");
             const text = published?.publishedReply?.text;
@@ -543,16 +551,34 @@ export function campaignReviewNavigation(
                     published.publishedReply.contentHash,
                     "Published reply hash changed",
                 );
+            const lastMessage =
+                published?.lastMessage ?? snapshot()?.lastMessage;
+            const characters = Array.from(typeof text === "string" ? text : "");
             const reply =
                 typeof text === "string"
                     ? {
                           status: "available",
-                          excerpt: text.slice(
-                              0,
+                          excerpt: characters
+                              .slice(
+                                  0,
+                                  REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
+                              )
+                              .join(""),
+                          truncated:
+                              characters.length >
                               REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
-                          ),
                       }
-                    : { status: "unavailable" };
+                    : lastMessage?.role === "assistant" &&
+                        typeof lastMessage.contentHash === "string"
+                      ? {
+                            // A reply was published, but its text is in no file the review holds.
+                            status: "published_text_not_retained",
+                            ...(typeof lastMessage._id === "string" && {
+                                messageId: lastMessage._id,
+                            }),
+                            contentHash: lastMessage.contentHash,
+                        }
+                      : { status: "unavailable" };
             return [
                 id,
                 {

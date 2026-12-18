@@ -1581,13 +1581,15 @@ test("campaign review navigation classifies started and failure-artifact scenari
     assert.deepEqual(navigation.scenarioDigests[second].reply, {
         status: "available",
         excerpt: replyText,
+        truncated: false,
     });
     assert.equal(
         navigation.scenarioDigests[first].framing.content.scope,
         "Claims",
     );
     assert.deepEqual(navigation.scenarioDigests[first].reply, {
-        status: "unavailable",
+        status: "published_text_not_retained",
+        contentHash: "abc",
     });
     writeFileSync(join(root, first, "published-backend.json"), "{}");
     assert.throws(
@@ -1672,6 +1674,7 @@ async function digestFixture(t) {
                 invocations,
                 captures,
                 scope,
+                lastMessage,
                 finished,
             } = {},
         ) {
@@ -1682,9 +1685,12 @@ async function digestFixture(t) {
                 exported(directory, "invocations", invocations, { finished });
             if (captures)
                 exported(directory, "captures", captures, { finished });
-            if (scope)
+            if (scope || lastMessage)
                 place(directory, "snapshot.json", {
-                    framing: { content: { scope }, revision: 1 },
+                    ...(scope && {
+                        framing: { content: { scope }, revision: 1 },
+                    }),
+                    lastMessage,
                 });
             return directory;
         },
@@ -1893,6 +1899,60 @@ test("campaign review digest keeps the framing origin and the saved, published, 
     assert.equal(digests[published].framing.content.scope, "Published");
     assert.equal(digests[snapshot].framing.content.scope, "Snapshot");
     assert.equal(digests[snapshot].framing.origin, "initial");
+});
+
+test("campaign review digest says a published reply exists when only its identity is retained", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    const [userOnly] = fixture.scenarios;
+    // A failed scenario writes no published-backend.json; its snapshot still names the last message.
+    fixture.retain("after-cleanup-11111111", 100, {
+        lastMessage: {
+            _id: "message-1",
+            role: "assistant",
+            bodyTextId: "text-1",
+            contentHash: "hash-1",
+        },
+    });
+    fixture.place(userOnly, "snapshot.json", {
+        lastMessage: { role: "user", contentHash: "hash-2" },
+    });
+    const digests = fixture.digests([failed, userOnly]);
+    assert.deepEqual(digests[failed].reply, {
+        status: "published_text_not_retained",
+        messageId: "message-1",
+        contentHash: "hash-1",
+    });
+    assert.deepEqual(digests[userOnly].reply, { status: "unavailable" });
+});
+
+test("campaign review digest flags a reply excerpt cut at the preview limit without splitting a character", async (t) => {
+    const { sha256 } = await import(
+        "../../../scripts/evaluations/qualification/protocol.ts"
+    );
+    const { REVIEW_EVIDENCE_POLICY } = await import(
+        "../../../convex/resourcePolicy.ts"
+    );
+    const limit = REVIEW_EVIDENCE_POLICY.searchPreviewCharacters;
+    const fixture = await digestFixture(t);
+    const [exact, longer] = fixture.scenarios;
+    const reply = (text) => ({
+        publishedReply: { text, contentHash: sha256(text) },
+    });
+    const fits = "a".repeat(limit);
+    // The emoji is one character made of two UTF-16 units, straddling the limit.
+    const cut = `${"a".repeat(limit - 1)}😀b`;
+    fixture.place(exact, "published-backend.json", reply(fits));
+    fixture.place(longer, "published-backend.json", reply(cut));
+    const digests = fixture.digests([exact, longer]);
+    assert.deepEqual(digests[exact].reply, {
+        status: "available",
+        excerpt: fits,
+        truncated: false,
+    });
+    assert.equal(digests[longer].reply.truncated, true);
+    assert(digests[longer].reply.excerpt.isWellFormed());
+    assert(digests[longer].reply.excerpt.endsWith("😀"));
 });
 
 test("campaign review digest tells an empty complete export from an absent one", async (t) => {
