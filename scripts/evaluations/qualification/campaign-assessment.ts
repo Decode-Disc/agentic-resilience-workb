@@ -361,6 +361,29 @@ export function campaignReviewNavigation(
             }),
         ),
     ].sort();
+    // A capture is usable once its inspection records a completion time; rerun cleanups leave several, ordered by that time because their directory names are random.
+    const finishedCaptures = observationPrefixes
+        .flatMap((prefix) => {
+            const path = `${prefix}inspection.json`;
+            if (!Object.hasOwn(evidence, path)) return [];
+            const { completedAt } = JSON.parse(
+                readIndexedEvidence(
+                    root,
+                    evidence,
+                    path,
+                    REVIEW_EVIDENCE_POLICY.maxFileBytes,
+                ).toString("utf8"),
+            );
+            return typeof completedAt === "number"
+                ? [{ prefix, completedAt }]
+                : [];
+        })
+        .sort(
+            (a, b) =>
+                b.completedAt - a.completedAt ||
+                a.prefix.localeCompare(b.prefix),
+        )
+        .map(({ prefix }) => prefix);
     const scenarioStatuses: Record<
         string,
         "completed" | "failed" | "started" | "not_run"
@@ -428,17 +451,6 @@ export function campaignReviewNavigation(
     const scenarioDigests = Object.fromEntries(
         (includeDigests ? scenarioIds : []).map((id) => {
             const files: string[] = [];
-            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup captures, the later capture first.
-            const locations = [
-                `${id}/`,
-                ...["after-cleanup-", "before-cleanup-"].flatMap((phase) =>
-                    observationPrefixes
-                        .filter((prefix) =>
-                            prefix.startsWith(`observations/${phase}`),
-                        )
-                        .map((prefix) => `${prefix}${id}/`),
-                ),
-            ];
             const readJson = (path: string) =>
                 JSON.parse(
                     readIndexedEvidence(
@@ -448,6 +460,11 @@ export function campaignReviewNavigation(
                         REVIEW_EVIDENCE_POLICY.maxFileBytes,
                     ).toString("utf8"),
                 );
+            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup captures that finished, the newest first.
+            const locations = [
+                `${id}/`,
+                ...finishedCaptures.map((prefix) => `${prefix}${id}/`),
+            ];
             const located = (file: string) =>
                 locations
                     .map((location) => `${location}${file}`)
@@ -458,28 +475,37 @@ export function campaignReviewNavigation(
                 files.push(path);
                 return readJson(path);
             }
-            /** Counts the rows of an export the runner writes as one numbered file per page. */
+            /**
+             * Counts the rows of an export the runner writes as one numbered file per page, taken from the newest location that holds it to its last page.
+             * `null` means no location retains a complete export, whether it was never written or stopped mid-way.
+             */
             function exportedRows(stem: string) {
-                const first = located(`${stem}-1.json`);
-                if (!first) return null;
-                files.push(first);
-                const directory = first.slice(0, first.lastIndexOf("/") + 1);
-                let rows = 0;
-                for (
-                    let page = 1;
-                    Object.hasOwn(evidence, `${directory}${stem}-${page}.json`);
-                    page++
-                ) {
-                    const { page: items } = readJson(
-                        `${directory}${stem}-${page}.json`,
-                    );
-                    assert(
-                        Array.isArray(items),
-                        "Exported evidence page changed",
-                    );
-                    rows += items.length;
+                for (const location of locations) {
+                    const first = `${location}${stem}-1.json`;
+                    let rows = 0;
+                    let complete = false;
+                    for (
+                        let page = 1;
+                        Object.hasOwn(
+                            evidence,
+                            `${location}${stem}-${page}.json`,
+                        );
+                        page++
+                    ) {
+                        const path = `${location}${stem}-${page}.json`;
+                        const body = readJson(path);
+                        assert(
+                            Array.isArray(body?.page),
+                            `Exported evidence page ${path} holds no rows`,
+                        );
+                        rows += body.page.length;
+                        complete = body.isDone === true;
+                    }
+                    if (!complete) continue;
+                    files.push(first);
+                    return rows;
                 }
-                return rows;
+                return null;
             }
             const saved = verified("agent-saved-framing");
             const published = verified("published-backend");
@@ -513,6 +539,7 @@ export function campaignReviewNavigation(
                                   [
                                       "content",
                                       "eventBasis",
+                                      "origin",
                                       "revision",
                                       "eventChoice",
                                   ]

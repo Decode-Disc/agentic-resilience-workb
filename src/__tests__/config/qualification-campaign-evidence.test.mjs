@@ -1622,7 +1622,7 @@ test("campaign review navigation classifies started and failure-artifact scenari
     });
 });
 
-test("campaign review navigation digests a failed scenario from its cleanup capture and counts every exported page", async (t) => {
+async function digestFixture(t) {
     const { mkdirSync } = await import("node:fs");
     const { campaignReviewNavigation } = await import(
         "../../../scripts/evaluations/qualification/campaign.ts"
@@ -1631,59 +1631,181 @@ test("campaign review navigation digests a failed scenario from its cleanup capt
         t,
         "qualification-navigation-capture-",
     );
-    const [finished] = manifest.scenarios.map((s) => s.id);
-    const failed = "scenario-failed-late";
     const place = (directory, name, content) => {
         mkdirSync(join(root, directory), { recursive: true });
         writeFileSync(join(root, directory, name), JSON.stringify(content));
     };
-    // The export writes one numbered file per page; the last page is empty.
-    const exported = (directory, stem, pages) => {
-        for (const [index, rows] of pages.entries())
-            place(directory, `${stem}-${index + 1}.json`, {
-                page: rows,
-                isDone: index === pages.length - 1,
-            });
+    place("scenario-failed-late", "failure.json", { step: "handoff" });
+    return {
+        scenarios: manifest.scenarios.map((s) => s.id),
+        place,
+        /** Writes the numbered pages the runner exports; an unfinished export ends on a page that is not done. */
+        exported(directory, stem, pages, { finished = true } = {}) {
+            for (const [index, rows] of pages.entries())
+                place(directory, `${stem}-${index + 1}.json`, {
+                    page: rows,
+                    isDone: finished && index === pages.length - 1,
+                });
+        },
+        /** The scenario that failed, so it kept its artifacts only in cleanup captures. */
+        failed: "scenario-failed-late",
+        /**
+         * Retains one cleanup capture of the failed scenario. A capture is finished once its inspection records a
+         * completion time; each export is a list of pages, each page a list of rows, and an absent export is omitted.
+         */
+        retain(
+            name,
+            completedAt,
+            { invocations, captures, scope, finished } = {},
+        ) {
+            const prefix = `observations/${name}`;
+            const directory = `${prefix}/scenario-failed-late`;
+            place(prefix, "inspection.json", { startedAt: 1, completedAt });
+            if (invocations)
+                this.exported(directory, "invocations", invocations);
+            if (captures)
+                this.exported(directory, "captures", captures, { finished });
+            if (scope)
+                place(directory, "snapshot.json", {
+                    framing: { content: { scope }, revision: 1 },
+                });
+            return directory;
+        },
+        digests(ids) {
+            const template = campaignReviewTemplate(root);
+            return campaignReviewNavigation(root, template.evidenceHash, ids)
+                .scenarioDigests;
+        },
     };
-    exported(finished, "invocations", [[{ id: "a" }], [{ id: "b" }], []]);
-    exported(finished, "captures", [[{ id: "c" }, { id: "d" }]]);
-    place(failed, "failure.json", { step: "handoff" });
-    const before = `observations/before-cleanup-${"1".repeat(8)}/${failed}`;
-    const after = `observations/after-cleanup-${"2".repeat(8)}/${failed}`;
-    exported(before, "invocations", [[{ id: "a" }], []]);
-    place(before, "snapshot.json", {
-        framing: { content: { scope: "Earlier capture" }, revision: 1 },
+}
+
+test("campaign review digest counts every exported page of a finished scenario", async (t) => {
+    const fixture = await digestFixture(t);
+    const [finished] = fixture.scenarios;
+    // The export writes one numbered file per page; the last page is empty.
+    fixture.exported(finished, "invocations", [
+        [{ id: "a" }],
+        [{ id: "b" }],
+        [],
+    ]);
+    fixture.exported(finished, "captures", [[{ id: "c" }, { id: "d" }]]);
+    const digest = fixture.digests([finished])[finished];
+    assert.equal(digest.invocationRows, 2);
+    assert.equal(digest.capturedRows, 2);
+    assert.deepEqual(digest.files.toSorted(), [
+        `${finished}/captures-1.json`,
+        `${finished}/invocations-1.json`,
+    ]);
+});
+
+test("campaign review digest reads a failed scenario from the newest finished capture, not the last directory name", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    // A rerun cleanup leaves several captures; random directory names do not order them.
+    fixture.retain("after-cleanup-11111111", 100, {
+        invocations: [[{}], []],
+        captures: [[{}]],
+        scope: "Older capture",
     });
-    exported(after, "invocations", [[{ id: "a" }], [{ id: "b" }], []]);
-    exported(after, "captures", [[{ id: "c" }], [{ id: "d" }, { id: "e" }]]);
-    place(after, "snapshot.json", {
-        framing: { content: { scope: "Latest capture" }, revision: 2 },
+    const newer = fixture.retain("after-cleanup-99999999", 200, {
+        invocations: [[{}], [{}], []],
+        captures: [[{}], [{}, {}]],
+        scope: "Newer capture",
     });
-    writeFileSync(
-        join(root, "progress.jsonl"),
-        [
-            JSON.stringify({ event: "started", scenario: failed }),
-            JSON.stringify({
-                event: "finished",
-                scenario: failed,
-                executionIntegrity: "failed",
-            }),
-        ].join("\n"),
-    );
-    const template = campaignReviewTemplate(root);
-    const { scenarioDigests } = campaignReviewNavigation(
-        root,
-        template.evidenceHash,
-        [finished, failed],
-    );
-    assert.equal(scenarioDigests[finished].invocationRows, 2);
-    assert.equal(scenarioDigests[finished].capturedRows, 2);
-    const digest = scenarioDigests[failed];
+    const digest = fixture.digests([failed])[failed];
     assert.equal(digest.invocationRows, 2);
     assert.equal(digest.capturedRows, 3);
-    assert.equal(digest.framing.content.scope, "Latest capture");
+    assert.equal(digest.framing.content.scope, "Newer capture");
     assert.deepEqual(digest.reply, { status: "unavailable" });
-    assert(digest.files.includes(`${after}/invocations-1.json`));
+    assert(digest.files.includes(`${newer}/invocations-1.json`));
+});
+
+test("campaign review digest skips unfinished captures and truncated exports instead of reporting them as totals", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    fixture.retain("before-cleanup-11111111", 100, {
+        invocations: [[{}], [{}], []],
+        captures: [[{}, {}]],
+    });
+    // The later capture never finished, and a finished one ended mid-export.
+    fixture.retain("after-cleanup-22222222", null, {
+        invocations: [[{}]],
+        scope: "Interrupted capture",
+    });
+    fixture.retain("after-cleanup-33333333", 300, {
+        captures: [[{}]],
+        finished: false,
+    });
+    const digest = fixture.digests([failed])[failed];
+    assert.equal(digest.invocationRows, 2);
+    assert.equal(digest.capturedRows, 2);
+    assert.equal(digest.framing, null);
+});
+
+test("campaign review digest takes each export from the newest capture that holds it complete", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    // A post-cleanup capture exports captures but no invocations.
+    fixture.retain("before-cleanup-11111111", 100, {
+        invocations: [[{}], []],
+        captures: [[{}]],
+    });
+    fixture.retain("after-cleanup-22222222", 200, {
+        captures: [[{}, {}, {}]],
+    });
+    const digest = fixture.digests([failed])[failed];
+    assert.equal(digest.invocationRows, 1);
+    assert.equal(digest.capturedRows, 3);
+});
+
+test("campaign review digest keeps the framing origin and the saved, published, snapshot precedence", async (t) => {
+    const fixture = await digestFixture(t);
+    const [saved, published, snapshot] = fixture.scenarios;
+    const framing = (scope, origin) => ({
+        content: { scope },
+        origin,
+        revision: 1,
+    });
+    fixture.place(saved, "agent-saved-framing.json", framing("Saved", "agent"));
+    fixture.place(saved, "published-backend.json", {
+        framing: framing("Published", "agent"),
+    });
+    fixture.place(saved, "snapshot.json", {
+        framing: framing("Snapshot", "agent"),
+    });
+    fixture.place(published, "published-backend.json", {
+        framing: framing("Published", "agent"),
+    });
+    fixture.place(published, "snapshot.json", {
+        framing: framing("Snapshot", "agent"),
+    });
+    fixture.place(snapshot, "snapshot.json", {
+        framing: framing("Snapshot", "initial"),
+    });
+    const digests = fixture.digests([saved, published, snapshot]);
+    assert.equal(digests[saved].framing.content.scope, "Saved");
+    assert.equal(digests[published].framing.content.scope, "Published");
+    assert.equal(digests[snapshot].framing.content.scope, "Snapshot");
+    assert.equal(digests[snapshot].framing.origin, "initial");
+});
+
+test("campaign review digest reports no row counts when nothing was exported", async (t) => {
+    const fixture = await digestFixture(t);
+    const [empty] = fixture.scenarios;
+    fixture.place(empty, "failure.json", { step: "start" });
+    const digest = fixture.digests([empty])[empty];
+    assert.equal(digest.invocationRows, null);
+    assert.equal(digest.capturedRows, null);
+});
+
+test("campaign review digest names the exported page that holds no rows", async (t) => {
+    const fixture = await digestFixture(t);
+    const [malformed] = fixture.scenarios;
+    fixture.place(malformed, "invocations-1.json", { isDone: true });
+    assert.throws(() => fixture.digests([malformed]), {
+        code: "ERR_ASSERTION",
+        message: new RegExp(`${malformed}/invocations-1.json`),
+    });
 });
 
 test("native report writes preserve revisions outside frozen evidence and refuse other paths", async (t) => {
