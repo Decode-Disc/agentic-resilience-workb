@@ -6,8 +6,10 @@ import {
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { assert, expect, test } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
-import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    readSourcesHandoff,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 test("the handoff attributes a false resource explanation to Sources while retaining the actual allowance", async () => {
     const f = await seedCapturedSources();
@@ -54,20 +56,7 @@ test("the handoff attributes a false resource explanation to Sources while retai
         missionId: f.missionId,
         expectedGeneration: 4,
     });
-    const handoffTextId = await f.t.run(async (ctx) => {
-        const entries = await ctx.db
-            .query("agentExecutionEvents")
-            .withIndex("by_run_and_native_input_sequence", (q) =>
-                q.eq("runId", f.runId),
-            )
-            .collect();
-        const event = entries.find((entry) =>
-            entry.cause.startsWith("sources-handoff:"),
-        );
-        assert(event?.contextObservation);
-        return event.contextObservation.textId;
-    });
-    const handoff = JSON.parse(await readRetainedBody(f.t, handoffTextId));
+    const handoff = await readSourcesHandoff(f.t, f.runId);
     expect(handoff.material).toMatchObject({
         documentaryAssessment: {
             author: {

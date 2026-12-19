@@ -23,6 +23,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import { setDeploymentSettings } from "./deployment-settings";
 import { retainFixtureOutput } from "./pi-mission";
+import { readRetainedBody } from "./retained-history";
 import {
     seedInspectedEvidence,
     seedSourcePreparation,
@@ -567,4 +568,49 @@ export async function prepareSourcesResult(
     if (!preparation?.preparedResult)
         throw new Error("Sources fixture completion was not prepared");
     return preparation.preparedResult;
+}
+
+/** Copies the fixture source and capture under `key` so a test can qualify further documents. */
+export async function cloneFixtureCapture(
+    ctx: MutationCtx,
+    f: { sourceId: Id<"sources">; captureId: Id<"sourceCaptures"> },
+    key: string,
+) {
+    const source = await ctx.db.get(f.sourceId);
+    const capture = await ctx.db.get(f.captureId);
+    if (!source || !capture) throw new Error("Missing capture fixture");
+    const { _id: _s, _creationTime: _st, ...sourceValue } = source;
+    const { _id: _c, _creationTime: _ct, ...captureValue } = capture;
+    const sourceId = await ctx.db.insert("sources", {
+        ...sourceValue,
+        canonicalUrl: `https://example.com/${key}`,
+    });
+    const captureId = await ctx.db.insert("sourceCaptures", {
+        ...captureValue,
+        sourceId,
+        captureKey: key,
+    });
+    return { sourceId, captureId };
+}
+
+/** Reads the retained `sources_prepared` observation that the Sources handoff recorded for the run. */
+export async function readSourcesHandoff(
+    t: Awaited<ReturnType<typeof seedCapturedSources>>["t"],
+    runId: Id<"researchRuns">,
+) {
+    const textId = await t.run(async (ctx) => {
+        const entries = await ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_run_and_native_input_sequence", (q) =>
+                q.eq("runId", runId),
+            )
+            .collect();
+        const event = entries.find((entry) =>
+            entry.cause.startsWith("sources-handoff:"),
+        );
+        if (!event?.contextObservation)
+            throw new Error("Missing Sources handoff observation");
+        return event.contextObservation.textId;
+    });
+    return JSON.parse(await readRetainedBody(t, textId));
 }

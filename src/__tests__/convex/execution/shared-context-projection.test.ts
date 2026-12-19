@@ -8,7 +8,10 @@ import {
     dispatchFixtureOperation,
     retainFixtureRequest,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    cloneFixtureCapture,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 test("required Workbench state preserves a rejected statement with its effective source exclusion", async () => {
     const { readWorkbenchFacts } = await import(
@@ -383,31 +386,16 @@ test("large admitted native state stays immutable and readable without exceeding
     const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
-        const source = await ctx.db.get(f.sourceId);
         const capture = await ctx.db.get(f.captureId);
-        assert(preparation?.sourcesMission && source && capture);
-        const {
-            _id: _sourceId,
-            _creationTime: _sourceCreated,
-            ...sourceValue
-        } = source;
-        const {
-            _id: _captureId,
-            _creationTime: _captureCreated,
-            ...captureValue
-        } = capture;
+        assert(preparation?.sourcesMission && capture);
         const qualifications = [];
         const captureIds = [];
         for (let index = 0; index < 24; index++) {
-            const sourceId = await ctx.db.insert("sources", {
-                ...sourceValue,
-                canonicalUrl: `https://example.com/large-${index}`,
-            });
-            const captureId = await ctx.db.insert("sourceCaptures", {
-                ...captureValue,
-                sourceId,
-                captureKey: `large-${index}`,
-            });
+            const { captureId } = await cloneFixtureCapture(
+                ctx,
+                f,
+                `large-${index}`,
+            );
             captureIds.push(captureId);
             const contributions = Array.from({ length: 15 }, (_, number) => ({
                 id: `large-${index}-${number}`,
