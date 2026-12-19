@@ -358,7 +358,7 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].needId": NEED_ID_GUIDANCE,
         "needs[].gap":
             "What the examined material does not establish for this need: a documentary assessment substantiated by readRequestIds, never a technical failure.",
-        "needs[].unfinished":
+        "needs[].unperformed":
             "Remaining work for this need, one item each. Required whenever the need lacks controlled material or a substantiated gap; an exhausted or refused search is unperformed work, not evidence of absence.",
         "needs[].readRequestIds": `Requests of ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} that actually examined this need and help justify its gap; never discovery, acquisition or control requests.`,
         workingNotes: WORKING_NOTES_GUIDANCE,
@@ -605,7 +605,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
             changes: input.changes.map((change) => {
                 if (change.contributionId === undefined) return change;
                 const contribution = qualification?.contributions.find(
-                    (candidate) => candidate.id === change.contributionId,
+                    (contribution) => contribution.id === change.contributionId,
                 );
                 // The domain validates supplied identities; bind only versions actually observed.
                 return contribution
@@ -649,11 +649,11 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
             ctx,
             mission.scope.preparationId,
         );
-        const candidates: Doc<"sources">[] = [];
+        const searchResults: Doc<"sources">[] = [];
         for await (const source of ctx.db
             .query("sources")
             .withIndex("by_run_and_url", (q) => q.eq("runId", run._id)))
-            candidates.push(source);
+            searchResults.push(source);
         const requests = await readWorkbenchInstructions(ctx, run._id);
         const research = await readResearchContext(ctx, run);
         const basis = research.framing?.eventBasis;
@@ -772,17 +772,17 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                     ...readingReferences,
                     restrictedContributions: state.data.restrictedContributions,
                     allowance: sourcesResourceStatus(state.data),
-                    searchResults: candidates.map((candidate) => ({
-                        sourceId: candidate._id,
+                    searchResults: searchResults.map((searchResult) => ({
+                        sourceId: searchResult._id,
                         ...modelSourceDocumentMetadata(
-                            documentMetadata(candidate),
+                            documentMetadata(searchResult),
                         ),
-                        canonicalUrl: candidate.canonicalUrl,
-                        family: candidate.origin,
-                        category: candidate.category,
+                        canonicalUrl: searchResult.canonicalUrl,
+                        family: searchResult.origin,
+                        category: searchResult.category,
                         acquisitionReference: documentaryReference({
                             issuer: "source",
-                            sourceId: candidate._id,
+                            sourceId: searchResult._id,
                         }),
                     })),
                 },

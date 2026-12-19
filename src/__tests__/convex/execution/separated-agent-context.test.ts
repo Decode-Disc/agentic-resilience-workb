@@ -278,7 +278,7 @@ test("Sources reports all detectable accounting defects in one bounded correctio
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: [" "],
+                        unperformed: [" "],
                         gap: " ",
                     },
                 ],
@@ -296,7 +296,7 @@ test("Sources reports all detectable accounting defects in one bounded correctio
     });
     assert(result.kind === "correct");
     expect(result.feedback.issues.map((issue) => issue.path)).toEqual(
-        expect.arrayContaining(["needs[0].unfinished", "needs[0].gap"]),
+        expect.arrayContaining(["needs[0].unperformed", "needs[0].gap"]),
     );
     expect(
         result.feedback.issues.some((issue) =>
@@ -510,7 +510,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
                 needs: needs.map((need) => ({
                     needId: need.id,
                     workRequestIds: [],
-                    unfinished: [],
+                    unperformed: [],
                     gap: " ",
                 })),
             }),

@@ -177,7 +177,7 @@ test.each([
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds,
                 },
             ],

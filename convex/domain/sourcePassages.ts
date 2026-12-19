@@ -3,7 +3,7 @@ import {
     MAX_PASSAGES_PER_SOURCE,
     MAX_QUOTATION_CHARS,
     MAX_SOURCE_SEARCH_BLOCKS,
-    MAX_SOURCE_SEARCH_CANDIDATES,
+    MAX_SOURCE_SEARCH_RESULTS,
 } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 import { sha256Hex, stableStringify } from "./hashing";
@@ -159,7 +159,7 @@ function extractStructuredPassages(args: {
         end: number;
         headings: string[];
     }) => {
-        if (units.length >= MAX_SOURCE_SEARCH_CANDIDATES)
+        if (units.length >= MAX_SOURCE_SEARCH_RESULTS)
             throw new Error("searchable_candidate_limit_exceeded");
         units.push(unit);
     };
@@ -382,7 +382,7 @@ export function extractPassagesFromNormalizedText(args: {
             const bucket = hasDetailedPassageContent(quotation)
                 ? detailedPassages
                 : briefPassages;
-            if (preserveRequired && nextOrder > MAX_SOURCE_SEARCH_CANDIDATES)
+            if (preserveRequired && nextOrder > MAX_SOURCE_SEARCH_RESULTS)
                 throw new Error("searchable_candidate_limit_exceeded");
             if (!preserveRequired && bucket.length >= maxPassages) continue;
             const quotationHash = sha256Hex(quotation);

@@ -59,7 +59,7 @@ async function expiredControl(
             kind: "complete",
             needs: preparation.sourcesMission.needs.map((need) => ({
                 needId: need.id,
-                unfinished: ["Further research remains necessary."],
+                unperformed: ["Further research remains necessary."],
             })),
         });
         return String(init?.body).includes(SUBMIT_COMPLETION_TOOL)
@@ -306,7 +306,7 @@ async function agentControlCutOff(first: "expiry" | "cut-off") {
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
-            unfinished: ["Further research remains necessary."],
+            unperformed: ["Further research remains necessary."],
         })),
     });
     const { kind, expectedTaskId: _unqualified, ...submission } = base.input;

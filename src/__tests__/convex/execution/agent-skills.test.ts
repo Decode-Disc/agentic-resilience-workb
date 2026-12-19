@@ -193,7 +193,7 @@ test("a pinned advisory resolves its method and result contract through its pinn
     const binding = definition.skills;
     assert(binding);
     const pkg = skillPackage(binding).pkg;
-    const path = definition.advisoryMethods?.unread_competing_leads;
+    const path = definition.advisoryMethods?.unread_competing_search_results;
     assert(path);
     const method = skillResource(
         binding,
@@ -203,7 +203,10 @@ test("a pinned advisory resolves its method and result contract through its pinn
         kind: "success" as const,
         valueJson: '{"revision":2}',
         advisories: [
-            { code: "unread_competing_leads", factsJson: '{"leads":[]}' },
+            {
+                code: "unread_competing_search_results",
+                factsJson: '{"searchResults":[]}',
+            },
         ],
     };
     const rendered = modelOperationOutcome(
@@ -212,7 +215,11 @@ test("a pinned advisory resolves its method and result contract through its pinn
         stored,
     );
     expect(JSON.parse(rendered).advisories).toEqual([
-        { code: "unread_competing_leads", facts: { leads: [] }, method },
+        {
+            code: "unread_competing_search_results",
+            facts: { searchResults: [] },
+            method,
+        },
     ]);
     addNewerPackage(pkg, "later-qualification-package");
     expect(
@@ -439,12 +446,12 @@ test("native provider requests retain consulted method and annex text", async ()
                 const tools = JSON.parse(String(init.body)).messages.filter(
                     (message: { role: string }) => message.role === "tool",
                 );
-                const candidate = toolResultValue<{
-                    candidates: { reference: string }[];
-                }>(tools.at(-1).content).value.candidates[0];
-                assert(candidate);
+                const searchResult = toolResultValue<{
+                    searchResults: { reference: string }[];
+                }>(tools.at(-1).content).value.searchResults[0];
+                assert(searchResult);
                 return nativeToolReply("acquire_document", {
-                    reference: candidate.reference,
+                    reference: searchResult.reference,
                 });
             }
             if (requests.length === 5) {
@@ -816,7 +823,7 @@ test("Sources provider input receives its native method and annex through the mi
                     kind: "complete",
                     needs: needs.map((need) => ({
                         needId: need.id,
-                        unfinished: [
+                        unperformed: [
                             "Documentary checks remain unfinished in this deterministic fixture.",
                         ],
                     })),

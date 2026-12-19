@@ -7,8 +7,8 @@ export type SourcesStateMark =
     | "pause"
     | "warning"
     | "check"
-    | "unfinished-check"
-    | "unfinished"
+    | "unperformed-check"
+    | "unperformed"
     | "barred";
 /** Follows the dossier status tones: accent while working, review when the analyst must look, success once fully handed off. */
 export type SourcesStateTone =
@@ -35,7 +35,7 @@ export const sourcesPhaseState: Record<
     // Handed off, but some needs ask for the analyst's look.
     completed_with_limits: { mark: "check", tone: "review" },
     ended_without_material: { mark: "barred", tone: "muted" },
-    interrupted: { mark: "unfinished", tone: "muted" },
-    failed: { mark: "unfinished", tone: "destructive" },
+    interrupted: { mark: "unperformed", tone: "muted" },
+    failed: { mark: "unperformed", tone: "destructive" },
     insufficient_evidence: { mark: "barred", tone: "muted" },
 };

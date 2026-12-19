@@ -122,7 +122,7 @@ function GlassPanelExample() {
                     shadow-review
                 </span>
             </GlassPanel>
-            <GlassPanel emphasis="unfinished">
+            <GlassPanel emphasis="unperformed">
                 <span className="wb-label">Execution</span>
                 <span
                     className="text-[15px] font-semibold"
@@ -665,7 +665,7 @@ function ControlConclusionExample() {
                 </div>
             </div>
             <ControlConclusion
-                kind="unfinished"
+                kind="unperformed"
                 detail="use blocked · retry named">
                 Not a conclusion. The use it conditions stays blocked.
             </ControlConclusion>
@@ -756,7 +756,7 @@ function OutcomeCardExample() {
                     <span className="wb-label">Work not done</span>
                 </span>
                 <OutcomeCard
-                    kind="unfinished"
+                    kind="unperformed"
                     title="Unperformed work"
                     next="→ resume or release">
                     Assigned, not performed. Never relabelled as an unknown.
@@ -1187,7 +1187,7 @@ function BadgeExample() {
                 <span className={cn("wb-label", styles.cap)}>Execution</span>
                 <Badge tone="dashed">
                     <WorkbenchIcon
-                        name="unfinished-check"
+                        name="unperformed-check"
                         size={12}
                         strokeWidth={2}
                     />

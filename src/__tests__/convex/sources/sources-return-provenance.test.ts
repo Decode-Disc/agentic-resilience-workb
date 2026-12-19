@@ -44,7 +44,7 @@ test("the handoff attributes a false resource explanation to Sources while retai
             needs: JSON.parse(invocation.inputJson).activeWork.needs.map(
                 (need: { id: string }) => ({
                     needId: need.id,
-                    unfinished: [declaredReason],
+                    unperformed: [declaredReason],
                     readRequestIds: [f.readRequestId],
                 }),
             ),
@@ -66,7 +66,7 @@ test("the handoff attributes a false resource explanation to Sources while retai
             },
             verification: "not_semantically_reviewed",
         },
-        needs: [{ unfinished: [declaredReason] }],
+        needs: [{ unperformed: [declaredReason] }],
     });
     expect(handoff.allowance.searches).toMatchObject({
         used: 2,
@@ -128,7 +128,7 @@ test("historical material has explicitly unknown assessment authorship without r
             needListRevision: preparation.sourcesMission.needListRevision,
             needs: preparation.sourcesMission.needs.map((need) => ({
                 needId: need.id,
-                unfinished: ["Historical documentary assessment."],
+                unperformed: ["Historical documentary assessment."],
                 workRequestIds: [],
             })),
         });
@@ -159,7 +159,7 @@ test("a model completion cannot supply system assessment provenance", async () =
         needs: [
             {
                 needId: "common-context",
-                unfinished: ["Unfinished examination."],
+                unperformed: ["Unfinished examination."],
             },
         ],
         documentaryAssessment: {

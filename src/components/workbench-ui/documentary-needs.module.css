@@ -241,7 +241,7 @@
 .mark[data-outcome="gap"] {
     box-shadow: inset 0 0 0 2px var(--review-foreground);
 }
-.mark[data-outcome="unfinished"] {
+.mark[data-outcome="unperformed"] {
     border: 1.5px dashed var(--muted-foreground);
 }
 /* Half filled: material is arriving, the outcome is not settled yet. */

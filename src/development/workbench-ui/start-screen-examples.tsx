@@ -1027,7 +1027,7 @@ function ResearchExample({
                             : done
                               ? "check"
                               : interrupted
-                                ? "unfinished"
+                                ? "unperformed"
                                 : "clock"
                     }
                     tone={

@@ -138,7 +138,7 @@
     --outcome-insufficiency: oklch(0.5 0.055 65);
     --outcome-non-establishment: oklch(0.48 0.035 265);
     --outcome-no-retained: oklch(0.51 0.07 80);
-    --outcome-unfinished: oklch(0.48 0.025 250);
+    --outcome-unperformed: oklch(0.48 0.025 250);
     --outcome-interruption: oklch(0.5 0.12 25);
     --accent: oklch(0.9298 0.0242 300.7);
 }
@@ -148,7 +148,7 @@
     --outcome-insufficiency: oklch(0.76 0.055 65);
     --outcome-non-establishment: oklch(0.75 0.04 265);
     --outcome-no-retained: oklch(0.76 0.07 80);
-    --outcome-unfinished: oklch(0.75 0.03 250);
+    --outcome-unperformed: oklch(0.75 0.03 250);
     --outcome-interruption: oklch(0.76 0.12 25);
     --accent: oklch(0.1405 0.0292 308.49);
 }

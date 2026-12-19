@@ -321,7 +321,7 @@ export const reserveRetainedImport = internalMutation({
                 )
             ).remaining === 0
         )
-            throw executionError("source_candidate_limit");
+            throw executionError("source_search_result_limit");
         const sourceId =
             existing?.sourceId ??
             root.sourceId ??
@@ -457,7 +457,7 @@ export const reserveFramingUpload = internalMutation({
                 )
             ).remaining === 0
         )
-            throw executionError("source_candidate_limit");
+            throw executionError("source_search_result_limit");
         const dateEvidence = target.reference.publishedDate
             ? [target.reference.publishedDate]
             : [];

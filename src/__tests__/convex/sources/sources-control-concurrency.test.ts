@@ -155,7 +155,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
                 canonicalUrl: `https://example.com/control-${i}`,
                 title: `Document ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 createdAt: 1,
             });
             const captureId = await ctx.db.insert("sourceCaptures", {
@@ -304,7 +304,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
             needListRevision: 1,
             needs: needIds.map((needId) => ({
                 needId,
-                unfinished: [],
+                unperformed: [],
                 workRequestIds: [firstId],
             })),
         }),

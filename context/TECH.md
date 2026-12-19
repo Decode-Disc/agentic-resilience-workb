@@ -27,9 +27,9 @@ The [glossary](GLOSSARY.md) owns domain vocabulary. Code identifiers, stored rec
 | Assertion | claim; `claims`, `claimEvidence`, `claimDimensionLinks` (Claim class values match the glossary) |
 | Reply | turn; `agentConversationTurns`, `turnId`, `activeTurnId`. Execution-loop counters such as `noProgressTurns` count model turns and keep that meaning |
 | Forwarded request | instruction, transmitted request; operation `transmit_source_request`, `workbenchInstructions` table. `instructionVersion` is the prompt version and keeps that meaning |
-| Search result | candidate, lead; `candidates` on discovery results, projected to the Source researcher as `searchResults`. Framing event candidates and qualification `candidateHash` are other concepts and keep their names |
-| Restriction | documentary objection; stored `objections` on documentary controls and earlier readings. Models read and return `restrictions`, `restrictionCount`, and on a consulted contribution `controlRestrictions` (documentary control) beside `checkRestrictions` (targeted checks) |
-| Unperformed work | unfinished work; `unfinished`, summarized to the Research partner as `unperformedCount` |
+| Search result | candidate, lead (avoided terms); `searchResults` on discovery results and in Source researcher activeWork. Framing event candidates and qualification `candidateHash` are other concepts and keep their names |
+| Restriction | documentary objection (avoided term); stored and projected as `restrictions` / `restrictionCount`; targeted-check set projected as `checkRestrictions` |
+| Unperformed work | unfinished work (avoided term); stored and projected as `unperformed`, summarized to the Research partner as `unperformedCount` |
 | Follow-up search round | documentary complement; phase `investigation_complement`, `complementSearches` |
 
 ### Local development
@@ -215,7 +215,7 @@ Shared structured one-shot calls use native SDK streaming. Every structured-outp
 
 | Boundary | Semantic responsibility |
 | --- | --- |
-| Documentary qualification/check | Passage fidelity, period, modality, attribution, restrictions, genuine comparability (`supported`, conflict, not established, unfinished). |
+| Documentary qualification/check | Passage fidelity, period, modality, attribution, restrictions, genuine comparability (`supported`, conflict, not established, unperformed). |
 | Inventory contribution | Evidence/permitted use, `Fact`/`Inference`/`Hypothesis`/`Unknown`, scope, question-use rationale (admitted before appraisal). |
 | Appraisal submission | Path from assertions/assumptions/mechanisms to economic impact; rivals, objections, decisive unknowns constrain result. |
 | Synthesis submission | Transversal inferences, joint diagram-to-note fidelity, or reasoned non-establishment basis/limits. |

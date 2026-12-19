@@ -90,8 +90,8 @@ export async function readMissionState(
                 isRecord(work) && isRecord(input.activeWork)
                     ? {
                           ...work,
-                          unfinishedObligations:
-                              input.activeWork.unfinishedObligations,
+                          outstandingObligations:
+                              input.activeWork.outstandingObligations,
                           noProgressTurns: input.activeWork.noProgressTurns,
                       }
                     : input.activeWork,

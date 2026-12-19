@@ -93,7 +93,7 @@ async function qualifyWithConflict(
             latencyMs: 1,
             dispatchOutcome: "response_received",
             output: {
-                objections: input.contributions.flatMap(
+                restrictions: input.contributions.flatMap(
                     (c: { id: string }, index: number) =>
                         conclusions[index] === "documentary_conflict"
                             ? [
@@ -219,7 +219,7 @@ test("the Sources workspace keeps reading, contribution, control and membership 
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: ["An independent source was not examined."],
+                    unperformed: ["An independent source was not examined."],
                     workRequestIds: [requestId],
                 },
             ],
@@ -240,8 +240,8 @@ test("the Sources workspace keeps reading, contribution, control and membership 
     expect(
         handed.needs.find((entry) => entry.id === "common-context"),
     ).toMatchObject({
-        outcome: "unfinished",
-        unfinished: ["An independent source was not examined."],
+        outcome: "unperformed",
+        unperformed: ["An independent source was not examined."],
         contributions: outcome?.contributions.length,
     });
     expect(handed.organize.retained).toBe(prepared.material.documents.length);
@@ -262,8 +262,8 @@ test("the Sources workspace keeps reading, contribution, control and membership 
             handed.reading.unavailable +
             handed.reading.capturing +
             handed.reading.notCaptured,
-    ).toBe(handed.collect.candidates);
-    // Not retained separates read documents with nothing usable from leads never read.
+    ).toBe(handed.collect.searchResults);
+    // Not retained separates read documents with nothing usable from search results never read.
     expect(handed.organize.notRetainedCaptured).toBe(
         tallyOf(
             (entry) =>
@@ -326,7 +326,7 @@ test("the Sources workspace keeps reading, contribution, control and membership 
             passageOrders: [f.passage.order],
         }),
     ]);
-    expect(reading.contributions[0]?.objections).toEqual([
+    expect(reading.contributions[0]?.restrictions).toEqual([
         {
             needIds: [null],
             maximumUse: "blocked",
@@ -413,7 +413,7 @@ function retainedNeedSources(
         .map((document) => document.sourceId);
 }
 
-test("coverage handoff freezes unfinished searches for Sources and Workbench", async () => {
+test("coverage handoff freezes unperformed searches for Sources and Workbench", async () => {
     const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
@@ -466,7 +466,7 @@ test("coverage handoff freezes unfinished searches for Sources and Workbench", a
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: ["The search outcome could not be confirmed."],
+                    unperformed: ["The search outcome could not be confirmed."],
                     workRequestIds: [requestId],
                 },
             ],
@@ -484,7 +484,7 @@ test("coverage handoff freezes unfinished searches for Sources and Workbench", a
         coverageSearches: [
             {
                 requestId,
-                outcome: "unfinished",
+                outcome: "unperformed",
                 reasonCode: "operation_outcome_unknown",
             },
         ],
@@ -517,7 +517,7 @@ test("coverage handoff freezes unfinished searches for Sources and Workbench", a
             requestId,
             needIds: ["common-context"],
             ...reserved.discovery,
-            outcome: "unfinished",
+            outcome: "unperformed",
             reasonCode: "operation_outcome_unknown",
         },
     ]);
@@ -581,7 +581,7 @@ test("retention preserves per-contribution conflict and non-establishment limits
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds: [requestId],
                 },
             ],
@@ -739,7 +739,7 @@ test("retained context counts follow the frozen capture when a newer capture is 
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds: [requestId],
                 },
             ],
@@ -836,7 +836,7 @@ test("a corpus-scoped index keeps an already qualified excerpt readable and reta
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds: [requestId],
                 },
             ],
@@ -866,7 +866,7 @@ test("Sources counts an unselected capture with unknown completeness as availabl
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: ["No qualifying evidence was recorded."],
+                    unperformed: ["No qualifying evidence was recorded."],
                     workRequestIds: [],
                 },
             ],

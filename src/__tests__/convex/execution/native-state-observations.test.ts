@@ -59,7 +59,7 @@ test.each([
     );
 });
 
-test("an incomplete Sources handoff retains its outcome and unfinished obligations as an observation", async () => {
+test("an incomplete Sources handoff retains its outcome and outstanding obligations as an observation", async () => {
     vi.useFakeTimers();
     const f = await seedCapturedSources();
     await f.t.run((ctx) => ctx.db.patch(f.missionId, { status: "blocked" }));
@@ -83,7 +83,7 @@ test("an incomplete Sources handoff retains its outcome and unfinished obligatio
                 outcome: "blocked",
                 needs: expect.arrayContaining([
                     expect.objectContaining({
-                        unfinished: expect.arrayContaining([
+                        unperformed: expect.arrayContaining([
                             expect.any(String),
                         ]),
                     }),

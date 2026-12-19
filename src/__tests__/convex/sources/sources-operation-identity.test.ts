@@ -91,7 +91,7 @@ async function runScriptedDiscoveries(
                       kind: "complete",
                       needs: needs.map((need) => ({
                           needId: need.id,
-                          unfinished: ["Preparation remains unfinished."],
+                          unperformed: ["Preparation remains unfinished."],
                       })),
                   });
         },

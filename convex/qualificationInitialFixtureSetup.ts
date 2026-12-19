@@ -299,7 +299,7 @@ export const retain = internalMutation({
         const controlTaskId = await ctx.db.insert("aiTaskResults", {
             ...base,
             taskType: "documentary_control",
-            schemaVersion: "documentary-control-v2",
+            schemaVersion: "documentary-control-v3",
             output: {
                 kind: "documentary_control",
                 preparationId: preparation._id,
@@ -307,7 +307,7 @@ export const retain = internalMutation({
                 inputHash: fixture.hash,
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: simulatedDocumentaryControl(contributions),
                 },
             },
@@ -461,8 +461,8 @@ export const settle = internalMutation({
                               (need) => ({
                                   needId: need.id,
                                   gap: initialDocumentaryMaterial.gap,
-                                  unfinished: [
-                                      initialDocumentaryMaterial.unfinished,
+                                  unperformed: [
+                                      initialDocumentaryMaterial.unperformed,
                                   ],
                                   readRequestIds: [args.readRequestId],
                               }),

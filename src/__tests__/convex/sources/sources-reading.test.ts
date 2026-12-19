@@ -155,7 +155,7 @@ test("blank saved-material search is refused without reading or establishing a g
                     {
                         needId: "common-context",
                         gap: "Nothing found.",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [requestId],
                     },
                 ],
@@ -217,7 +217,7 @@ test("Workbench lists large retained captures within one transaction without hyd
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Document ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 createdAt: 1,
             });
             ids.push(sourceId);

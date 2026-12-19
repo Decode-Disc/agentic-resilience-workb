@@ -39,7 +39,7 @@ test.each([
                                     needs: [
                                         {
                                             needId: "common-context",
-                                            unfinished: [
+                                            unperformed: [
                                                 "Further research remains necessary.",
                                             ],
                                         },

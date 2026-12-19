@@ -144,7 +144,7 @@ function completion(
 
         needs: data.needs.map((need) => ({
             needId: need.id,
-            unfinished: [explanation],
+            unperformed: [explanation],
         })),
     };
 }
@@ -470,7 +470,7 @@ test("analyst settlement waits for mission qualification and receives its existi
             latencyMs: 1,
             dispatchOutcome: "response_received",
             output: {
-                objections: [],
+                restrictions: [],
                 findings: Object.fromEntries(
                     input.contributions.map(
                         (c: { id: string; needIds: string[] }) => [
@@ -848,7 +848,7 @@ test("reservation admission and completion allow a response beyond 64 KiB within
     ).toMatchObject({ kind: "completed" });
 });
 
-test("unqualified work retains storage headroom for unfinished explanations through real completion", async () => {
+test("unqualified work retains storage headroom for unperformed explanations through real completion", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await seedCompletion();
     await queueInstructions(
@@ -1045,7 +1045,7 @@ test("current Sources preserves restricted material, complete history and accoun
         latencyMs: 1,
         dispatchOutcome: "response_received",
         output: {
-            objections: [],
+            restrictions: [],
             findings: Object.fromEntries(
                 input.contributions.map(
                     (c: { id: string; needIds: string[] }) => [
@@ -1183,7 +1183,7 @@ test("current Sources preserves restricted material, complete history and accoun
                                                         needs: [
                                                             {
                                                                 needId: "common-context",
-                                                                unfinished: [],
+                                                                unperformed: [],
                                                             },
                                                         ],
                                                     }),
@@ -1246,7 +1246,7 @@ test("current Sources preserves restricted material, complete history and accoun
                                                     needs: [
                                                         {
                                                             needId: "common-context",
-                                                            unfinished: [],
+                                                            unperformed: [],
                                                         },
                                                     ],
                                                 }),

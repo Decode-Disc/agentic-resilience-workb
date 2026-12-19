@@ -620,7 +620,7 @@ test("search and acquisition admissions stop before exceeding each dossier's sha
                 canonicalUrl,
                 title: `Qualification document ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 dateEvidence: [],
                 createdAt: Date.now(),
             }),

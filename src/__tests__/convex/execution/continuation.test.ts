@@ -293,7 +293,7 @@ test("a recreated invocation receives retained notes, human instructions and obl
     expect(input.workingNotes.text).toContain(
         "Rejected: no evidence of direct execution.",
     );
-    expect(input.activeWork.unfinishedObligations).toEqual([
+    expect(input.activeWork.outstandingObligations).toEqual([
         "inspect_saved_material",
         "examine_counter_evidence",
     ]);
@@ -324,7 +324,7 @@ test("required context over capacity blocks without discarding notes or obligati
     });
 });
 
-test("a returned batch is persisted before dispatch and cannot complete with unfinished obligations", async () => {
+test("a returned batch is persisted before dispatch and cannot complete with outstanding obligations", async () => {
     const { t, args, captureId } = await seedInspectedEvidence();
     const reference = documentaryReference({ issuer: "capture", captureId });
     const missionId = await startRetainedInspection(t, {

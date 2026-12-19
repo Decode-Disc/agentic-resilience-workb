@@ -803,7 +803,7 @@ export const recordAttempt = internalMutation({
                 const plan = readingPlan({
                     entry: framingReadingEntry(
                         reference,
-                        framingAuthority.selectedCandidate,
+                        framingAuthority.selectedSearchResult,
                     ),
                     frozen: framingAuthority.replay
                         ? {

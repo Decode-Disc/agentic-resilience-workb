@@ -39,6 +39,15 @@ const RETIRED_PATTERNS: readonly RegExp[] = [
     /\bThe Sources (?:reached|stopped|needs)\b/g,
     // Documentary control restricts contributions; "objection" belongs to the Investigator's appraisal.
     /\bobjections?\b/gi,
+    // Documentary unperformed work is named `unperformed` end to end; the retired key, literal and projection must not reach a model.
+    /"unfinished"\s*:/g,
+    /"unfinished"(?=[,}\]])/g,
+    /needs\[\]\.unfinished\b/g,
+    /\.unfinished\b/g,
+    /\bunfinishedObligations\b/g,
+    // Search results are named `searchResults` end to end. A blanket `"candidates"` key pattern would also match the legitimate event-interpretation `eventBasis.candidates` in framing tool input, so only the retired search-result token literals are guarded here.
+    /"kind"\s*:\s*"candidate"/g,
+    /"item"\s*:\s*"candidate"/g,
 ];
 
 function findRetiredVocabulary(surfaces: readonly ScannedSurface[]): string[] {

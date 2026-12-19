@@ -31,7 +31,7 @@ async function refusedProposal(
     const response = {
         kind: "complete" as const,
 
-        needs: [{ needId: "nonexistent", unfinished: [text] }],
+        needs: [{ needId: "nonexistent", unperformed: [text] }],
     };
     const result = await f.t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
@@ -256,7 +256,7 @@ test("Sources correction identifies the affected need with its exact domain iden
             needs: data.needs.map((need) => ({
                 needId: need.id,
 
-                unfinished: [],
+                unperformed: [],
             })),
         },
     });
@@ -325,7 +325,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
                     needs: [
                         {
                             needId: "invented",
-                            unfinished: ["REFUSED-PROPOSAL-TO-RECOVER"],
+                            unperformed: ["REFUSED-PROPOSAL-TO-RECOVER"],
                         },
                     ],
                 };
@@ -336,7 +336,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
                 needs: state.activeWork.needs.map((need) => ({
                     needId: need.id,
 
-                    unfinished: [
+                    unperformed: [
                         "No controlled contributions were prepared in this simulated recovery.",
                     ],
                 })),
@@ -407,7 +407,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [
+                    unperformed: [
                         "No controlled contributions were prepared in this simulated recovery.",
                     ],
                 },

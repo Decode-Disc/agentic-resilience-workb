@@ -101,7 +101,7 @@ test.each([
                         workRequestIds: mode.startsWith("duplicated")
                             ? [requestId, requestId]
                             : [],
-                        unfinished: [
+                        unperformed: [
                             "Documentary checking remains unfinished.",
                         ],
                     },
@@ -174,7 +174,7 @@ test("Sources native_tool completion refuses stale work accounting with mission_
                                                     needs: [
                                                         {
                                                             needId: "common-context",
-                                                            unfinished: [
+                                                            unperformed: [
                                                                 "Documentary checking remains unfinished.",
                                                             ],
                                                         },

@@ -16,7 +16,7 @@ function renderNeeds() {
                     id: "workflow",
                     label: longNeed,
                     questions: ["q1"],
-                    outcome: "unfinished",
+                    outcome: "unperformed",
                     documents: 2,
                     contributions: 5,
                     sources: [

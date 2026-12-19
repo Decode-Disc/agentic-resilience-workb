@@ -23,7 +23,7 @@ export const preparationView: SourcesPreparationView = {
     description:
         "A shared foundation plus searches aimed at Q1–Q4. Each document is collected once and reused by every question.",
     collect: {
-        candidates: 47,
+        searchResults: 47,
         reused: 8,
         families: [
             { id: "sec", label: "SEC filings", outcome: "found" },
@@ -43,7 +43,7 @@ export const preparationView: SourcesPreparationView = {
             supported: 24,
             conflict: 2,
             notEstablished: 6,
-            unfinished: 1,
+            unperformed: 1,
         },
         note: "Document text is read as data, never as instructions",
     },
@@ -161,7 +161,7 @@ export const preparationView: SourcesPreparationView = {
             id: "deck",
             label: "Platform plans beyond the investor-day deck",
             questions: ["q3", "q4"],
-            outcome: "unfinished",
+            outcome: "unperformed",
             documents: 1,
             detail: "Reading stopped at slide 40; absence beyond it is not established.",
         },
@@ -169,7 +169,7 @@ export const preparationView: SourcesPreparationView = {
             id: "patent",
             label: "Patent coverage of claim routing",
             questions: ["q4"],
-            outcome: "unfinished",
+            outcome: "unperformed",
             detail: "The patent register was unreachable. A failed capture does not make it irrelevant.",
         },
         {

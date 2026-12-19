@@ -1,6 +1,6 @@
 import type {
     DocumentaryContribution,
-    DocumentaryControlV2,
+    DocumentaryControlV3,
     DocumentaryUse,
 } from "./sourcesContracts";
 import { documentaryUseOrder } from "./sourcesContracts";
@@ -94,43 +94,43 @@ function controlIssue(
  * Effective uses are unchanged, so a repeated restriction never costs another examination.
  * A restriction repeating a target within itself is kept apart for validation to refuse.
  */
-export function mergeRepeatedObjections(
-    control: DocumentaryControlV2,
-): DocumentaryControlV2 {
-    type Objection = DocumentaryControlV2["objections"][number];
-    const targetKey = (target: Objection["targets"][number]) =>
+export function mergeRepeatedRestrictions(
+    control: DocumentaryControlV3,
+): DocumentaryControlV3 {
+    type Restriction = DocumentaryControlV3["restrictions"][number];
+    const targetKey = (target: Restriction["targets"][number]) =>
         JSON.stringify([target.contributionId, target.needId]);
-    const objections: Objection[] = [];
-    const merged = new Map<string, Objection>();
-    for (const objection of control.objections) {
-        const keys = objection.targets.map(targetKey);
+    const restrictions: Restriction[] = [];
+    const merged = new Map<string, Restriction>();
+    for (const restriction of control.restrictions) {
+        const keys = restriction.targets.map(targetKey);
         const reason = JSON.stringify([
-            objection.maximumUse,
-            objection.diagnostic?.trim() ?? null,
+            restriction.maximumUse,
+            restriction.diagnostic?.trim() ?? null,
         ]);
         const prior = merged.get(reason);
         if (new Set(keys).size !== keys.length) {
-            objections.push(objection);
+            restrictions.push(restriction);
         } else if (prior) {
             const present = new Set(prior.targets.map(targetKey));
             prior.targets.push(
-                ...objection.targets.filter(
+                ...restriction.targets.filter(
                     (target) => !present.has(targetKey(target)),
                 ),
             );
         } else {
-            const copy = { ...objection, targets: [...objection.targets] };
+            const copy = { ...restriction, targets: [...restriction.targets] };
             merged.set(reason, copy);
-            objections.push(copy);
+            restrictions.push(copy);
         }
     }
-    return { ...control, objections };
+    return { ...control, restrictions };
 }
 
 /** Checks the complete examination against the immutable contribution and need identities. */
 export function documentaryControlIssue(
     contributions: readonly DocumentaryContribution[],
-    control: DocumentaryControlV2,
+    control: DocumentaryControlV3,
 ): { code: string; explanation: string } | undefined {
     const byId = new Map(contributions.map((item) => [item.id, item]));
     const findingIds = Object.keys(control.findings);
@@ -146,15 +146,18 @@ export function documentaryControlIssue(
         );
 
     const explained = new Map<string, Set<string>>();
-    for (const objection of control.objections) {
-        if (!objection.targets.length || objection.diagnostic?.trim() === "")
+    for (const restriction of control.restrictions) {
+        if (
+            !restriction.targets.length ||
+            restriction.diagnostic?.trim() === ""
+        )
             return controlIssue(
                 "documentary_control_restriction_invalid",
-                objection.targets[0]?.contributionId,
-                objection.targets[0]?.needId,
+                restriction.targets[0]?.contributionId,
+                restriction.targets[0]?.needId,
             );
         const targetsInGroup = new Set<string>();
-        for (const target of objection.targets) {
+        for (const target of restriction.targets) {
             const contribution = byId.get(target.contributionId);
             const key = JSON.stringify([target.contributionId, target.needId]);
             if (
@@ -235,7 +238,7 @@ export function documentaryControlIssue(
 }
 
 export function documentaryFindingFor(
-    control: DocumentaryControlV2 | null,
+    control: DocumentaryControlV3 | null,
     contributionId: string,
 ) {
     return control?.findings[contributionId];
@@ -254,7 +257,7 @@ export function controlledDocumentaryUses(
         DocumentaryContribution,
         "id" | "version" | "kind" | "needIds"
     >,
-    control: DocumentaryControlV2 | null,
+    control: DocumentaryControlV3 | null,
     restrictions: readonly DocumentaryUseRestriction[] = [],
 ): { permittedUse: DocumentaryUse; needs: Record<string, DocumentaryUse> } {
     const finding = documentaryFindingFor(control, contribution.id);
@@ -286,10 +289,10 @@ export function controlledDocumentaryUses(
                 ),
             );
     };
-    for (const objection of control.objections)
-        for (const target of objection.targets)
+    for (const restriction of control.restrictions)
+        for (const target of restriction.targets)
             if (target.contributionId === contribution.id)
-                restrict(objection.maximumUse, target.needId ?? undefined);
+                restrict(restriction.maximumUse, target.needId ?? undefined);
     for (const restriction of restrictions)
         if (
             restriction.contributionId === contribution.id &&
@@ -316,7 +319,7 @@ export function controlledDocumentaryUses(
 
 export function controlledDocumentaryUse(
     contribution: DocumentaryContribution,
-    control: DocumentaryControlV2 | null,
+    control: DocumentaryControlV3 | null,
     restrictions: readonly DocumentaryUseRestriction[] = [],
     needId?: string,
 ): DocumentaryUse {

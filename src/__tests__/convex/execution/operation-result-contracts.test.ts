@@ -628,7 +628,7 @@ test("a result ID from another table cannot become an adopted documentary contro
     assert(request?.admissionEventId);
     const valueJson = JSON.stringify({
         taskId: f.sourceId,
-        controlVersion: 2,
+        controlVersion: 3,
         reference: request.admissionEventId,
         restrictionCount: 0,
         needOrder: [],
@@ -706,7 +706,7 @@ test("pinned advice keeps untrusted titles in facts and shares the native render
         ...plain,
         advisories: [
             {
-                code: "unread_competing_leads",
+                code: "unread_competing_search_results",
                 factsJson: JSON.stringify({ title: text }),
             },
         ],

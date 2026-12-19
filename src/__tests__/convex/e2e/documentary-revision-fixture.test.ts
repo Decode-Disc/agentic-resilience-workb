@@ -298,7 +298,7 @@ test("a fixture receipt binds to the run's owning sources mission, not a stray s
             sourceCaptureId: captureId,
             taskType: "documentary_control",
             executionMode: "showcase",
-            schemaVersion: "documentary-control-v2",
+            schemaVersion: "documentary-control-v3",
             adapterVersion: "fixture",
             inputHash: "owning-control",
             output: {
@@ -377,7 +377,7 @@ test("a fixture receipt binds to the run's owning sources mission, not a stray s
             logicalKey: "owning-receipt",
             valueJson: JSON.stringify({
                 taskId: ids.taskId,
-                controlVersion: 2,
+                controlVersion: 3,
                 reference: ids.reference,
                 restrictionCount: 0,
                 needOrder: ["common-context"],

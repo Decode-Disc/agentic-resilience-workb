@@ -125,7 +125,7 @@ test.each([
                     inputHash: `control-${index}`,
                     examination: {
                         state: "examined",
-                        contractVersion: 2,
+                        contractVersion: 3,
                         control: {
                             findings: Object.fromEntries(
                                 contributions.map((c) => [
@@ -143,7 +143,7 @@ test.each([
                                     },
                                 ]),
                             ),
-                            objections: [],
+                            restrictions: [],
                         },
                     },
                 },

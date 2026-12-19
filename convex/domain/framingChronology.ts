@@ -27,7 +27,7 @@ import {
     type ChronologyReading,
     type ChronologySearchResult,
     comparisonDate,
-    competingLeadFacts,
+    competingSearchResultFacts,
 } from "./framingAdvisories";
 import { canonicalFramingUrl } from "./framingUrls";
 import { sha256Hex, stableStringify } from "./sourcePassages";
@@ -41,11 +41,11 @@ export async function citedChronologyReadings(ctx: QueryCtx, basis: Basis) {
         : framingConditionalReferences(ctx, basis);
 }
 
-/** Projects only adopted, instruction-authorized search leads and documentary readings. */
+/** Projects only adopted, instruction-authorized search results and documentary readings. */
 export function appendChronologyEvidence(
     row: Request,
     authority: Parameters<typeof framingObservationRefusal>[1],
-    leads: ChronologySearchResult[],
+    searchResults: ChronologySearchResult[],
     readings: ChronologyReading[],
 ) {
     const kind = row.input.kind;
@@ -68,7 +68,7 @@ export function appendChronologyEvidence(
         kind === "search_public_context" &&
         validate(storedPublicSearchResultValidator, value)
     )
-        leads.push(...value.candidates);
+        searchResults.push(...value.searchResults);
     if (
         kind === "read_public_context" &&
         validate(publicReadResultValidator, value) &&
@@ -125,7 +125,7 @@ export async function readFramingChronology(
     );
     if (saveCause?.sequence === undefined)
         throw executionError("framing_receipt_unavailable");
-    const leads: ChronologySearchResult[] = [],
+    const searchResults: ChronologySearchResult[] = [],
         readings: ChronologyReading[] = [];
     const preSaveReadUrls = new Set<string>();
     const postSaveReads: {
@@ -152,7 +152,14 @@ export async function readFramingChronology(
             messageId,
         };
         const priorReadCount = readings.length;
-        if (!appendChronologyEvidence(request, authority, leads, readings))
+        if (
+            !appendChronologyEvidence(
+                request,
+                authority,
+                searchResults,
+                readings,
+            )
+        )
             continue;
         const addedUrls = readings.slice(priorReadCount).flatMap((reading) => {
             const url = canonicalFramingUrl(reading.url);
@@ -183,25 +190,30 @@ export async function readFramingChronology(
         ),
     ].sort();
     const cited = await citedChronologyReadings(ctx, basis);
-    const competingFacts = competingLeadFacts(
-        leads,
+    const competingFacts = competingSearchResultFacts(
+        searchResults,
         readings,
         cited,
         basis.kind,
     );
-    const unreadOrUndatedLeads =
-        competingFacts?.leads.filter((lead) => lead.reason !== "uncited") ?? [];
-    const newerObservedDocuments = (competingFacts?.leads ?? [])
+    const unreadOrUndatedSearchResults =
+        competingFacts?.searchResults.filter(
+            (searchResult) => searchResult.reason !== "uncited",
+        ) ?? [];
+    const newerObservedDocuments = (competingFacts?.searchResults ?? [])
         .filter(
-            (lead): lead is typeof lead & { publishedAt: string } =>
-                lead.reason === "uncited" && lead.publishedAt !== null,
+            (
+                searchResult,
+            ): searchResult is typeof searchResult & { publishedAt: string } =>
+                searchResult.reason === "uncited" &&
+                searchResult.publishedAt !== null,
         )
-        .map((lead) => ({
-            date: lead.publishedAt,
+        .map((searchResult) => ({
+            date: searchResult.publishedAt,
             title:
-                lead.title.length > 96
-                    ? `${lead.title.slice(0, 93)}...`
-                    : lead.title,
+                searchResult.title.length > 96
+                    ? `${searchResult.title.slice(0, 93)}...`
+                    : searchResult.title,
         }))
         .sort(
             (a, b) =>
@@ -221,12 +233,14 @@ export async function readFramingChronology(
         postSaveReads: postSaveReads.length,
         citedDates: datesOf(cited),
         observedDates: datesOf(readings),
-        competingLeads: unreadOrUndatedLeads.length,
+        competingSearchResults: unreadOrUndatedSearchResults.length,
         ...(newerObservedDocuments.length ? { newerObservedDocuments } : {}),
     };
     const gateUrls = [
         ...new Set([
-            ...unreadOrUndatedLeads.map((lead) => lead.url),
+            ...unreadOrUndatedSearchResults.map(
+                (searchResult) => searchResult.url,
+            ),
             ...newPostSaveUrls,
         ]),
     ].sort();
@@ -254,7 +268,7 @@ export async function readFramingChronology(
                       issues: [
                           {
                               path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedSearchResults.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
                           },
                       ],
                   },

@@ -48,7 +48,7 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "A documentary control is already in progress. Inspect retained examination state and wait for it to settle before submitting again.",
     },
-    documentary_control_unfinished: {
+    documentary_control_unperformed: {
         defaultKind: "unavailable",
         nature: "temporary",
         diagnostic:
@@ -170,11 +170,11 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "One or more cited workRequestIds do not belong to this need and preparation. Use only work belonging to this need and preparation, or exact saved-material reads within its retained captures.",
     },
-    sources_work_unfinished: {
+    sources_work_unperformed: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Unperformed, failed, or unknown work must be explained explicitly in unfinished; unperformed work cannot be reported as a documentary gap.",
+            "Unperformed, failed, or unknown work must be explained explicitly in unperformed; unperformed work cannot be reported as a documentary gap.",
     },
     sources_need_unresolved: {
         defaultKind: "refused",

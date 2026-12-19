@@ -42,7 +42,7 @@ const documentaryReferenceValidator = v.union(
         version: v.literal(2),
         issuer: v.literal("operation"),
         operationId: v.id("agentOperationRequests"),
-        item: v.literal("candidate"),
+        item: v.literal("searchResult"),
         index: v.number(),
     }),
     v.object({
@@ -128,10 +128,10 @@ export function parseDocumentaryReference(token: string) {
 
 /** Finds tokens in the exact JSON form emitted by documentaryReference, even inside a sentence. */
 export function containsDocumentaryReference(text: string): boolean {
-    const candidates = text.matchAll(
+    const matches = text.matchAll(
         /\{"issuer":(?:[^{}"]|"(?:[^"\\]|\\.)*"|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\})*\}/gu,
     );
-    for (const [token] of candidates)
+    for (const [token] of matches)
         if (parseDocumentaryReference(token)) return true;
     return false;
 }

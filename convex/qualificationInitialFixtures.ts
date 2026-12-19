@@ -15,8 +15,8 @@ export const initialDocumentaryMaterial = {
     statement:
         "The illustrative fixture describes a researcher capturing and reading documentary material.",
     gap: `${"The retained illustrative material describes documentary preparation. ".repeat(8)}It does not establish customer-level switching costs, operational dependency or independent corroboration for the selected company.`,
-    unfinished:
-        "The customer comparison remains technically unfinished; this is not a finding that supporting evidence is absent.",
+    unperformed:
+        "The customer comparison was not performed for technical reasons; this is not a finding that supporting evidence is absent.",
 } as const;
 
 /** These exact fixture bytes are frozen by both the CLI and the local fixture owner. */

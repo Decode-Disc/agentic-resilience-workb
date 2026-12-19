@@ -642,7 +642,7 @@ test("captured-only material keeps its qualification and membership distinct in 
         ]),
     );
     expect(overview).toMatchObject({
-        collect: { candidates: 9 },
+        collect: { searchResults: 9 },
         reading: { captured: 5 },
         organize: {
             retained: 4,
@@ -854,7 +854,7 @@ test("not-retained unavailable and in-progress captures do not become never-capt
         .withIdentity({ subject: f.userId })
         .query(api.sourcesWorkspace.overview, { runId: f.runId });
     expect(overview).toMatchObject({
-        collect: { candidates: 11 },
+        collect: { searchResults: 11 },
         reading: { captured: 5, notCaptured: 4, unavailable: 1, capturing: 1 },
         organize: {
             retained: 4,
@@ -1285,7 +1285,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 inputHash: "ctrl-1",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             "c-doc": {
@@ -1316,7 +1316,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                                 needs: { "common-context": "blocked" },
                             },
                         },
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },
@@ -1412,7 +1412,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 inputHash: "ctrl-obs",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             "c-obs": {
@@ -1422,7 +1422,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                                 needs: { "common-context": "documentary" },
                             },
                         },
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },

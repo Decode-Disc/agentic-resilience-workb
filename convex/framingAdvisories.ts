@@ -1,7 +1,7 @@
 import {
     type ChronologyReading,
     type ChronologySearchResult,
-    competingLeadFacts,
+    competingSearchResultFacts,
 } from "@convex/domain/framingAdvisories";
 import {
     appendChronologyEvidence,
@@ -12,7 +12,7 @@ import { advisoryValidator } from "@convex/execution/operationContracts";
 import { v } from "convex/values";
 import { internalQuery } from "./_generated/server";
 
-export const competingLeadAdvisory = internalQuery({
+export const competingSearchResultAdvisory = internalQuery({
     args: {
         requestId: v.id("agentOperationRequests"),
         basis: framingEventBasis,
@@ -30,10 +30,10 @@ export const competingLeadAdvisory = internalQuery({
             return null;
         const missionId = request.missionId;
         const authority = { ...request, messageId: request.input.messageId };
-        const leads: ChronologySearchResult[] = [];
+        const searchResults: ChronologySearchResult[] = [];
         const readings: ChronologyReading[] = [];
         const previous = new Set<string>();
-        const code = "unread_competing_leads";
+        const code = "unread_competing_search_results";
         for (const kind of [
             "search_public_context",
             "read_public_context",
@@ -74,11 +74,16 @@ export const competingLeadAdvisory = internalQuery({
                                 previous.add(advisory.factsJson);
                     continue;
                 }
-                appendChronologyEvidence(row, authority, leads, readings);
+                appendChronologyEvidence(
+                    row,
+                    authority,
+                    searchResults,
+                    readings,
+                );
             }
         }
-        const facts = competingLeadFacts(
-            leads,
+        const facts = competingSearchResultFacts(
+            searchResults,
             readings,
             await citedChronologyReadings(ctx, basis),
             basis.kind,

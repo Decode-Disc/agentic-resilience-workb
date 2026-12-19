@@ -12,11 +12,11 @@ import { stableStringify } from "@convex/domain/sourcePassages";
 import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import {
     readSourcesReplay,
-    sourcesReplayCandidates,
+    sourcesReplaySearchResults,
 } from "@convex/qualificationSourceReplay";
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
-    simulatedSourceCandidate,
+    simulatedSourceSearchResult,
     sourcesSimulationEnabled,
 } from "@convex/sourcesSimulation";
 import { v } from "convex/values";
@@ -32,7 +32,7 @@ import {
 } from "./domain/sourcePreparationAuthority";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
 
-const candidateValidator = v.object({
+const searchResultValidator = v.object({
     canonicalUrl: v.string(),
     title: v.string(),
     origin: v.union(v.literal("sec"), v.literal("exa")),
@@ -47,7 +47,7 @@ const candidateValidator = v.object({
     discoveryQueryIndex: v.optional(v.number()),
 });
 
-export const persistCandidates = internalMutation({
+export const persistSearchResults = internalMutation({
     args: {
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -55,7 +55,7 @@ export const persistCandidates = internalMutation({
         executionGeneration: v.number(),
         operationKey: v.string(),
         operationEpoch: v.optional(v.number()),
-        candidates: v.array(candidateValidator),
+        searchResults: v.array(searchResultValidator),
         providerCompletion: v.optional(
             v.object({
                 providerCallId: v.id("providerCalls"),
@@ -96,12 +96,12 @@ export const persistCandidates = internalMutation({
         if (preparationState && !preparationState.preparation.sourcesMission)
             throw sourcePreparationError("discovery_result_invalid");
         const fetchIds = new Set<Id<"secFilingIndexFetches">>();
-        for (const candidate of args.candidates) {
-            if (hasAnalystSourceProvenance(candidate))
+        for (const searchResult of args.searchResults) {
+            if (hasAnalystSourceProvenance(searchResult))
                 throw new Error(
-                    "Discovery candidates cannot have analyst provenance",
+                    "Discovery search results cannot have analyst provenance",
                 );
-            const origin = candidate.publishedDate?.origin;
+            const origin = searchResult.publishedDate?.origin;
             if (origin?.kind === "sec_field" && origin.fetchId)
                 fetchIds.add(origin.fetchId);
         }
@@ -134,23 +134,23 @@ export const persistCandidates = internalMutation({
             if (
                 !work ||
                 args.providerCompletion ||
-                stableStringify(args.candidates) !==
+                stableStringify(args.searchResults) !==
                     stableStringify(
                         (replay
-                            ? sourcesReplayCandidates(replay).slice(
+                            ? sourcesReplaySearchResults(replay).slice(
                                   0,
-                                  args.candidates.length,
+                                  args.searchResults.length,
                               )
-                            : [simulatedSourceCandidate(run._id)]
-                        ).map((candidate) => ({
-                            ...candidate,
+                            : [simulatedSourceSearchResult(run._id)]
+                        ).map((searchResult) => ({
+                            ...searchResult,
                             origin: "exa",
-                            category: "research_lead",
+                            category: "search_result",
                         })),
                     ) ||
                 (replay &&
-                    (args.candidates.length === 0 ||
-                        args.candidates.length > replay.documents.length))
+                    (args.searchResults.length === 0 ||
+                        args.searchResults.length > replay.documents.length))
             )
                 throw sourcePreparationError("discovery_result_invalid");
             await ctx.runQuery(internal.sourcesMission.assertActive, {
@@ -191,14 +191,14 @@ export const persistCandidates = internalMutation({
         for (const {
             publishedAt: _publishedAt,
             publishedDate,
-            ...candidate
-        } of args.candidates) {
+            ...searchResult
+        } of args.searchResults) {
             const existing = await ctx.db
                 .query("sources")
                 .withIndex("by_run_and_url", (query) =>
                     query
                         .eq("runId", run._id)
-                        .eq("canonicalUrl", candidate.canonicalUrl),
+                        .eq("canonicalUrl", searchResult.canonicalUrl),
                 )
                 .unique();
             const dateEvidence = publishedDate ? [publishedDate] : [];
@@ -219,23 +219,24 @@ export const persistCandidates = internalMutation({
             const origin =
                 company &&
                 readingEntry(
-                    candidate.canonicalUrl,
+                    searchResult.canonicalUrl,
                     company.cik,
-                    "exa_candidate",
+                    "exa_search_result",
                 ) === "sec_filing"
                     ? "sec"
-                    : candidate.origin;
+                    : searchResult.origin;
             const sec = company
-                ? storedReadingTarget({ ...candidate, origin }, company.cik).sec
+                ? storedReadingTarget({ ...searchResult, origin }, company.cik)
+                      .sec
                 : undefined;
             const sourceId = await ctx.db.insert("sources", {
                 runId: run._id,
-                ...candidate,
+                ...searchResult,
                 origin,
                 secAccessionNumber:
-                    sec?.accession ?? candidate.secAccessionNumber,
+                    sec?.accession ?? searchResult.secAccessionNumber,
                 secPrimaryDocument:
-                    sec?.primaryDocument ?? candidate.secPrimaryDocument,
+                    sec?.primaryDocument ?? searchResult.secPrimaryDocument,
                 dateEvidence,
                 createdAt: now,
             });
@@ -243,7 +244,7 @@ export const persistCandidates = internalMutation({
                 runId: run._id,
                 corpusRevisionId: revision._id,
                 sourceId,
-                decisionKey: `${args.operationKey}:${candidate.canonicalUrl}`,
+                decisionKey: `${args.operationKey}:${searchResult.canonicalUrl}`,
                 decision: "pending",
                 occurredAt: now,
             });
@@ -270,7 +271,7 @@ export const persistCandidates = internalMutation({
             lifecycleState: run.lifecycleState,
             executionStatus: run.executionStatus,
             stepKey: "discover_sources",
-            messageKey: "source_candidates_persisted",
+            messageKey: "source_search_results_persisted",
             current: total,
             occurredAt: now,
         });
@@ -311,7 +312,7 @@ export const persistCandidates = internalMutation({
     },
 });
 
-export const countCandidates = internalQuery({
+export const countSearchResults = internalQuery({
     args: {
         runId: v.id("researchRuns"),
         executionGeneration: v.number(),
@@ -336,7 +337,7 @@ export const countCandidates = internalQuery({
     },
 });
 
-export const getCandidateCapacity = internalQuery({
+export const getSearchResultCapacity = internalQuery({
     args: {
         runId: v.id("researchRuns"),
         executionGeneration: v.number(),

@@ -95,7 +95,7 @@ const SOURCES_RESOURCE_LIMIT_CODES = {
 /** These codes are deterministic domain refusals — an exhausted allowance or capacity, an analyst-rejected source, or a handed-over preparation — so a reserve caller reports them as a typed refusal. In acquireDocument they come from a rolled-back reserve; on executeSourcesOperation, source_rejected may follow already-consumed work, which only changes the outcome label. */
 export function isSourcesDomainRefusalCode(code: string): boolean {
     return (
-        code === "source_candidate_limit" ||
+        code === "source_search_result_limit" ||
         code === "source_rejected" ||
         code === "preparation_completed" ||
         Object.values(SOURCES_RESOURCE_LIMIT_CODES).some(
@@ -635,7 +635,7 @@ export function summarizeSourcesPreparation(
                 version: need.version,
                 informationPreview: preview(need.information, 128),
                 contributionCount: result?.contributions.length ?? 0,
-                unperformedCount: result?.unfinished.length ?? 0,
+                unperformedCount: result?.unperformed.length ?? 0,
                 gapPreview: preview(result?.gap, 160),
                 gapPreviewComplete:
                     !result?.gap || Array.from(result.gap).length <= 160,
@@ -702,7 +702,7 @@ async function observeCoverageSearch(
             : undefined);
     return {
         requestId,
-        outcome: "unfinished",
+        outcome: "unperformed",
         ...(reasonCode && reasonCode.length <= MAX_POLICY_REASON_CODE_CHARS
             ? { reasonCode }
             : {}),
@@ -849,12 +849,11 @@ export async function readPreparedNeed(
                         ...contribution,
                         permittedUse:
                             contribution.needs[needId] ?? ("blocked" as const),
-                        controlRestrictions:
-                            contribution.controlRestrictions.filter(
-                                (restriction) =>
-                                    restriction.needIds.includes(null) ||
-                                    restriction.needIds.includes(needId),
-                            ),
+                        restrictions: contribution.restrictions.filter(
+                            (restriction) =>
+                                restriction.needIds.includes(null) ||
+                                restriction.needIds.includes(needId),
+                        ),
                         useStatus:
                             contribution.needs[needId] &&
                             contribution.needs[needId] !== "blocked"
@@ -1005,7 +1004,7 @@ export async function controlledSourcesContributions(
                 controlTaskId: qualification.controlTaskId,
                 limitations: [],
                 ...(control
-                    ? { restrictionCount: control.objections.length }
+                    ? { restrictionCount: control.restrictions.length }
                     : {}),
                 ...(historicalExamination
                     ? { examination: historicalExamination }
@@ -1022,9 +1021,9 @@ export async function controlledSourcesContributions(
                             control,
                             contribution.id,
                         );
-                        const controlRestrictions =
-                            control?.objections.flatMap((objection) => {
-                                const needIds = objection.targets.flatMap(
+                        const restrictions =
+                            control?.restrictions.flatMap((restriction) => {
+                                const needIds = restriction.targets.flatMap(
                                     (target) =>
                                         target.contributionId ===
                                         contribution.id
@@ -1033,7 +1032,7 @@ export async function controlledSourcesContributions(
                                 );
                                 if (!needIds.length) return [];
                                 const reason = documentaryExplanation(
-                                    objection.diagnostic,
+                                    restriction.diagnostic,
                                 );
                                 const diagnosticPreview =
                                     reason === null
@@ -1044,7 +1043,7 @@ export async function controlledSourcesContributions(
                                 return [
                                     {
                                         needIds,
-                                        maximumUse: objection.maximumUse,
+                                        maximumUse: restriction.maximumUse,
                                         diagnosticPreview,
                                         diagnosticComplete:
                                             diagnosticPreview === reason,
@@ -1061,7 +1060,7 @@ export async function controlledSourcesContributions(
                             ),
                             permittedUse,
                             needs,
-                            controlRestrictions,
+                            restrictions,
                             useStatus:
                                 permittedUse === "blocked"
                                     ? ("inspection_only" as const)
@@ -1210,7 +1209,7 @@ export async function assertSourcesCompletionCapacity(
 ) {
     const needOutcomes = data.needs.map((need) => ({
         needId: need.id,
-        unfinished: [],
+        unperformed: [],
         workRequestIds: data.work
             .filter((work) => work.needIds.includes(need.id))
             .map((work) => work.requestId),
@@ -1244,7 +1243,7 @@ export async function assertSourcesCompletionCapacity(
                     ? [
                           {
                               requestId: work.requestId,
-                              outcome: "unfinished",
+                              outcome: "unperformed",
                               reasonCode: "x".repeat(
                                   MAX_POLICY_REASON_CODE_CHARS,
                               ),
@@ -1411,9 +1410,9 @@ export function sourcesCompletionAccounting(
                 "Copy an ID from the current needs.",
                 "sources_need_invalid",
             );
-        if (outcome.unfinished.some((text) => !text.trim()))
+        if (outcome.unperformed.some((text) => !text.trim()))
             add(
-                `${path}.unfinished`,
+                `${path}.unperformed`,
                 "Nonempty explanations of work not completed; omit blank entries.",
                 "sources_need_invalid",
             );
@@ -1640,7 +1639,7 @@ export async function prepareSourcesMaterial(
                 )
             );
         };
-        const unfinishedRequestIds: Id<"agentOperationRequests">[] = [];
+        const unperformedRequestIds: Id<"agentOperationRequests">[] = [];
         let examinedNeed = false;
         const readings: NonNullable<
             Infer<
@@ -1749,7 +1748,7 @@ export async function prepareSourcesMaterial(
                 request.outcome?.kind !== "success"
             ) {
                 if (!request || !recoveredSubmission(request))
-                    unfinishedRequestIds.push(requestId);
+                    unperformedRequestIds.push(requestId);
             } else if (
                 (
                     [
@@ -1763,16 +1762,16 @@ export async function prepareSourcesMaterial(
             )
                 examinedNeed = true;
         }
-        if (unfinishedRequestIds.length && !outcome.unfinished.length)
+        if (unperformedRequestIds.length && !outcome.unperformed.length)
             invalid(
                 outcome,
-                "sources_work_unfinished",
-                `Explain unperformed work for request IDs ${unfinishedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
+                "sources_work_unperformed",
+                `Explain unperformed work for request IDs ${unperformedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
             );
         if (
             !coveredNeeds.has(outcome.needId) &&
             !outcome.gap &&
-            !outcome.unfinished.length
+            !outcome.unperformed.length
         )
             invalid(
                 outcome,
@@ -1786,10 +1785,10 @@ export async function prepareSourcesMaterial(
                 "documentary_gap_not_examined",
                 "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to the examined material; otherwise record unperformed work.",
             );
-        if (!outcome.workRequestIds.length && !outcome.unfinished.length)
+        if (!outcome.workRequestIds.length && !outcome.unperformed.length)
             invalid(
                 outcome,
-                "sources_work_unfinished",
+                "sources_work_unperformed",
                 "Explain unperformed work explicitly; unperformed, failed or unknown work is not a documentary gap.",
             );
     }
@@ -1817,7 +1816,7 @@ export async function prepareSourcesMaterial(
     > = {
         version: 1 as const,
         needListRevision: data.needListRevision,
-        outcome: response.needs.some((n) => n.unfinished.length)
+        outcome: response.needs.some((n) => n.unperformed.length)
             ? documents.length
                 ? "partial"
                 : "blocked"

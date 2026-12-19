@@ -173,7 +173,7 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
             kind: "complete",
             needs: activeWork.needs.map((need) => ({
                 needId: need.id,
-                unfinished: [
+                unperformed: [
                     "Simulation only; real documentary needs remain unqualified.",
                 ],
             })),

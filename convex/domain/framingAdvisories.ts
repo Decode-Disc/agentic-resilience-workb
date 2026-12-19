@@ -29,8 +29,8 @@ export function comparisonDate({ dates }: ChronologyReading) {
 }
 
 /** Returns canonical documentary facts for an open candidate comparison. */
-export function competingLeadFacts(
-    leads: ChronologySearchResult[],
+export function competingSearchResultFacts(
+    searchResults: ChronologySearchResult[],
     readings: ChronologyReading[],
     cited: ChronologyReading[],
     basis: "open" | "public" | "unresolved_event" = "open",
@@ -56,7 +56,7 @@ export function competingLeadFacts(
         date: ComparisonDate | undefined,
         reason: "unread" | "uncited",
     ) {
-        if (date && !dates.every((candidate) => newer(date, candidate))) return;
+        if (date && !dates.every((citedDate) => newer(date, citedDate))) return;
         facts.push({
             url,
             title,
@@ -64,13 +64,14 @@ export function competingLeadFacts(
             reason: date ? reason : "undated",
         });
     }
-    for (const lead of leads) {
-        const url = canonicalFramingUrl(lead.url);
+    for (const searchResult of searchResults) {
+        const url = canonicalFramingUrl(searchResult.url);
         if (url && !citedUrls.has(url) && !readUrls.has(url))
             add(
                 url,
-                lead.title,
-                lead.publishedDate ?? parseProviderDate(lead.publishedAt ?? ""),
+                searchResult.title,
+                searchResult.publishedDate ??
+                    parseProviderDate(searchResult.publishedAt ?? ""),
                 "unread",
             );
     }
@@ -95,7 +96,7 @@ export function competingLeadFacts(
               candidateDates: [
                   ...new Set(dates.map((date) => date.value)),
               ].sort(),
-              leads: facts.filter(
+              searchResults: facts.filter(
                   (item, index) =>
                       JSON.stringify(item) !== JSON.stringify(facts[index - 1]),
               ),

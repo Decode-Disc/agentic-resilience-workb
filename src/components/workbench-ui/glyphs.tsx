@@ -199,7 +199,7 @@ const nodes = {
             },
         ],
     ],
-    unfinished: [
+    unperformed: [
         [
             "path",
             {
@@ -252,7 +252,7 @@ const nodes = {
             },
         ],
     ],
-    "unfinished-check": [
+    "unperformed-check": [
         [
             "circle",
             {
@@ -547,7 +547,7 @@ export function ReadingGlyph({
     );
 }
 
-/** Candidates never captured: an open lead, drawn as a faint hatch rather than a failure. */
+/** Search results never captured: an open search result, drawn as a faint hatch rather than a failure. */
 const notCapturedColor =
     "repeating-linear-gradient(135deg, color-mix(in oklab, var(--foreground) 14%, transparent) 0 2px, transparent 2px 5px)";
 

@@ -171,7 +171,7 @@ test("new documentary examinations bind provider findings to the submitted ident
     });
     expect(result).toMatchObject({
         status: "succeeded",
-        output: { findings: { [contribution.id]: value }, objections: [] },
+        output: { findings: { [contribution.id]: value }, restrictions: [] },
     });
     expect(wire).toMatchObject({
         messages: expect.arrayContaining([
@@ -484,7 +484,7 @@ test.each([
     if (permittedUse === "blocked" && needUse === "blocked") {
         expect(result).toMatchObject({
             status: "succeeded",
-            output: { findings: response.findings, objections: [] },
+            output: { findings: response.findings, restrictions: [] },
         });
     } else {
         expect(result).toMatchObject({
@@ -541,12 +541,12 @@ test("an examination keeps a faithful vendor argument while restricting its outc
         status: "succeeded",
         output: {
             findings: response.findings,
-            objections: response.restrictions,
+            restrictions: response.restrictions,
         },
     });
 });
 
-test("a reply carrying restrictions is retained as stored objections, and one carrying objections is refused", async () => {
+test("a reply carrying restrictions is retained as stored restrictions, and one carrying objections is refused", async () => {
     const restriction = {
         targets: [
             { contributionId: contribution.id, needId: "common-context" },
@@ -574,10 +574,10 @@ test("a reply carrying restrictions is retained as stored objections, and one ca
     );
     expect(accepted).toMatchObject({
         status: "succeeded",
-        output: { findings, objections: [restriction] },
+        output: { findings, restrictions: [restriction] },
     });
     assert(accepted.status === "succeeded");
-    expect(accepted.output).not.toHaveProperty("restrictions");
+    expect(accepted.output).not.toHaveProperty("objections");
 
     const refused = await examineDocumentaryContributions(input, currentRoute, {
         authority: modelAttemptAuthority(),
@@ -773,7 +773,7 @@ test("the examiner gets the documentary method and can retain a restriction with
     expect(result).toMatchObject({
         status: "succeeded",
         output: {
-            objections: [{ maximumUse: "context_only", diagnostic: null }],
+            restrictions: [{ maximumUse: "context_only", diagnostic: null }],
         },
     });
     expect(JSON.stringify(system)).toContain(

@@ -22,8 +22,8 @@ const treatments = {
     "no-retained": {
         icon: "lock",
     },
-    unfinished: {
-        icon: "unfinished",
+    unperformed: {
+        icon: "unperformed",
     },
     interruption: {
         icon: "warning",
@@ -39,12 +39,12 @@ export interface OutcomeCardProps {
 /** Named presentation states; the caller supplies the outcome and its explanation. */
 export function OutcomeCard({ kind, title, children, next }: OutcomeCardProps) {
     const treatment = treatments[kind];
-    const unfinished = kind === "unfinished" || kind === "interruption";
+    const unperformed = kind === "unperformed" || kind === "interruption";
     return (
         <div
             data-outcome={kind}
             className={cn(
-                unfinished ? "wb-dashed" : "wb-glass",
+                unperformed ? "wb-dashed" : "wb-glass",
                 kind === "pending" && "wb-waits",
                 styles.outcome,
             )}>

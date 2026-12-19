@@ -180,7 +180,7 @@ test.each([
                 canonicalUrl: `https://example.com/instruction-capacity-${i}`,
                 title: `Document ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 createdAt: 1,
             });
             const captureId = await ctx.db.insert("sourceCaptures", {
@@ -331,7 +331,7 @@ test.each([
             needListRevision: preparation.sourcesMission.needListRevision,
             needs: originalNeeds.map((needId) => ({
                 needId,
-                unfinished: [],
+                unperformed: [],
                 workRequestIds: requestIds,
             })),
         });
@@ -586,7 +586,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
         kind: "complete" as const,
         needs: data.needs.map((n) => ({
             needId: n.id,
-            unfinished: ["Documentary examination remains unfinished."],
+            unperformed: ["Documentary examination remains unfinished."],
         })),
     };
     const preparedResult = await prepareSourcesResult(f.t, authority, response);
@@ -697,7 +697,7 @@ test.each([
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: ["Examination remains unavailable."],
+                        unperformed: ["Examination remains unavailable."],
                     },
                 ],
             },

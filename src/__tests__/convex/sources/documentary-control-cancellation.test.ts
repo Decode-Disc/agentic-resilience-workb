@@ -33,7 +33,7 @@ test.each([
         ],
     },
     { reasons: [null] },
-])("scoped objections preserve independent reasons or explicit absence through handoff ($reasons)", async ({
+])("scoped restrictions preserve independent reasons or explicit absence through handoff ($reasons)", async ({
     reasons,
 }) => {
     expect(await lookup("openrouter.ai")).toEqual([
@@ -144,7 +144,7 @@ test.each([
         receipt.valueJson,
     );
     expect(value).toMatchObject({
-        controlVersion: 2,
+        controlVersion: 3,
         reference: expect.any(String),
         restrictionCount: reasons.length,
         needOrder: ["common-context", outcomes],
@@ -196,7 +196,7 @@ test.each([
     expect(workspaceReading?.contributions).toEqual([
         expect.objectContaining({
             diagnostic: "Faithful to the publisher description.",
-            objections: reasons.map((diagnosticPreview) =>
+            restrictions: reasons.map((diagnosticPreview) =>
                 expect.objectContaining({ diagnosticPreview }),
             ),
             needs: {
@@ -259,10 +259,10 @@ test.each([
             response: {
                 kind: "complete",
                 needs: [
-                    { needId: "common-context", unfinished: [] },
+                    { needId: "common-context", unperformed: [] },
                     {
                         needId: outcomes,
-                        unfinished: [
+                        unperformed: [
                             "Independent outcomes research is still needed.",
                         ],
                     },
@@ -292,7 +292,7 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "attributed_argument_only",
-                            controlRestrictions: [],
+                            restrictions: [],
                         },
                     ],
                 },
@@ -307,11 +307,10 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "blocked",
-                            controlRestrictions: reasons.map(
-                                (diagnosticPreview) =>
-                                    expect.objectContaining({
-                                        diagnosticPreview,
-                                    }),
+                            restrictions: reasons.map((diagnosticPreview) =>
+                                expect.objectContaining({
+                                    diagnosticPreview,
+                                }),
                             ),
                         },
                     ],

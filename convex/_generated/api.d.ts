@@ -214,12 +214,12 @@ import type * as integrations_approvedSourceRetrieval from "../integrations/appr
 import type * as integrations_documentaryControl from "../integrations/documentaryControl.js";
 import type * as integrations_evidenceNormalization from "../integrations/evidenceNormalization.js";
 import type * as integrations_exa from "../integrations/exa.js";
-import type * as integrations_exaCandidateValidation from "../integrations/exaCandidateValidation.js";
 import type * as integrations_exaConfiguration from "../integrations/exaConfiguration.js";
 import type * as integrations_exaContentsClient from "../integrations/exaContentsClient.js";
 import type * as integrations_exaEvidence from "../integrations/exaEvidence.js";
 import type * as integrations_exaSdkSearch from "../integrations/exaSdkSearch.js";
 import type * as integrations_exaSearchClient from "../integrations/exaSearchClient.js";
+import type * as integrations_exaSearchResultValidation from "../integrations/exaSearchResultValidation.js";
 import type * as integrations_modelCapacity from "../integrations/modelCapacity.js";
 import type * as integrations_modelInput from "../integrations/modelInput.js";
 import type * as integrations_modelRouting from "../integrations/modelRouting.js";
@@ -518,12 +518,12 @@ declare const fullApi: ApiFromModules<{
   "integrations/documentaryControl": typeof integrations_documentaryControl;
   "integrations/evidenceNormalization": typeof integrations_evidenceNormalization;
   "integrations/exa": typeof integrations_exa;
-  "integrations/exaCandidateValidation": typeof integrations_exaCandidateValidation;
   "integrations/exaConfiguration": typeof integrations_exaConfiguration;
   "integrations/exaContentsClient": typeof integrations_exaContentsClient;
   "integrations/exaEvidence": typeof integrations_exaEvidence;
   "integrations/exaSdkSearch": typeof integrations_exaSdkSearch;
   "integrations/exaSearchClient": typeof integrations_exaSearchClient;
+  "integrations/exaSearchResultValidation": typeof integrations_exaSearchResultValidation;
   "integrations/modelCapacity": typeof integrations_modelCapacity;
   "integrations/modelInput": typeof integrations_modelInput;
   "integrations/modelRouting": typeof integrations_modelRouting;

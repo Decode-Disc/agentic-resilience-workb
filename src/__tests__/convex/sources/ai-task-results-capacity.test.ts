@@ -107,8 +107,8 @@ test("insertAiTaskResult and patchAiTaskResultOutput enforce CONVEX_MAX_DOCUMENT
         inputHash: "k".repeat(hashLength),
         examination: {
             state: "examined" as const,
-            contractVersion: 2 as const,
-            control: { objections: [], findings: {} },
+            contractVersion: 3 as const,
+            control: { restrictions: [], findings: {} },
         },
     });
     const basePatchBytes = getDocumentSize({

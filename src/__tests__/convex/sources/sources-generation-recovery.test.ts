@@ -39,7 +39,7 @@ async function seedFramedSources() {
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
-            unfinished: ["Preparation remains unfinished."],
+            unperformed: ["Preparation remains unfinished."],
         })),
     };
     return { f, preparation, completion };

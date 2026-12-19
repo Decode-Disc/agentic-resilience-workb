@@ -21,7 +21,7 @@ test("acquisitions of one mission start one at a time", async () => {
                 canonicalUrl: `https://example.com/concurrent-${i}`,
                 title: `Candidate ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 createdAt: 1,
             }),
         );

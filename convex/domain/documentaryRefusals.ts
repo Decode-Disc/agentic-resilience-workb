@@ -93,7 +93,7 @@ export const documentaryRefusals = defineRefusalCatalog({
         diagnostic:
             "Use a reference from an adopted observation in this mission. No document was read by this refused operation.",
     },
-    source_candidate_invalid: {
+    source_search_result_invalid: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
@@ -271,7 +271,7 @@ export const documentaryRefusals = defineRefusalCatalog({
         diagnostic:
             "The retrieval search reached its search-result limit. Narrow the query or target specific documents, then retry.",
     },
-    source_candidate_limit: {
+    source_search_result_limit: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:

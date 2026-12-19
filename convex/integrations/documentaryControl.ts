@@ -4,11 +4,11 @@ import {
     documentaryControlFeedback,
     documentaryControlIssue,
     documentaryPermittedUses,
-    mergeRepeatedObjections,
+    mergeRepeatedRestrictions,
 } from "@convex/domain/documentaryUsePolicy";
 import type {
     DocumentaryContribution,
-    DocumentaryControlV2,
+    DocumentaryControlV3,
     documentaryNeedValidator,
 } from "@convex/domain/sourcesContracts";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
@@ -46,7 +46,7 @@ const restrictions = (diagnostic: z.ZodType<string | null>) =>
 
 export type DocumentaryControlAttempt = AttemptReceipt &
     (
-        | { status: "succeeded"; output: DocumentaryControlV2 }
+        | { status: "succeeded"; output: DocumentaryControlV3 }
         | { status: "failed"; errorCode: string; retryable: boolean }
     );
 
@@ -153,10 +153,7 @@ export async function examineDocumentaryContributions(
     });
     if (attempt.status === "failed") return attempt;
     const { value: reply, assistantOutput, ...receipt } = attempt;
-    const value = mergeRepeatedObjections({
-        findings: reply.findings,
-        objections: reply.restrictions,
-    });
+    const value = mergeRepeatedRestrictions(reply);
     const issue = documentaryControlIssue(input.contributions, value);
     if (issue)
         return {

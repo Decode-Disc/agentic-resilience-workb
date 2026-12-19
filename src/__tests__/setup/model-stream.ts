@@ -118,7 +118,7 @@ export function scopedFixtureControl(
         permittedUse: import("@convex/domain/sourcesContracts").DocumentaryUse;
         diagnostic: string;
     }[],
-): import("@convex/domain/sourcesContracts").DocumentaryControlV2 {
+): import("@convex/domain/sourcesContracts").DocumentaryControlV3 {
     return {
         findings: Object.fromEntries(
             findings.map(({ contributionId, ...finding }) => [
@@ -135,7 +135,7 @@ export function scopedFixtureControl(
                 },
             ]),
         ),
-        objections: [],
+        restrictions: [],
     };
 }
 

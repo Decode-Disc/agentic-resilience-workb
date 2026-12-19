@@ -409,19 +409,22 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         messageId: message._id,
         query: "latest announcement",
     });
-    const candidate = search.candidates.find(({ url }: { url: string }) =>
+    const searchResult = search.searchResults.find(({ url }: { url: string }) =>
         url.includes(
             "ir.cccis.com/news-releases/news-release-details/ccc-launches-",
         ),
     );
-    assert(candidate?.reference);
+    assert(searchResult?.reference);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: active.missionId,
             expectedGeneration: 1,
             cause: "acquire-reinspection",
-            input: { kind: "acquire_document", reference: candidate.reference },
+            input: {
+                kind: "acquire_document",
+                reference: searchResult.reference,
+            },
         },
     );
     await dispatchFixtureOperation(f.t, { requestId, expectedGeneration: 1 });
@@ -819,7 +822,7 @@ test.each([
                         needs: state.activeWork.needs.map(
                             (need: { id: string }) => ({
                                 needId: need.id,
-                                unfinished: [
+                                unperformed: [
                                     "Offline fixture ends before documentary collection.",
                                 ],
                             }),
@@ -1240,10 +1243,12 @@ test.each([
         const result = JSON.parse(searched.valueJson);
         expect(result.replayCorpusHash).toBe(replay.materialHash);
         expect(
-            result.candidates.map((lead: { url: string }) => lead.url),
+            result.searchResults.map(
+                (searchResult: { url: string }) => searchResult.url,
+            ),
         ).toEqual(replay.documents.map((doc) => doc.url));
-        expect(result.candidates[0]).not.toHaveProperty("text");
-        const first = result.candidates[0];
+        expect(result.searchResults[0]).not.toHaveProperty("text");
+        const first = result.searchResults[0];
         assert(first?.reference);
         const id = await f.t.mutation(internal.execution.operations.enqueue, {
             missionId: active.missionId,

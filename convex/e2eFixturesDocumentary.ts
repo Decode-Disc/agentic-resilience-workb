@@ -7,8 +7,7 @@ import { sourceCaptureScopeKey } from "./domain/sourceRetrievalPolicy";
 import { initializeSources } from "./domain/sources";
 import { readEffectiveDeploymentSettings } from "./deploymentSettingsEffective";
 import {
-    type DocumentaryControlV2,
-    modelFacingDocumentaryControl,
+    type DocumentaryControlV3,
     SOURCES_PROTOCOL,
 } from "./domain/sourcesContracts";
 import {
@@ -268,8 +267,8 @@ export async function seedDocumentaryRevision(
                         },
                     },
                 },
-                objections: [],
-            } as DocumentaryControlV2,
+                restrictions: [],
+            } as DocumentaryControlV3,
             uses: [
                 {
                     id: "speed",
@@ -302,8 +301,8 @@ export async function seedDocumentaryRevision(
                         },
                     },
                 },
-                objections: [],
-            } as DocumentaryControlV2,
+                restrictions: [],
+            } as DocumentaryControlV3,
             uses: [
                 {
                     id: "speed",
@@ -343,8 +342,8 @@ export async function seedDocumentaryRevision(
                         },
                     },
                 },
-                objections: [],
-            } as DocumentaryControlV2,
+                restrictions: [],
+            } as DocumentaryControlV3,
             uses: [
                 {
                     id: "speed",
@@ -376,7 +375,7 @@ export async function seedDocumentaryRevision(
             sourceCaptureId: captureId,
             taskType: "documentary_control",
             executionMode: "showcase",
-            schemaVersion: "documentary-control-v2",
+            schemaVersion: "documentary-control-v3",
             adapterVersion: "fixture",
             inputHash: `documentary-control-fixture:${index}`,
             createdAt: now + index,
@@ -389,7 +388,7 @@ export async function seedDocumentaryRevision(
                 inputHash: `documentary-control-fixture:${index}`,
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: revision.control,
                 },
             },
@@ -431,7 +430,7 @@ export async function seedDocumentaryRevision(
                 contentHash,
                 contributions: revision.contributions,
                 controlTaskId: controlId,
-                control: modelFacingDocumentaryControl(revision.control),
+                control: revision.control,
             },
         });
         const requestId = await ctx.runMutation(
@@ -445,7 +444,7 @@ export async function seedDocumentaryRevision(
                 logicalKey: `documentary-fixture:${fixtureKey}:${index}`,
                 valueJson: JSON.stringify({
                     taskId: qualificationId,
-                    controlVersion: 2,
+                    controlVersion: 3,
                     reference,
                     restrictionCount: 0,
                     needOrder: ["common-context", "customer-outcomes"],

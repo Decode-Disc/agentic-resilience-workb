@@ -3,7 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import type {
     DocumentaryContribution,
-    DocumentaryControlV2,
+    DocumentaryControlV3,
     documentarySubmissionValue,
     qualificationSubmissionInput,
 } from "@convex/domain/sourcesContracts";
@@ -231,7 +231,7 @@ export function fixtureExaminationReply(
     init: RequestInit | undefined,
     makeControl: (
         contributions: DocumentaryContribution[],
-    ) => DocumentaryControlV2,
+    ) => DocumentaryControlV3,
 ) {
     const wire = JSON.parse(String(init?.body));
     const input = JSON.parse(wire.messages.at(-1).content);
@@ -246,7 +246,7 @@ export function fixtureExaminationReply(
                     role: "assistant",
                     content: JSON.stringify({
                         findings: control.findings,
-                        restrictions: control.objections,
+                        restrictions: control.restrictions,
                     }),
                 },
                 finish_reason: "stop",
@@ -269,7 +269,7 @@ export async function submitDocumentaryRevision(
     },
     makeControl: (
         contributions: DocumentaryContribution[],
-    ) => DocumentaryControlV2,
+    ) => DocumentaryControlV3,
 ) {
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,

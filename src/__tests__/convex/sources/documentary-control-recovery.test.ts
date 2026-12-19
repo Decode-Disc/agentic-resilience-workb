@@ -8,7 +8,7 @@ import {
     lookup,
 } from "@/__tests__/setup/documentary-control";
 
-import type { DocumentaryControlV2 } from "@convex/domain/sourcesContracts";
+import type { DocumentaryControlV3 } from "@convex/domain/sourcesContracts";
 import { executePreparationModel } from "@convex/sources/preparationModel";
 import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
@@ -735,7 +735,7 @@ test("Sources controls the capture cited before a newer capture was registered",
             expectedGeneration: 4,
             response: {
                 kind: "complete",
-                needs: [{ needId: "common-context", unfinished: [] }],
+                needs: [{ needId: "common-context", unperformed: [] }],
             },
         },
     );
@@ -1197,7 +1197,7 @@ test.each([
     ["unknown need", "documentary_control_target_invalid"],
     ["duplicate target", "documentary_control_target_invalid"],
     [
-        "duplicate target after a repeated objection",
+        "duplicate target after a repeated restriction",
         "documentary_control_target_invalid",
     ],
     ["blank diagnostic", "documentary_control_restriction_invalid"],
@@ -1220,29 +1220,29 @@ test.each([
             const finding = control.findings[id];
             assert(finding);
             const target = { contributionId: id, needId: "common-context" };
-            const objection = {
+            const restriction = {
                 targets: [target],
                 maximumUse: "blocked" as const,
                 diagnostic: "Limited evidence",
             };
             if (defect === "unknown need")
-                control.objections = [
+                control.restrictions = [
                     {
-                        ...objection,
+                        ...restriction,
                         targets: [{ ...target, needId: "foreign-need" }],
                     },
                 ];
             else if (defect === "duplicate target")
-                control.objections = [
-                    { ...objection, targets: [target, target] },
+                control.restrictions = [
+                    { ...restriction, targets: [target, target] },
                 ];
-            else if (defect === "duplicate target after a repeated objection")
-                control.objections = [
-                    objection,
-                    { ...objection, targets: [target, target] },
+            else if (defect === "duplicate target after a repeated restriction")
+                control.restrictions = [
+                    restriction,
+                    { ...restriction, targets: [target, target] },
                 ];
             else if (defect === "blank diagnostic")
-                control.objections = [{ ...objection, diagnostic: "  " }];
+                control.restrictions = [{ ...restriction, diagnostic: "  " }];
             else finding.needs["common-context"] = "blocked";
             return control;
         }),
@@ -1278,9 +1278,11 @@ test.each([
     });
 });
 
-/** Dispatches one examination whose reply carries the given objections, and returns the retained objections. */
-async function retainedObjections(
-    objections: (contributionId: string) => DocumentaryControlV2["objections"],
+/** Dispatches one examination whose reply carries the given restrictions, and returns the retained restrictions. */
+async function retainedRestrictions(
+    restrictions: (
+        contributionId: string,
+    ) => DocumentaryControlV3["restrictions"],
 ) {
     const f = await fixture();
     vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
@@ -1295,7 +1297,7 @@ async function retainedObjections(
                     diagnostic: "Exact passage",
                 },
             ]);
-            control.objections = objections(contribution.id);
+            control.restrictions = restrictions(contribution.id);
             return control;
         }),
     );
@@ -1319,7 +1321,7 @@ async function retainedObjections(
     const output = state.controls[0]?.output;
     assert(output?.kind === "documentary_control");
     assert("control" in output.examination);
-    return output.examination.control.objections;
+    return output.examination.control.restrictions;
 }
 
 const limitedEvidence = (contributionId: string) => ({
@@ -1328,24 +1330,24 @@ const limitedEvidence = (contributionId: string) => ({
     diagnostic: "Limited evidence",
 });
 
-test("the scheduled examiner merges repeated objections instead of refusing the reply", async () => {
+test("the scheduled examiner merges repeated restrictions instead of refusing the reply", async () => {
     let contributionId = "";
-    const objections = await retainedObjections((id) => {
+    const restrictions = await retainedRestrictions((id) => {
         contributionId = id;
-        const objection = limitedEvidence(id);
+        const restriction = limitedEvidence(id);
         return [
-            objection,
+            restriction,
             {
-                ...objection,
+                ...restriction,
                 targets: [
-                    ...objection.targets,
+                    ...restriction.targets,
                     { contributionId: id, needId: null },
                 ],
                 diagnostic: " Limited evidence ",
             },
         ];
     });
-    expect(objections).toEqual([
+    expect(restrictions).toEqual([
         {
             targets: [
                 { contributionId, needId: "common-context" },
@@ -1360,12 +1362,12 @@ test("the scheduled examiner merges repeated objections instead of refusing the 
 test.each([
     ["maximum use", { maximumUse: "context_only" }],
     ["explanation", { diagnostic: "A different limit" }],
-] as const)("objections with a different %s stay separate", async (_label, difference) => {
-    const objections = await retainedObjections((id) => [
+] as const)("restrictions with a different %s stay separate", async (_label, difference) => {
+    const restrictions = await retainedRestrictions((id) => [
         limitedEvidence(id),
         { ...limitedEvidence(id), ...difference },
     ]);
-    expect(objections).toHaveLength(2);
+    expect(restrictions).toHaveLength(2);
 });
 
 test("losing the acknowledgement of failed reply retention completes with the retained failure", async () => {

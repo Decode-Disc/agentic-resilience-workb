@@ -245,7 +245,7 @@ async function recoveredSubmission(
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds: [failed.requestId, replacement.requestId],
                 },
             ],
@@ -266,7 +266,7 @@ test.each([
         needs: [
             {
                 needId: "common-context",
-                unfinished: [],
+                unperformed: [],
                 workRequestIds: [f.failedId, f.replacementId],
             },
         ],
@@ -281,7 +281,7 @@ test.each([
         .withIdentity({ subject: f.userId })
         .query(api.sourcesWorkspace.overview, { runId: f.runId });
     expect(overview?.needs).toMatchObject([
-        { id: "common-context", outcome: "prepared", unfinished: [] },
+        { id: "common-context", outcome: "prepared", unperformed: [] },
     ]);
     expect(await f.t.run((ctx) => ctx.db.get(f.failedId))).toMatchObject({
         status: "completed",
@@ -298,7 +298,7 @@ test.each([
     "running request",
     "unknown request",
     "missing outcome",
-] as const)("resubmission leaves explicit unfinished work for %s", async (scenario) => {
+] as const)("resubmission leaves explicit unperformed work for %s", async (scenario) => {
     const f = await recoveredSubmission();
     await f.t.run(async (ctx) => {
         const failed = await ctx.db.get(f.failedId);
@@ -335,7 +335,7 @@ test.each([
                 f.completion.needs = [
                     {
                         needId: "common-context",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [f.failedId],
                     },
                 ];
@@ -391,7 +391,7 @@ test.each([
             code:
                 scenario === "different run"
                     ? "sources_work_invalid"
-                    : "sources_work_unfinished",
+                    : "sources_work_unperformed",
             issues: expect.arrayContaining([
                 {
                     path: "needs[0]",
@@ -486,7 +486,7 @@ test("capacity planning preserves independent qualification when earlier contrib
             canonicalUrl: "https://example.com/independent",
             title: "Independent document",
             origin: "exa",
-            category: "research_lead",
+            category: "search_result",
             createdAt: 1,
         });
         const captureId = await ctx.db.insert("sourceCaptures", {
@@ -531,7 +531,7 @@ test("capacity planning preserves independent qualification when earlier contrib
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds:
                         preparation.sourcesMission?.work.map(
                             (w) => w.requestId,
@@ -712,7 +712,7 @@ test.each([
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     workRequestIds: [
                         qualification.requestId,
                         requestId,
@@ -811,7 +811,7 @@ test("one examination loads a shared capture once and supplies each exact contex
     });
 });
 
-test("controlled material is handed off partially with exact contribution versions and unfinished work", async () => {
+test("controlled material is handed off partially with exact contribution versions and unperformed work", async () => {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const f = await seedCapturedSources();
@@ -851,7 +851,7 @@ test("controlled material is handed off partially with exact contribution versio
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [
+                    unperformed: [
                         "An independent source has not yet been examined.",
                     ],
                     workRequestIds: [requestId],
@@ -898,10 +898,10 @@ test("controlled material is handed off partially with exact contribution versio
         response: {
             kind: "complete",
 
-            needs: material.needs.map(({ needId, gap, unfinished }) => ({
+            needs: material.needs.map(({ needId, gap, unperformed }) => ({
                 needId,
                 gap,
-                unfinished,
+                unperformed,
             })),
         },
     });
@@ -931,7 +931,7 @@ test("controlled material is handed off partially with exact contribution versio
     });
 });
 
-test("missing control configuration retains unfinished work and creates no qualified material", async () => {
+test("missing control configuration retains unperformed work and creates no qualified material", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "");
     const f = await seedCapturedSources();
     const { requestId, outcome } = await qualify(f);
@@ -956,7 +956,7 @@ test("missing control configuration retains unfinished work and creates no quali
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [requestId, other.requestId],
                     },
                 ],
@@ -964,7 +964,7 @@ test("missing control configuration retains unfinished work and creates no quali
         ),
     ).rejects.toMatchObject({
         data: {
-            code: "sources_work_unfinished",
+            code: "sources_work_unperformed",
             issues: [
                 {
                     path: "needs[0]",
@@ -1066,7 +1066,7 @@ test("need outcomes can reference canonical shared readings without duplicating 
                 {
                     needId: "common-context",
                     workRequestIds: [requestId],
-                    unfinished: ["Qualification has not been performed."],
+                    unperformed: ["Qualification has not been performed."],
                 },
             ],
         }),
@@ -1076,7 +1076,7 @@ test("need outcomes can reference canonical shared readings without duplicating 
         needs: [
             {
                 workRequestIds: [requestId],
-                unfinished: ["Qualification has not been performed."],
+                unperformed: ["Qualification has not been performed."],
             },
         ],
     });

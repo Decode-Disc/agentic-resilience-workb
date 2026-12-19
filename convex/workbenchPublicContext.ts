@@ -4,7 +4,7 @@ import {
     canonicalFramingUrl,
     confirmedFramingFiling,
     messageSuppliesFramingUrl,
-    observedFramingCandidate,
+    observedFramingSearchResult,
     requireFramingAcquisitionRequest,
 } from "@convex/domain/documentaryAccess";
 import {
@@ -148,7 +148,7 @@ export async function requirePublicContextRequest(
             ))
     )
         throw executionError("instruction_not_authorized");
-    let selectedCandidate:
+    let selectedSearchResult:
         | {
               url: string;
               publishedAt?: string | null;
@@ -157,10 +157,10 @@ export async function requirePublicContextRequest(
         | undefined;
     if (
         request.input.kind === "read_public_context" &&
-        request.input.target.kind === "candidate"
+        request.input.target.kind === "searchResult"
     ) {
         const { searchId, index } = request.input.target;
-        selectedCandidate = await observedFramingCandidate(
+        selectedSearchResult = await observedFramingSearchResult(
             ctx,
             searchId,
             index,
@@ -178,7 +178,7 @@ export async function requirePublicContextRequest(
           : request.input.kind === "read_public_context"
             ? request.input.target.kind === "supplied"
                 ? request.input.target.url
-                : (selectedCandidate?.url ?? "")
+                : (selectedSearchResult?.url ?? "")
             : "query" in request.input
               ? request.input.query.trim()
               : "";
@@ -260,7 +260,7 @@ export async function requirePublicContextRequest(
                 (message) => message.messageId === messageId,
             )?.text ?? "";
         if (
-            !selectedCandidate &&
+            !selectedSearchResult &&
             !messageSuppliesFramingUrl(original, canonicalUrl) &&
             !(source && hasAnalystSourceProvenance(source))
         )
@@ -268,9 +268,9 @@ export async function requirePublicContextRequest(
         sourceDateEvidence = source?.dateEvidence;
         suppliedReference = {
             url: canonicalUrl,
-            publishedDate: selectedCandidate?.publishedDate,
-            publishedAt: selectedCandidate?.publishedAt
-                ? Date.parse(selectedCandidate.publishedAt)
+            publishedDate: selectedSearchResult?.publishedDate,
+            publishedAt: selectedSearchResult?.publishedAt
+                ? Date.parse(selectedSearchResult.publishedAt)
                 : undefined,
             confirmedSec: confirmedFramingFiling(canonicalUrl, company.cik),
         };
@@ -322,8 +322,8 @@ export async function requirePublicContextRequest(
         query: `${company.legalName}: ${query}`,
         suppliedReference,
         sourceDateEvidence,
-        selectedCandidate:
-            acquisition?.selectedCandidate ?? !!selectedCandidate,
+        selectedSearchResult:
+            acquisition?.selectedSearchResult ?? !!selectedSearchResult,
         acquisitionInputHash: acquisition?.pin.target.requestInputHash,
         retainedRead,
         replay,
@@ -384,7 +384,7 @@ export const forExecution = internalQuery({
         acquisitionInputHash: v.optional(v.string()),
         query: v.string(),
         companyCik: v.string(),
-        selectedCandidate: v.boolean(),
+        selectedSearchResult: v.boolean(),
         sourceDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         retainedRead: v.optional(publicReadResultValidator),
         suppliedReference: v.optional(
@@ -404,7 +404,7 @@ export const forExecution = internalQuery({
             run,
             operation,
             companyCik,
-            selectedCandidate,
+            selectedSearchResult,
             retainedRead,
             query,
             suppliedReference,
@@ -436,7 +436,7 @@ export const forExecution = internalQuery({
                 | "read_public_context"
                 | "acquire_document",
             companyCik,
-            selectedCandidate,
+            selectedSearchResult,
             ...(retainedRead ? { retainedRead } : {}),
             deadlineAt: Math.min(
                 mission.deadlineAt,

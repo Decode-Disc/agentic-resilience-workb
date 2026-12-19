@@ -78,7 +78,7 @@ test("admission stops before control I/O while every previously admitted qualifi
                           canonicalUrl: `https://example.com/${i}`,
                           title: `Document ${i}`,
                           origin: "exa",
-                          category: "research_lead",
+                          category: "search_result",
                           createdAt: 1,
                       });
             const captureId =
@@ -187,7 +187,7 @@ test("admission stops before control I/O while every previously admitted qualifi
         { invocationId: invocation.invocationId, expectedGeneration: 4 },
         {
             kind: "complete",
-            needs: [{ needId: "common-context", unfinished: [] }],
+            needs: [{ needId: "common-context", unperformed: [] }],
         },
     );
     const completed = await f.t.run((ctx) =>

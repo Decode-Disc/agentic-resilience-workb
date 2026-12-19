@@ -238,7 +238,7 @@ export const publicReadInput = v.object({
     messageId: v.id("agentMessageDeliveries"),
     target: v.union(
         v.object({
-            kind: v.literal("candidate"),
+            kind: v.literal("searchResult"),
             searchId: v.id("agentOperationRequests"),
             index: v.number(),
         }),
@@ -274,7 +274,7 @@ export const publicReadResultValidator = v.object({
         }),
     ),
 });
-const publicSearchCandidate = v.object({
+const publicSearchResultItem = v.object({
     url: v.string(),
     title: v.string(),
     publisher: v.string(),
@@ -283,17 +283,17 @@ const publicSearchCandidate = v.object({
 export const publicSearchResultValidator = v.object({
     replayCorpusHash: v.optional(v.string()),
     searchId: v.id("agentOperationRequests"),
-    candidates: v.array(publicSearchCandidate),
+    searchResults: v.array(publicSearchResultItem),
 });
 const referencedPublicSearchResultValidator =
     publicSearchResultValidator.extend({
-        candidates: v.array(
-            publicSearchCandidate.extend({ reference: v.string() }),
+        searchResults: v.array(
+            publicSearchResultItem.extend({ reference: v.string() }),
         ),
     });
 const datedPublicSearchResultValidator = publicSearchResultValidator.extend({
-    candidates: v.array(
-        publicSearchCandidate.extend({
+    searchResults: v.array(
+        publicSearchResultItem.extend({
             publishedAt: v.union(v.string(), v.null()),
             reference: v.string(),
         }),
@@ -301,8 +301,8 @@ const datedPublicSearchResultValidator = publicSearchResultValidator.extend({
 });
 export const sourcedPublicSearchResultValidator =
     datedPublicSearchResultValidator.extend({
-        candidates: v.array(
-            publicSearchCandidate.extend({
+        searchResults: v.array(
+            publicSearchResultItem.extend({
                 publishedDate: v.optional(modelDateEvidenceValidator),
                 publishedAt: v.union(v.string(), v.null()),
                 reference: v.string(),
@@ -312,8 +312,8 @@ export const sourcedPublicSearchResultValidator =
 /** Readers can encounter evidence retained during the transition to versioned search results. */
 export const storedPublicSearchResultValidator =
     publicSearchResultValidator.extend({
-        candidates: v.array(
-            publicSearchCandidate.extend({
+        searchResults: v.array(
+            publicSearchResultItem.extend({
                 publishedDate: v.optional(dateEvidenceValidator),
                 publishedAt: v.optional(v.union(v.string(), v.null())),
                 reference: v.optional(v.string()),

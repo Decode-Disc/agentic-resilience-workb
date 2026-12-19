@@ -107,7 +107,7 @@ export interface SourcesPreparationView {
         }[];
     };
     collect: {
-        candidates: number;
+        searchResults: number;
         /** Omitted when the preparation does not record reuse. */
         reused?: number;
         families: readonly {
@@ -116,7 +116,7 @@ export interface SourcesPreparationView {
             outcome: DiscoveryOutcome;
         }[];
         note?: string;
-        /** How candidates were found, derived from the run; omitted when nothing is recorded. */
+        /** How search results were found, derived from the run; omitted when nothing is recorded. */
         description?: string;
     };
     reading: {
@@ -127,7 +127,7 @@ export interface SourcesPreparationView {
         partial: number;
         unknown?: number;
         unavailable: number;
-        /** Candidates never captured: open leads, not judged irrelevant. */
+        /** Search results never captured: open search results, not judged irrelevant. */
         notCaptured?: number;
         /** `retained`: controls on the handed-off material; `checked`: everything controlled so far. */
         controlScope?: "retained" | "checked";
@@ -136,7 +136,7 @@ export interface SourcesPreparationView {
             supported: number;
             conflict: number;
             notEstablished: number;
-            unfinished: number;
+            unperformed: number;
         };
         note?: string;
     };
@@ -145,13 +145,13 @@ export interface SourcesPreparationView {
         context: number;
         uses: readonly {
             id: string;
-            /** `conflict`: sources disagree; `unused`: captured but not retained; `lead`: no available capture; `excluded`: removed by the analyst. */
+            /** `conflict`: sources disagree; `unused`: captured but not retained; `notCaptured`: no available capture; `excluded`: removed by the analyst. */
             role:
                 | "primary"
                 | "opposing"
                 | "conflict"
                 | "unused"
-                | "lead"
+                | "notCaptured"
                 | "excluded";
             text: string;
         }[];
@@ -182,7 +182,7 @@ const roleBadges = {
         </Badge>
     ),
     unused: <Badge tone="unknown">Not retained</Badge>,
-    lead: <Badge tone="dashed">Not captured</Badge>,
+    notCaptured: <Badge tone="dashed">Not captured</Badge>,
     excluded: <Badge tone="unknown">Excluded</Badge>,
 };
 const check = <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />;
@@ -267,8 +267,8 @@ function PreparationRun({
                 </span>
                 <span className={styles.processLabel}>How preparation ran</span>
                 <span className={styles.flow}>
-                    {collect.candidates} collected → {reading.captured} captured
-                    → {organize.selected} retained
+                    {collect.searchResults} collected → {reading.captured}{" "}
+                    captured → {organize.selected} retained
                 </span>
             </CollapsibleTrigger>
             <CollapsibleContent>
@@ -326,8 +326,8 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                 description={collect.description}
                 metrics={[
                     {
-                        id: "candidates",
-                        value: collect.candidates,
+                        id: "searchResults",
+                        value: collect.searchResults,
                         label: "search results",
                     },
                     ...(collect.reused === undefined
@@ -354,7 +354,7 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                                             ? "check"
                                             : family.outcome === "none"
                                               ? "unestablished"
-                                              : "unfinished-check"
+                                              : "unperformed-check"
                                     }
                                     size={14}
                                     strokeWidth={
@@ -444,7 +444,7 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                             {reading.controls.notEstablished} not established
                         </Badge>
                         <Badge tone="dashed">
-                            {reading.controls.unfinished} unchecked
+                            {reading.controls.unperformed} unchecked
                         </Badge>
                     </span>
                 </span>
@@ -497,7 +497,7 @@ function controlTotal(controls: SourcesPreparationView["reading"]["controls"]) {
         controls.supported +
         controls.conflict +
         controls.notEstablished +
-        controls.unfinished
+        controls.unperformed
     );
 }
 

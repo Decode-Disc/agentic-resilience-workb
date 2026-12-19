@@ -15,9 +15,9 @@ test("Exa metadata-only search remains bounded to two results", async () => {
 
     const { requests, reportedCost, providerSearchTime } = client.observation;
     expect(requests).toBe(1);
-    expect(batch.candidates.length).toBeLessThanOrEqual(2);
+    expect(batch.searchResults.length).toBeLessThanOrEqual(2);
     expect(
-        batch.candidates.every(({ canonicalUrl }) =>
+        batch.searchResults.every(({ canonicalUrl }) =>
             canonicalUrl.startsWith("https://"),
         ),
     ).toBe(true);
@@ -28,11 +28,11 @@ test("Exa metadata-only search remains bounded to two results", async () => {
             requests,
             latencyMs,
             providerSearchTime,
-            resultCount: batch.candidates.length,
+            resultCount: batch.searchResults.length,
             metadataShape:
-                batch.candidates.length === 0
+                batch.searchResults.length === 0
                     ? []
-                    : Object.keys(batch.candidates[0] ?? {}).sort(),
+                    : Object.keys(batch.searchResults[0] ?? {}).sort(),
             rejectedCount: batch.rejected,
             cost: reportedCost ?? "not_reported",
         }),

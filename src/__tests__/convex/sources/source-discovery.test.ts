@@ -4,7 +4,7 @@ import { secSubmissionsUrl } from "@convex/domain/secUrls";
 
 import schema from "@convex/schema";
 import {
-    secFilingCandidate,
+    secFilingSearchResult,
     selectSecFilingsForDiscovery,
 } from "@convex/sourceDiscoveryActions";
 import { convexTest, type TestConvex } from "convex-test";
@@ -12,7 +12,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 const modules = import.meta.glob("/convex/**/*.ts");
-const persistCandidates = internal.sourceDiscovery.persistCandidates;
+const persistSearchResults = internal.sourceDiscovery.persistSearchResults;
 const discoverForRun = internal.sourceDiscoveryActions.discoverForRun;
 const originalExaApiKey = process.env.EXA_API_KEY;
 
@@ -37,7 +37,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 
-test("persists unique candidates with pending decisions", async () => {
+test("persists unique search results with pending decisions", async () => {
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
         const runId = await ctx.db.insert("researchRuns", {
@@ -63,7 +63,7 @@ test("persists unique candidates with pending decisions", async () => {
         corpusRevisionId,
         executionGeneration: 1,
         operationKey: "discover:run-1",
-        candidates: [
+        searchResults: [
             {
                 canonicalUrl: "https://example.com/analysis",
                 title: "Independent analysis",
@@ -81,11 +81,11 @@ test("persists unique candidates with pending decisions", async () => {
         ],
     };
 
-    await expect(t.mutation(persistCandidates, input)).resolves.toEqual({
+    await expect(t.mutation(persistSearchResults, input)).resolves.toEqual({
         inserted: 1,
         total: 1,
     });
-    await expect(t.mutation(persistCandidates, input)).resolves.toEqual({
+    await expect(t.mutation(persistSearchResults, input)).resolves.toEqual({
         inserted: 0,
         total: 1,
     });
@@ -111,12 +111,12 @@ test("persists unique candidates with pending decisions", async () => {
 test("rejects analyst provenance in a discovery batch before writing sources", async () => {
     const { t, runId, corpusRevisionId } = await seedSourcePreparation();
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 3,
             operationKey: "discover:analyst-provenance",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/analyst-reference",
                     title: "Discovered report",
@@ -125,7 +125,9 @@ test("rejects analyst provenance in a discovery batch before writing sources", a
                 },
             ],
         }),
-    ).rejects.toThrow("Discovery candidates cannot have analyst provenance");
+    ).rejects.toThrow(
+        "Discovery search results cannot have analyst provenance",
+    );
     await expect(
         t.run(({ db }) =>
             db
@@ -143,7 +145,7 @@ test("rejects analyst provenance in a discovery batch before writing sources", a
     ).resolves.toBeNull();
 });
 
-test("rejects candidates from a stale or cancelled generation", async () => {
+test("rejects search results from a stale or cancelled generation", async () => {
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
         const runId = await ctx.db.insert("researchRuns", {
@@ -166,12 +168,12 @@ test("rejects candidates from a stale or cancelled generation", async () => {
     });
 
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 1,
             operationKey: "stale-discovery",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/late",
                     title: "Late result",
@@ -202,18 +204,18 @@ test("rejects discovery results for a preparation without a Sources mission befo
     const before = await readDiscoveryRecords();
 
     await expect(
-        t.mutation(internal.sourceDiscovery.persistCandidates, {
+        t.mutation(internal.sourceDiscovery.persistSearchResults, {
             runId,
             corpusRevisionId,
             preparationId,
             executionGeneration: 3,
             operationKey: "discovery-without-sources-mission",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/research-lead",
                     title: "Research lead",
                     origin: "exa",
-                    category: "research_lead",
+                    category: "search_result",
                 },
             ],
         }),
@@ -221,7 +223,7 @@ test("rejects discovery results for a preparation without a Sources mission befo
     expect(await readDiscoveryRecords()).toEqual(before);
 });
 
-function secCandidate(
+function secSearchResult(
     fetchId: Id<"secFilingIndexFetches">,
     canonicalUrl = "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm",
 ) {
@@ -247,7 +249,7 @@ function secCandidate(
 test.each([
     "another issuer",
     "missing",
-] as const)("rejects an entire discovery batch when a candidate's SEC fetch record is %s", async (reference) => {
+] as const)("rejects an entire discovery batch when a search result's SEC fetch record is %s", async (reference) => {
     const { t, runId, corpusRevisionId, sourceId } =
         await seedSourcePreparation();
     const validFetchId = await insertFilingFetch(t, "1373715");
@@ -259,14 +261,14 @@ test.each([
         await t.run(({ db }) => db.delete(invalidFetchId));
 
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 3,
             operationKey: "invalid-filing-provenance",
-            candidates: [
-                secCandidate(validFetchId),
-                secCandidate(invalidFetchId, "https://www.sec.gov/filing"),
+            searchResults: [
+                secSearchResult(validFetchId),
+                secSearchResult(invalidFetchId, "https://www.sec.gov/filing"),
             ],
         }),
     ).rejects.toThrow("discovery_result_invalid");
@@ -311,25 +313,29 @@ test.each([
         expect(fetch).not.toHaveProperty("providerCallId");
     }
 
-    const candidate = secCandidate(fetchId);
+    const searchResult = secSearchResult(fetchId);
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 3,
             operationKey: "retained-filing-provenance",
-            candidates: [candidate],
+            searchResults: [searchResult],
         }),
     ).resolves.toEqual({ inserted: 1, total: 2 });
     const source = await t.run(({ db }) =>
         db
             .query("sources")
             .withIndex("by_run_and_url", (q) =>
-                q.eq("runId", runId).eq("canonicalUrl", candidate.canonicalUrl),
+                q
+                    .eq("runId", runId)
+                    .eq("canonicalUrl", searchResult.canonicalUrl),
             )
             .unique(),
     );
-    expect(source).toMatchObject({ dateEvidence: [candidate.publishedDate] });
+    expect(source).toMatchObject({
+        dateEvidence: [searchResult.publishedDate],
+    });
     expect(source).not.toHaveProperty("publishedAt");
     expect(source).not.toHaveProperty("publishedDate");
 });
@@ -354,7 +360,7 @@ test("rejects SEC rows without the identity of the fetch that supplied them", as
     ).toMatchObject([{ _id: sourceId }]);
 });
 
-test("atomically truncates new discovery candidates to the remaining dossier capacity", async () => {
+test("atomically truncates new discovery search results to the remaining dossier capacity", async () => {
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
         const runId = await ctx.db.insert("researchRuns", {
@@ -387,12 +393,12 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
     });
 
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 1,
             operationKey: "capacity:one",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/one",
                     title: "One",
@@ -403,12 +409,12 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
         }),
     ).resolves.toEqual({ inserted: 1, total: 48 });
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 1,
             operationKey: "capacity:rest",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/two",
                     title: "Two",
@@ -438,12 +444,12 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
         },
     } as const;
     await expect(
-        t.mutation(persistCandidates, {
+        t.mutation(persistSearchResults, {
             runId,
             corpusRevisionId,
             executionGeneration: 1,
             operationKey: "capacity:existing",
-            candidates: [
+            searchResults: [
                 {
                     canonicalUrl: "https://example.com/overflow",
                     title: "Overflow",
@@ -590,12 +596,12 @@ test("stops discovery before the next provider call when the dossier is full", a
             });
         return { runId, corpusRevisionId };
     });
-    await t.mutation(persistCandidates, {
+    await t.mutation(persistSearchResults, {
         runId,
         corpusRevisionId,
         executionGeneration: 1,
         operationKey: "capacity:full",
-        candidates: [
+        searchResults: [
             {
                 canonicalUrl: "https://example.com/only-source",
                 title: "Only source",
@@ -766,16 +772,16 @@ test("a malformed filing day cannot displace a dated filing or appear in its tit
     const invalid = filing("8-K", "2026-02-30", "0000000001-26-000001");
     const valid = filing("8-K", "2026-02-28", "0000000001-26-000002");
     expect(selectSecFilingsForDiscovery([invalid, valid], 1)).toEqual([valid]);
-    const candidate = secFilingCandidate(
+    const searchResult = secFilingSearchResult(
         "1",
         invalid,
         0,
         "unused-fetch" as Id<"secFilingIndexFetches">,
     );
-    expect(candidate).toMatchObject({
+    expect(searchResult).toMatchObject({
         title: "8-K · 0000000001-26-000001",
         publishedAt: undefined,
         secPrimaryDocument: invalid.primaryDocument,
     });
-    expect(candidate).not.toHaveProperty("publishedDate");
+    expect(searchResult).not.toHaveProperty("publishedDate");
 });

@@ -70,7 +70,7 @@ export async function readWorkbenchInstructions(
                   )
                 : undefined;
             const requestFinished = preparation?.sourcesMission
-                ? !!needOutcome && needOutcome.unfinished.length === 0
+                ? !!needOutcome && needOutcome.unperformed.length === 0
                 : preparation?.status === "complete";
             return {
                 ...request,
@@ -280,7 +280,7 @@ export async function processWorkbenchInstructions(
                     preparation.status !== "started" || !!data?.result;
                 await updateInstructionTreatment(ctx, request, {
                     status:
-                        ended && (!saved || saved.unfinished.length)
+                        ended && (!saved || saved.unperformed.length)
                             ? "limited"
                             : "transmitted",
                     preparationId: preparation._id,

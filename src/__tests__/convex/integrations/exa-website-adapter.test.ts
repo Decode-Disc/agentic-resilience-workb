@@ -23,7 +23,7 @@ test("requests company category results and extracts the entity name", async () 
     await expect(
         adapter.search("ServiceNow, Inc. official website"),
     ).resolves.toEqual({
-        candidates: [
+        searchResults: [
             {
                 url: "https://servicenow.com/",
                 entityName: "ServiceNow",
@@ -56,7 +56,7 @@ test("falls back to the page title when no structured company entity is present"
     const adapter = createExaWebsiteAdapter({ search });
 
     await expect(adapter.search("Acme Co official website")).resolves.toEqual({
-        candidates: [
+        searchResults: [
             {
                 url: "https://acme.com/",
                 entityName: "Acme — Home",
@@ -82,7 +82,7 @@ test("falls back to hostname when both entity and title are missing", async () =
     const adapter = createExaWebsiteAdapter({ search });
 
     await expect(adapter.search("Stealth Co")).resolves.toEqual({
-        candidates: [
+        searchResults: [
             {
                 url: "https://stealth.io/",
                 entityName: "stealth.io",
@@ -113,7 +113,7 @@ test("keeps a valid company candidate when another URL is invalid", async () => 
     const adapter = createExaWebsiteAdapter({ search });
 
     await expect(adapter.search("Acme")).resolves.toMatchObject({
-        candidates: [{ url: "https://acme.com/", entityName: "Acme" }],
+        searchResults: [{ url: "https://acme.com/", entityName: "Acme" }],
         rejected: 1,
     });
 });

@@ -110,8 +110,8 @@ export async function seedHistoricalResearchState(
                 inputHash: "historical-control",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
-                    control: { findings: {}, objections: [] },
+                    contractVersion: 3,
+                    control: { findings: {}, restrictions: [] },
                 },
             },
         });
@@ -151,7 +151,7 @@ export async function seedHistoricalResearchState(
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
             contributions: [],
-            unfinished: options.historicalTimeLimitNote
+            unperformed: options.historicalTimeLimitNote
                 ? [
                       "The Source researcher stopped here because its time window ended.",
                   ]

@@ -172,7 +172,7 @@ export const MAX_SOURCE_EMBEDDING_INPUT_BYTES = Math.floor(
 );
 export const MAX_SOURCE_EMBEDDING_ATTEMPTS = 128;
 export const MAX_CONCURRENT_SOURCE_EMBEDDING_CALLS = 2;
-export const MAX_SOURCE_SEARCH_CANDIDATES = 20_000;
+export const MAX_SOURCE_SEARCH_RESULTS = 20_000;
 export const MAX_SOURCE_SEARCH_BLOCKS = 100_000;
 
 // Replay storage capacity and writer renewal are independent of generation deadlines.

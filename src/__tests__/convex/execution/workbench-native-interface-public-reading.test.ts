@@ -125,7 +125,7 @@ test.each([
     );
 }, 30000);
 
-test("public discovery lets Workbench inspect dated leads and reformulate before choosing any reading", async () => {
+test("public discovery lets Workbench inspect dated search results and reformulate before choosing any reading", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     let generation = 0;
@@ -182,7 +182,7 @@ test("public discovery lets Workbench inspect dated leads and reformulate before
                         "The November announcement now anchors the proposed program.",
                     );
                 expect(result.value.searchId).toBeTruthy();
-                expect(result.value.candidates[0]).toMatchObject({
+                expect(result.value.searchResults[0]).toMatchObject({
                     title:
                         searches === 1
                             ? "April announcement"
