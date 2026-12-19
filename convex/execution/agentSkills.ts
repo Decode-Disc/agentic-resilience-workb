@@ -3,7 +3,7 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { skillReadResult } from "@convex/execution/agentSkillResults";
 import packages from "@convex/integrations/agentSkillPackages.json";
 import { activeResponseControl } from "@convex/responseControlCore";
-import { zodToConvex } from "convex-helpers/server/zod4";
+import { convexToZod, zodToConvex } from "convex-helpers/server/zod4";
 import { getAgentDefinition } from "./agentCatalog";
 import type { AgentSkillBinding } from "./agentSkillContracts";
 import { skillReadInput } from "./agentSkillContracts";
@@ -13,6 +13,7 @@ import { defineOperation, type NamedAgentOperation } from "./executionProtocol";
 import { operationReuseIdentity } from "./missionData";
 import { SKILL_READ } from "./operationNames";
 import { operationResultValidator } from "./operationResults";
+import { guideToolParameters } from "./toolParameterGuidance";
 
 export function skillPackage(binding: AgentSkillBinding) {
     const pkg = packages.packages.find((item) => item.id === binding.packageId);
@@ -45,9 +46,13 @@ export const readSkillOperation: NamedAgentOperation<typeof SKILL_READ> =
         effectKind: "durable_effect",
         contextRead: true,
         version: 1,
-        description:
-            "Read the admitted task skill or its references. Use the catalogue's absolute path; offset is a one-based line number and limit is a line count. Relative annex paths resolve from the bound skill directory (the parent of SKILL.md).",
+        description: "Read the admitted task skill or its references.",
         inputValidator: skillReadInput,
+        inputZodSchema: guideToolParameters(convexToZod(skillReadInput), {
+            path: "Absolute path from the skill catalogue. A relative annex path resolves from the bound skill directory (the parent of SKILL.md).",
+            offset: "One-based line number to start reading from.",
+            limit: "Number of lines to read.",
+        }),
         resultValidator: operationResultValidator(zodToConvex(skillReadResult)),
 
         identity(context) {

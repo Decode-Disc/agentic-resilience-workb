@@ -1,3 +1,4 @@
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { zid, zodToConvex } from "convex-helpers/server/zod4";
 import { z } from "zod";
 
@@ -70,6 +71,21 @@ const initial = z.strictObject({
         ),
     }),
     eventBasis: z.union([...identified, unresolved]).describe(basisDescription),
+});
+// Guidance registers on shared member schemas, so the established variants below inherit it.
+guideToolParameters(initial, {
+    "content.questions[].id":
+        "Unique identifier of the question. Keep an existing question's identifier when revising it.",
+    "content.questions[].shortLabel":
+        "Brief label naming the question in the analyst's program view.",
+    "content.questions[].rationale":
+        "What the answer would distinguish for the economic question. Keep company and event claims out of it.",
+    "eventBasis|2.label":
+        "Short name of the event the cited references identify.",
+    "eventBasis|3.candidates[].id":
+        "Unique identifier of this candidate interpretation, referenced by questions' candidateIds.",
+    "eventBasis|3.candidates[].label":
+        "Short name of this candidate event, shown to the analyst.",
 });
 const established = initial.extend({
     eventBasis: z

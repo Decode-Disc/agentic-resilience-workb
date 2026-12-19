@@ -22,7 +22,9 @@ import {
     READ_IN_CONTEXT,
     SEARCH_AVAILABLE_MATERIAL,
 } from "@convex/execution/operationNames";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import {
     resolveFramingAcquisition,
@@ -53,6 +55,10 @@ export const acquireDocumentOperation: NamedAgentOperation<
     description:
         "Acquire one observed public document. Use an issued acquisition reference or an exact URL from the active analyst's message. Use an issued refresh reference when a new representation is needed. Returns document metadata and a reading reference.",
     inputValidator: acquireDocumentInput,
+    inputZodSchema: guideToolParameters(convexToZod(acquireDocumentInput), {
+        reference:
+            "Identifies the document to acquire; the tool description states which issued references or exact URLs are accepted.",
+    }),
     resultValidator: acquireDocumentResult,
     unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
     identity: operationReuseIdentity,

@@ -14,7 +14,9 @@ import {
     observeOperationOutcome,
     operationResultValidator,
 } from "@convex/execution/operationResults";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { requireFixtureScope } from "./conversationFixtureAuthority";
 import { validationRefusals } from "./validationRefusals";
 
@@ -24,6 +26,9 @@ export function fixtureResult(value: number) {
     return JSON.stringify({ value: value * 2 });
 }
 
+const fixtureValidationInput = v.object({ values: v.array(v.number()) });
+const fixtureResultInput = v.object({ value: v.number() });
+
 const requestFixtureValidationOperation: NamedAgentOperation<
     typeof REQUEST_FIXTURE_VALIDATION
 > = defineOperation(REQUEST_FIXTURE_VALIDATION, {
@@ -31,7 +36,10 @@ const requestFixtureValidationOperation: NamedAgentOperation<
     identity: operationReuseIdentity,
     version: 1,
     description: "Request one bounded local validation mission.",
-    inputValidator: v.object({ values: v.array(v.number()) }),
+    inputValidator: fixtureValidationInput,
+    inputZodSchema: guideToolParameters(convexToZod(fixtureValidationInput), {
+        values: { evident: "deterministic fixture values" },
+    }),
     resultValidator: operationResultValidator(
         v.object({
             missionId: v.id("agentMissions"),
@@ -84,7 +92,10 @@ const waitFixtureResultOperation: NamedAgentOperation<
     identity: operationReuseIdentity,
     version: 1,
     description: "Local deterministic deferred fixture.",
-    inputValidator: v.object({ value: v.number() }),
+    inputValidator: fixtureResultInput,
+    inputZodSchema: guideToolParameters(convexToZod(fixtureResultInput), {
+        value: { evident: "deterministic fixture value" },
+    }),
     resultValidator: operationResultValidator(v.object({ value: v.number() })),
     async pin(ctx, mission, input, runId) {
         const scopedRunId = mission?.runId ?? runId;

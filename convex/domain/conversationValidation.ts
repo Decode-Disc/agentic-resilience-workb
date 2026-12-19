@@ -7,7 +7,12 @@ import {
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/operationNames";
+import {
+    guideToolParameters,
+    WORKING_NOTES_GUIDANCE,
+} from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { localBrowserFixturesEnabled } from "./browserFixtureAccess";
 import { conversationValidationSchemas as schemas } from "./conversationValidationContracts";
 import {
@@ -32,6 +37,13 @@ export const conversationValidationDefinition: AgentDefinition & {
     stateValidator: schemas.state,
     resultValidator: schemas.result,
     completionValidator: schemas.completion,
+    completionInputZodSchema: guideToolParameters(
+        convexToZod(schemas.completion),
+        {
+            text: { evident: "deterministic fixture reply text" },
+            workingNotes: WORKING_NOTES_GUIDANCE,
+        },
+    ),
     operations: conversationValidationOperations,
     operationDiagnostic: validationRefusals.diagnostic,
     initialState() {

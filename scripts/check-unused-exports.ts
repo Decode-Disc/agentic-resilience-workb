@@ -44,6 +44,7 @@ const TEST_ONLY_ALLOWLIST = new Set<string>([
     "convex/execution/approvalContracts.ts:approvalOutcomeValidator",
     "convex/execution/errors.ts:AUTHORITY_FAILURE_CODES",
     "convex/execution/internalExecutionCodes.ts:INTERNAL_EXECUTION_CODES",
+    "convex/execution/toolParameterGuidance.ts:undecidedToolParameters",
     "src/lib/presentation/approvals.ts:APPROVAL_STALE_COPY",
 ]);
 

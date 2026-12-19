@@ -12,7 +12,9 @@ import {
 } from "@convex/execution/missionData";
 import { CHECK_FIXTURE_VALUE } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import {
     checkValueInputValidator,
@@ -116,6 +118,9 @@ const checkFixtureValueOperation: NamedAgentOperation<
     version: 1,
     description: "Inspect one deterministic fixture value.",
     inputValidator: checkValueInputValidator,
+    inputZodSchema: guideToolParameters(convexToZod(checkValueInputValidator), {
+        index: { evident: "deterministic fixture position" },
+    }),
     resultValidator: operationResultValidator(
         v.object({ index: v.number(), value: v.number() }),
     ),

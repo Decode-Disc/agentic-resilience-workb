@@ -210,27 +210,37 @@ test("a qualification selects an observed passage and retains its exact quotatio
     );
 });
 
+/** An invocation over a passage with one recorded qualification, ready to submit changes to it. */
+async function beginObservedQualificationChange(taskKey: string) {
+    const f = await qualifyObservedPassage();
+    assert(f.qualification.output.kind === "documentary_qualification");
+    const first = f.qualification.output.contributions[0];
+    assert(first);
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey,
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    return { f, first, begun };
+}
+
 test.each([
     { contributionId: "", legacy: false },
     { contributionId: "   ", legacy: false },
     { contributionId: "", legacy: true },
     { contributionId: "   ", legacy: true },
-])("Sources refuses a supplied blank contribution identity $contributionId (legacy: $legacy) before documentary control", async ({
+    { contributionId: "src-invented-identity", legacy: false },
+    { contributionId: "src-invented-identity", legacy: true },
+])("Sources refuses a supplied blank or unobserved contribution identity '$contributionId' (legacy: $legacy) as an input mistake", async ({
     contributionId,
     legacy,
 }) => {
-    const f = await qualifyObservedPassage();
-    assert(f.qualification.output.kind === "documentary_qualification");
-    const first = f.qualification.output.contributions[0];
-    assert(first);
+    const { f, first, begun } = await beginObservedQualificationChange(
+        "blank-contribution-identity",
+    );
     const { id: _id, version: _version, ...contribution } = first;
-    const begun = await beginFixtureInvocation(f.t, {
-        missionId: f.missionId,
-        expectedGeneration: 4,
-        taskKey: "blank-contribution-identity",
-        provenance: "simulation",
-    });
-    assert(begun.kind === "ready");
     if (legacy) {
         const snapshot = JSON.parse(begun.inputJson);
         const work = domainSnapshot(snapshot).activeWork as Record<
@@ -406,6 +416,67 @@ test.each([
     });
     expect(current?.output).toMatchObject({
         contributions: [{ id, version: stale ? 1 : 2 }],
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.qualification._id))).toEqual(
+        f.qualification,
+    );
+});
+
+test("Sources refuses a contribution corrected twice in one submission as an input mistake", async () => {
+    const { f, first, begun } = await beginObservedQualificationChange(
+        "repeated-contribution-identity",
+    );
+    const { id, version: _version, evidence: _evidence, ...content } = first;
+    const correction = (statement: string) => ({
+        contributionId: id,
+        contribution: {
+            ...content,
+            statement,
+            evidence: [
+                {
+                    readRequestId: f.readRequestId,
+                    passageOrder: f.passage.order,
+                },
+            ],
+        },
+    });
+    const finished = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "operations",
+            requests: [
+                {
+                    callId: "repeated-identity",
+                    name: "submit_documentary_qualification",
+                    inputJson: JSON.stringify({
+                        sourceId: f.sourceId,
+                        captureId: f.captureId,
+                        changes: [
+                            correction("A first correction of the workflow."),
+                            correction("A second correction of the workflow."),
+                        ],
+                    }),
+                },
+            ],
+        },
+    });
+    const requestId = finished.requestIds[0];
+    assert(requestId);
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({
+        kind: "unavailable",
+        code: "qualification_invalid",
+        issues: [
+            {
+                path: "changes[1].contributionId",
+                expected: expect.stringContaining("at most once"),
+            },
+        ],
     });
     expect(await f.t.run((ctx) => ctx.db.get(f.qualification._id))).toEqual(
         f.qualification,

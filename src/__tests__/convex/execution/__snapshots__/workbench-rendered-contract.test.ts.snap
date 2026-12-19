@@ -246,13 +246,14 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
 [
   {
     "function": {
-      "description": "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Choose needId from documentaryPreparation.needReferences. Context previews are incomplete; this operation does not retrieve source passages or start research.",
+      "description": "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
       "name": "consult_prepared_material",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "needId": {
+            "description": "An observed need identity from documentaryPreparation.needReferences.",
             "type": "string",
           },
         },
@@ -267,19 +268,22 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with read_in_context to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.",
+      "description": "Search one saved document. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with read_in_context to open the match. Empty results establish no documentary absence.",
       "name": "search_available_material",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "continuation": {
+            "description": "Omit for the first page. To see more matches, copy the previous result's continuation unchanged with the same reference and query.",
             "type": "string",
           },
           "query": {
+            "description": "Nonblank search terms.",
             "type": "string",
           },
           "reference": {
+            "description": "Issued reference of the saved document to search.",
             "type": "string",
           },
         },
@@ -295,13 +299,14 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Open an issued document, search-match or next reference. Returns exact text, capture provenance and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null objection index applies to the whole contribution. Use its passage reference to cite the text, or nextReference to read further.",
+      "description": "Open saved document text at an issued reference. Returns exact text, capture provenance and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null objection index applies to the whole contribution. Use its passage reference to cite the text, or nextReference to read further.",
       "name": "read_in_context",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "reference": {
+            "description": "An issued document, search-match or nextReference value to open.",
             "type": "string",
           },
         },
@@ -341,6 +346,7 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
                 "type": "string",
               },
             ],
+            "description": "The research action you inferred from the person's message.",
           },
         },
         "required": [
@@ -354,13 +360,14 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Record a material documentary follow-up within the fixed framing. Link an observed existing need if it covers the check. For a distinct need, select the fixed question it serves when identifiable. Report the recorded treatment.",
+      "description": "Record a material documentary follow-up within the fixed framing. Report the recorded treatment.",
       "name": "transmit_source_request",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "interpretedNeed": {
+            "description": "Your interpretation of the documentary information the analyst's message asks to establish.",
             "type": "string",
           },
           "target": {
@@ -373,6 +380,7 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
                     "type": "string",
                   },
                   "needId": {
+                    "description": "Observed identity of the existing need covering the check.",
                     "type": "string",
                   },
                 },
@@ -390,6 +398,7 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
                     "type": "string",
                   },
                   "questionId": {
+                    "description": "Identity of the fixed framing question this new need serves; omit when none is identifiable.",
                     "type": "string",
                   },
                 },
@@ -399,6 +408,7 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
                 "type": "object",
               },
             ],
+            "description": "Link an observed existing need when it covers the check; otherwise record a new need.",
           },
         },
         "required": [
@@ -413,13 +423,14 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Read exact prior processed conversation messages in canonical fragments. Queued instructions and messages published after this read's snapshot are excluded. Omit cursor initially; later copy only consult_conversation's continueCursor.",
+      "description": "Read exact prior processed conversation messages in canonical fragments. Queued instructions and messages published after this read's snapshot are excluded.",
       "name": "consult_conversation",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "cursor": {
+            "description": "Omit initially. To continue, copy the previous consult_conversation result's continueCursor unchanged.",
             "type": "string",
           },
         },
@@ -431,13 +442,14 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Read immutable retained mission observations, including refused proposals. Current required state is supplied automatically in the prompt section; the returned state field identifies that supplied state rather than repeating the full working inventory. Supply reference to inspect one observed journal event, or omit reference to browse history chronologically. Omit cursor initially; continue only with consult_mission_state's continueCursor and omit reference on continuation.",
+      "description": "Read immutable retained mission observations, including refused proposals. Current required state is supplied automatically in the prompt section; the returned state field identifies that supplied state rather than repeating the full working inventory. Supply reference to inspect one observed journal event, or omit reference to browse history chronologically.",
       "name": "consult_mission_state",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
           "cursor": {
+            "description": "Omit initially. To continue, copy the previous consult_mission_state result's continueCursor unchanged and omit reference.",
             "type": "string",
           },
           "reference": {

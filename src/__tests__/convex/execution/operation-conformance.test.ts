@@ -10,11 +10,14 @@ import type {
 } from "@convex/execution/agentDefinition";
 import {
     agentMethodInstructions,
+    agentToolSchemas,
     separatedContextInstructions,
 } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { validateOperationExecutionResult } from "@convex/execution/executionProtocol";
+import { undecidedToolParameters } from "@convex/execution/toolParameterGuidance";
 import { readFramingCitationPolicy } from "@convex/framingCitationPolicy";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
 import {
@@ -284,6 +287,23 @@ test.each(
         kind: "refused",
         code: "not_authorized",
     });
+});
+
+test("every tool parameter offered to the model is described or explicitly evident", () => {
+    const undecided = registeredAgentDefinitions().flatMap((definition) =>
+        (definition.nativeToolSets?.(definition.operations) ?? [undefined])
+            .flatMap((variant) =>
+                Object.entries(
+                    agentToolSchemas(definition, undefined, variant),
+                ),
+            )
+            .flatMap(([name, tool]) =>
+                undecidedToolParameters(
+                    tool.inputZodSchema ?? convexToZod(tool.inputValidator),
+                ).map((path) => `${definition.id} ${name} ${path}`),
+            ),
+    );
+    expect([...new Set(undecided)]).toEqual([]);
 });
 
 test("registration rejects a definition overriding common operations", () => {

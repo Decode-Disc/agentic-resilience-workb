@@ -4,7 +4,9 @@ import {
     SEARCH_AVAILABLE_MATERIAL,
 } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import {
     captureRepresentationCompleteness,
     documentaryRange,
@@ -85,10 +87,18 @@ export const referencedContextResult = v.object({
     ...retainedReferencedContextResult.fields,
     examination: v.optional(captureExaminationValidator),
 });
+/** One reference read shared by both context wires, so its guidance is stated once. */
+const referencedRead = {
+    inputValidator: referencedReadInput,
+    inputZodSchema: guideToolParameters(convexToZod(referencedReadInput), {
+        reference:
+            "An issued document, search-match or nextReference value to open.",
+    }),
+};
 const scopedContextWire = {
     description:
-        "Open an issued document, search-match or next reference. Returns exact text, capture provenance and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null objection index applies to the whole contribution. Use its passage reference to cite the text, or nextReference to read further.",
-    inputValidator: referencedReadInput,
+        "Open saved document text at an issued reference. Returns exact text, capture provenance and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null objection index applies to the whole contribution. Use its passage reference to cite the text, or nextReference to read further.",
+    ...referencedRead,
     resultValidator: operationResultValidator(referencedContextResult),
 };
 export const searchAvailableMaterialResult = operationResultValidator(
@@ -101,14 +111,20 @@ export const readInContextResult = operationResultValidator(
 );
 
 const searchWire = {
-    description: `Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with ${READ_IN_CONTEXT} to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.`,
+    description: `Search one saved document. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with ${READ_IN_CONTEXT} to open the match. Empty results establish no documentary absence.`,
     inputValidator: referencedSearchInput,
+    inputZodSchema: guideToolParameters(convexToZod(referencedSearchInput), {
+        reference: "Issued reference of the saved document to search.",
+        query: "Nonblank search terms.",
+        continuation:
+            "Omit for the first page. To see more matches, copy the previous result's continuation unchanged with the same reference and query.",
+    }),
     resultValidator: operationResultValidator(referencedSearchResult),
 };
 const contextWire = {
     description:
-        "Open an issued document, search-match or next reference. Returns the exact displayed text, character range, capture identity, recorded dates and representation completeness. Use the returned passage reference when citing displayed text, or nextReference to read further. When an indexed passage is returned, its order identifies the exact quote for documentary qualification.",
-    inputValidator: referencedReadInput,
+        "Open saved document text at an issued reference. Returns the exact displayed text, character range, capture identity, recorded dates and representation completeness. Use the returned passage reference when citing displayed text, or nextReference to read further. When an indexed passage is returned, its order identifies the exact quote for documentary qualification.",
+    ...referencedRead,
     resultValidator: operationResultValidator(retainedReferencedContextResult),
 };
 

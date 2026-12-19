@@ -32,12 +32,14 @@ import {
 } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
 import {
     completeResponseControl,
     readResponseFacts,
     responseControlContext,
 } from "@convex/responseControlCore";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { diagnosticForDocumentary } from "./documentaryRefusals";
 import { readFramingChronology } from "./framingChronology";
 import {
@@ -170,38 +172,76 @@ function simulateWorkbench(
     };
 }
 
+const sourceRequestZodSchema = guideToolParameters(
+    convexToZod(modernSourceRequestInput),
+    {
+        interpretedNeed:
+            "Your interpretation of the documentary information the analyst's message asks to establish.",
+        target: "Link an observed existing need when it covers the check; otherwise record a new need.",
+        "target|0.needId":
+            "Observed identity of the existing need covering the check.",
+        "target|1.questionId":
+            "Identity of the fixed framing question this new need serves; omit when none is identifiable.",
+    },
+);
+
+type ToolProjection = Pick<
+    AgentOperationDefinition,
+    "description" | "inputValidator" | "inputZodSchema"
+>;
+
+/** With a single active message the harness supplies messageId, so both schemas drop it. */
+function withoutMessageId<Projection extends ToolProjection>(
+    projection: Projection,
+): Projection {
+    return {
+        ...projection,
+        inputValidator: projection.inputValidator.omit("messageId"),
+        ...(projection.inputZodSchema?.shape.messageId
+            ? {
+                  inputZodSchema: projection.inputZodSchema.omit({
+                      messageId: true,
+                  }),
+              }
+            : {}),
+    };
+}
+
 function nativeWorkbenchOperation(
     name: string,
-    operation: Pick<AgentOperationDefinition, "description" | "inputValidator">,
+    operation: ToolProjection,
     single: boolean,
     _version?: number,
     framingState: WorkbenchToolAvailability["framing"] = "established",
 ) {
     const materialWire = savedMaterialWireContract(name, true);
     if (materialWire) return materialWire;
-    if (name === TRANSMIT_SOURCE_REQUEST)
-        return {
+    if (name === TRANSMIT_SOURCE_REQUEST) {
+        const projection = {
             description:
-                "Record a material documentary follow-up within the fixed framing. Link an observed existing need if it covers the check. For a distinct need, select the fixed question it serves when identifiable. Report the recorded treatment.",
-            inputValidator: single
-                ? modernSourceRequestInput.omit("messageId")
-                : modernSourceRequestInput,
+                "Record a material documentary follow-up within the fixed framing. Report the recorded treatment.",
+            inputValidator: modernSourceRequestInput,
+            inputZodSchema: sourceRequestZodSchema,
         };
+        return single ? withoutMessageId(projection) : projection;
+    }
     if (name === SEARCH_PUBLIC_CONTEXT) {
-        return {
+        const projection = {
             description:
                 operation.description +
                 " A null publication date is unknown. State that uncertainty when comparing leads.",
-            inputValidator: single
-                ? operation.inputValidator.omit("messageId")
-                : operation.inputValidator,
+            inputValidator: operation.inputValidator,
+            ...(operation.inputZodSchema
+                ? { inputZodSchema: operation.inputZodSchema }
+                : {}),
             resultValidator: publicSearchWireResult,
         };
+        return single ? withoutMessageId(projection) : projection;
     }
     if (name === ADJUST_FRAMING) {
         return {
             description:
-                "Save the proposed program. Each rationale explains what its answer would distinguish for the economic question. Keep company and event claims out of the rationale. The receipt identifies citations recorded for the event or named candidates.",
+                "Save the proposed program. The receipt identifies citations recorded for the event or named candidates.",
             ...framingModelInputs[
                 framingState === "initial" ? "initial" : "established"
             ][single ? "single" : "multiple"],
@@ -214,13 +254,13 @@ function nativeWorkbenchOperation(
             name === SKILL_READ) &&
         single
     )
-        return {
-            ...operation,
-            inputValidator: operation.inputValidator.omit("messageId"),
-        };
+        return withoutMessageId(operation);
     return {
         description: operation.description,
         inputValidator: operation.inputValidator,
+        ...(operation.inputZodSchema
+            ? { inputZodSchema: operation.inputZodSchema }
+            : {}),
     };
 }
 

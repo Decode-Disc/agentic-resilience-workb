@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { z } from "zod";
 import {
     consultConversationInputValidator,
@@ -28,6 +29,7 @@ import {
     observeOperationOutcome,
     operationResultValidator,
 } from "./operationResults";
+import { guideToolParameters } from "./toolParameterGuidance";
 
 /** A read operation bound to its canonical name, keeping the read executor narrowing. */
 type NamedReadOperation<Name extends OperationName> = Extract<
@@ -56,8 +58,14 @@ const consultMissionStateOperation: NamedReadOperation<
 > = defineOperation(CONSULT_MISSION_STATE, {
     effectKind: "read",
     version: 3,
-    description: `Read immutable retained mission observations, including refused proposals. Current required state is supplied automatically in the prompt section; the returned state field identifies that supplied state rather than repeating the full working inventory. Supply reference to inspect one observed journal event, or omit reference to browse history chronologically. Omit cursor initially; continue only with ${CONSULT_MISSION_STATE}'s continueCursor and omit reference on continuation.`,
+    description: `Read immutable retained mission observations, including refused proposals. Current required state is supplied automatically in the prompt section; the returned state field identifies that supplied state rather than repeating the full working inventory. Supply reference to inspect one observed journal event, or omit reference to browse history chronologically.`,
     inputValidator: consultMissionStateInputValidator,
+    inputZodSchema: guideToolParameters(
+        convexToZod(consultMissionStateInputValidator),
+        {
+            cursor: `Omit initially. To continue, copy the previous ${CONSULT_MISSION_STATE} result's continueCursor unchanged and omit reference.`,
+        },
+    ),
     resultValidator: z.strictObject({
         kind: z.literal(CONSULT_MISSION_STATE),
         state: z.record(z.string(), z.json()),
@@ -144,8 +152,14 @@ const consultConversation: NamedReadOperation<typeof CONSULT_CONVERSATION> =
     defineOperation(CONSULT_CONVERSATION, {
         ...consultMissionStateOperation,
         version: 2,
-        description: `Read exact prior processed conversation messages in canonical fragments. Queued instructions and messages published after this read's snapshot are excluded. Omit cursor initially; later copy only ${CONSULT_CONVERSATION}'s continueCursor.`,
+        description: `Read exact prior processed conversation messages in canonical fragments. Queued instructions and messages published after this read's snapshot are excluded.`,
         inputValidator: consultConversationInputValidator,
+        inputZodSchema: guideToolParameters(
+            convexToZod(consultConversationInputValidator),
+            {
+                cursor: `Omit initially. To continue, copy the previous ${CONSULT_CONVERSATION} result's continueCursor unchanged.`,
+            },
+        ),
         resultValidator: operationResultValidator(
             v.object({
                 entries: v.array(conversationHistoryEntryValidator),
