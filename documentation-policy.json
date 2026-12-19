@@ -68,6 +68,12 @@
             "responsibility": "Visual guidance and shared component design; executed tokens remain in their runtime owners."
         },
         {
+            "path": "context/GLOSSARY.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Domain vocabulary: what each project term means, without implementation detail."
+        },
+        {
             "path": "context/PROJECT.md",
             "role": "context",
             "wordWarning": null,
