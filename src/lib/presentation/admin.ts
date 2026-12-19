@@ -492,7 +492,7 @@ export function adminAttention(
             key: "paid-work",
             kind: "paid_work",
             title: "Paid work is stopped",
-            detail: "No new research, source preparation or Workbench reply can start. Existing results stay readable.",
+            detail: "No new research, source preparation or Research partner reply can start. Existing results stay readable.",
             action: { kind: "enable_paid_work" },
         });
     const blockedEntries = (facts.readiness ?? []).filter(
