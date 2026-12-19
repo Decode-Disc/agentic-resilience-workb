@@ -32,9 +32,9 @@ import { openQualificationJournal } from "./journal.ts";
 import { qualificationClient } from "./model-preparation.ts";
 import { sha256 } from "./protocol.ts";
 import {
+    isConvexFunctionTimeout,
     QualificationFailure,
     type QualificationFailureCode,
-    isConvexFunctionTimeout,
     qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
