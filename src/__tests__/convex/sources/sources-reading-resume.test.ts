@@ -9,7 +9,7 @@ import { runPiMission } from "@convex/integrations/piMission";
 import {
     IO_PROVIDER_LEASE_MS,
     nodeActionGenerationDeadline,
-    PREPARATION_RECOVERY_COOLDOWN_MS,
+    PROVIDER_RECOVERY_COOLDOWN_MS,
 } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { acquireDocument } from "@convex/sourceCaptureActions";
@@ -103,7 +103,7 @@ async function framedReading(
         }
     };
     const resume = async (
-        delay = PREPARATION_RECOVERY_COOLDOWN_MS,
+        delay = PROVIDER_RECOVERY_COOLDOWN_MS,
         whilePausing: () => Promise<unknown> = async () => {},
     ) => {
         await analyst.mutation(api.execution.researchControl.pause, {
@@ -460,7 +460,7 @@ test("a document still cooling down at the resume is read before the agent conti
     simulatePublisher(() => new Response(null, { status: 403 }));
     await f.execute();
 
-    await f.resume(PREPARATION_RECOVERY_COOLDOWN_MS - SECOND);
+    await f.resume(PROVIDER_RECOVERY_COOLDOWN_MS - SECOND);
 
     expect(await f.agentTurn()).toEqual({
         kind: "blocked",
@@ -889,7 +889,7 @@ test.each([
             await f.resume(0);
             return exa;
         },
-        wait: PREPARATION_RECOVERY_COOLDOWN_MS,
+        wait: PROVIDER_RECOVERY_COOLDOWN_MS,
         reads: 3,
     },
     {

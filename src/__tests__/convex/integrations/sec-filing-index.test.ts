@@ -9,7 +9,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 
-import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
+import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import {
     filingIndexRequestIdentity,
@@ -169,7 +169,7 @@ describe.each(indexRetryAuthorities)("$cause receipt retry", ({ fixture }) => {
             dispatchOutcome: "unknown",
         });
         expect(settlement.retryAt).toBeUndefined();
-        vi.setSystemTime(Date.now() + PREPARATION_RECOVERY_COOLDOWN_MS);
+        vi.setSystemTime(Date.now() + PROVIDER_RECOVERY_COOLDOWN_MS);
         await expect(
             actor.mutation(record, { ...input, attempt: 2, status: "started" }),
         ).rejects.toThrow("sec_retry_not_admitted");
@@ -177,7 +177,7 @@ describe.each(indexRetryAuthorities)("$cause receipt retry", ({ fixture }) => {
 
     test.each([
         0,
-        PREPARATION_RECOVERY_COOLDOWN_MS + 1,
+        PROVIDER_RECOVERY_COOLDOWN_MS + 1,
     ])("adopts the later retry limit with Retry-After delay %s", async (delay) => {
         const { actor, input } = await fixture();
         const record = internal.providerCalls.recordAttempt;
@@ -193,7 +193,7 @@ describe.each(indexRetryAuthorities)("$cause receipt retry", ({ fixture }) => {
             ...(delay ? { retryAfterAt: settledAt + delay } : {}),
         });
         const retryAt =
-            settledAt + Math.max(delay, PREPARATION_RECOVERY_COOLDOWN_MS);
+            settledAt + Math.max(delay, PROVIDER_RECOVERY_COOLDOWN_MS);
         expect(settlement).toMatchObject({ retryAt, status: "failed" });
         const retry = { ...input, attempt: 2, status: "started" as const };
         vi.setSystemTime(retryAt - 1);

@@ -445,7 +445,19 @@ export const REVIEW_EVIDENCE_POLICY = {
     maxSnapshotBytes: 256 * 1024 * 1024,
 } as const;
 
-export const PREPARATION_RECOVERY_COOLDOWN_MS = 15_000;
+/** Execution bound: minimum wait before the recovery attempt after a confirmed transient provider failure; a longer Retry-After wins. */
+export const PROVIDER_RECOVERY_COOLDOWN_MS = 15_000;
+
+/**
+ * Durable Pi generation retry for a confirmed transient model failure (HTTP 408, 429 or 5xx): one recovery attempt on the
+ * same route after the recovery cooldown, as the provider attempt policy in context/TECH.md admits.
+ */
+export const MODEL_TRANSIENT_RETRY_POLICY = {
+    enabled: true,
+    maxRetries: 1,
+    baseDelayMs: PROVIDER_RECOVERY_COOLDOWN_MS,
+    maxAgentDelayMs: PROVIDER_RECOVERY_COOLDOWN_MS,
+} as const;
 
 // Default safety window before cleanup may delete an unattached storage object
 // or mark an expired upload lease reconciled. Crashed/abandoned uploads are
