@@ -659,6 +659,10 @@ test.each([
             restrictions: expect.arrayContaining([
                 expect.objectContaining({ permittedUse: narrowerUse }),
             ]),
+            control: {
+                findings: expect.any(Object),
+                restrictions: expect.any(Array),
+            },
         }),
     );
     expect(

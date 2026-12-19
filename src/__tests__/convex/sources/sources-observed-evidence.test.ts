@@ -204,7 +204,7 @@ test("a qualification selects an observed passage and retains its exact quotatio
                         needs: { "common-context": "context_only" },
                     }),
                 }),
-                objections: [],
+                restrictions: [],
             },
         }),
     );

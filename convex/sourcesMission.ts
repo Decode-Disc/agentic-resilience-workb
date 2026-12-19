@@ -56,6 +56,7 @@ import {
     documentaryStatusValidator,
     documentarySubmissionValue,
     documentaryUseOrder,
+    modelFacingDocumentaryControl,
     preparedMaterialInspectionValidator,
     preparedNeedInspectionValidator,
     type SourcesOperation,
@@ -980,7 +981,7 @@ export const retainControl = internalMutation({
                     preparationId: preparation._id,
                     controlTaskId,
                     restrictions,
-                    control: args.control,
+                    control: modelFacingDocumentaryControl(args.control),
                 },
             });
             return result(controlTaskId, reference);
@@ -1097,7 +1098,7 @@ export const retainControl = internalMutation({
                 contentHash: capture.contentHash,
                 contributions: reconstructed,
                 controlTaskId,
-                control: args.control,
+                control: modelFacingDocumentaryControl(args.control),
             },
         });
         return result(taskId, reference);

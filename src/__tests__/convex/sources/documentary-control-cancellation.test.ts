@@ -180,8 +180,8 @@ test.each([
         event: "contributions_qualified",
         taskId: value.taskId,
         control: {
-            ...retained.control,
-            objections: reasons.map((diagnostic) =>
+            findings: retained.control.findings,
+            restrictions: reasons.map((diagnostic) =>
                 expect.objectContaining({ diagnostic }),
             ),
         },

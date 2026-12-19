@@ -8,6 +8,7 @@ import { initializeSources } from "./domain/sources";
 import { readEffectiveDeploymentSettings } from "./deploymentSettingsEffective";
 import {
     type DocumentaryControlV2,
+    modelFacingDocumentaryControl,
     SOURCES_PROTOCOL,
 } from "./domain/sourcesContracts";
 import {
@@ -430,7 +431,7 @@ export async function seedDocumentaryRevision(
                 contentHash,
                 contributions: revision.contributions,
                 controlTaskId: controlId,
-                control: revision.control,
+                control: modelFacingDocumentaryControl(revision.control),
             },
         });
         const requestId = await ctx.runMutation(

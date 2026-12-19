@@ -141,6 +141,14 @@ export const documentaryControlV2Validator = v.object({
     ),
 });
 export type DocumentaryControlV2 = Infer<typeof documentaryControlV2Validator>;
+
+/** Names a stored documentary control the way model input does: its scoped `objections` are glossary restrictions. */
+export function modelFacingDocumentaryControl({
+    findings,
+    objections,
+}: DocumentaryControlV2) {
+    return { findings, restrictions: objections };
+}
 export type DocumentaryUse = Infer<
     typeof documentaryFindingValidator.fields.permittedUse
 >;
