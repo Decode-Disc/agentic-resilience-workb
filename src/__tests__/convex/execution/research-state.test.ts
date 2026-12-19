@@ -801,7 +801,7 @@ test("current Sources summary preserves an older handoff explanation as recorded
     expect(research.summary).toContain("model response could not be used");
     // Every surface states the current stop with the same sentence.
     expect(overview?.currentStop).toBe(
-        "The Sources Agent stopped because its model response could not be used.",
+        "The Source researcher stopped because its model response could not be used.",
     );
     expect(research.summary).toContain(overview?.currentStop);
     expect(

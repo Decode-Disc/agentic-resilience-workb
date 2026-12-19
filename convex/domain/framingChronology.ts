@@ -24,8 +24,8 @@ import {
 } from "@convex/execution/operationNames";
 import { validate } from "convex-helpers/validators";
 import {
-    type ChronologyLead,
     type ChronologyReading,
+    type ChronologySearchResult,
     comparisonDate,
     competingLeadFacts,
 } from "./framingAdvisories";
@@ -45,7 +45,7 @@ export async function citedChronologyReadings(ctx: QueryCtx, basis: Basis) {
 export function appendChronologyEvidence(
     row: Request,
     authority: Parameters<typeof framingObservationRefusal>[1],
-    leads: ChronologyLead[],
+    leads: ChronologySearchResult[],
     readings: ChronologyReading[],
 ) {
     const kind = row.input.kind;
@@ -125,7 +125,7 @@ export async function readFramingChronology(
     );
     if (saveCause?.sequence === undefined)
         throw executionError("framing_receipt_unavailable");
-    const leads: ChronologyLead[] = [],
+    const leads: ChronologySearchResult[] = [],
         readings: ChronologyReading[] = [];
     const preSaveReadUrls = new Set<string>();
     const postSaveReads: {

@@ -114,7 +114,7 @@ describe("ResearchDossiersPage", () => {
         fireEvent.mouseLeave(card as Element);
         fireEvent.focus(dossierLink);
         expect(card?.getAttribute("data-state")).toBe("hovered");
-        expect(screen.getByText("Review source set")).toBeTruthy();
+        expect(screen.getByText("Review document set")).toBeTruthy();
         expect(screen.getByText("Review needed")).toBeTruthy();
         expect(screen.getByText("NOW · NYSE")).toBeTruthy();
     });

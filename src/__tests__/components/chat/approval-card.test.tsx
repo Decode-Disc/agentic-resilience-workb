@@ -27,7 +27,7 @@ function renderTimeLimit(
     const onChoose = vi.fn();
     render(
         <ApprovalCard
-            title="The Sources Agent reached its time limit"
+            title="The Source researcher reached its time limit"
             state="request"
             options={timeLimitOptions}
             onChoose={onChoose}

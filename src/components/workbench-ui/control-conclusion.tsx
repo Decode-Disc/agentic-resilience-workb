@@ -60,7 +60,7 @@ export function ControlConclusion({
                         />
                     </span>
                     <span className={styles.heading}>
-                        <b className={styles.pendingTitle}>Unfinished check</b>
+                        <b className={styles.pendingTitle}>Unperformed check</b>
                         <span className={styles.description}>{children}</span>
                     </span>
                     <span className={styles.pendingActions}>
@@ -70,7 +70,7 @@ export function ControlConclusion({
                                 size={12}
                                 strokeWidth={2}
                             />
-                            Unfinished check
+                            Unperformed check
                         </Badge>
                         <span className="wb-meta">{detail}</span>
                     </span>

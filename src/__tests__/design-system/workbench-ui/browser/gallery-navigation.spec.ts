@@ -67,7 +67,7 @@ test("screen examples retain the chosen model and expose commands in the real co
 }) => {
     await page.goto("/?layout=start&screen=composer");
     await page
-        .getByRole("button", { name: "Workbench model and effort" })
+        .getByRole("button", { name: "Research partner model and effort" })
         .click();
     await page
         .getByRole("menuitemradio", {
@@ -82,7 +82,7 @@ test("screen examples retain the chosen model and expose commands in the real co
     });
     await input.fill("Keep this draft");
     await expect(
-        page.getByRole("button", { name: "Workbench model and effort" }),
+        page.getByRole("button", { name: "Research partner model and effort" }),
     ).toContainText("Illustrative fast model");
     await page
         .getByRole("button", { name: "Composer tools", exact: true })
@@ -98,7 +98,7 @@ test("screen examples retain the chosen model and expose commands in the real co
     const ask = page.getByRole("button", { name: "Ask AI", exact: true });
     if (await ask.isVisible()) await ask.click();
     const chat = page.getByRole("textbox", {
-        name: "Ask about the sources",
+        name: "Ask about the documents",
         exact: true,
     });
     await chat.fill("/");
@@ -119,7 +119,7 @@ test("screen examples retain the chosen model and expose commands in the real co
             .getByText("Working", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Workbench model and effort" }),
+        page.getByRole("button", { name: "Research partner model and effort" }),
     ).toContainText("Illustrative fast model");
 });
 

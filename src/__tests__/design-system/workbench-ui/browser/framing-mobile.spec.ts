@@ -206,7 +206,7 @@ test("event choices open over the program card and stay reachable on a short pho
     expect(layer.x).toBeGreaterThanOrEqual(card.x - 1);
     expect(layer.x + layer.width).toBeLessThanOrEqual(card.x + card.width + 1);
     await expect(
-        choices.getByRole("button", { name: /Tell Workbench/ }),
+        choices.getByRole("button", { name: /Tell the Research partner/ }),
     ).toBeInViewport({ ratio: 1 });
     await expect(
         page.getByRole("textbox", {

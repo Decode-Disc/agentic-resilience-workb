@@ -83,7 +83,7 @@ describe("WorkspacePrototype", () => {
         expect(
             screen.getAllByText("CCC Intelligent Solutions", { exact: true }),
         ).toHaveLength(1);
-        expect(screen.getAllByText("Claim review")).toHaveLength(1);
+        expect(screen.getAllByText("Assertion review")).toHaveLength(1);
 
         fireEvent.click(trigger);
 

@@ -25,7 +25,7 @@ import { DeploymentReadinessWarning } from "@/components/workspace/deployment-re
 import { useInvitationAccess } from "@/components/workspace/invitation-access-context";
 import {
     ResearchComposerView,
-    researchAngleText,
+    researchRequestText,
 } from "@/components/workspace/start/research-composer-view";
 import { ResearchModelPicker } from "@/components/workspace/start/research-model-picker";
 import { StartDossierHeading } from "@/components/workspace/start/start-dossier-heading";
@@ -190,7 +190,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                 idempotencyKey: creationKey.current,
                 coveragePreset,
                 ...(modelChoice ? { modelSelection: modelChoice } : {}),
-                researchAngle: researchAngleText(researchAngle) || undefined,
+                researchAngle: researchRequestText(researchAngle) || undefined,
                 manualSourcePreparationIds:
                     manualSources.length > 0
                         ? manualSources.map(
@@ -206,7 +206,8 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
         } catch (error) {
             const sourceErrorMessage = sourceAddErrorMessage(error);
             setCreationError(
-                sourceErrorMessage === "We couldn't add that source. Try again."
+                sourceErrorMessage ===
+                    "We couldn't add that document. Try again."
                     ? "We couldn't start this research dossier. Try again."
                     : sourceErrorMessage,
             );
@@ -539,7 +540,7 @@ function ResearchCompanyConfirmation({
                         then public third-party sources.
                     </p>
                     <p>
-                        Counter-evidence is always sought. Every claim stays
+                        Counter-evidence is always sought. Every assertion stays
                         traceable to a passage.
                     </p>
                     <p className="text-muted-foreground">

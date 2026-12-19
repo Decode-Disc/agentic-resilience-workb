@@ -298,7 +298,7 @@ test("active framing method requires acquiring and reading a supplied document b
     );
 });
 
-test("correction-turn context leaks no unoffered operation names from documentary preparation", async () => {
+test("correction-turn context leaks no unoffered operation names from source preparation", async () => {
     const f = await seedCapturedSources();
     const begunSources = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,

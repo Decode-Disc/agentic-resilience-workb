@@ -32,7 +32,7 @@ for (const width of [1440, 390])
             ).toBeVisible();
             await expect(
                 page.getByRole("button", {
-                    name: "Inspect work for this turn",
+                    name: "Inspect work for this reply",
                 }),
             ).toHaveAttribute("aria-expanded", "false");
             await expect(
@@ -42,7 +42,7 @@ for (const width of [1440, 390])
                 }),
             ).toBeVisible({ timeout: test.info().timeout });
             const group = page.getByRole("button", {
-                name: "Inspect work for this turn",
+                name: "Inspect work for this reply",
             });
             await expect(group).toHaveAttribute("aria-expanded", "false");
             await expect(
@@ -59,7 +59,7 @@ for (const width of [1440, 390])
                 page.getByRole("columnheader", { name: "What to test" }),
             ).toBeVisible();
             const note = page.getByRole("note", {
-                name: "Workbench Agent progress note",
+                name: "Research partner progress note",
             });
             await expect(note).toBeVisible();
             await expect(note.getByRole("button")).toHaveCount(0);
@@ -202,7 +202,7 @@ test("stopping a turn retains its partial answer after reload", async ({
         .getByRole("button", { name: "Stop generation", exact: true })
         .click();
     await expect(
-        page.getByRole("button", { name: "Inspect work for this turn" }),
+        page.getByRole("button", { name: "Inspect work for this reply" }),
     ).toContainText("Interrupted");
     await expect(
         page
@@ -217,7 +217,7 @@ test("stopping a turn retains its partial answer after reload", async ({
         .textContent();
     await page.reload();
     await expect(
-        page.getByRole("button", { name: "Inspect work for this turn" }),
+        page.getByRole("button", { name: "Inspect work for this reply" }),
     ).toContainText("Interrupted");
     expect(
         await page
@@ -261,7 +261,7 @@ test("preview tools advance and finish the same turn explicitly", async ({
         .click();
     await page.keyboard.press("Escape");
     await expect(
-        page.getByRole("button", { name: "Inspect work for this turn" }),
+        page.getByRole("button", { name: "Inspect work for this reply" }),
     ).toContainText("2 operations");
     await expect(
         page.getByRole("columnheader", { name: "What to test" }),

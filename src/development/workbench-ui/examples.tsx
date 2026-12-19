@@ -80,7 +80,7 @@ function GlassPanelExample() {
     return (
         <div className="grid grid-cols-4 gap-[14px]">
             <GlassPanel emphasis="ordinary">
-                <span className="wb-label">Sources</span>
+                <span className="wb-label">Documents</span>
                 <span className="text-[15px] font-semibold">Glass panel</span>
                 <span className="text-[13px] leading-[19px] text-muted-foreground">
                     Ordinary working surface. Rows inside are split by divider
@@ -127,7 +127,7 @@ function GlassPanelExample() {
                 <span
                     className="text-[15px] font-semibold"
                     style={{ color: "var(--muted-foreground)" }}>
-                    Unfinished work
+                    Unperformed work
                 </span>
                 <span className="text-[13px] leading-[19px] text-muted-foreground">
                     Assigned, not performed. Never relabelled as an unknown.
@@ -145,7 +145,7 @@ function CoverExample() {
     return (
         <Cover
             title="Agentic Resilience Workbench"
-            subtitle="Question-led research where every claim says what it is, where it comes from and who judged it."
+            subtitle="Question-led research where every assertion says what it is, where it comes from and who judged it."
             section="// Evidence workbench"
             appraisalLabel="Q1 · Proposed appraisal"
             reading="CCC coordinates the claim; whether it decides remains unestablished."
@@ -273,7 +273,7 @@ function ProgressTimelineExample() {
         <ProgressTimeline
             steps={[
                 { id: "framing", label: "Framing", state: "done" },
-                { id: "sources", label: "Sources", state: "done" },
+                { id: "sources", label: "Source preparation", state: "done" },
                 {
                     id: "investigation",
                     label: "Investigation",
@@ -327,7 +327,7 @@ function WorkCardExample() {
                     kind="sources"
                     documentLabel="10-K · FY2025"
                     documentCount={38}
-                    onOpen={() => notify("Sources")}>
+                    onOpen={() => notify("Documents")}>
                     Filings, calls and investor material.{" "}
                     <b style={{ color: "var(--foreground)", fontWeight: 500 }}>
                         2 documentary gaps
@@ -560,7 +560,7 @@ function RequestItemExample() {
                 onOpen={() => notify("Review")}
             />
             <span className="flex items-center gap-[8px] p-[12px_8px_4px]">
-                <span className="wb-label">Asked of Sources</span>
+                <span className="wb-label">Asked of the Source researcher</span>
                 <span className="wb-meta" style={{ marginLeft: "auto" }}>
                     3
                 </span>
@@ -657,7 +657,7 @@ function ControlConclusionExample() {
                         }}>
                         <ControlConclusion
                             kind="unestablished"
-                            detail="examined · 2 sources">
+                            detail="examined · 2 documents">
                             The examination does not establish it. Not a
                             refutation.
                         </ControlConclusion>
@@ -757,7 +757,7 @@ function OutcomeCardExample() {
                 </span>
                 <OutcomeCard
                     kind="unfinished"
-                    title="Unfinished work"
+                    title="Unperformed work"
                     next="→ resume or release">
                     Assigned, not performed. Never relabelled as an unknown.
                 </OutcomeCard>
@@ -1005,8 +1005,8 @@ function ButtonExample() {
         <>
             <div className={cn(styles.row)}>
                 <Button variant="default">Open workbench</Button>
-                <Button variant="outline">Add source link</Button>
-                <Button variant="secondary">Inspect sources</Button>
+                <Button variant="outline">Add document link</Button>
+                <Button variant="secondary">Inspect documents</Button>
                 <Button variant="ghost">Show details</Button>
                 <Button variant="destructive">Remove reference</Button>
                 <Button variant="link">Open original</Button>
@@ -1191,7 +1191,7 @@ function BadgeExample() {
                         size={12}
                         strokeWidth={2}
                     />
-                    Unfinished check
+                    Unperformed check
                 </Badge>
                 <Badge tone="dashed">
                     <WorkbenchIcon name="lock" size={11} strokeWidth={2} />
@@ -1214,7 +1214,7 @@ function WorkspaceNavigationExample() {
                 flexWrap: "wrap",
             }}>
             <nav className="segment-track" aria-label="Workspace">
-                {["Research", "Sources", "Investigation", "Synthesis"].map(
+                {["Research", "Documents", "Investigation", "Synthesis"].map(
                     (label) => (
                         <button
                             key={label}

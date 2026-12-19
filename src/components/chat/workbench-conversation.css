@@ -674,6 +674,16 @@
 .chat-context-section-heading > button {
     margin-right: -8px;
 }
+/* The documents summary is the longest heading action; wrapping keeps it inside the card instead of scrolling the card sideways. */
+.chat-context-sources .chat-context-section-heading > button {
+    flex-shrink: 1;
+    min-width: 0;
+    height: auto;
+    min-height: 24px;
+    white-space: normal;
+    text-align: end;
+    text-wrap: balance;
+}
 .chat-context-scope-text {
     display: -webkit-box;
     margin: 0;

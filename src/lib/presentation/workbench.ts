@@ -114,11 +114,11 @@ export type AnalystCapability = FunctionReturnType<
 // Exhaustive over the server capability union: every key has analyst copy, so
 // a blocked capability can never surface as a raw internal key.
 const ANALYST_CAPABILITY_COPY: Record<AnalystCapability, string> = {
-    workbench_agent: "the Workbench agent cannot respond",
+    workbench_agent: "the Research partner cannot respond",
     public_context_search: "public searches and readings are unavailable",
-    sources_mission: "documentary preparation is unavailable",
+    sources_mission: "source preparation is unavailable",
     documentary_qualification: "documentary qualification is unavailable",
-    source_previews: "source previews are unavailable",
+    source_previews: "document previews are unavailable",
 };
 
 /**
@@ -178,7 +178,7 @@ export function researchProgramReadiness(
 
 /** Why a new question cannot be added; shared by the disabled control and a refused save. */
 export function questionCapacityCopy(capacity: number) {
-    return `This workspace can prepare sources for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
+    return `This workspace can prepare documents for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
 }
 
 /** Why a question cannot be added or suggested while another question's wording is open for editing. */
@@ -202,10 +202,10 @@ export function researchStartRefusalCopy(
         return "Add a research scope and at least one research question to start.";
     if (code === "sources_need_capacity")
         return capacity && capacity.excess > 0
-            ? `Remove ${plural(capacity.excess, "question")} to start. Documentary preparation can take on ${plural(capacity.capacity, "research question")} in this workspace. Your research program is saved.`
-            : "This program has more questions than documentary preparation can take on in this workspace. Remove a question to start. Your research program is saved.";
+            ? `Remove ${plural(capacity.excess, "question")} to start. Source preparation can take on ${plural(capacity.capacity, "research question")} in this workspace. Your research program is saved.`
+            : "This program has more questions than source preparation can take on in this workspace. Remove a question to start. Your research program is saved.";
     if (code === "sources_configuration_unavailable")
-        return "Documentary preparation is not available in this workspace yet, so research cannot start. Your research program is saved.";
+        return "Source preparation is not available in this workspace yet, so research cannot start. Your research program is saved.";
     if (code === "analysis_limit_reached")
         return "Every analysis available to this workspace has been used, so research cannot start. Your research program is saved.";
     if (code === "execution_slot_unavailable")

@@ -170,7 +170,7 @@ test.each(
         expect(copy.detail).not.toMatch(/Start a new analysis|cannot continue/);
     if (phase === "time_limit") {
         expect(copy.detail).toContain("used its time window");
-        expect(copy.title).toBe("The Sources Agent reached its time limit");
+        expect(copy.title).toBe("The Source researcher reached its time limit");
     }
     if (phase === "ended_without_material")
         expect(copy).toMatchObject({

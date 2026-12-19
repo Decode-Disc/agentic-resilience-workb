@@ -34,8 +34,8 @@ const screenLayouts = {
         names: startScreenNames,
     },
     sources: {
-        title: "Sources screens",
-        navigationLabel: "Sources screen previews",
+        title: "Documents screens",
+        navigationLabel: "Documents screen previews",
         names: sourcesScreenNames,
     },
 } as const;
@@ -185,7 +185,7 @@ function Gallery() {
                             aria-current={
                                 layout === "sources" ? "page" : undefined
                             }>
-                            Sources screens
+                            Documents screens
                         </DropdownMenuItem>
                         <DropdownMenuItem
                             render={<a href={href({ layout: "chat-mocks" })} />}
@@ -372,7 +372,7 @@ function Gallery() {
                         <strong>START screens</strong>
                         <span>
                             Compose a request, refine the framing and follow
-                            documentary preparation.
+                            Source preparation.
                         </span>
                     </a>
                     <a
@@ -381,7 +381,7 @@ function Gallery() {
                             layout: "sources",
                             screen: "matrix",
                         })}>
-                        <strong>Sources screens</strong>
+                        <strong>Documents screens</strong>
                         <span>
                             Review the prepared material, inspect every source
                             and read what each document contributes.
@@ -396,7 +396,7 @@ function Gallery() {
                                 onChange={(event) =>
                                     setQuery(event.target.value)
                                 }
-                                placeholder="Composer, sources, navigation…"
+                                placeholder="Composer, documents, navigation…"
                             />
                         </label>
                         <fieldset aria-label="Example categories">

@@ -29,12 +29,12 @@ for (const theme of ["dark", "light"] as const) {
             }
             const log = page.getByRole("log");
             const mission = log.getByRole("region", {
-                name: "Sources Agent · Documentary preparation",
+                name: "Source researcher · Source preparation",
                 exact: true,
             });
             await expect(
                 mission.getByRole("status", {
-                    name: "Sources Agent mission status",
+                    name: "Source researcher mission status",
                     exact: true,
                 }),
             ).toBeVisible();
@@ -46,7 +46,7 @@ for (const theme of ["dark", "light"] as const) {
             ).toHaveCount(0);
             await expect(
                 page.getByRole("textbox", {
-                    name: "Ask about the sources",
+                    name: "Ask about the documents",
                     exact: true,
                 }),
             ).toBeEditable();
@@ -90,7 +90,7 @@ for (const theme of ["dark", "light"] as const) {
                 await page.clock.runFor(300);
             }
             const composer = page.getByRole("textbox", {
-                name: "Ask about the sources",
+                name: "Ask about the documents",
                 exact: true,
             });
             await expect(composer).toHaveValue(
@@ -106,7 +106,7 @@ for (const theme of ["dark", "light"] as const) {
             ).toBeVisible();
             await expect(
                 mission.getByRole("status", {
-                    name: "Sources Agent mission status",
+                    name: "Source researcher mission status",
                     exact: true,
                 }),
             ).toBeVisible();
@@ -155,7 +155,7 @@ for (const theme of ["dark", "light"] as const) {
                 }),
             ).toHaveCount(0);
             const inspect = mission.getByRole("button", {
-                name: "Inspect Sources Agent mission: Documentary preparation",
+                name: "Inspect Source researcher mission: Source preparation",
                 exact: true,
             });
             await expect(inspect).toHaveAttribute("aria-expanded", "false");

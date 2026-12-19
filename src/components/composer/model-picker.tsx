@@ -52,7 +52,7 @@ export function WorkbenchModelSelector({
         <DropdownMenu open={open} onOpenChange={onOpenChange}>
             <DropdownMenuTrigger
                 disabled={pending || !snapshot.choices.length}
-                aria-label="Workbench model and effort"
+                aria-label="Research partner model and effort"
                 render={
                     <Button
                         variant="ghost"

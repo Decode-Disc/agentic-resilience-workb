@@ -85,7 +85,7 @@ for (const width of [1440, 390])
             await expect(question).toBeVisible();
             await expect(
                 page.getByRole("button", {
-                    name: "Workbench model and effort",
+                    name: "Research partner model and effort",
                     exact: true,
                 }),
             ).toBeVisible();

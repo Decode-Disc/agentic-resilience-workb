@@ -511,7 +511,7 @@ test("one Sources phase reaches the workspace and Workbench before and after set
         formatResearchSummary(
             await f.t.run((ctx) => readResearchState(ctx, run)),
         ),
-    ).toContain("The Sources Agent reached its time limit.");
+    ).toContain("The Source researcher reached its time limit.");
     await f.t.run((ctx) =>
         ctx.db.insert("paidWorkControls", {
             key: "global",

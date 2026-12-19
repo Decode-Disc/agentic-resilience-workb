@@ -27,7 +27,7 @@ for (const width of [390, 1440]) {
             }),
         ).toBeVisible();
         const showSources = context.getByRole("button", {
-            name: "Show sources",
+            name: "Show documents",
             exact: true,
         });
         await showSources.click();
@@ -65,7 +65,9 @@ test("reopening a conversation goes to its latest messages and retains the draft
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=launched&theme=dark");
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
-    const input = page.getByRole("textbox", { name: "Ask about the sources" });
+    const input = page.getByRole("textbox", {
+        name: "Ask about the documents",
+    });
     await input.fill(
         Array.from(
             { length: 45 },

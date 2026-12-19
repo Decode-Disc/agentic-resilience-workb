@@ -31,7 +31,7 @@ export interface SourceReaderListItem {
 
 /** Grouped sources beside the reader; selecting one changes the document shown. A filter narrows every group, and groups fold. */
 export function SourceReaderList({
-    title = "Sources",
+    title = "Documents",
     summary,
     groups,
     selectedId,
@@ -88,8 +88,8 @@ export function SourceReaderList({
                     <Icon iconNode={Search01Icon} size={14} />
                     <input
                         type="search"
-                        aria-label="Filter sources"
-                        placeholder="Filter sources"
+                        aria-label="Filter documents"
+                        placeholder="Filter documents"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                     />
@@ -97,7 +97,7 @@ export function SourceReaderList({
                 <div className={styles.groups}>
                     {nothing && (
                         <p className={styles.nothing}>
-                            No source matches this filter.
+                            No document matches this filter.
                         </p>
                     )}
                     {shown.map((group) =>

@@ -95,22 +95,22 @@ export function companyLookupErrorMessage(error: unknown): string {
 export function sourceAddErrorMessage(error: unknown): string {
     const code = manualSourceErrorCode(error);
     if (code === "duplicate_source") {
-        return "This source is already in this dossier.";
+        return "This document is already in this dossier.";
     }
     if (code === "candidate_limit") {
-        return "This dossier has reached its source review limit. Review the existing candidates before continuing.";
+        return "This dossier has reached its document review limit. Review the existing search results before continuing.";
     }
     if (code === "intake_rate_limited") {
-        return "Too many sources were added at once. Wait a moment before trying again.";
+        return "Too many documents were added at once. Wait a moment before trying again.";
     }
     if (code === "preparation_expired") {
-        return "This reference expired. Add this source again before starting the dossier.";
+        return "This reference expired. Add this document again before starting the dossier.";
     }
     if (code === "dossier_not_accepting_sources") {
-        return "This dossier isn't accepting new sources at this stage.";
+        return "This dossier isn't accepting new documents at this stage.";
     }
     if (code === "stale_execution") {
-        return "The dossier changed while this source was being added. Refresh and try again.";
+        return "The dossier changed while this document was being added. Refresh and try again.";
     }
     if (code === "not_authenticated" || code === "not_authorized") {
         return "Your access to this dossier could not be verified. Refresh and try again.";
@@ -122,22 +122,22 @@ export function sourceAddErrorMessage(error: unknown): string {
         code === "custom_port_not_allowed" ||
         code === "non_public_destination"
     ) {
-        return "Enter a valid public source link beginning with https://.";
+        return "Enter a valid public document link beginning with https://.";
     }
     if (code === "not_found" || code === "dns_failed") {
-        return "We couldn't find that public source. Check the link and try again.";
+        return "We couldn't find that public document. Check the link and try again.";
     }
     if (code === "access_blocked") {
-        return "That source does not allow public access. Try another public link.";
+        return "That document does not allow public access. Try another public link.";
     }
     if (code === "unsupported_content_type") {
         return "That link is not a supported public page or PDF.";
     }
     if (code === "response_too_large") {
-        return "That source is too large to inspect in this prototype.";
+        return "That document is too large to inspect in this prototype.";
     }
     if (code === "redirect_limit") {
-        return "That link redirects too many times. Use the final public source link.";
+        return "That link redirects too many times. Use the final public document link.";
     }
     if (
         code === "request_timeout" ||
@@ -145,23 +145,24 @@ export function sourceAddErrorMessage(error: unknown): string {
         code === "upstream_rate_limited" ||
         code === "upstream_unavailable"
     ) {
-        return "That source is temporarily unavailable. Try again.";
+        return "That document is temporarily unavailable. Try again.";
     }
     if (errorText(error).includes("source candidate limit")) {
-        return "This dossier has reached its source review limit. Review the existing candidates before continuing.";
+        return "This dossier has reached its document review limit. Review the existing search results before continuing.";
     }
-    return "We couldn't add that source. Try again.";
+    return "We couldn't add that document. Try again.";
 }
 
 const lifecycleLabels = {
-    sources_prepared: "Sources prepared — investigation is not available yet",
+    sources_prepared:
+        "Preparation complete — investigation is not available yet",
     framing: "Framing research",
     draft: "Preparing research",
     checking_public_evidence: "Checking public evidence",
     awaiting_evidence_sufficiency_review: "Review evidence coverage",
-    discovering_sources: "Gathering public sources",
-    awaiting_source_review: "Review source set",
-    corpus_approved: "Source set approved",
+    discovering_sources: "Gathering public documents",
+    awaiting_source_review: "Review document set",
+    corpus_approved: "Document set approved",
     extracting_evidence: "Reviewing evidence passages",
     evidence_ready: "Evidence ready for assessment",
     assessing_dimensions: "Preparing dimension assessments",
@@ -198,15 +199,15 @@ const eventLabels = {
     company_confirmed: "Company confirmed",
     evidence_sufficiency_evaluated: "Evidence coverage checked",
     research_plan_created: "Research focus prepared",
-    source_discovery_progress: "Public sources reviewed",
-    source_recovery_started: "Searching for additional sources",
-    source_recovery_completed: "Source search finished",
-    source_preparation_progress: "Sources checked",
-    source_preparation_completed: "Source checks finished",
-    corpus_revision_approved: "Source set approved",
-    corpus_revision_started: "New source revision started",
-    evidence_source_progress: "Evidence source reviewed",
-    claim_generation_paused: "Claim generation paused",
+    source_discovery_progress: "Public documents reviewed",
+    source_recovery_started: "Searching for additional documents",
+    source_recovery_completed: "Search for documents finished",
+    source_preparation_progress: "Documents checked",
+    source_preparation_completed: "Document checks finished",
+    corpus_revision_approved: "Document set approved",
+    corpus_revision_started: "New document revision started",
+    evidence_source_progress: "Evidence document reviewed",
+    claim_generation_paused: "Assertion extraction paused",
     evidence_ready: "Evidence ready",
 } satisfies Record<RunEvent["type"], string>;
 
@@ -314,9 +315,9 @@ const claimProcessingLabels = {
 } satisfies Record<ClaimProcessing, string>;
 
 const evidenceRelationLabels = {
-    supporting: "Supports this claim",
-    counter: "Counters this claim",
-    context: "Context for this claim",
+    supporting: "Supports this assertion",
+    counter: "Counters this assertion",
+    context: "Context for this assertion",
 } satisfies Record<EvidenceRelation, string>;
 
 /** Returns the analyst-facing classification label for a persisted claim value. */
@@ -367,25 +368,25 @@ export const evidenceStatusCopy = {
         eyebrow: "Evidence review",
         title: "Evidence is ready for review",
         description:
-            "Claims below cite exact public passages from the approved source set.",
+            "Assertions below cite exact public passages from the retained documents.",
     },
     preparing: {
         eyebrow: "Evidence review",
         title: "Evidence is being prepared",
         description:
-            "Claims will appear here once extraction and evidence review finish.",
+            "Assertions will appear here once extraction and evidence review finish.",
     },
     unavailable: {
         eyebrow: "Evidence review",
         title: "Evidence is temporarily unavailable",
         description:
-            "Claim generation is not available for this dossier right now. Your approved sources are preserved for when preparation can continue.",
+            "Assertion extraction is not available for this dossier right now. Your approved documents are preserved for when preparation can continue.",
     },
     failed: {
         eyebrow: "Evidence review",
         title: "Evidence could not be prepared",
         description:
-            "Your approved source set is preserved. Review Sources to inspect the collection before trying again.",
+            "Your approved document set is preserved. Review Documents to inspect the collection before trying again.",
     },
 } satisfies Record<
     "ready" | "preparing" | "unavailable" | "failed",
@@ -451,7 +452,7 @@ export function providerErrorLabel(errorCode: string): string {
 
 const checkpointLabels: Record<AdminCheckpointEvent["checkpoint"], string> = {
     evidence_sufficiency_review: "Evidence coverage review",
-    source_review: "Source review",
+    source_review: "Document review",
     assessment_review: "Assessment review",
 };
 
@@ -525,14 +526,17 @@ export function dossierStatus(
     ) {
         const label =
             run.sourcesPhase === "completed"
-                ? "Sources prepared"
+                ? "Preparation complete"
                 : run.sourcesPhase === "completed_with_limits"
-                  ? "Sources with limits"
+                  ? "Preparation with limits"
                   : run.sourcesPhase === "ended_without_material"
                     ? "No usable material"
                     : undefined;
         if (!label || !run.sourcesPhase)
-            return { label: "Sources handoff recorded", tone: "ink" };
+            return {
+                label: "Source preparation handoff recorded",
+                tone: "ink",
+            };
         // The Sources stage owns this tone; a muted stage reads as dashed in the badge.
         const { tone } = sourcesPhaseState[run.sourcesPhase];
         return { label, tone: tone === "muted" ? "dashed" : tone };

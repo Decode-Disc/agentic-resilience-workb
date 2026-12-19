@@ -34,13 +34,13 @@ it("accepts an agent name independently of its assistant role", () => {
 it("attributes runtime messages to the configured agents without visible author labels", () => {
     render(<ConversationFixture />);
     expect(
-        screen.getByRole("article", { name: "Workbench Agent message" }),
+        screen.getByRole("article", { name: "Research partner message" }),
     ).toBeTruthy();
     expect(
         screen.getByRole("article", { name: "Evidence Agent message" }),
     ).toBeTruthy();
     expect(screen.getByRole("article", { name: "You message" })).toBeTruthy();
-    expect(screen.queryByText("Workbench Agent")).toBeNull();
+    expect(screen.queryByText("Research partner")).toBeNull();
     expect(screen.queryByText("Evidence Agent")).toBeNull();
 });
 
@@ -78,7 +78,7 @@ function ConversationFixture() {
 
 it("attributes mixed runtime messages by their supplied agent identity", () => {
     const agents = {
-        workbench: { id: "workbench", name: "Workbench Agent" },
+        workbench: { id: "workbench", name: "Research partner" },
         partner: { id: "partner", name: "Research Partner" },
     };
     function MixedAgents() {
@@ -112,7 +112,7 @@ it("attributes mixed runtime messages by their supplied agent identity", () => {
         screen.getByRole("article", { name: "Research Partner message" }),
     ).toBeTruthy();
     expect(
-        screen.getByRole("article", { name: "Workbench Agent message" }),
+        screen.getByRole("article", { name: "Research partner message" }),
     ).toBeTruthy();
     expect(screen.queryByText("Research Partner")).toBeNull();
 });
@@ -153,6 +153,6 @@ it.each([
     ).toBeTruthy();
     expect(screen.getByText("Message attribution unavailable")).toBeTruthy();
     expect(
-        screen.queryByRole("article", { name: "Workbench Agent message" }),
+        screen.queryByRole("article", { name: "Research partner message" }),
     ).toBeNull();
 });

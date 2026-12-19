@@ -56,8 +56,8 @@ export function ConnectedSources({
     const frame: SourcesScreenFrame = { navigation };
     return (
         <LoadErrorBoundary
-            title="Sources unavailable"
-            description="Your sources and decisions are unchanged. Try loading them again."
+            title="Documents unavailable"
+            description="Your documents and decisions are unchanged. Try loading them again."
             className="mt-4">
             <SourcesQuery
                 runId={runId}
@@ -88,8 +88,8 @@ export function ProgressSourcesResult({
 }) {
     return (
         <LoadErrorBoundary
-            title="Sources result unavailable"
-            description="Your sources and decisions are unchanged. Try loading them again.">
+            title="Source preparation result unavailable"
+            description="Your documents and decisions are unchanged. Try loading them again.">
             <ProgressSourcesResultQuery
                 runId={runId}
                 run={run}
@@ -119,7 +119,7 @@ function ProgressSourcesResultQuery({
         return (
             <div
                 role="status"
-                aria-label="Loading the Sources result"
+                aria-label="Loading the source preparation result"
                 aria-busy="true"
                 className="flex flex-col gap-3">
                 <Skeleton className="h-7 w-48 rounded-lg" />
@@ -418,7 +418,7 @@ function SourcesSkeleton({
     return (
         <div
             role="status"
-            aria-label="Loading sources"
+            aria-label="Loading documents"
             aria-busy="true"
             className="flex flex-col gap-5 pt-2 pb-28">
             {frame.navigation}

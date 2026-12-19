@@ -54,7 +54,7 @@ export function RunProgress({
             <aside className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
                 <div className="surface-panel rounded-2xl p-5">
                     <div className="flex items-center justify-between gap-3">
-                        <h2 className="text-micro">Sources</h2>
+                        <h2 className="text-micro">Source preparation</h2>
                         <Badge
                             tone={
                                 sources?.workState === "running"
@@ -74,7 +74,7 @@ export function RunProgress({
                         </div>
                     </div>
                     <p className="text-sm leading-6 text-muted-foreground">
-                        Inspect retained sources, selection decisions and
+                        Inspect retained documents, selection decisions and
                         disclosed gaps.
                     </p>
                     {onOpenSources ? (
@@ -83,7 +83,7 @@ export function RunProgress({
                             size="sm"
                             className="mt-4 rounded-tile"
                             onClick={onOpenSources}>
-                            Open Sources
+                            Open Documents
                         </Button>
                     ) : null}
                 </div>
@@ -143,18 +143,18 @@ export function RunProgress({
                         className="rounded-xl border border-destructive/30 bg-destructive/5 p-4"
                         role="alert">
                         <h3 className="text-sm font-medium">
-                            Some sources could not be retrieved
+                            Some documents could not be retrieved
                         </h3>
                         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
                             {run.sourcesProtocol
-                                ? "Some public documents could not be retrieved. The Sources view shows which documents were read and which remain unavailable."
+                                ? "Some public documents could not be retrieved. The Documents view shows which documents were read and which remain unavailable."
                                 : run.lifecycleState ===
                                         "extracting_evidence" ||
                                     run.lifecycleState === "evidence_ready"
-                                  ? "Some research sources were unavailable. Inspect the approved set in Sources and consider any evidence gaps during review."
+                                  ? "Some documents were unavailable. Inspect the approved set in Documents and consider any evidence gaps during review."
                                   : canAddManualSource
-                                    ? "Independent web discovery is unavailable. Filing sources remain available, and you can add a public source manually."
-                                    : "Independent web discovery is unavailable. Filing sources remain available in Sources."}
+                                    ? "Independent web discovery is unavailable. Filings remain available, and you can add a public document manually."
+                                    : "Independent web discovery is unavailable. Filings remain available in Documents."}
                         </p>
                     </div>
                 ) : null}

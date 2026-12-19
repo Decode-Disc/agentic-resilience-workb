@@ -77,7 +77,7 @@ test("collapsed by default to a one-line summary; expanding shows the unchanged 
     expect(screen.queryByText("Missing: EXA_API_KEY")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /blocked Details/ }));
-    expect(screen.getByText("Workbench agent")).toBeTruthy();
+    expect(screen.getByText("Research partner")).toBeTruthy();
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0);
     expect(screen.getByText("Public context search")).toBeTruthy();
     expect(screen.getByText(/search provider key is missing/i)).toBeTruthy();

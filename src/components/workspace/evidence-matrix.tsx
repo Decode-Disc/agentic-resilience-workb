@@ -140,8 +140,8 @@ function EvidenceMatrixContent({
             autoSelectFirst={!isTabletOrBelow}
             emptyDescription={
                 summary.claimCount === 0
-                    ? "Extraction completed without a usable claim in this dossier."
-                    : "No claims match the selected classification."
+                    ? "Extraction completed without a usable assertion in this dossier."
+                    : "No assertions match the selected classification."
             }
         />
     );
@@ -159,7 +159,7 @@ function EvidenceMatrixContent({
                             showSwipeHandle>
                             <DrawerContent>
                                 <DrawerHeader>
-                                    <DrawerTitle>Claim detail</DrawerTitle>
+                                    <DrawerTitle>Assertion detail</DrawerTitle>
                                     <DrawerDescription>
                                         Review cited passages and provenance.
                                     </DrawerDescription>
@@ -240,7 +240,7 @@ function EvidenceMatrixSkeleton() {
             </section>
             <div className="grid min-h-168 gap-4 md:grid-cols-[minmax(16rem,40%)_minmax(24rem,1fr)]">
                 <section
-                    aria-label="Loading evidence claims"
+                    aria-label="Loading evidence assertions"
                     className="surface-panel space-y-4 p-4">
                     <Skeleton className="h-8 w-full" />
                     {["first", "second", "third"].map((key) => (
@@ -251,7 +251,7 @@ function EvidenceMatrixSkeleton() {
                     ))}
                 </section>
                 <section
-                    aria-label="Loading claim detail"
+                    aria-label="Loading assertion detail"
                     className="surface-panel min-h-168 space-y-5 p-6">
                     <Skeleton className="h-5 w-28" />
                     <Skeleton className="h-9 w-3/4" />

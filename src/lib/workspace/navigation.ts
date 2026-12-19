@@ -37,12 +37,12 @@ export const workspaceSections: ReadonlyArray<{
     unavailable?: string;
 }> = [
     { key: "overview", label: "Overview" },
-    { key: "sources", label: "Sources" },
+    { key: "sources", label: "Documents" },
     {
         key: "investigation",
         label: "Investigation",
         unavailable:
-            "Question-led investigation is not available in this prototype yet. Sources and the evidence inventory remain available.",
+            "Question-led investigation is not available in this prototype yet. Documents and the evidence inventory remain available.",
     },
     {
         key: "synthesis",

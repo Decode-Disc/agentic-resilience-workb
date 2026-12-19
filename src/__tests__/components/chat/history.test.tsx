@@ -84,11 +84,11 @@ it("keeps a later completion after the analyst's intervening message", () => {
 it("renders retained commentary as an activity note without message actions, keeping the answer outside the work details", () => {
     render(<InterleavedHistory />);
     const trigger = screen.getByRole("button", {
-        name: "Inspect work for this turn",
+        name: "Inspect work for this reply",
     });
     fireEvent.click(trigger);
     const note = screen.getByRole("note", {
-        name: "Workbench Agent progress note",
+        name: "Research partner progress note",
     });
     expect(note.textContent).toBe("I'll prepare the source material.");
     expect(
@@ -237,11 +237,11 @@ it("loads retained work only while its disclosure is open", () => {
     );
     expect(screen.queryByText("Retained operation detail")).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(screen.getByText("Retained operation detail")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(screen.queryByText("Retained operation detail")).toBeNull();
 });

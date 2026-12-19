@@ -25,7 +25,7 @@ export function EvidenceClaimDetail({
     if (!detail) {
         return (
             <div className="surface-panel flex h-full min-h-64 items-center justify-center rounded-2xl text-sm text-muted-foreground">
-                Select a claim to review its cited passages and provenance.
+                Select an assertion to review its cited passages and provenance.
             </div>
         );
     }
@@ -37,7 +37,7 @@ export function EvidenceClaimDetail({
 
     return (
         <article
-            aria-label={`Claim detail: ${detail.claim.statement}`}
+            aria-label={`Assertion detail: ${detail.claim.statement}`}
             className="h-full min-w-0 space-y-5 overflow-y-auto p-6">
             <div className="flex flex-wrap items-center gap-1.5">
                 <ClaimClassBadge classification={detail.claim.classification} />
@@ -55,7 +55,7 @@ export function EvidenceClaimDetail({
                     role="note"
                     className="rounded-lg border border-review/30 bg-review/10 p-3 text-xs leading-relaxed text-muted-foreground">
                     {isUnknown
-                        ? "This is marked Unknown: the current source set does not resolve the underlying question."
+                        ? "This is marked Unknown: the current document set does not resolve the underlying question."
                         : "Counter-evidence is visible above alongside supporting passages."}
                 </div>
             ) : null}
@@ -93,7 +93,7 @@ export function EvidenceClaimDetail({
                 </p>
                 {evidence.length === 0 ? (
                     <p className="mt-2 text-sm text-muted-foreground">
-                        This claim has no reproducible passage citation.
+                        This assertion has no reproducible passage citation.
                     </p>
                 ) : (
                     <ol className="mt-3 space-y-4">

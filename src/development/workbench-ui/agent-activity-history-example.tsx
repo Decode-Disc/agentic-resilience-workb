@@ -70,7 +70,7 @@ export function AgentActivityHistoryExample() {
                 mission={{
                     id: "long-sources",
                     agentId: "sources",
-                    title: "Documentary preparation",
+                    title: "Source preparation",
                     state: completed ? "completed" : "running",
                     operations,
                 }}

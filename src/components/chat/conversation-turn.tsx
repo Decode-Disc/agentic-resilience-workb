@@ -89,7 +89,7 @@ export function ConversationTurn({
                                 ? "Inspect recorded operations"
                                 : `${activities.length} ${activities.length === 1 ? "operation" : "operations"}`
                         }
-                        triggerLabel="Inspect work for this turn"
+                        triggerLabel="Inspect work for this reply"
                         statusLabel={
                             agent ? `${agent.name} response status` : undefined
                         }

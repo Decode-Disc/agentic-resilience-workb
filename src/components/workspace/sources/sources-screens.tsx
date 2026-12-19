@@ -322,13 +322,13 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
         <div className={styles.stages}>
             <PreparationStageCard
                 step="01"
-                title="Collect sources"
+                title="Collect documents"
                 description={collect.description}
                 metrics={[
                     {
                         id: "candidates",
                         value: collect.candidates,
-                        label: "candidates",
+                        label: "search results",
                     },
                     ...(collect.reused === undefined
                         ? []
@@ -576,8 +576,8 @@ export function SourcesMatrixScreen({
         <SourcesWorkspaceFrame
             {...frame}
             trail={trail}
-            eyebrow="Source matrix"
-            title="Sources, captures and contributions"
+            eyebrow="Document matrix"
+            title="Documents, captures and contributions"
             headingAside={
                 <span className={styles.matrixActions}>
                     {headingActions}
@@ -587,8 +587,8 @@ export function SourcesMatrixScreen({
                         </InputGroupAddon>
                         <InputGroupInput
                             type="search"
-                            aria-label="Search sources"
-                            placeholder="Search sources or passages"
+                            aria-label="Search documents"
+                            placeholder="Search documents or passages"
                             value={query}
                             onChange={(event) =>
                                 onQueryChange(event.target.value)
@@ -649,7 +649,7 @@ export function SourcesMatrixScreen({
                     );
                 })}
                 <span className={cn("wb-meta", styles.count)} role="status">
-                    {rows.length} of {total} sources
+                    {rows.length} of {total} documents
                 </span>
             </div>
             {activeFilters.length > 0 && (
@@ -683,7 +683,7 @@ export function SourcesMatrixScreen({
                 </div>
             )}
             <SourceMatrix
-                caption="Source matrix"
+                caption="Document matrix"
                 rows={pageItems}
                 currentId={currentId}
                 onOpen={onOpenSource}
@@ -694,15 +694,15 @@ export function SourcesMatrixScreen({
                 empty={
                     <Empty>
                         <EmptyHeader>
-                            <EmptyTitle>No source matches</EmptyTitle>
+                            <EmptyTitle>No document matches</EmptyTitle>
                             <EmptyDescription>
                                 Change the search or filters to see more
-                                sources.
+                                documents.
                             </EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button variant="outline" onClick={onClearFilters}>
-                                Show all sources
+                                Show all documents
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -717,7 +717,7 @@ export function SourcesMatrixScreen({
                                 page={page}
                                 pageCount={pageCount}
                                 onPageChange={setPage}
-                                ariaLabel="Source matrix pages"
+                                ariaLabel="Document matrix pages"
                                 className={styles.pageControls}
                             />
                         </>
@@ -928,7 +928,7 @@ export function SourcesReaderScreen({
                                                     className={
                                                         styles.drawerClose
                                                     }
-                                                    aria-label="Close source"
+                                                    aria-label="Close document"
                                                 />
                                             }>
                                             <Icon

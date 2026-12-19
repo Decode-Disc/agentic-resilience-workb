@@ -17,7 +17,7 @@ export function WorkbenchTurnDetails(props: {
     return (
         <LoadErrorBoundary
             title="Recorded work unavailable"
-            description="Try again to inspect this turn. Your conversation remains available."
+            description="Try again to inspect this reply. Your conversation remains available."
             variant="inline">
             <TurnDetailsQuery {...props} />
         </LoadErrorBoundary>
@@ -49,7 +49,7 @@ function TurnDetailsQuery({
             {work.operations.length === 0 ? (
                 <Empty className="p-2">
                     <EmptyDescription>
-                        No operations were recorded for this turn.
+                        No operations were recorded for this reply.
                     </EmptyDescription>
                 </Empty>
             ) : (

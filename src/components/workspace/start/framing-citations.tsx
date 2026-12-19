@@ -67,7 +67,7 @@ export function CitedSource({
     if (reading === undefined)
         return (
             <div
-                aria-label="Loading source"
+                aria-label="Loading document"
                 role="status"
                 className="grid gap-4 p-5">
                 <Skeleton className="h-7 w-2/3" />
@@ -238,7 +238,7 @@ export function UnresolvedEvent({
                                                                 size="sm"
                                                             />
                                                         }>
-                                                        Read source
+                                                        Read document
                                                     </SheetTrigger>
                                                     <SheetContent
                                                         className={
@@ -246,7 +246,7 @@ export function UnresolvedEvent({
                                                         }
                                                         showCloseButton={false}>
                                                         <SheetTitle className="sr-only">
-                                                            Cited source
+                                                            Cited document
                                                         </SheetTitle>
                                                         <SheetClose
                                                             render={
@@ -258,7 +258,7 @@ export function UnresolvedEvent({
                                                             ‹ Back to comparison
                                                         </SheetClose>
                                                         <LoadErrorBoundary
-                                                            title="Source unavailable"
+                                                            title="Document unavailable"
                                                             description="Try loading the cited document again.">
                                                             {renderReader(
                                                                 p.readerReference,
@@ -456,7 +456,7 @@ export function EventQuestions({
                             <PopoverTitle>
                                 {candidates.length
                                     ? prompt
-                                    : `Workbench could not identify ${phrase}.`}
+                                    : `The Research partner could not identify ${phrase}.`}
                             </PopoverTitle>
                             <Button
                                 variant="ghost"
@@ -564,7 +564,7 @@ export function EventQuestions({
                                                                         .id,
                                                             })
                                                         }>
-                                                        Source
+                                                        Document
                                                     </Button>
                                                 ) : p.originalUrl ? (
                                                     <a
@@ -609,7 +609,7 @@ export function EventQuestions({
                                 setExpanded(false);
                                 onTell?.();
                             }}>
-                            Something else? <u>Tell Workbench</u>
+                            Something else? <u>Tell the Research partner</u>
                         </button>
                     </div>
                 </PopoverContent>
@@ -626,11 +626,11 @@ export function EventQuestions({
                         className={styles.citationSheet}
                         finalFocus={false}>
                         <SheetTitle className="sr-only">
-                            Cited source
+                            Cited document
                         </SheetTitle>
                         {reading?.passage.readerReference && (
                             <LoadErrorBoundary
-                                title="Source unavailable"
+                                title="Document unavailable"
                                 description="Try opening the passage again.">
                                 {renderReader(
                                     reading.passage.readerReference,

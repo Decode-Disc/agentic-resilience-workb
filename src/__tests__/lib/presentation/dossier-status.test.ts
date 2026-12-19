@@ -48,8 +48,8 @@ test("a ready dossier reads as ready in the success tone on every surface", () =
 });
 
 test.each([
-    ["completed", "Sources prepared"],
-    ["completed_with_limits", "Sources with limits"],
+    ["completed", "Preparation complete"],
+    ["completed_with_limits", "Preparation with limits"],
     ["ended_without_material", "No usable material"],
 ] as const)("settled Sources phase %s keeps its meaning in the dossier badge", (sourcesPhase, label) => {
     const run = {

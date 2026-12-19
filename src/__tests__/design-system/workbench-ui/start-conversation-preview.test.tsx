@@ -279,7 +279,9 @@ it("keeps a stopped mission distinct from a response and flushes its report afte
     expect(result.current.state.pendingReports).toHaveLength(1);
     act(() => result.current.stopResponse());
     expect(result.current.activeTurn).toBeUndefined();
-    expect(result.current.messages.at(-1)?.text).toContain("Sources stopped");
+    expect(result.current.messages.at(-1)?.text).toContain(
+        "Source researcher stopped",
+    );
     expect(result.current.state.pendingReports).toHaveLength(0);
 });
 

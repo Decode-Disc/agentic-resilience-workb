@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
-/** Response coherence control: an optional check on final Workbench replies, with provisional thresholds. */
+/** Response coherence control: an optional check on final Research partner replies, with provisional thresholds. */
 export function AdminResponseControl() {
     const [draft, setDraft] = useState<FunctionArgs<
         typeof api.modelConfiguration.setResponseControl
@@ -122,8 +122,8 @@ function ResponseControlSettingsForm({
                 />
             </div>
             <p className="text-sm text-muted-foreground">
-                Check final Workbench replies after operations. At most one
-                explanatory correction is requested. Status filters remain
+                Check final Research partner replies after operations. At most
+                one explanatory correction is requested. Status filters remain
                 active when this control is disabled.
             </p>
             <div className="space-y-2">

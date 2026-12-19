@@ -271,7 +271,7 @@ async function researchSummary(
     });
 }
 
-test("the research program cannot grow beyond the questions documentary preparation can take on", async () => {
+test("the research program cannot grow beyond the questions source preparation can take on", async () => {
     const { t, analyst, runId, save } =
         await framingDossier("question-capacity");
     // One need covers the common context, so three needs leave room for two framed questions.
@@ -333,7 +333,7 @@ test("a program left over capacity by a configuration change stays repairable an
     ).toMatchObject({ analysesReserved: 0 });
 });
 
-test("Start reports unavailable documentary preparation when the configured envelope admits no questions", async () => {
+test("Start reports unavailable source preparation when the configured envelope admits no questions", async () => {
     const { t, analyst, runId, save } = await framingDossier("zero-capacity");
     expect(await save(1, "one-question", ["a"])).toBe(2);
     await setDeploymentSettings(t, {

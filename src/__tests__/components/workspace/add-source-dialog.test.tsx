@@ -45,13 +45,13 @@ describe("AddSourceDialog", () => {
             />,
         );
 
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "https://example.com/report" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
 
         expect(
-            await screen.findByText(/reached its source review limit/i),
+            await screen.findByText(/reached its document review limit/i),
         ).toBeTruthy();
         expect(screen.queryByText(/candidate limit/i)).toBeNull();
     });
@@ -59,8 +59,8 @@ describe("AddSourceDialog", () => {
     test.each([
         ["duplicate_source", /already in this dossier/i],
         ["intake_rate_limited", /wait a moment before trying again/i],
-        ["preparation_expired", /add this source again before starting/i],
-        ["dossier_not_accepting_sources", /isn't accepting new sources/i],
+        ["preparation_expired", /add this document again before starting/i],
+        ["dossier_not_accepting_sources", /isn't accepting new documents/i],
     ])("renders safe copy for %s", async (code, expectedMessage) => {
         render(
             <AddSourceDialog
@@ -76,7 +76,7 @@ describe("AddSourceDialog", () => {
             />,
         );
 
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "https://example.com/report" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
@@ -99,7 +99,7 @@ describe("AddSourceDialog", () => {
 
         expect(await screen.findByRole("dialog")).toBeTruthy();
         expect(
-            screen.getByRole("heading", { name: /Add public sources/i }),
+            screen.getByRole("heading", { name: /Add public documents/i }),
         ).toBeTruthy();
     });
 
@@ -127,7 +127,7 @@ describe("AddSourceDialog", () => {
         // Tooltip message explaining prototype limitation
         expect(
             await screen.findByText(
-                /File upload is not supported in this prototype\. Add only public source links\./i,
+                /File upload is not supported in this prototype\. Add only public document links\./i,
             ),
         ).toBeTruthy();
     });
@@ -143,7 +143,7 @@ describe("AddSourceDialog", () => {
             />,
         );
 
-        const input = screen.getByLabelText(/Public source link/i);
+        const input = screen.getByLabelText(/Public document link/i);
         fireEvent.change(input, {
             target: { value: "https://investors.company.com/q4-report" },
         });
@@ -158,7 +158,7 @@ describe("AddSourceDialog", () => {
         });
 
         expect(
-            await screen.findByText(/Source added for your review\./i),
+            await screen.findByText(/Document added for your review\./i),
         ).toBeTruthy();
     });
 
@@ -179,7 +179,7 @@ describe("AddSourceDialog", () => {
             />,
         );
 
-        const input = screen.getByLabelText(/Public source link/i);
+        const input = screen.getByLabelText(/Public document link/i);
         fireEvent.change(input, {
             target: { value: "https://company.example/report" },
         });
@@ -188,7 +188,7 @@ describe("AddSourceDialog", () => {
 
         expect(
             await screen.findByText(
-                /We couldn't add that source\. Try again\./i,
+                /We couldn't add that document\. Try again\./i,
             ),
         ).toBeTruthy();
         expect(screen.queryByText(/CONVEX|retry limit/i)).toBeNull();

@@ -314,8 +314,8 @@ test("keeps evidence matrix geometry while queries load", () => {
 
     expect(screen.getByLabelText("Loading evidence matrix")).toBeTruthy();
     expect(screen.getByLabelText("Loading evidence coverage")).toBeTruthy();
-    expect(screen.getByLabelText("Loading evidence claims")).toBeTruthy();
-    expect(screen.getByLabelText("Loading claim detail")).toBeTruthy();
+    expect(screen.getByLabelText("Loading evidence assertions")).toBeTruthy();
+    expect(screen.getByLabelText("Loading assertion detail")).toBeTruthy();
 });
 
 test("retries evidence queries after a load failure", () => {
@@ -359,9 +359,9 @@ test("shows a true empty state after extraction completes without claims", () =>
 
     render(<EvidenceMatrix runId={"run-1" as never} />);
 
-    expect(screen.getByText("No evidence claims")).toBeTruthy();
+    expect(screen.getByText("No evidence assertions")).toBeTruthy();
     expect(
-        screen.getByText(/Extraction completed without a usable claim/i),
+        screen.getByText(/Extraction completed without a usable assertion/i),
     ).toBeTruthy();
     expect(
         screen.queryByText(
@@ -396,7 +396,7 @@ test("shows an analyst-safe unavailable banner without raw pause copy", () => {
     ).toBeTruthy();
     expect(
         screen.getByText(
-            /claim generation is not available for this dossier yet/i,
+            /assertion extraction is not available for this dossier yet/i,
         ),
     ).toBeTruthy();
     expect(
@@ -441,12 +441,12 @@ test("declares showcase evidence and shows partial source retrieval limits", () 
 
     expect(screen.getByText("Showcase evidence")).toBeTruthy();
     expect(
-        screen.getByText(/Some sources could not be fully retrieved/i),
+        screen.getByText(/Some documents could not be fully retrieved/i),
     ).toBeTruthy();
     expect(
-        screen.getByText(/1 source returned partial evidence/i),
+        screen.getByText(/1 document returned partial evidence/i),
     ).toBeTruthy();
-    expect(screen.getByText(/1 source could not be retrieved/i)).toBeTruthy();
+    expect(screen.getByText(/1 document could not be retrieved/i)).toBeTruthy();
 });
 
 test("renders all four classifications with counter evidence and Unknown limits", async () => {
@@ -458,10 +458,10 @@ test("renders all four classifications with counter evidence and Unknown limits"
 
     fireEvent.click(
         screen.getByRole("button", {
-            name: /Open Hypothesis claim: Emerging/i,
+            name: /Open Hypothesis assertion: Emerging/i,
         }),
     );
-    expect(screen.getByText("Counters this claim")).toBeTruthy();
+    expect(screen.getByText("Counters this assertion")).toBeTruthy();
     const annualReport = screen.getAllByText("Annual report")[0]?.closest("li");
     assert(annualReport);
     expect(within(annualReport).getByText("Added by analyst")).toBeTruthy();
@@ -473,7 +473,9 @@ test("renders all four classifications with counter evidence and Unknown limits"
     expect(screen.getByText(/Partial evidence/i)).toBeTruthy();
 
     fireEvent.click(
-        screen.getByRole("button", { name: /Open Unknown claim: Adoption/i }),
+        screen.getByRole("button", {
+            name: /Open Unknown assertion: Adoption/i,
+        }),
     );
     await waitFor(() =>
         expect(
@@ -516,11 +518,15 @@ test("shows a non-terminal sparse notice while more raw pages may match", () => 
 
     // The filtered first raw page holds no match, but later pages may: the
     // copy must never claim terminal emptiness, and Load more stays visible.
-    expect(screen.queryByText("No evidence claims")).toBeNull();
-    expect(screen.getByText(/More claims may match this filter/i)).toBeTruthy();
+    expect(screen.queryByText("No evidence assertions")).toBeNull();
+    expect(
+        screen.getByText(/More assertions may match this filter/i),
+    ).toBeTruthy();
     expect(screen.queryByText("Extraction completed")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /Load more claims/i }));
+    fireEvent.click(
+        screen.getByRole("button", { name: /Load more assertions/i }),
+    );
     expect(loadMore).toHaveBeenCalledTimes(1);
 });
 
@@ -540,9 +546,11 @@ test("opens claim detail in a drawer on tablet and mobile", () => {
     responsive.isDesktop = false;
 
     render(<EvidenceMatrix runId={"run-1" as never} />);
-    fireEvent.click(screen.getByRole("button", { name: /Open Fact claim:/i }));
+    fireEvent.click(
+        screen.getByRole("button", { name: /Open Fact assertion:/i }),
+    );
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("Claim detail")).toBeTruthy();
+    expect(screen.getByText("Assertion detail")).toBeTruthy();
 
     responsive.isTabletOrBelow = false;
     responsive.isDesktop = true;
@@ -598,7 +606,7 @@ test("queries with owner scoping and never renders decision controls", async () 
 test("exposes the selected claim as a pressed button", () => {
     renderReady();
 
-    const row = screen.getByRole("button", { name: /Open Fact claim:/i });
+    const row = screen.getByRole("button", { name: /Open Fact assertion:/i });
     expect(row).toBeTruthy();
     expect(row.getAttribute("aria-pressed")).toBe("true");
 });

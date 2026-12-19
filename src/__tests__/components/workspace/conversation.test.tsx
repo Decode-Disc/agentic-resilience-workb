@@ -27,7 +27,7 @@ it("restarts illustrative work while preserving the completed mission in convers
         }).disabled,
     ).toBe(true);
     const retained = within(screen.getByRole("log")).getByRole("button", {
-        name: "Inspect Sources Agent mission: Documentary preparation",
+        name: "Inspect Source researcher mission: Source preparation",
     });
     expect(retained.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(retained);
@@ -53,7 +53,7 @@ it("restarts illustrative work while preserving the completed mission in convers
     expect(screen.getByRole("log").contains(retained)).toBe(true);
     expect(
         within(screen.getByRole("log")).getAllByRole("region", {
-            name: "Sources Agent · Documentary preparation",
+            name: "Source researcher · Source preparation",
         }),
     ).toHaveLength(2);
     const latest = within(screen.getByRole("log")).getByRole("group", {
@@ -86,7 +86,7 @@ it("retains an unsent draft after failed delivery and records it once on explici
     fireEvent.click(fail);
     fireEvent.keyDown(fail, { key: "Escape" });
     const form = within(
-        screen.getByRole("form", { name: "Message the workbench" }),
+        screen.getByRole("form", { name: "Message the Research partner" }),
     );
     const log = within(screen.getByRole("log"));
     const input = form.getByRole<HTMLTextAreaElement>("textbox", {

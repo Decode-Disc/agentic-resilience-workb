@@ -76,7 +76,7 @@ test("context navigation stays usable while details scroll under the close actio
     });
     const card = page.getByRole("dialog").filter({ has: close });
     const showSources = details.getByRole("button", {
-        name: "Show sources",
+        name: "Show documents",
         exact: true,
     });
     await showSources.focus();

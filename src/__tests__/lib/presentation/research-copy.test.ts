@@ -18,8 +18,8 @@ test("recoverable research interruption is not labelled as an analyst review pre
 });
 
 test.each([
-    ["source_preparation_progress", "Sources checked"],
-    ["source_preparation_completed", "Source checks finished"],
+    ["source_preparation_progress", "Documents checked"],
+    ["source_preparation_completed", "Document checks finished"],
 ] as const)("translates %s without exposing workflow or provider details", (event, expected) => {
     const label = eventLabel(event);
     expect(label).toBe(expected);
@@ -29,7 +29,7 @@ test.each([
 });
 
 test("names human review checkpoints and their decisions without raw keys", () => {
-    expect(checkpointLabel("source_review")).toBe("Source review");
+    expect(checkpointLabel("source_review")).toBe("Document review");
     expect(checkpointLabel("evidence_sufficiency_review")).toBe(
         "Evidence coverage review",
     );

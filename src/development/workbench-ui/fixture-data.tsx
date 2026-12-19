@@ -105,7 +105,7 @@ export const matrixRows: (MatrixRow & { changedAt: number })[] = [
         useDetails: {
             Q1: {
                 rationale:
-                    "Insurer-owned rules limit the claim that running the workflow establishes decision authority.",
+                    "Insurer-owned rules limit the assertion that running the workflow establishes decision authority.",
                 control: <Badge tone="counter">Contested</Badge>,
                 limitation:
                     "The boundary between insurer decisions and platform execution still needs reconciliation.",
@@ -272,7 +272,7 @@ export function illustrativeActivity(index: number): ConversationWorkItem {
             <p>
                 Illustrative retained passage for material {index}. This longer
                 detail exercises the activity reader without implying that any
-                source was retrieved or verified.
+                document was retrieved or verified.
             </p>
         ),
     };

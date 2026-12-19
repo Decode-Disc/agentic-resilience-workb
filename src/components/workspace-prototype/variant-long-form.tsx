@@ -36,7 +36,7 @@ export function VariantLongForm() {
                             Progress
                         </a>
                         <a href="#sources" className="text-muted-foreground">
-                            Sources
+                            Documents
                         </a>
                         <a href="#evidence" className="text-muted-foreground">
                             Evidence
@@ -67,9 +67,9 @@ export function VariantLongForm() {
                                 Evidence extracted, analyst decisions pending
                             </h2>
                             <p className="mt-3 max-w-2xl text-sm leading-7 text-muted-foreground">
-                                Twelve accepted sources produced eighteen atomic
-                                claims. Three require attention before dimension
-                                proposals can be approved.
+                                Twelve accepted documents produced eighteen
+                                atomic assertions. Three require attention
+                                before dimension proposals can be approved.
                             </p>
                         </div>
                         <Card size="sm">
@@ -79,7 +79,7 @@ export function VariantLongForm() {
                             <CardContent className="flex flex-col gap-2 text-sm">
                                 <p>Workflow v2 · Generation 1</p>
                                 <p className="text-muted-foreground">
-                                    Last persisted event · Claim extraction
+                                    Last persisted event · Assertion extraction
                                 </p>
                             </CardContent>
                         </Card>
@@ -95,7 +95,7 @@ export function VariantLongForm() {
                     <div className="mb-6 flex items-center gap-3">
                         <HugeiconsIcon icon={FileSearchIcon} />
                         <h2 id="sources-title" className="text-2xl font-medium">
-                            Approved corpus
+                            Approved documents
                         </h2>
                     </div>
                     <div className="divide-y">
@@ -205,8 +205,8 @@ export function VariantLongForm() {
                             </CardHeader>
                             <CardContent>
                                 <p className="text-sm leading-6 text-muted-foreground">
-                                    Locked until the remaining claim decisions
-                                    are recorded.
+                                    Locked until the remaining assertion
+                                    decisions are recorded.
                                 </p>
                                 <Button
                                     variant="outline"

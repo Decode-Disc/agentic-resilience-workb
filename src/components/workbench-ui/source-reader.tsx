@@ -992,7 +992,7 @@ function PriorDecisionDisclosure({
                     )}
                     {decision.earlierObjection && (
                         <span className={styles.priorText}>
-                            <strong>Earlier objection</strong> ·{" "}
+                            <strong>Earlier restriction</strong> ·{" "}
                             {decision.earlierObjection}
                         </span>
                     )}

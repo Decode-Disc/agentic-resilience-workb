@@ -36,7 +36,7 @@ for (const viewport of [
         ).toBeVisible({ timeout: 60000 });
         await page.getByRole("textbox").focus();
         const model = page.getByRole("button", {
-            name: "Workbench model and effort",
+            name: "Research partner model and effort",
             exact: true,
         });
         await expect(model).toContainText("GLM-5.3-Flash");

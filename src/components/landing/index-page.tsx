@@ -61,7 +61,7 @@ const navigationItems = [
         description:
             "Bring filings, product documentation, and independent analysis into one research dossier. Examine the support, contradictions, and unanswered questions.",
         details: [
-            "Traceable sources and passages",
+            "Traceable documents and passages",
             "Counter-evidence and critical unknowns",
         ],
     },
@@ -70,7 +70,7 @@ const navigationItems = [
         label: "Your judgment",
         title: "Keep every conclusion open to challenge.",
         description:
-            "Inspect the sources, question interpretations, and record your reasoning. The workbench prepares the evidence. You make the assessment.",
+            "Inspect the documents, question interpretations, and record your reasoning. The workbench prepares the evidence. You make the assessment.",
         details: ["Explicit uncertainty", "Recorded decisions and overrides"],
     },
 ] as const;

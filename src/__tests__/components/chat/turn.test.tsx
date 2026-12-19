@@ -32,7 +32,7 @@ it("folds intermediate commentary and operations only when the turn ends, keepin
         <ConversationTurn turn={turn} renderMessage={renderMessage} />,
     );
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(screen.getByRole("link", { name: "Public progress" })).toBeTruthy();
     rerender(
@@ -44,7 +44,7 @@ it("folds intermediate commentary and operations only when the turn ends, keepin
     expect(screen.queryByRole("link", { name: "Public progress" })).toBeNull();
     expect(screen.getByText("Final interpretation")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(screen.getByText("Public progress")).toBeTruthy();
 });
@@ -84,7 +84,7 @@ it("keeps intermediate work inside its disclosure and the final answer outside i
         screen.queryByRole("region", { name: "Agent activities" }),
     ).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(
         screen
@@ -119,7 +119,7 @@ it("formats retained response duration in hours, minutes and seconds", () => {
         />,
     );
     expect(
-        screen.getByRole("button", { name: "Inspect work for this turn" })
+        screen.getByRole("button", { name: "Inspect work for this reply" })
             .textContent,
     ).toContain("Worked for 1h 02m 05s");
 });

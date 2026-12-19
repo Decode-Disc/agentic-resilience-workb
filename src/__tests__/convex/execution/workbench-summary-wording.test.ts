@@ -63,7 +63,7 @@ test("the sources_time_limit summary starts by naming the Sources Agent", async 
         assert(facts.kind === "ready");
         expect(facts.context.research).toMatchObject({
             summary: expect.stringMatching(
-                /^The Sources Agent reached its time limit\./,
+                /^The Source researcher reached its time limit\./,
             ),
         });
     });

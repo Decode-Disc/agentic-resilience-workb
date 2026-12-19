@@ -264,35 +264,35 @@ test.describe("evidence matrix deterministic browser gate", () => {
 
         // Coverage summary seats after the transition and shows the disclosure.
         await expect(page.getByText("Showcase evidence")).toBeVisible();
-        await expect(page.getByText("Claims available")).toBeVisible();
+        await expect(page.getByText("Assertions available")).toBeVisible();
         await expect(page.getByText("Questions covered")).toBeVisible();
-        await expect(page.getByText("Sources reviewed")).toBeVisible();
+        await expect(page.getByText("Documents reviewed")).toBeVisible();
 
         // Desktop master/detail with a resizable separator.
         await expect(
-            page.getByRole("article", { name: /^Claim detail:/ }),
+            page.getByRole("article", { name: /^Assertion detail:/ }),
         ).toBeVisible();
         const separator = page.locator('[data-slot="resizable-handle"]');
         await expect(separator).toBeVisible();
         // Resize through the focused separator handle and confirm the layout
         // keeps both master and detail functional.
-        const detail = page.getByRole("article", { name: /^Claim detail:/ });
+        const detail = page.getByRole("article", { name: /^Assertion detail:/ });
         const before = await detail.boundingBox();
-        if (!before) throw new Error("Claim detail has no measurable bounds");
+        if (!before) throw new Error("Assertion detail has no measurable bounds");
         await separator.focus();
         await page.keyboard.press("ArrowRight");
         await expect
             .poll(async () => (await detail.boundingBox())?.width ?? Infinity)
             .toBeLessThan(before.width);
         const narrowed = await detail.boundingBox();
-        if (!narrowed) throw new Error("Claim detail disappeared after resizing");
+        if (!narrowed) throw new Error("Assertion detail disappeared after resizing");
         await page.keyboard.press("ArrowLeft");
         await expect
             .poll(async () => (await detail.boundingBox())?.width ?? 0)
             .toBeGreaterThan(narrowed.width);
         await expect(separator).toBeFocused();
         await expect(
-            page.getByRole("article", { name: /^Claim detail:/ }),
+            page.getByRole("article", { name: /^Assertion detail:/ }),
         ).toBeVisible();
         await expect(page.getByRole("button", { name: /^Open / })).toHaveCount(4);
     });
@@ -308,13 +308,13 @@ test.describe("evidence matrix deterministic browser gate", () => {
         );
         void fixtureKey;
 
-        await expect(page.getByText("4 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("4 of 4 assertions shown")).toBeVisible();
 
         // Fact filter narrows to the two seeded Fact claims.
         await page.getByRole("button", { name: "Fact", exact: true }).click();
-        await expect(page.getByText("2 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("2 of 4 assertions shown")).toBeVisible();
         await expect(
-            page.getByRole("button", { name: /^Open Fact claim:/ }),
+            page.getByRole("button", { name: /^Open Fact assertion:/ }),
         ).toHaveCount(2);
 
         // Hypothesis filter isolates the deterministic counter-evidence claim.
@@ -322,19 +322,19 @@ test.describe("evidence matrix deterministic browser gate", () => {
             .getByRole("button", { name: "Hypothesis", exact: true })
             .click();
         const counterRow = page.getByRole("button", {
-            name: /^Open Hypothesis claim:/,
+            name: /^Open Hypothesis assertion:/,
         });
         await expect(counterRow).toHaveCount(1);
         await counterRow.click();
 
-        const detail = page.getByRole("article", { name: /^Claim detail:/ });
+        const detail = page.getByRole("article", { name: /^Assertion detail:/ });
         await expect(detail).toBeVisible();
         await expect(
             detail.getByText(
                 "Counter-evidence is visible above alongside supporting passages.",
             ),
         ).toBeVisible();
-        await expect(detail.getByText("Counters this claim")).toBeVisible();
+        await expect(detail.getByText("Counters this assertion")).toBeVisible();
         await expect(detail.getByText("Web page")).toBeVisible();
         await expect(detail.getByText("Added by analyst")).toBeVisible();
 
@@ -354,7 +354,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
         const allButton = page.getByRole("button", { name: "All", exact: true });
         await allButton.focus();
         await page.keyboard.press("Enter");
-        await expect(page.getByText("4 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("4 of 4 assertions shown")).toBeVisible();
     });
 
     test("unavailable scenario preserves sources with analyst-safe copy and zero claims", async ({
@@ -364,13 +364,13 @@ test.describe("evidence matrix deterministic browser gate", () => {
         await openEvidence(page, "unavailable-domain", "unavailable");
 
         await expect(
-            page.getByText(/claim generation is not available for this dossier yet/i),
+            page.getByText(/Assertion extraction is not available for this dossier yet/i),
         ).toBeVisible();
         await expect(
-            page.getByText(/Your approved sources are preserved\. No claims were produced, and no assessment is available\./i),
+            page.getByText(/Your approved documents are preserved\. No assertions were produced, and no assessment is available\./i),
         ).toBeVisible();
         // Zero claims produced: no claim list header or rows are rendered.
-        await expect(page.getByText(/claims shown/i)).not.toBeVisible();
+        await expect(page.getByText(/assertions shown/i)).not.toBeVisible();
         await expect(page.getByRole("button", { name: /^Open / })).toHaveCount(0);
 
         for (const width of [1440, 390]) {
@@ -399,12 +399,12 @@ test.describe("evidence matrix deterministic browser gate", () => {
         await page.setViewportSize({ width: 900, height: 900 });
         void (await openEvidence(page, "tablet-drawer", "showcase"));
         const claimDrawerHeading = page.getByRole("heading", {
-            name: "Claim detail",
+            name: "Assertion detail",
         });
         await expect(claimDrawerHeading).not.toBeVisible();
 
         const row = page
-            .getByRole("button", { name: /^Open Fact claim:/ })
+            .getByRole("button", { name: /^Open Fact assertion:/ })
             .first();
         await row.focus();
         await page.keyboard.press("Enter");
@@ -412,7 +412,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
         // The drawer seats the selected claim detail after keyboard selection.
         await expect(claimDrawerHeading).toBeVisible();
         await expect(
-            page.getByRole("article", { name: /^Claim detail:/ }),
+            page.getByRole("article", { name: /^Assertion detail:/ }),
         ).toBeVisible();
 
         // Focus is contained inside the modal drawer while it is open.
@@ -442,12 +442,12 @@ test.describe("evidence matrix deterministic browser gate", () => {
         await page.setViewportSize({ width: 390, height: 844 });
         void (await openEvidence(page, "mobile-drawer", "showcase"));
         const claimDrawerHeading = page.getByRole("heading", {
-            name: "Claim detail",
+            name: "Assertion detail",
         });
         await expect(claimDrawerHeading).not.toBeVisible();
 
         const row = page
-            .getByRole("button", { name: /^Open Fact claim:/ })
+            .getByRole("button", { name: /^Open Fact assertion:/ })
             .first();
         await row.focus();
         await page.keyboard.press("Enter");
@@ -471,9 +471,9 @@ test.describe("evidence matrix deterministic browser gate", () => {
         await page
             .getByRole("button", { name: "Unknown", exact: true })
             .click();
-        await expect(page.getByText("1 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("1 of 4 assertions shown")).toBeVisible();
         await expect(
-            page.getByRole("button", { name: /^Open Unknown claim:/ }),
+            page.getByRole("button", { name: /^Open Unknown assertion:/ }),
         ).toHaveCount(1);
     });
 

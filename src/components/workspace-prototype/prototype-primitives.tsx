@@ -45,9 +45,9 @@ export function DossierHeading({ compact = false }: { compact?: boolean }) {
         <div className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline">CCCS · NASDAQ</Badge>
-                <Badge variant="secondary">Corpus revision 2</Badge>
+                <Badge variant="secondary">Document set revision 2</Badge>
                 <Badge variant="outline" color="amber" showDot>
-                    Claim review
+                    Assertion review
                 </Badge>
             </div>
             <div>
@@ -107,7 +107,7 @@ export function DossierHeadingDisclosure() {
                             color="amber"
                             showDot
                             className="hidden sm:inline-flex">
-                            Claim review
+                            Assertion review
                         </Badge>
                     </span>
                     <Icon
@@ -144,7 +144,9 @@ export function DossierHeadingDisclosure() {
                         className="border-t border-border/60 px-5 pt-4 pb-5 sm:px-8">
                         <div className="flex flex-wrap items-center gap-2">
                             <Badge variant="outline">NASDAQ</Badge>
-                            <Badge variant="secondary">Corpus revision 2</Badge>
+                            <Badge variant="secondary">
+                                Document set revision 2
+                            </Badge>
                         </div>
                         <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
                             Evidence-led review of workflow control, context
@@ -235,7 +237,7 @@ export function EvidenceKey() {
             </p>
             <p>
                 <span className="font-medium text-foreground">Confidence</span>{" "}
-                comes from source quality and coverage.
+                comes from document quality and coverage.
             </p>
             <p>
                 <span className="font-medium text-foreground">Direction</span>{" "}

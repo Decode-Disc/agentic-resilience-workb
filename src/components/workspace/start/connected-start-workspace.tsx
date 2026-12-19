@@ -535,7 +535,7 @@ function StartWorkspaceContent({
         },
         edit: () =>
             setError(
-                "Remove the queued message and send your revised instruction.",
+                "Remove the queued message and send your revised message.",
             ),
     };
     const publishedTurns = new Set(
@@ -735,7 +735,7 @@ function StartWorkspaceContent({
               {
                   id: `sources:${runId}`,
                   agentId: "sources",
-                  title: "Documentary preparation",
+                  title: "Source preparation",
                   state: sourceState,
                   stateLabel: sourcePresentation.label,
                   startedAt:
@@ -1057,7 +1057,7 @@ function StartWorkspaceContent({
                     composerEdit
                         ? "Edit research scope"
                         : launched
-                          ? "Ask about the sources"
+                          ? "Ask about the documents"
                           : "Refine the framing in your own words"
                 }
                 actionLabel={composerEdit ? "Save changes" : undefined}
@@ -1132,7 +1132,7 @@ function StartWorkspaceContent({
                     </Button>
                 ) : undefined
             }
-            sourcesSummary={`${snapshot.sources.length} references · ${captured} saved ${captured === 1 ? "capture" : "captures"}`}
+            sourcesSummary={`${snapshot.sources.length} references · ${captured} ${captured === 1 ? "capture" : "captures"}`}
             sources={
                 <DossierContextSources
                     sources={snapshot.sources}
@@ -1369,7 +1369,11 @@ function StartWorkspaceContent({
                                     question={
                                         run.researchAngle?.trim() ||
                                         framing?.content.scope ||
-                                        "Research question being prepared"
+                                        "Scope being prepared"
+                                    }
+                                    scope={
+                                        framing?.content.scope ||
+                                        "Scope being prepared"
                                     }
                                     stages={dossierStages(
                                         snapshot.sourcesPhase,
@@ -1385,7 +1389,7 @@ function StartWorkspaceContent({
                                     mark={sourcePresentation.mark}
                                     tone={sourcePresentation.tone}
                                     label={sourcePresentation.label}
-                                    title="Sources"
+                                    title="Source preparation"
                                     description={
                                         stageResult ? undefined : sourceDetail
                                     }
@@ -1407,7 +1411,7 @@ function StartWorkspaceContent({
                                                         section: "sources",
                                                     }}
                                                     className={buttonVariants()}>
-                                                    Open sources
+                                                    Open documents
                                                     <Icon
                                                         iconNode={
                                                             ArrowRight01Icon
@@ -1512,17 +1516,17 @@ function StartWorkspaceContent({
                                         <EmptyHeader>
                                             <EmptyTitle>
                                                 {insufficient
-                                                    ? "No documentary preparation completed"
+                                                    ? "No source preparation completed"
                                                     : sourceState === "running"
-                                                      ? "Preparing source discovery"
+                                                      ? "Preparing document discovery"
                                                       : "No documents recorded"}
                                             </EmptyTitle>
                                             <EmptyDescription>
                                                 {insufficient
-                                                    ? "Research ended before documentary preparation could proceed."
+                                                    ? "Research ended before source preparation could proceed."
                                                     : sourceState === "running"
                                                       ? "Documents will appear as they are found."
-                                                      : "Open Sources to review preparation."}
+                                                      : "Open Documents to review preparation."}
                                             </EmptyDescription>
                                         </EmptyHeader>
                                     </Empty>
@@ -1591,8 +1595,8 @@ function DossierContextSources({
             {sources.length > 0 && (
                 <Input
                     type="search"
-                    aria-label="Find a source"
-                    placeholder="Find a source"
+                    aria-label="Find a document"
+                    placeholder="Find a document"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                 />
@@ -1614,7 +1618,7 @@ function DossierContextSources({
             {!matches.length && (
                 <p className="chat-context-empty">
                     {sources.length
-                        ? "No matching source. Try another title."
+                        ? "No matching document. Try another title."
                         : "No references supplied."}
                 </p>
             )}
@@ -1629,7 +1633,7 @@ function DossierContextSources({
                             search: { section: "sources" },
                         })
                     }>
-                    Inspect source workspace
+                    Inspect documents
                     <Icon iconNode={ArrowRight01Icon} size={14} />
                 </Button>
             )}

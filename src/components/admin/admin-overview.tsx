@@ -441,7 +441,7 @@ function PaidWorkCard({
                 </CardTitle>
                 <CardDescription id="paid-work-consequence">
                     {enabled
-                        ? "On. New research, preparation and Workbench replies can call providers."
+                        ? "On. New research, preparation and Research partner replies can call providers."
                         : "Stopped. No new provider attempt can start; existing results stay readable."}
                 </CardDescription>
                 <CardAction>
@@ -797,9 +797,11 @@ function BudgetsDialog({
         ...("publicContextBudget" in changedPatch
             ? ["Public context budget"]
             : []),
-        ...("sourcesEnvelope" in changedPatch ? ["Sources envelope"] : []),
+        ...("sourcesEnvelope" in changedPatch
+            ? ["Source preparation envelope"]
+            : []),
         ...("sourcesPreparationWindowMinutes" in changedPatch
-            ? ["Sources preparation"]
+            ? ["Source preparation"]
             : []),
     ]);
     const rows = deploymentBudgetRows(settings);
@@ -1064,7 +1066,7 @@ function PaidWorkDialog({
             title={target ? "Turn paid work on" : "Stop paid work"}
             description={
                 target
-                    ? "Provider attempts become possible again for research, preparation and Workbench replies."
+                    ? "Provider attempts become possible again for research, preparation and Research partner replies."
                     : "This blocks every new provider attempt server-side. Human checkpoints and existing results stay reviewable."
             }
             reasonLabel="Reason for this change"

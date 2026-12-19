@@ -67,11 +67,11 @@ type ReadinessEntry = FunctionReturnType<
 >[number];
 
 const CAPABILITY_LABELS: Record<ReadinessEntry["capability"], string> = {
-    workbench_agent: "Workbench agent",
+    workbench_agent: "Research partner",
     public_context_search: "Public context search",
-    sources_mission: "Sources mission",
+    sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
-    source_previews: "Source previews",
+    source_previews: "Document previews",
 };
 
 const CAUSE_COPY: Record<
@@ -172,42 +172,42 @@ const BUDGET_FIELDS: Array<{
     {
         key: "maxNeeds",
         label: "Maximum documentary needs",
-        group: "Sources envelope",
+        group: "Source preparation envelope",
         read: (s) => s.sourcesEnvelope.maxNeeds,
         readDefault: (d) => d.sourcesEnvelope.maxNeeds,
     },
     {
         key: "initialSearches",
         label: "Initial searches",
-        group: "Sources envelope",
+        group: "Source preparation envelope",
         read: (s) => s.sourcesEnvelope.initialSearches,
         readDefault: (d) => d.sourcesEnvelope.initialSearches,
     },
     {
         key: "complementSearches",
-        label: "Complement searches",
-        group: "Sources envelope",
+        label: "Follow-up searches",
+        group: "Source preparation envelope",
         read: (s) => s.sourcesEnvelope.complementSearches,
         readDefault: (d) => d.sourcesEnvelope.complementSearches,
     },
     {
         key: "acquisitions",
         label: "Acquisitions",
-        group: "Sources envelope",
+        group: "Source preparation envelope",
         read: (s) => s.sourcesEnvelope.acquisitions,
         readDefault: (d) => d.sourcesEnvelope.acquisitions,
     },
     {
         key: "controls",
         label: "Controls",
-        group: "Sources envelope",
+        group: "Source preparation envelope",
         read: (s) => s.sourcesEnvelope.controls,
         readDefault: (d) => d.sourcesEnvelope.controls,
     },
     {
         key: "windowMinutes",
         label: "Preparation window (minutes)",
-        group: "Sources preparation",
+        group: "Source preparation",
         read: (s) => s.sourcesPreparationWindowMinutes,
         readDefault: (d) => d.sourcesPreparationWindowMinutes,
     },
@@ -251,8 +251,8 @@ export function deploymentBudgetGroupSummaries(
 ): Record<string, string> {
     return {
         "Public context budget": `${values.searches} searches · ${values.readings} readings`,
-        "Sources envelope": `${values.maxNeeds} needs · ${values.initialSearches}+${values.complementSearches} searches · ${values.acquisitions} acquisitions · ${values.controls} controls`,
-        "Sources preparation": `${values.windowMinutes} min`,
+        "Source preparation envelope": `${values.maxNeeds} needs · ${values.initialSearches}+${values.complementSearches} searches · ${values.acquisitions} acquisitions · ${values.controls} controls`,
+        "Source preparation": `${values.windowMinutes} min`,
     };
 }
 
@@ -492,7 +492,7 @@ export function adminAttention(
             key: "paid-work",
             kind: "paid_work",
             title: "Paid work is stopped",
-            detail: "No new research, source preparation or Workbench reply can start. Existing results stay readable.",
+            detail: "No new research, source preparation or Research partner reply can start. Existing results stay readable.",
             action: { kind: "enable_paid_work" },
         });
     const blockedEntries = (facts.readiness ?? []).filter(

@@ -30,7 +30,7 @@ import {
 
 const sections = [
     { name: "Progress", icon: CheckmarkCircle02Icon, state: "Complete" },
-    { name: "Sources", icon: FileSearchIcon, state: "12 accepted" },
+    { name: "Documents", icon: FileSearchIcon, state: "12 accepted" },
     { name: "Evidence", icon: ChartAnalysisIcon, state: "Active" },
     { name: "Assessment", icon: ChartAnalysisIcon, state: "4 / 10" },
     { name: "Map", icon: MapsIcon, state: "Derived" },
@@ -92,7 +92,7 @@ export function VariantNavigationRail() {
                                             Persisted workflow
                                         </p>
                                         <p>
-                                            Last event · Claim extraction
+                                            Last event · Assertion extraction
                                             completed
                                         </p>
                                         <p>Workflow v2 · Generation 1</p>
@@ -130,7 +130,7 @@ export function VariantNavigationRail() {
                                                 </h2>
                                             </div>
                                             <Badge variant="outline">
-                                                3 claims shown · 18 total
+                                                3 assertions shown · 18 total
                                             </Badge>
                                         </div>
                                         <EvidenceKey />

@@ -35,9 +35,9 @@ const compositions = [
     },
     {
         id: "grouped",
-        name: "Grouped turns",
+        name: "Grouped replies",
         description:
-            "Work is grouped by turn; the attached action opens when needed.",
+            "Work is grouped by reply; the attached action opens when needed.",
         marker: "02",
     },
     {
@@ -58,7 +58,7 @@ const questions = [
 const choices = [
     "Photo-led claims, from intake to estimate",
     "Coordination between insurers and repairers",
-    "Use the scope Workbench proposes",
+    "Use the scope the Research partner proposes",
 ] as const;
 const researchWork = [
     {
@@ -137,8 +137,8 @@ function WorkEntries({
             ))}
             {!condensed && (
                 <span className="cm-work-note">
-                    {research ? "Documentary preparation" : "Research framing"}{" "}
-                    · illustrative state
+                    {research ? "Source preparation" : "Research framing"} ·
+                    illustrative state
                 </span>
             )}
         </div>
@@ -459,7 +459,10 @@ function MockConversation({
                             ) : (
                                 <div className="cm-research-banner">
                                     <span className="cm-pending-state" />
-                                    <span>Sources is preparing material</span>
+                                    <span>
+                                        The Source researcher is preparing
+                                        material
+                                    </span>
                                     <span>Discussion remains available</span>
                                 </div>
                             )}
@@ -467,7 +470,7 @@ function MockConversation({
                                 className="cm-composer"
                                 aria-label={`${study.name} composer`}>
                                 <ComposerPrimitive.Input
-                                    aria-label={`Message Workbench in ${study.name}`}
+                                    aria-label={`Message the Research partner in ${study.name}`}
                                     placeholder={
                                         launched
                                             ? "Ask about the material…"

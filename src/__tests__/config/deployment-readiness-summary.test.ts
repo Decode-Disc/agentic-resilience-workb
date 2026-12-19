@@ -40,9 +40,9 @@ test("formats one ready or blocked line per capability", () => {
         },
     ]);
     expect(lines).toEqual([
-        "Workbench agent: ready",
-        "Sources mission: blocked (missing_search_key) (set EXA_API_KEY)",
-        "Source previews: blocked (paid_work_off)",
+        "Research partner: ready",
+        "Source preparation: blocked (missing_search_key) (set EXA_API_KEY)",
+        "Document previews: blocked (paid_work_off)",
     ]);
 });
 

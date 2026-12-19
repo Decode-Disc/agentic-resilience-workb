@@ -58,7 +58,7 @@ describe("FaviconAvatar", () => {
     it("fails over to a generic source label when the url cannot be parsed", () => {
         render(<FaviconAvatar canonicalUrl="not a real url" />);
 
-        expect(screen.getByLabelText(/Source link/i)).toBeTruthy();
+        expect(screen.getByLabelText(/Document link/i)).toBeTruthy();
     });
 
     it("centers the accessible label on the entity name when provided", () => {

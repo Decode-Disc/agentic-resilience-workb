@@ -230,7 +230,7 @@ export function sourcesPreparationPhase(
               : "completed_with_limits";
     if (mission?.status === "completed" && !preparation?.sourcesMission)
         return "completed";
-    // A later analytical stage, including its failure, does not rewrite documentary preparation.
+    // A later analytical stage, including its failure, does not rewrite source preparation.
     if (
         !isDocumentaryResearchPhase(run.lifecycleState) &&
         run.lifecycleState !== "sources_prepared"

@@ -26,14 +26,14 @@ for (const [width, height] of [
                 .getByRole("button", { name: "Ask AI", exact: true })
                 .click();
         const composer = page.getByRole("textbox", {
-            name: "Ask about the sources",
+            name: "Ask about the documents",
             exact: true,
         });
         await composer.fill(
             "Do not restart or change the research.\nWhat usable documentary material is available,\nand what remains unfinished?",
         );
         const mission = page.getByRole("button", {
-            name: "Inspect Sources Agent mission: Documentary preparation",
+            name: "Inspect Source researcher mission: Source preparation",
             exact: true,
         });
         await expect(mission).toBeVisible();
@@ -47,7 +47,7 @@ for (const [width, height] of [
         });
         const scrollBox = await scroll.boundingBox();
         const composerBox = await page
-            .getByRole("form", { name: "Message the workbench" })
+            .getByRole("form", { name: "Message the Research partner" })
             .boundingBox();
         await page.screenshot({
             path: `/tmp/chat-scroll-clearance-${width}-${height}.png`,
@@ -68,7 +68,7 @@ for (const [width, height] of [
         await expect(
             page
                 .getByRole("region", {
-                    name: "Sources Agent · Documentary preparation",
+                    name: "Source researcher · Source preparation",
                     exact: true,
                 })
                 .getByText("Find company reporting", { exact: true }),

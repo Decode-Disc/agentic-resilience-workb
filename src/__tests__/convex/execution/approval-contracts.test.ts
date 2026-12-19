@@ -271,12 +271,12 @@ test("approval copy provides action data and distinguishes requests from applied
     );
 
     expect(approvalActionCopy.continue_sources_preparation.systemTitle).toBe(
-        "The Sources Agent reached its time limit",
+        "The Source researcher reached its time limit",
     );
     expect(approvalActionCopy.pause_research.systemTitle).toBeNull();
     expect(approvalActionCopy.resume_research.systemTitle).toBeNull();
     expect(approvalActionCopy.settle_sources_preparation.systemTitle).toBe(
-        "The Sources Agent needs a decision",
+        "The Source researcher needs a decision",
     );
 
     for (const action of ALL_ACTIONS) {

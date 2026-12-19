@@ -11,7 +11,7 @@ const scratch =
 const raw =
     /approval_|sources_time_limit|execution_time_limit|stale_execution|_research\b/;
 
-const CARD_TITLE = "The Sources Agent reached its time limit";
+const CARD_TITLE = "The Source researcher reached its time limit";
 const TIME_LIMIT_CHOICES = [
     "Use what's prepared",
     "Continue preparation",
@@ -119,7 +119,7 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await page.goto(`/workspace/${runId}?section=sources`);
     await expect(
         page.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
             level: 1,
         }),
     ).toBeVisible({ timeout: 30000 });
@@ -239,7 +239,7 @@ test("using what's prepared settles a limited run without a grant at 1440px", as
     await fixture("settleSourcesFixture", runId, fixtureKey);
     await expect(
         page.getByText(
-            "The Sources Agent stopped here because you chose to use what was prepared.",
+            "The Source researcher stopped here because you chose to use what was prepared.",
             { exact: false },
         ),
     ).toBeVisible({ timeout: 30000 });
@@ -318,7 +318,7 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
     await page.goto(`/workspace/${runId}?section=sources`);
     await expect(
         page.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
             level: 1,
         }),
     ).toBeVisible({ timeout: 30000 });

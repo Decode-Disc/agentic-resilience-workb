@@ -59,13 +59,13 @@ test("the group holding the open source starts open", () => {
 
 test("the filter narrows every group and says when nothing matches", () => {
     renderList();
-    const filter = screen.getByRole("searchbox", { name: "Filter sources" });
+    const filter = screen.getByRole("searchbox", { name: "Filter documents" });
     fireEvent.change(filter, { target: { value: "itsm" } });
     expect(screen.queryByRole("button", { name: /10-K/ })).toBeNull();
     // Matches are shown even inside a folded group.
     expect(screen.getByRole("button", { name: /Worldwide ITSM/ })).toBeTruthy();
     fireEvent.change(filter, { target: { value: "zzz" } });
-    expect(screen.getByText("No source matches this filter.")).toBeTruthy();
+    expect(screen.getByText("No document matches this filter.")).toBeTruthy();
 });
 
 test("a source with a conflict offers a direct way to it", () => {

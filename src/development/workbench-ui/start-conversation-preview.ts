@@ -618,16 +618,16 @@ type PreviewScreen =
     | "launched"
     | "handoff";
 const launchText =
-    "Research started. Sources is preparing the documentary material.";
+    "Research started. The Source researcher is preparing the documentary material.";
 const preparationReply =
-    "## Material ready for examination\n\nThe illustrative corpus includes company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Gaps: analyst coverage and an unavailable patent search.\n\nThis mock establishes no conclusion about CCC.";
+    "## Material ready for examination\n\nThe illustrative documents include company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Gaps: analyst coverage and an unavailable patent search.\n\nThis mock establishes no conclusion about CCC.";
 export const preparationQuestionExample = {
     id: "during-preparation",
     label: "Example: ask during preparation",
     text: "Does this already establish that CCC controls the workflow?",
 };
 const preparationAnswer =
-    "No conclusion is established yet. Sources is still collecting material. I’ll distinguish who sets the rules from who executes them. This illustrative exchange does not establish control or switching costs.";
+    "No conclusion is established yet. The Source researcher is still collecting material. I’ll distinguish who sets the rules from who executes them. This illustrative exchange does not establish control or switching costs.";
 
 /** Projects the same recorded mission for the transcript, context and documentary progress. */
 export function sourcePreparation(state: PreviewConversation) {
@@ -747,7 +747,7 @@ function startResearch(state: PreviewConversation): PreviewConversation {
     const mission: ConversationMissionSnapshot = {
         id,
         agentId: "sources",
-        title: "Documentary preparation",
+        title: "Source preparation",
         state: "running",
         startedAt: message.createdAt,
         operations: [
@@ -815,7 +815,7 @@ function advancePreparation(state: PreviewConversation): PreviewConversation {
                                         ...item,
                                         state: "completed" as const,
                                         summary:
-                                            "Filing and earnings candidates listed; contents remain unverified.",
+                                            "Filing and earnings search results listed; contents remain unverified.",
                                     }
                                   : item,
                           ),
@@ -826,7 +826,7 @@ function advancePreparation(state: PreviewConversation): PreviewConversation {
                               summary:
                                   "Looking for insurer integration and workflow documentation.",
                               details:
-                                  "Illustrative candidate search, not a verified reading or analytical finding.",
+                                  "Illustrative document search, not a verified reading or analytical finding.",
                           },
                       ],
                   },
@@ -856,7 +856,7 @@ function endPreparation(
                                     state: outcome,
                                     summary:
                                         outcome === "completed"
-                                            ? "Candidates listed; contents remain unverified."
+                                            ? "Search results listed; contents remain unverified."
                                             : "Work stopped; recorded inputs remain available.",
                                 },
                       ),
@@ -869,7 +869,7 @@ function endPreparation(
                 text:
                     outcome === "completed"
                         ? preparationReply
-                        : "Sources stopped its illustrative preparation. Recorded inputs and any listed candidates remain available. Resume or restart illustrative work to continue this preview.",
+                        : "The Source researcher stopped its illustrative preparation. Recorded inputs and any listed search results remain available. Resume or restart illustrative work to continue this preview.",
             },
         ],
     });
@@ -976,7 +976,7 @@ function migrateConversation(data: unknown): PreviewConversation {
     const mission: ConversationMissionSnapshot | undefined = oldSource && {
         id: oldSource.id,
         agentId: "sources",
-        title: "Documentary preparation",
+        title: "Source preparation",
         state: oldSource.state,
         startedAt: oldSource.startedAt,
         finishedAt: oldSource.finishedAt,
@@ -1150,7 +1150,7 @@ function advanceResponse(
     const done = step >= script.steps;
     const latestInstruction = instructions.at(-1);
     const responseText = latestInstruction
-        ? `**Steering instruction received:** ${latestInstruction.text}\n\nIllustrative instruction recorded in this turn. Earlier work is retained; no live interpretation was executed.`
+        ? `**Steering instruction received:** ${latestInstruction.text}\n\nIllustrative instruction recorded in this reply. Earlier work is retained; no live interpretation was executed.`
         : script.text;
     const text = responseText.slice(
         0,

@@ -97,7 +97,7 @@ export function FaviconAvatar({
                 : `Link icon for ${parsed.hostname}`
             : entityName
               ? entityName
-              : "Source link";
+              : "Document link";
         return (
             <Avatar size={size} aria-label={label}>
                 <AvatarFallback>

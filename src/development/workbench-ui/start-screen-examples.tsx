@@ -545,7 +545,7 @@ function FramingExample({
             }
             label={
                 state.launched
-                    ? "Ask about the sources"
+                    ? "Ask about the documents"
                     : needsContext
                       ? "Or describe another scope…"
                       : "Refine the framing in your own words"
@@ -891,6 +891,7 @@ function ResearchExample({
             overview={
                 <StageOverview
                     questions={state.questions}
+                    scope={state.scope}
                     question="Does CCC control the photo-led claim workflow, or supply modules an agent could replace?"
                     stages={dossierStages(
                         done ? "completed_with_limits" : "collecting",
@@ -904,7 +905,7 @@ function ResearchExample({
                         onOpenSource={() =>
                             window.dispatchEvent(
                                 new CustomEvent("workbench-example-action", {
-                                    detail: "Illustrative · opens the reader in Sources",
+                                    detail: "Illustrative · opens the reader in Documents",
                                 }),
                             )
                         }
@@ -1010,7 +1011,7 @@ function ResearchExample({
             conversationComposer={
                 <ConversationComposer
                     {...composerControls}
-                    label="Ask about the sources"
+                    label="Ask about the documents"
                     inputRef={inputRef}
                     onResumeQueue={controller.resumeQueue}
                     compact
@@ -1046,12 +1047,12 @@ function ResearchExample({
                     actions={
                         done ? (
                             <Button>
-                                Open sources
+                                Open documents
                                 <Icon iconNode={ArrowRight01Icon} size={16} />
                             </Button>
                         ) : undefined
                     }
-                    title="Sources"
+                    title="Source preparation"
                     attribution={
                         done ? undefined : <AgentByline agent={SOURCES_AGENT} />
                     }
@@ -1214,7 +1215,7 @@ function ConfirmationExample({
                         then public third-party sources.
                     </p>
                     <p>
-                        Counter-evidence is always sought. Every claim stays
+                        Counter-evidence is always sought. Every assertion stays
                         traceable to a passage.
                     </p>
                     <p className="text-muted-foreground">

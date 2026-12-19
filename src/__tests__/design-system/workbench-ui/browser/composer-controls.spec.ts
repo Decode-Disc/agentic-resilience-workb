@@ -44,7 +44,7 @@ for (const theme of ["light", "dark"])
                 .click();
             await expect(
                 page.getByRole("button", {
-                    name: "Workbench model and effort",
+                    name: "Research partner model and effort",
                 }),
             ).toContainText("Illustrative fast model");
             await input.fill("/p");

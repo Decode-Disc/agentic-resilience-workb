@@ -365,7 +365,7 @@ test("distinguishes the Sources Agent identity from the source collection", () =
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(
         screen.getByRole("region", {
-            name: "Sources Agent · Documentary preparation",
+            name: "Source researcher · Source preparation",
         }),
     ).toBeTruthy();
     expect(
@@ -404,7 +404,7 @@ test("the Sources context explains a model interruption without declaring docume
     expect(work.getByRole("status").textContent).toMatch(/Interrupted/);
     expect(screen.getAllByText(detail).length).toBeGreaterThan(0);
     expect(
-        screen.queryByText("Documentary preparation completed with limits"),
+        screen.queryByText("Source preparation completed with limits"),
     ).toBeNull();
     expect(
         screen.queryByText(/invalid_output|tool_arguments_invalid/),
@@ -464,7 +464,10 @@ test.each([
     // The stage is named once and its state is a single pill beside the name.
     const stage = screen.getByRole("region", { name: "Documentary progress" });
     expect(
-        within(stage).getByRole("heading", { level: 2, name: "Sources" }),
+        within(stage).getByRole("heading", {
+            level: 2,
+            name: "Source preparation",
+        }),
     ).toBeTruthy();
     expect(within(stage).getByText(label)).toBeTruthy();
     expect(mission.textContent).toContain(label);
@@ -519,7 +522,9 @@ test("selecting a slash control executes it immediately without submitting a mod
 test("the simple model selector sends a versioned dossier choice", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
-        screen.getByRole("button", { name: "Workbench model and effort" }),
+        screen.getByRole("button", {
+            name: "Research partner model and effort",
+        }),
     );
     const option = await screen.findByRole("menuitemradio", {
         name: "DeepSeek V4.1 Flash 1017",
@@ -754,7 +759,7 @@ test("a program at documentary capacity shows its limit and cannot grow, while S
         screen.getByRole("button", {
             name: "Add research question",
             description:
-                "This workspace can prepare sources for up to 3 research questions. Edit a question to change focus.",
+                "This workspace can prepare documents for up to 3 research questions. Edit a question to change focus.",
         }),
     ).toBeTruthy();
     expect(
@@ -769,13 +774,13 @@ test.each([
         block: "sources_need_capacity",
         questions: ["switching", "pricing", "renewals"],
         capacity: 1,
-        copy: "Remove 2 questions to start. Documentary preparation can take on 1 research question in this workspace. Your research program is saved.",
+        copy: "Remove 2 questions to start. Source preparation can take on 1 research question in this workspace. Your research program is saved.",
     },
     {
         block: "sources_configuration_unavailable",
         questions: ["switching"],
         capacity: null,
-        copy: "Documentary preparation is not available in this workspace yet, so research cannot start. Your research program is saved.",
+        copy: "Source preparation is not available in this workspace yet, so research cannot start. Your research program is saved.",
     },
     {
         block: "analysis_limit_reached",
@@ -986,7 +991,7 @@ test("historical work subscribes to its operation detail only on inspection", ()
     expect(details).not.toHaveBeenCalled();
     expect(screen.getByText("A retained answer")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this turn" }),
+        screen.getByRole("button", { name: "Inspect work for this reply" }),
     );
     expect(details).toHaveBeenCalledWith({ args: { runId, turnId } });
     expect(screen.getByText("Inspect dossier progress")).toBeTruthy();
@@ -1017,7 +1022,9 @@ test("the PastaUI effort menu sends a persisted choice and preserves the draft",
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Keep this draft" } });
     fireEvent.click(
-        screen.getByRole("button", { name: "Workbench model and effort" }),
+        screen.getByRole("button", {
+            name: "Research partner model and effort",
+        }),
     );
     fireEvent.click(
         await screen.findByRole("menuitem", { name: /Effort Low/ }),
@@ -1122,7 +1129,9 @@ test.each([
     const view = render(<ConnectedStartWorkspace runId={runId} />);
     const choose = async () => {
         fireEvent.click(
-            screen.getByRole("button", { name: "Workbench model and effort" }),
+            screen.getByRole("button", {
+                name: "Research partner model and effort",
+            }),
         );
         const option = await screen.findByRole("menuitemradio", {
             name: "DeepSeek V4.1 Flash 1017",
@@ -1179,7 +1188,7 @@ test("a launched dossier opens Progress with its sections, question and current 
             .getAttribute("aria-current"),
     ).toBe("page");
     expect(
-        within(sections).getByRole("link", { name: "Sources" }),
+        within(sections).getByRole("link", { name: "Documents" }),
     ).toBeTruthy();
     const stage = screen.getByRole("region", { name: "Dossier stage" });
     expect(
@@ -1190,11 +1199,63 @@ test("a launched dossier opens Progress with its sections, question and current 
     const stepper = within(stage).getByRole("list", { name: "Dossier stages" });
     expect(
         within(stepper)
-            .getByText("Sources")
+            .getByText("Source preparation")
             .closest("li")
             ?.getAttribute("aria-current"),
     ).toBe("step");
     expect(screen.queryByRole("button", { name: /View progress/ })).toBeNull();
+});
+
+test("the stage heading shows the research request while the framing dialog shows the activity scope", async () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+            researchAngle: "Will Example keep its workflow position?",
+        },
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const stage = screen.getByRole("region", { name: "Dossier stage" });
+    expect(
+        within(stage).getByRole("heading", {
+            level: 1,
+            name: "Will Example keep its workflow position?",
+        }),
+    ).toBeTruthy();
+    fireEvent.click(
+        within(stage).getByRole("button", { name: "Read framing" }),
+    );
+    const framing = await screen.findByRole("dialog", {
+        name: "Research framing",
+    });
+    const scope = within(framing).getByRole("region", { name: "Scope" });
+    expect(within(scope).getByText("Claims coordination")).toBeTruthy();
+    expect(
+        within(scope).queryByText("Will Example keep its workflow position?"),
+    ).toBeNull();
+});
+
+test("the stage heading falls back to the activity scope without a research request", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+        },
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const stage = screen.getByRole("region", { name: "Dossier stage" });
+    expect(
+        within(stage).getByRole("heading", {
+            level: 1,
+            name: "Claims coordination",
+        }),
+    ).toBeTruthy();
 });
 
 test("framing before launch keeps its screen without workspace sections", () => {
@@ -1336,7 +1397,7 @@ test("dossier context summarizes source populations without rendering the entire
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.queryByText("A very long annual filing title")).toBeNull();
     expect(screen.queryByText("Another independent reference")).toBeNull();
-    expect(screen.getByText("2 references · 1 saved capture")).toBeTruthy();
+    expect(screen.getByText("2 references · 1 capture")).toBeTruthy();
 });
 
 test("offers a return to offscreen active Sources work and removes it on completion", async () => {
@@ -1388,7 +1449,7 @@ test("offers a return to offscreen active Sources work and removes it on complet
                 observer,
             );
         const control = await screen.findByRole("button", {
-            name: /Return to Sources Agent work/,
+            name: /Return to Source researcher work/,
         });
         mission.scrollIntoView = vi.fn();
         fireEvent.click(control);
@@ -1401,7 +1462,7 @@ test("offers a return to offscreen active Sources work and removes it on complet
         view.rerender(<ConnectedStartWorkspace runId={runId} />);
         expect(
             screen.queryByRole("button", {
-                name: /Return to Sources Agent work/,
+                name: /Return to Source researcher work/,
             }),
         ).toBeNull();
     } finally {
@@ -1467,7 +1528,7 @@ const timeLimitNotice = () => ({
             status: "processed",
             createdAt: 10,
             approvalRequestId,
-            text: "The Sources Agent reached its time limit. Choose whether to continue preparation or use what's prepared.",
+            text: "The Source researcher reached its time limit. Choose whether to continue preparation or use what's prepared.",
             work: null,
         },
     ],
@@ -1491,7 +1552,7 @@ test("the progress header points to the conversation's decision instead of repea
     });
     expect(
         screen.getAllByRole("region", {
-            name: "The Sources Agent reached its time limit",
+            name: "The Source researcher reached its time limit",
         }),
     ).toHaveLength(1);
     expect(
@@ -1532,7 +1593,7 @@ test("a notice in the conversation renders its approval card", () => {
                 status: "processed",
                 createdAt: 10,
                 approvalRequestId,
-                text: "The Sources Agent reached its time limit. Choose whether to continue preparation or use what's prepared.",
+                text: "The Source researcher reached its time limit. Choose whether to continue preparation or use what's prepared.",
                 work: null,
             },
         ],
@@ -1544,7 +1605,7 @@ test("a notice in the conversation renders its approval card", () => {
         .returns(timeLimitView());
     render(<ConnectedStartWorkspace runId={runId} />);
     const card = screen.getByRole("region", {
-        name: "The Sources Agent reached its time limit",
+        name: "The Source researcher reached its time limit",
     });
     expect(
         within(card)
@@ -1577,7 +1638,7 @@ test("continuing once is chosen, confirmed and decided through approvals with th
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(
         screen.getByRole("region", {
-            name: "The Sources Agent reached its time limit",
+            name: "The Source researcher reached its time limit",
         }),
     ).toBeTruthy();
     expect(
@@ -1712,7 +1773,7 @@ test("a card decided with Always offers Stop allowing while its grant is active"
                 status: "processed",
                 createdAt: 10,
                 approvalRequestId,
-                text: "The Sources Agent reached its time limit.",
+                text: "The Source researcher reached its time limit.",
                 work: null,
             },
         ],
@@ -1868,7 +1929,7 @@ test("after Sources hands off, the stage panel shows its result instead of colle
         within(stage).queryByText(/Investigation is not available yet/),
     ).toBeNull();
     expect(
-        within(stage).getByRole("link", { name: /Open sources/ }),
+        within(stage).getByRole("link", { name: /Open documents/ }),
     ).toBeTruthy();
     // The framing opens in a dialog over the stage, which stays where it was.
     fireEvent.click(
@@ -2097,10 +2158,10 @@ test("the candidate revision displays the authorized program-level citation with
         screen.getByRole("radiogroup", { name: /recent news/ }),
     ).toBeTruthy();
 
-    const open = screen.getByRole("button", { name: "Source" });
+    const open = screen.getByRole("button", { name: "Document" });
     fireEvent.click(open);
     const reader = within(
-        await screen.findByRole("dialog", { name: "Cited source" }),
+        await screen.findByRole("dialog", { name: "Cited document" }),
     );
     expect(reader.getByText("Service bulletin")).toBeTruthy();
     expect(reader.getByText("Partial capture · example.org")).toBeTruthy();
@@ -2119,7 +2180,7 @@ test("the candidate revision displays the authorized program-level citation with
     fireEvent.click(reader.getByRole("button", { name: "Close" }));
     await waitFor(() =>
         expect(
-            screen.queryByRole("dialog", { name: "Cited source" }),
+            screen.queryByRole("dialog", { name: "Cited document" }),
         ).toBeNull(),
     );
     expect(
