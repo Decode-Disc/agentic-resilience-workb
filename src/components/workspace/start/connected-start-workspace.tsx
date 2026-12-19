@@ -1293,8 +1293,8 @@ function StartWorkspaceContent({
                     ? async () => {
                           if (suggestion.current?.sending) return;
                           const text = openEvent
-                              ? "Suggest additional research questions that apply across the possible events."
-                              : "Suggest additional research questions for this program.";
+                              ? "Suggest additional framed questions that apply across the possible events."
+                              : "Suggest additional framed questions for this program.";
                           if (suggestion.current?.text !== text)
                               suggestion.current = {
                                   text,

@@ -151,7 +151,7 @@ export async function conversationInstructions(
     return readTurnInstructions(ctx, turn, loaded);
 }
 
-/** Revalidates action-prepared wording against current turn and transmitted request identities. */
+/** Revalidates action-prepared wording against current turn and forwarded request identities. */
 export async function readPreparedTurnWording(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,

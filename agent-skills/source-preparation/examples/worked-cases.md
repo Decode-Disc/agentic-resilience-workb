@@ -8,7 +8,7 @@ Selection: use the product passage for the advertised recommendation capability,
 
 Prepared artifact: exact passages supporting advertised recommendations, an attributed issuer automation claim, and a separately attributed customer observation about manual approval. Restrict claims of universal autonomous execution. Preserve the different deployment scopes rather than declaring a contradiction across all customers.
 
-Limits: the unread permissions section remains unfinished reading. Neither its absence from the capture nor one customer's configuration establishes a platform-wide impossibility.
+Limits: the unread permissions section remains unperformed reading. Neither its absence from the capture nor one customer's configuration establishes a platform-wide impossibility.
 
 ## Interrupted preparation preserves a useful contrary observation
 

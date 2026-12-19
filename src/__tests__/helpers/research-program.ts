@@ -35,20 +35,20 @@ export async function inspectResearchProgram(page: Page) {
 
 export async function addResearchQuestion(page: Page, question: string) {
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     await page
-        .getByRole("textbox", { name: "New research question", exact: true })
+        .getByRole("textbox", { name: "New framed question", exact: true })
         .fill(question);
     await page
         .getByRole("button", { name: "Add question", exact: true })
         .click();
 }
 
-/** Opens the first research question, which starts folded like every other question. */
+/** Opens the first framed question, which starts folded like every other question. */
 export async function openFirstQuestion(scope: Page | Locator) {
     const row = scope
-        .getByRole("list", { name: "Research questions", exact: true })
+        .getByRole("list", { name: "Framed questions", exact: true })
         .getByRole("button")
         .first();
     if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();

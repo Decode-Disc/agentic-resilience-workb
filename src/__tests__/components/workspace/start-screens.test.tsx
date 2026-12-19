@@ -173,7 +173,7 @@ describe("Start presentation without backend providers", () => {
         fireEvent.click(program.getByRole("button", { name: "Edit question" }));
         const editor = within(
             program.getByRole("region", { name: "Framing summary" }),
-        ).getByRole("textbox", { name: "Edit research question" });
+        ).getByRole("textbox", { name: "Edit framed question" });
         expect(document.activeElement).toBe(editor);
         fireEvent.change(editor, {
             target: { value: "Who can change routing rules?" },
@@ -209,7 +209,7 @@ describe("Start presentation without backend providers", () => {
         edit.focus();
         fireEvent.click(edit);
         fireEvent.change(
-            program.getByRole("textbox", { name: "Edit research question" }),
+            program.getByRole("textbox", { name: "Edit framed question" }),
             { target: { value: "Discard this change" } },
         );
         fireEvent.click(program.getByRole("button", { name: "Cancel" }));
@@ -382,7 +382,7 @@ it("keeps an unfinished question edit and launch guard when the pending program 
     openFirstQuestion();
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     const editor = screen.getByRole("textbox", {
-        name: "Edit research question",
+        name: "Edit framed question",
     });
     fireEvent.change(editor, {
         target: { value: "Who can replace a service?" },
@@ -409,7 +409,7 @@ it("keeps an unfinished question edit and launch guard when the pending program 
     );
     expect(
         screen.getByRole<HTMLTextAreaElement>("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
         }).value,
     ).toBe("Who can replace a service?");
 });
@@ -562,7 +562,7 @@ it("keeps a conditional question collapsed beside clean, unmutated question text
     fireEvent.click(screen.getByRole("button", { name: "1 Review" }));
     expect(
         screen.getByRole<HTMLTextAreaElement>("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
         }).value,
     ).toBe("Who controls estimate review?");
     const editingSummary = screen.getByText("Condition");
@@ -716,12 +716,12 @@ it("Suggest questions submits from a program with spare capacity and disappears 
     };
     const view = render(<FramingProposal {...props} questionLimit={2} />);
     fireEvent.click(
-        screen.getByRole("button", { name: "Suggest research questions" }),
+        screen.getByRole("button", { name: "Suggest framed questions" }),
     );
     expect(suggest).toHaveBeenCalledTimes(1);
     view.rerender(<FramingProposal {...props} questionLimit={1} />);
     expect(
-        screen.queryByRole("button", { name: "Suggest research questions" }),
+        screen.queryByRole("button", { name: "Suggest framed questions" }),
     ).toBeNull();
 });
 

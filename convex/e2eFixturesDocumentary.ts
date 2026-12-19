@@ -446,7 +446,7 @@ export async function seedDocumentaryRevision(
                     taskId: qualificationId,
                     controlVersion: 2,
                     reference,
-                    objectionCount: 0,
+                    restrictionCount: 0,
                     needOrder: ["common-context", "customer-outcomes"],
                     effectiveContributions: revision.uses,
                 }),

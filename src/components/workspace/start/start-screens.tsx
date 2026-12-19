@@ -983,7 +983,7 @@ export function FramingProposal({
                     {(hasQuestions || adding) && !actionActive ? (
                         <ol
                             className="chat-question-list"
-                            aria-label="Research questions">
+                            aria-label="Framed questions">
                             {shown.map((q, index) => {
                                 const open = modern
                                     ? editingQuestion?.id === q.id ||
@@ -1200,14 +1200,14 @@ export function FramingProposal({
                         <Empty className="flex-none items-start gap-0 rounded-none px-3.5 py-3 text-left">
                             <EmptyHeader className="max-w-none items-start gap-1">
                                 <EmptyTitle className="text-[13px]/[18px]">
-                                    No research questions yet
+                                    No framed questions yet
                                 </EmptyTitle>
                                 <EmptyDescription className="text-xs/relaxed">
                                     {composer && onAddRequest
                                         ? "Refine the framing below, or add a question."
                                         : onAddRequest
                                           ? "Add a question to complete the research program."
-                                          : "This program has no research questions."}
+                                          : "This program has no framed questions."}
                                 </EmptyDescription>
                             </EmptyHeader>
                         </Empty>
@@ -1239,7 +1239,7 @@ export function FramingProposal({
                     {adding && !actionActive && (
                         <ol
                             className="chat-question-list"
-                            aria-label="New research question"
+                            aria-label="New framed question"
                             start={logicalCount + 1}>
                             <li className={styles.newQuestion}>
                                 <span
@@ -1276,7 +1276,7 @@ export function FramingProposal({
     const suggestQuestions = onSuggestQuestions &&
         (questionLimit === undefined || logicalCount < questionLimit) && (
             <ProgramCommand
-                label="Suggest research questions"
+                label="Suggest framed questions"
                 unavailable={addBlockedReason}
                 onClick={onSuggestQuestions}>
                 <Icon iconNode={AiChat02Icon} size={16} />
@@ -1302,7 +1302,7 @@ export function FramingProposal({
                     {onAddRequest && (
                         <ProgramCommand
                             id={addButtonId}
-                            label="Add research question"
+                            label="Add framed question"
                             unavailable={addBlockedReason}
                             onClick={(event) => {
                                 editButtonRef.current = event.currentTarget;
@@ -1407,7 +1407,7 @@ export function FramingProposal({
                             <div className="ml-auto flex flex-wrap items-center justify-end max-sm:col-span-2 max-sm:row-start-3 max-sm:ml-0 max-sm:justify-start">
                                 <ProgramCommand
                                     id={addButtonId}
-                                    label="Add research question"
+                                    label="Add framed question"
                                     unavailable={addBlockedReason}
                                     onClick={(event) => {
                                         editButtonRef.current =
@@ -1440,7 +1440,7 @@ export function FramingProposal({
     );
 }
 /**
- * Edits one research question in its row. Without `original`, the row is a new
+ * Edits one framed question in its row. Without `original`, the row is a new
  * question added to the program; the caller owns the draft and its save.
  */
 /**
@@ -1518,8 +1518,8 @@ function QuestionEditor({
                 rows={1}
                 aria-label={
                     original === undefined
-                        ? "New research question"
-                        : "Edit research question"
+                        ? "New framed question"
+                        : "Edit framed question"
                 }
                 placeholder={
                     original === undefined
@@ -1765,7 +1765,7 @@ function FramingDialog({
                             <UnresolvedEvent uncertainty={uncertainty} />
                         )}
                         {program.count > 0 && (
-                            <section aria-label="Research questions">
+                            <section aria-label="Framed questions">
                                 <h3 className="wb-label">
                                     {`${program.count} ${program.count === 1 ? "question" : "questions"}`}
                                 </h3>

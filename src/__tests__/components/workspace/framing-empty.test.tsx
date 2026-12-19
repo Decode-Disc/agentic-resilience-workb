@@ -9,9 +9,9 @@ it("offers question creation without empty question navigation", () => {
         screen.queryByRole("group", { name: "Question navigation" }),
     ).toBeNull();
     expect(screen.queryByText("0 of 0")).toBeNull();
-    expect(screen.getByText("No research questions yet")).toBeTruthy();
+    expect(screen.getByText("No framed questions yet")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Add research question" }),
+        screen.getByRole("button", { name: "Add framed question" }),
     );
     expect(add).toHaveBeenCalledOnce();
 });
@@ -34,7 +34,7 @@ it("keeps an attached empty program to one summary and question action until a q
         screen.queryByText("Refine the framing below, or add a question."),
     ).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Add research question" }),
+        screen.getByRole("button", { name: "Add framed question" }),
     );
     expect(add).toHaveBeenCalledOnce();
     rerender(
@@ -84,13 +84,13 @@ it("shows only question entry while an empty program is being edited", () => {
             questions={[]}
             onStart={vi.fn()}
             onAddRequest={vi.fn()}
-            composer={<textarea aria-label="Add research question" />}
+            composer={<textarea aria-label="Add framed question" />}
         />,
     );
     expect(
-        screen.getByRole("textbox", { name: "Add research question" }),
+        screen.getByRole("textbox", { name: "Add framed question" }),
     ).toBeTruthy();
-    expect(screen.queryByText("No research questions yet")).toBeNull();
+    expect(screen.queryByText("No framed questions yet")).toBeNull();
     expect(
         screen.queryByText("Refine the framing below, or add a question."),
     ).toBeNull();
@@ -111,11 +111,11 @@ it("uses the editor instead of repeating the selected question during contextual
                     rationale: "Distinguish control from execution.",
                 },
             ]}
-            composer={<textarea aria-label="Edit research question" />}
+            composer={<textarea aria-label="Edit framed question" />}
         />,
     );
     expect(
-        screen.getByRole("textbox", { name: "Edit research question" }),
+        screen.getByRole("textbox", { name: "Edit framed question" }),
     ).toBeTruthy();
     expect(
         screen.queryByRole("heading", { name: "Who controls coordination?" }),

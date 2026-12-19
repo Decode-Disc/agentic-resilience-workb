@@ -28,7 +28,7 @@ The [glossary](GLOSSARY.md) owns domain vocabulary. Code identifiers, stored rec
 | Reply | turn; `agentConversationTurns`, `turnId`, `activeTurnId`. Execution-loop counters such as `noProgressTurns` count model turns and keep that meaning |
 | Forwarded request | instruction, transmitted request; operation `transmit_source_request`, `workbenchInstructions` table. `instructionVersion` is the prompt version and keeps that meaning |
 | Search result | candidate, lead; `candidates` on discovery results, projected to the Source researcher as `searchResults`. Framing event candidates and qualification `candidateHash` are other concepts and keep their names |
-| Restriction | documentary objection; `objections`, `objectionCount` on documentary controls |
+| Restriction | documentary objection; stored `objections` on documentary controls and earlier readings. Models read and return `restrictions`, `restrictionCount`, and on a consulted contribution `controlRestrictions` (documentary control) beside `checkRestrictions` (targeted checks) |
 | Unperformed work | unfinished work; `unfinished`, summarized to the Research partner as `unperformedCount` |
 | Follow-up search round | documentary complement; phase `investigation_complement`, `complementSearches` |
 

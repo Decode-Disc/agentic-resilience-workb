@@ -112,7 +112,7 @@ test.each([
                                     },
                                 },
                             },
-                            objections: reasons.map((diagnostic) => ({
+                            restrictions: reasons.map((diagnostic) => ({
                                 targets: [
                                     {
                                         contributionId: id,
@@ -146,7 +146,7 @@ test.each([
     expect(value).toMatchObject({
         controlVersion: 2,
         reference: expect.any(String),
-        objectionCount: reasons.length,
+        restrictionCount: reasons.length,
         needOrder: ["common-context", outcomes],
         effectiveContributions: [
             {
@@ -234,7 +234,7 @@ test.each([
             needOrder: ["common-context", outcomes],
             contributions: [
                 {
-                    objections: reasons.map((diagnosticPreview) => ({
+                    restrictions: reasons.map((diagnosticPreview) => ({
                         needIndexes: [1],
                         maximumUse: "blocked",
                         diagnosticPreview,
@@ -292,7 +292,7 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "attributed_argument_only",
-                            objections: [],
+                            controlRestrictions: [],
                         },
                     ],
                 },
@@ -307,8 +307,11 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "blocked",
-                            objections: reasons.map((diagnosticPreview) =>
-                                expect.objectContaining({ diagnosticPreview }),
+                            controlRestrictions: reasons.map(
+                                (diagnosticPreview) =>
+                                    expect.objectContaining({
+                                        diagnosticPreview,
+                                    }),
                             ),
                         },
                     ],

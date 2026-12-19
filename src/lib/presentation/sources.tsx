@@ -51,7 +51,7 @@ export type {
     SourcesStateTone,
 } from "@/lib/presentation/sources-phase-state";
 
-/** Analyst copy for the Sources phase Convex derives; every surface translates the same phase. */
+/** Analyst copy for the Source preparation phase Convex derives; every surface translates the same phase. */
 const phaseCopy: Record<
     SourcesPhase,
     {
@@ -840,7 +840,7 @@ export function sourcesPreparationView(
                         : question.text,
             };
         }),
-        // Later dossier failures stay visible; a pause or the Sources stop is already stated by the stage.
+        // Later dossier failures stay visible; a pause or the Source preparation stop is already stated by the stage.
         researchNotice: ["failed", "cancelled"].includes(
             overview.research.status,
         )

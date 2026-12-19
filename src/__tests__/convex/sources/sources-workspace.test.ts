@@ -717,7 +717,7 @@ test("context-only effective permission reaches Sources and Workbench without an
                 contributions: [
                     expect.objectContaining({
                         permittedUse: "context_only",
-                        restrictions: [],
+                        checkRestrictions: [],
                     }),
                 ],
             }),

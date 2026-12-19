@@ -315,7 +315,7 @@ const controlledSourcesProjectionValidator = v.object({
     controlTaskId: v.id("aiTaskResults"),
     limitations: v.array(v.string()),
     examination: v.optional(documentaryExaminationValidator.members[1]),
-    objectionCount: v.optional(v.number()),
+    restrictionCount: v.optional(v.number()),
     contributionCount: v.number(),
     contributions: v.array(
         v.object({
@@ -345,10 +345,10 @@ const controlledSourcesProjectionValidator = v.object({
                 }),
                 v.null(),
             ),
-            objections: v.optional(
+            controlRestrictions: v.optional(
                 v.array(documentaryObjectionPreviewValidator),
             ),
-            restrictions: v.array(restrictedContributionValidator),
+            checkRestrictions: v.array(restrictedContributionValidator),
         }),
     ),
 });
@@ -361,7 +361,6 @@ const captureQualificationIdentity = {
     version: v.number(),
     captureId: v.id("sourceCaptures"),
     controlTaskId: v.id("aiTaskResults"),
-    objectionCount: v.number(),
 };
 const captureContributionIdentity = {
     id: v.string(),
@@ -380,6 +379,7 @@ export const captureExaminationValidator = v.union(
         state: v.literal("examined"),
         qualification: v.object({
             ...captureQualificationIdentity,
+            restrictionCount: v.number(),
             needOrder: v.array(v.string()),
             useOrder: v.array(documentaryFindingValidator.fields.permittedUse),
             reference: v.optional(v.id("agentExecutionEvents")),
@@ -387,7 +387,7 @@ export const captureExaminationValidator = v.union(
                 v.object({
                     ...captureContributionIdentity,
                     usesByNeed: v.array(v.union(v.number(), v.null())),
-                    objections: v.array(
+                    restrictions: v.array(
                         documentaryObjectionPreviewValidator
                             .omit("needIds")
                             .extend({
@@ -405,6 +405,7 @@ const originalCaptureExamination = v.object({
     state: v.literal("examined"),
     qualification: v.object({
         ...captureQualificationIdentity,
+        objectionCount: v.number(),
         contributions: v.array(
             v.object({
                 ...captureContributionIdentity,
@@ -679,7 +680,7 @@ export const documentarySubmissionValue = v.object({
     taskId: v.id("aiTaskResults"),
     controlVersion: v.literal(2),
     reference: v.id("agentExecutionEvents"),
-    objectionCount: v.number(),
+    restrictionCount: v.number(),
     needOrder: v.array(v.string()),
     effectiveContributions: v.array(
         v.object({

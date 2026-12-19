@@ -99,7 +99,7 @@ for (const viewport of [
         const input = page.getByRole("textbox");
         await editFirstQuestion(page);
         const editor = page.getByRole("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
             exact: true,
         });
         await expect(editor).toBeFocused();

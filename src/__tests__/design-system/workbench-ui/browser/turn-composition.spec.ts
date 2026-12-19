@@ -126,10 +126,10 @@ test("question actions stay in the program and keep the ordinary draft", async (
     await input.fill("Keep my unsent message.");
     await reviewResearchProgram(page);
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     const question = page.getByRole("textbox", {
-        name: "New research question",
+        name: "New framed question",
         exact: true,
     });
     await expect(question).toBeFocused();
@@ -150,7 +150,7 @@ test("question actions stay in the program and keep the ordinary draft", async (
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
     const editor = page.getByRole("textbox", {
-        name: "Edit research question",
+        name: "Edit framed question",
         exact: true,
     });
     await expect(editor).toHaveValue("Can agents alter pricing power?");
@@ -279,10 +279,10 @@ test("failed question submission preserves both drafts and retries once", async 
     await input.fill("My unsent conversation draft.");
     await reviewResearchProgram(page);
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     const question = page.getByRole("textbox", {
-        name: "New research question",
+        name: "New framed question",
         exact: true,
     });
     await question.fill("Who can redirect this workflow?");
@@ -326,11 +326,11 @@ test("question actions open on the first click from a resting composer", async (
     await page.goto("/?layout=start&screen=framing&theme=dark");
     await reviewResearchProgram(page);
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "New research question",
+            name: "New framed question",
             exact: true,
         }),
     ).toBeFocused();
@@ -340,14 +340,14 @@ test("question actions open on the first click from a resting composer", async (
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
         page.getByRole("button", {
-            name: "Add research question",
+            name: "Add framed question",
             exact: true,
         }),
     ).toBeFocused();
     await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
             exact: true,
         }),
     ).toBeFocused();

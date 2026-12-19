@@ -403,7 +403,7 @@ export async function completeResponseControl(
                 formatResearchSummary(await readResearchState(ctx, run)),
                 ...(chronologyNote ? [chronologyNote] : []),
                 "A bounded coherence check flagged a possible contradiction; this is a fallible signal, not new evidence. Preserve valid explanations, correct incompatible assertions and state uncertainty where support is insufficient.",
-                "Do not repeat any operation or claim that a new action occurred. Produce only the revised explanation. This turn permits no second corrective pass.",
+                "Do not repeat any operation or claim that a new action occurred. Produce only the revised explanation. This reply permits no second corrective pass.",
             ].join("\n"),
         };
         await ctx.db.patch(turn._id, { responseControl: state });

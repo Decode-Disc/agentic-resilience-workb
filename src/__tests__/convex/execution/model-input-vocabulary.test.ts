@@ -37,6 +37,8 @@ const RETIRED_PATTERNS: readonly RegExp[] = [
     /\bInspect Sources\b/g,
     /\bin Sources\./g,
     /\bThe Sources (?:reached|stopped|needs)\b/g,
+    // Documentary control restricts contributions; "objection" belongs to the Investigator's appraisal.
+    /\bobjections?\b/gi,
 ];
 
 function findRetiredVocabulary(surfaces: readonly ScannedSurface[]): string[] {

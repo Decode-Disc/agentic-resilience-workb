@@ -746,7 +746,7 @@ async function documentaryControlReceipt(
         taskId,
         controlVersion: 2 as const,
         reference,
-        objectionCount: control.objections.length,
+        restrictionCount: control.objections.length,
         needOrder,
         effectiveContributions: contributions.map(
             ({ id, version, permittedUse, needs }) => ({
@@ -1651,12 +1651,18 @@ async function activeCaptureQualification(
         taskId,
         version,
         controlTaskId,
-        objectionCount = 0,
+        restrictionCount = 0,
         contributions,
         examination,
     } = qualification;
     return {
-        identity: { taskId, version, captureId, controlTaskId, objectionCount },
+        identity: {
+            taskId,
+            version,
+            captureId,
+            controlTaskId,
+            restrictionCount,
+        },
         contributions,
         historical: examination && {
             state: "not_examined" as const,
@@ -1707,7 +1713,13 @@ async function captureExamination(
             useOrder: [...documentaryUseOrder],
             reference: event?._id,
             contributions: qualification.contributions.map(
-                ({ id, version, permittedUse, needs, objections }) => ({
+                ({
+                    id,
+                    version,
+                    permittedUse,
+                    needs,
+                    controlRestrictions,
+                }) => ({
                     id,
                     version,
                     permittedUse,
@@ -1717,18 +1729,20 @@ async function captureExamination(
                             ? null
                             : documentaryUseOrder.indexOf(use);
                     }),
-                    objections: objections.map(({ needIds, ...objection }) => ({
-                        ...objection,
-                        needIndexes: needIds.map((need) => {
-                            if (need === null) return null;
-                            const index = needIndexes.get(need);
-                            if (index === undefined)
-                                throw executionError(
-                                    "documentary_control_invalid",
-                                );
-                            return index;
+                    restrictions: controlRestrictions.map(
+                        ({ needIds, ...restriction }) => ({
+                            ...restriction,
+                            needIndexes: needIds.map((need) => {
+                                if (need === null) return null;
+                                const index = needIndexes.get(need);
+                                if (index === undefined)
+                                    throw executionError(
+                                        "documentary_control_invalid",
+                                    );
+                                return index;
+                            }),
                         }),
-                    })),
+                    ),
                 }),
             ),
         },
@@ -1834,14 +1848,19 @@ export const materialStatus = internalQuery({
                 ? (qualification.historical ?? {
                       state: "examined",
                       qualification: {
-                          ...qualification.identity,
+                          taskId: qualification.identity.taskId,
+                          version: qualification.identity.version,
+                          captureId: qualification.identity.captureId,
+                          controlTaskId: qualification.identity.controlTaskId,
+                          objectionCount:
+                              qualification.identity.restrictionCount,
                           contributions: qualification.contributions.map(
                               ({
                                   id,
                                   version,
                                   permittedUse,
                                   needs,
-                                  objections,
+                                  controlRestrictions: objections,
                               }) => ({
                                   id,
                                   version,

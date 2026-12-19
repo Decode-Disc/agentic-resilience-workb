@@ -370,7 +370,7 @@ test("required state preserves complete controlled statements and adverse findin
         permittedUse: "blocked",
         finding: { diagnostic: "The period is not established." },
     });
-    expect(observations[0].contributions[0].objections).toEqual([
+    expect(observations[0].contributions[0].controlRestrictions).toEqual([
         {
             needIds: ["common-context"],
             maximumUse: "blocked",

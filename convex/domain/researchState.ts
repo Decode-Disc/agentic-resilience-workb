@@ -202,7 +202,7 @@ async function readState(
     };
 }
 
-/** The single analyst-facing sentence for the Sources mission's recorded stop; every surface reuses it rather than translating block codes again. */
+/** The single analyst-facing sentence for the Source preparation stop; every surface reuses it rather than translating block codes again. */
 export function sourcesCurrentStop(state: ResearchState): string | null {
     const stop = state.sources?.executionStop;
     if (!stop) return null;

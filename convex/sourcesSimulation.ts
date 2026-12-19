@@ -87,7 +87,7 @@ export async function sourcesQualificationEnabled(
     );
 }
 
-/** Frozen search response shared with candidate admission; no network lookup or provider receipt. */
+/** Frozen search response shared with search-result admission; no network lookup or provider receipt. */
 export function simulatedSourceCandidate(runId: Id<"researchRuns">) {
     return {
         canonicalUrl: `https://example.com/simulation/${runId}`,

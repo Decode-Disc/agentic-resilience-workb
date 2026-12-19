@@ -156,7 +156,7 @@ export type SourcesSettlementCause =
     | "window_ended"
     | "execution_interrupted";
 
-/** Explains why documentary work stopped on an unfinished need, naming the Source researcher consistently. */
+/** Explains why documentary work stopped on a need with unperformed work, naming the Source researcher consistently. */
 export function sourcesSettlementNote(cause: SourcesSettlementCause): string {
     const actor = `The ${agentName("sources")}`;
     switch (cause) {
@@ -849,11 +849,12 @@ export async function readPreparedNeed(
                         ...contribution,
                         permittedUse:
                             contribution.needs[needId] ?? ("blocked" as const),
-                        objections: contribution.objections.filter(
-                            (objection) =>
-                                objection.needIds.includes(null) ||
-                                objection.needIds.includes(needId),
-                        ),
+                        controlRestrictions:
+                            contribution.controlRestrictions.filter(
+                                (restriction) =>
+                                    restriction.needIds.includes(null) ||
+                                    restriction.needIds.includes(needId),
+                            ),
                         useStatus:
                             contribution.needs[needId] &&
                             contribution.needs[needId] !== "blocked"
@@ -1004,7 +1005,7 @@ export async function controlledSourcesContributions(
                 controlTaskId: qualification.controlTaskId,
                 limitations: [],
                 ...(control
-                    ? { objectionCount: control.objections.length }
+                    ? { restrictionCount: control.objections.length }
                     : {}),
                 ...(historicalExamination
                     ? { examination: historicalExamination }
@@ -1021,7 +1022,7 @@ export async function controlledSourcesContributions(
                             control,
                             contribution.id,
                         );
-                        const objections =
+                        const controlRestrictions =
                             control?.objections.flatMap((objection) => {
                                 const needIds = objection.targets.flatMap(
                                     (target) =>
@@ -1060,7 +1061,7 @@ export async function controlledSourcesContributions(
                             ),
                             permittedUse,
                             needs,
-                            objections,
+                            controlRestrictions,
                             useStatus:
                                 permittedUse === "blocked"
                                     ? ("inspection_only" as const)
@@ -1075,11 +1076,12 @@ export async function controlledSourcesContributions(
                                       reportedUse: finding.permittedUse,
                                   }
                                 : null,
-                            restrictions: data.restrictedContributions.filter(
-                                (restriction) =>
-                                    restriction.contributionId ===
-                                    contribution.id,
-                            ),
+                            checkRestrictions:
+                                data.restrictedContributions.filter(
+                                    (restriction) =>
+                                        restriction.contributionId ===
+                                        contribution.id,
+                                ),
                         };
                     },
                 ),
@@ -1917,7 +1919,7 @@ export function tallyDocumentaryContributions(
         else if (found === "documentary_conflict") into.conflict++;
         else if (found === "not_established") into.notEstablished++;
         else into.unchecked++;
-        if (contribution.restrictions.length) into.restricted++;
+        if (contribution.checkRestrictions.length) into.restricted++;
         into.effectiveUses[contribution.permittedUse]++;
         if (contribution.permittedUse === "blocked") into.inspectionOnly++;
     }

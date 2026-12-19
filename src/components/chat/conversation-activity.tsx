@@ -160,7 +160,7 @@ export function ConversationWorkStatus({
     );
 }
 
-/** Compact useful work in an assistant turn, with supporting detail disclosed in place. */
+/** Compact useful work in an assistant reply, with supporting detail disclosed in place. */
 export function ConversationActivity({
     title,
     summary,

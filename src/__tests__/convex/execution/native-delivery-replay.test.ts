@@ -1846,7 +1846,7 @@ test("native Workbench consultation preserves captured and retained sets through
             outcome: {
                 needId,
                 unfinished: [
-                    "The Sources Agent stopped here because its time window ended.",
+                    "The Source researcher stopped here because its time window ended.",
                 ],
             },
         },

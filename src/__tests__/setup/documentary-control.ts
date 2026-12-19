@@ -145,7 +145,7 @@ export function mockControlReply(
                         message: {
                             role: "assistant",
                             content: JSON.stringify({
-                                objections: [],
+                                restrictions: [],
                                 findings: Object.fromEntries(
                                     input.contributions.map(
                                         (c: {
@@ -235,6 +235,7 @@ export function fixtureExaminationReply(
 ) {
     const wire = JSON.parse(String(init?.body));
     const input = JSON.parse(wire.messages.at(-1).content);
+    const control = makeControl(input.contributions);
     return providerFixtureResponse({
         id: "offline-examination",
         model: "z-ai/glm-5.3-flash",
@@ -243,7 +244,10 @@ export function fixtureExaminationReply(
                 index: 0,
                 message: {
                     role: "assistant",
-                    content: JSON.stringify(makeControl(input.contributions)),
+                    content: JSON.stringify({
+                        findings: control.findings,
+                        restrictions: control.objections,
+                    }),
                 },
                 finish_reason: "stop",
             },

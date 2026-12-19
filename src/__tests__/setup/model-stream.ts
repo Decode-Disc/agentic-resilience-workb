@@ -74,7 +74,7 @@ export function documentaryReply(init?: RequestInit) {
                 message: {
                     role: "assistant",
                     content: JSON.stringify({
-                        objections: [],
+                        restrictions: [],
                         findings: Object.fromEntries(
                             contributions.map(({ id, needIds }) => [
                                 id,

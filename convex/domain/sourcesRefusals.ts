@@ -10,7 +10,7 @@ import {
 } from "@convex/resourcePolicy";
 import { phaseName } from "./agentIdentities";
 
-/** Sources-specific discovery, qualification and control refusal codes. */
+/** Source-preparation discovery, qualification and control refusal codes. */
 export const sourcesRefusals = defineRefusalCatalog({
     sources_discovery_limit: {
         defaultKind: "unavailable",
@@ -212,6 +212,6 @@ export const sourcesRefusals = defineRefusalCatalog({
     sources_replay_hash_mismatch: {
         defaultKind: "unavailable",
         nature: "permanent",
-        diagnostic: `The frozen ${phaseName("sourcePreparation")} replay corpus hash does not match the recorded preparation, so discovery was refused without network I/O.`,
+        diagnostic: `The frozen ${phaseName("sourcePreparation")} replay document-set hash does not match the recorded preparation, so discovery was refused without network I/O.`,
     },
 });

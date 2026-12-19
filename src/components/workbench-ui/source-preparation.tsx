@@ -97,7 +97,7 @@ export function PreparationStageRow({
     );
 }
 
-/** A disclosed documentary limitation; unfinished work keeps a dashed frame. */
+/** A disclosed documentary limitation; unperformed work keeps a dashed frame. */
 export function DisclosedLimitation({
     cause,
     scope,

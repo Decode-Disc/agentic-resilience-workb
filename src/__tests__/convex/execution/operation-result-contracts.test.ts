@@ -630,7 +630,7 @@ test("a result ID from another table cannot become an adopted documentary contro
         taskId: f.sourceId,
         controlVersion: 2,
         reference: request.admissionEventId,
-        objectionCount: 0,
+        restrictionCount: 0,
         needOrder: [],
         effectiveContributions: [],
     });

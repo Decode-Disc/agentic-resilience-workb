@@ -379,7 +379,7 @@ test("a fixture receipt binds to the run's owning sources mission, not a stray s
                 taskId: ids.taskId,
                 controlVersion: 2,
                 reference: ids.reference,
-                objectionCount: 0,
+                restrictionCount: 0,
                 needOrder: ["common-context"],
                 effectiveContributions: [
                     {

@@ -150,7 +150,7 @@ test.each([
             });
             expect(secondInput.retryFeedback.explanation).toMatch(
                 defect === "narrower need"
-                    ? /objection.*target/i
+                    ? /restriction.*target/i
                     : defect === "schema"
                       ? /schema/i
                       : /valid JSON/i,

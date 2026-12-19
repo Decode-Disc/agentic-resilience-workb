@@ -26,12 +26,12 @@ for (const width of [1440, 390])
             await reviewResearchProgram(page);
             await page
                 .getByRole("button", {
-                    name: "Add research question",
+                    name: "Add framed question",
                     exact: true,
                 })
                 .click();
             const input = page.getByRole("textbox", {
-                name: "New research question",
+                name: "New framed question",
                 exact: true,
             });
             await expect(input).toBeFocused();
@@ -73,7 +73,7 @@ for (const width of [1440, 390])
             await reviewResearchProgram(page);
             await page
                 .getByRole("button", {
-                    name: "Add research question",
+                    name: "Add framed question",
                     exact: true,
                 })
                 .click();
@@ -84,7 +84,7 @@ for (const width of [1440, 390])
             await expect(ordinary).toHaveValue("Keep my ordinary draft.");
             await expect(
                 page.getByRole("button", {
-                    name: "Add research question",
+                    name: "Add framed question",
                     exact: true,
                 }),
             ).toBeFocused();

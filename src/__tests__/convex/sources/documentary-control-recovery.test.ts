@@ -1200,8 +1200,8 @@ test.each([
         "duplicate target after a repeated objection",
         "documentary_control_target_invalid",
     ],
-    ["blank diagnostic", "documentary_control_objection_invalid"],
-    ["unexplained narrower use", "documentary_control_objection_required"],
+    ["blank diagnostic", "documentary_control_restriction_invalid"],
+    ["unexplained narrower use", "documentary_control_restriction_required"],
 ] as const)("the scheduled examiner rejects %s without adopting a qualification", async (defect, reason) => {
     const f = await fixture();
     vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>

@@ -425,10 +425,10 @@ test("the context identifies a launched research program as accepted", async () 
     render(<ConnectedStartWorkspace runId={runId} />);
     const program = within(
         screen.getByRole("region", { name: "Research context details" }),
-    ).getByRole("region", { name: "Research questions" });
+    ).getByRole("region", { name: "Framed questions" });
     fireEvent.click(
         within(program).getByRole("button", {
-            name: "Show research questions",
+            name: "Show framed questions",
         }),
     );
     expect(await within(program).findByText("Accepted")).toBeTruthy();
@@ -618,7 +618,7 @@ test("an inline question edit saves against the visible framing revision and lea
     expect(screen.getByText("Who controls coordination?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     fireEvent.change(
-        screen.getByRole("textbox", { name: "Edit research question" }),
+        screen.getByRole("textbox", { name: "Edit framed question" }),
         { target: { value: "Who can set the workflow rules?" } },
     );
     expect(
@@ -645,7 +645,7 @@ test("an inline question edit saves against the visible framing revision and lea
     );
     await waitFor(() =>
         expect(
-            screen.queryByRole("textbox", { name: "Edit research question" }),
+            screen.queryByRole("textbox", { name: "Edit framed question" }),
         ).toBeNull(),
     );
 });
@@ -658,13 +658,13 @@ test("adding a question happens in the program list and preserves the ordinary d
         { target: { value: "Keep my ordinary draft." } },
     );
     fireEvent.click(
-        screen.getByRole("button", { name: "Add research question" }),
+        screen.getByRole("button", { name: "Add framed question" }),
     );
     const program = screen.getByRole("list", {
-        name: "New research question",
+        name: "New framed question",
     });
     const field = within(program).getByRole("textbox", {
-        name: "New research question",
+        name: "New framed question",
     });
     expect(document.activeElement).toBe(field);
     expect(
@@ -752,14 +752,14 @@ test("a program at documentary capacity shows its limit and cannot grow, while S
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.getByText("3 of 3 questions")).toBeTruthy();
     const add = screen.getByRole<HTMLButtonElement>("button", {
-        name: "Add research question",
+        name: "Add framed question",
     });
     expect(add.getAttribute("aria-disabled")).toBe("true");
     expect(
         screen.getByRole("button", {
-            name: "Add research question",
+            name: "Add framed question",
             description:
-                "This workspace can prepare documents for up to 3 research questions. Edit a question to change focus.",
+                "This workspace can prepare documents for up to 3 framed questions. Edit a question to change focus.",
         }),
     ).toBeTruthy();
     expect(
@@ -774,7 +774,7 @@ test.each([
         block: "sources_need_capacity",
         questions: ["switching", "pricing", "renewals"],
         capacity: 1,
-        copy: "Remove 2 questions to start. Source preparation can take on 1 research question in this workspace. Your research program is saved.",
+        copy: "Remove 2 questions to start. Source preparation can take on 1 framed question in this workspace. Your research program is saved.",
     },
     {
         block: "sources_configuration_unavailable",
@@ -891,7 +891,7 @@ test("a query retry preserves an unsaved question and its revision", () => {
         openFirstQuestion();
         fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
         fireEvent.change(
-            screen.getByRole("textbox", { name: "Edit research question" }),
+            screen.getByRole("textbox", { name: "Edit framed question" }),
             { target: { value: "Unsaved analyst wording" } },
         );
         convexReactHarness
@@ -908,7 +908,7 @@ test("a query retry preserves an unsaved question and its revision", () => {
         fireEvent.click(screen.getByRole("button", { name: "Try again" }));
         expect(
             screen.getByRole<HTMLTextAreaElement>("textbox", {
-                name: "Edit research question",
+                name: "Edit framed question",
             }).value,
         ).toBe("Unsaved analyst wording");
     } finally {
@@ -1071,19 +1071,19 @@ test("cancelling the first question returns focus to Add and keeps the ordinary 
         target: { value: "Keep my conversation draft" },
     });
     fireEvent.click(
-        screen.getByRole("button", { name: "Add research question" }),
+        screen.getByRole("button", { name: "Add framed question" }),
     );
     const field = screen.getByRole("textbox", {
-        name: "New research question",
+        name: "New framed question",
     });
     fireEvent.change(field, { target: { value: "Who sets the rules?" } });
     fireEvent.keyDown(field, { key: "Escape" });
     await waitFor(() => {
         expect(
-            screen.queryByRole("textbox", { name: "New research question" }),
+            screen.queryByRole("textbox", { name: "New framed question" }),
         ).toBeNull();
         expect(document.activeElement).toBe(
-            screen.getByRole("button", { name: "Add research question" }),
+            screen.getByRole("button", { name: "Add framed question" }),
         );
     });
     expect(
@@ -2069,7 +2069,7 @@ test("a structured condition stays collapsed and never enters the question edito
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
         within(
-            screen.getByRole("list", { name: "Research questions" }),
+            screen.getByRole("list", { name: "Framed questions" }),
         ).getByRole("button", { name: /Bypass/ }),
     );
     const summary = screen.getByText("Condition");
@@ -2080,7 +2080,7 @@ test("a structured condition stays collapsed and never enters the question edito
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     expect(
         screen.getByRole<HTMLTextAreaElement>("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
         }).value,
     ).toBe(clean);
 });
@@ -2095,7 +2095,7 @@ test("a historical prefixed question does not repeat its condition", () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
         within(
-            screen.getByRole("list", { name: "Research questions" }),
+            screen.getByRole("list", { name: "Framed questions" }),
         ).getByRole("button", { name: /Bypass/ }),
     );
     expect(screen.getByText(prefixed)).toBeTruthy();
@@ -2287,21 +2287,21 @@ test("selecting an event and requesting suggestions each send one instruction wh
     expect(composer.value).toBe("My unsent note");
     submitMessage.mockRejectedValueOnce(new Error("offline"));
     fireEvent.click(
-        screen.getByRole("button", { name: "Suggest research questions" }),
+        screen.getByRole("button", { name: "Suggest framed questions" }),
     );
     expect(
         await screen.findByText("Could not request suggestions. Try again."),
     ).toBeTruthy();
     const failedRequest = submitMessage.mock.calls[0]?.[0];
     fireEvent.click(
-        screen.getByRole("button", { name: "Suggest research questions" }),
+        screen.getByRole("button", { name: "Suggest framed questions" }),
     );
     await waitFor(() =>
         expect(submitMessage).toHaveBeenCalledWith({
             runId,
             delivery: "queue",
             requestKey: expect.any(String),
-            text: "Suggest additional research questions that apply across the possible events.",
+            text: "Suggest additional framed questions that apply across the possible events.",
         }),
     );
     expect(composer.value).toBe("My unsent note");
@@ -2324,12 +2324,12 @@ test("selecting an event and requesting suggestions each send one instruction wh
     });
     rerender(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
-        screen.getByRole("button", { name: "Suggest research questions" }),
+        screen.getByRole("button", { name: "Suggest framed questions" }),
     );
     await waitFor(() =>
         expect(submitMessage).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                text: "Suggest additional research questions for this program.",
+                text: "Suggest additional framed questions for this program.",
             }),
         ),
     );
@@ -2341,7 +2341,7 @@ test("selecting an event and requesting suggestions each send one instruction wh
     });
     rerender(<ConnectedStartWorkspace runId={runId} />);
     expect(
-        screen.queryByRole("button", { name: "Suggest research questions" }),
+        screen.queryByRole("button", { name: "Suggest framed questions" }),
     ).toBeNull();
 });
 
@@ -2407,10 +2407,10 @@ test("an open event counts its alternative versions as one question everywhere t
     convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
     render(<ConnectedStartWorkspace runId={runId} />);
     const context = within(
-        screen.getByRole("region", { name: "Research questions" }),
+        screen.getByRole("region", { name: "Framed questions" }),
     );
     const show = context.getByRole("button", {
-        name: "Show research questions",
+        name: "Show framed questions",
     });
     expect(show.textContent).toBe("2 questions");
     fireEvent.click(show);
@@ -2437,12 +2437,12 @@ test("after launch with the event open, the stage and its framing group the vers
         within(stage).getByRole("button", { name: "Read framing" }),
     );
     const framing = within(
-        await screen.findByRole("region", { name: "Research questions" }),
+        await screen.findByRole("region", { name: "Framed questions" }),
     );
     expect(framing.getByRole("heading", { name: "2 questions" })).toBeTruthy();
     const items = [
         ...screen
-            .getByRole("region", { name: "Research questions" })
+            .getByRole("region", { name: "Framed questions" })
             .querySelectorAll(":scope > ol > li"),
     ];
     expect(

@@ -375,7 +375,7 @@ for (const width of [390, 1440]) {
         });
         await context.focus();
         await page.keyboard.press("Enter");
-        for (const name of ["Research questions", "Documents"])
+        for (const name of ["Framed questions", "Documents"])
             await expect(
                 page
                     .locator(".chat-context-card")

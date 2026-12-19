@@ -31,7 +31,7 @@ type Run = NonNullable<FunctionReturnType<typeof api.researchRuns.getMine>>;
 type SourcesSearch = SourcesLocation;
 
 /**
- * Sources section for dossiers prepared by the Sources mission. Dossiers on
+ * Sources section for dossiers prepared through Source preparation. Dossiers on
  * the corpus-approval path render `fallback` unchanged.
  */
 export function ConnectedSources({
@@ -73,7 +73,7 @@ export function ConnectedSources({
 }
 
 /**
- * The Sources result in the Progress stage panel once Sources has handed off:
+ * The Source preparation result in the Progress stage panel once Source preparation has handed off:
  * the needs against the questions they serve and how preparation ran.
  */
 export function ProgressSourcesResult({

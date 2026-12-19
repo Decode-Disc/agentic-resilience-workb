@@ -32,7 +32,7 @@ const [first, second] = [
 const questions = [first, second];
 
 function addCommand() {
-    return screen.getByRole("button", { name: "Add research question" });
+    return screen.getByRole("button", { name: "Add framed question" });
 }
 
 it.each([
@@ -106,9 +106,9 @@ it("edits a titled question in place instead of repeating its wording above the 
             onStart={vi.fn()}
         />,
     );
-    const list = screen.getByRole("list", { name: "Research questions" });
+    const list = screen.getByRole("list", { name: "Framed questions" });
     const field = within(list).getByRole<HTMLTextAreaElement>("textbox", {
-        name: "Edit research question",
+        name: "Edit framed question",
     });
     expect(field.value).toBe(first.text);
     // The wording appears once: in the field, not again as the row title.
@@ -161,16 +161,14 @@ it("opens a folded program on a question requested from elsewhere and moves focu
     };
     const view = render(<FramingProposal {...props} />);
     fireEvent.click(screen.getByText("Hide questions"));
-    expect(
-        screen.queryByRole("list", { name: "Research questions" }),
-    ).toBeNull();
+    expect(screen.queryByRole("list", { name: "Framed questions" })).toBeNull();
 
     view.rerender(
         <FramingProposal {...props} revealedQuestion={{ id: "b" }} />,
     );
 
     const row = within(
-        screen.getByRole("list", { name: "Research questions" }),
+        screen.getByRole("list", { name: "Framed questions" }),
     ).getByRole("button", { name: /What would customers/ });
     expect(row.getAttribute("aria-expanded")).toBe("true");
     await waitFor(() => expect(document.activeElement).toBe(row));

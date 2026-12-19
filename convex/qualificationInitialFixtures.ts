@@ -5,7 +5,7 @@ export const initialFixtureIds = [
 ] as const;
 
 export const simulatedSourceText =
-    "Simulation only. This fixture describes a documentary workflow. A researcher discovers a candidate, captures its text, reads an exact passage, and submits the passage for documentary control. It establishes no fact about any company and supports no economic conclusion.";
+    "Simulation only. This fixture describes a documentary workflow. A researcher discovers a search result, captures its text, reads an exact passage, and submits the passage for documentary control. It establishes no fact about any company and supports no economic conclusion.";
 
 export const initialDocumentaryMaterial = {
     version: 1,

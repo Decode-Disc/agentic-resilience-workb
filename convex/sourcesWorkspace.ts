@@ -86,7 +86,7 @@ export const needOutcomeValidator = v.union(
 const overviewValidator = v.object({
     research: researchStateValidator,
     researchSummary: v.string(),
-    /** The Sources mission's recorded stop in analyst wording, shared with the research summary. */
+    /** The Source preparation stop in analyst wording, shared with the research summary. */
     currentStop: v.union(v.string(), v.null()),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     preparationStatus,
@@ -386,7 +386,7 @@ async function sourceRows(
     );
 }
 
-/** Needs, questions and preparation figures for the Sources overview; null for dossiers without the Sources protocol. */
+/** Needs, questions and preparation figures for the Source preparation overview; null for dossiers without the Source preparation protocol. */
 export const overview = query({
     args: { runId: v.id("researchRuns") },
     returns: v.union(v.null(), overviewValidator),
@@ -707,7 +707,7 @@ async function sourceReader(
             ),
             permittedUse: contribution.permittedUse,
             needs: contribution.needs,
-            objections: contribution.objections,
+            objections: contribution.controlRestrictions,
             ...(contribution.finding
                 ? {
                       conclusion: contribution.finding.conclusion,
@@ -715,7 +715,7 @@ async function sourceReader(
                       reportedUse: contribution.finding.reportedUse,
                   }
                 : {}),
-            restricted: contribution.restrictions.some(
+            restricted: contribution.checkRestrictions.some(
                 (restriction) => restriction.version === contribution.version,
             ),
         })) ?? [];

@@ -50,7 +50,7 @@ export async function readResearchContext(
                   ]
                 : []),
             ...(uncertainty ? [uncertainty] : []),
-            ...(questions.length ? ["Research questions:", ...questions] : []),
+            ...(questions.length ? ["Framed questions:", ...questions] : []),
         ].join("\n"),
     };
 }

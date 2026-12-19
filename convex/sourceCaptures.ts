@@ -718,7 +718,7 @@ export const reserveUpload = internalMutation({
                 };
                 await ctx.db.patch(previous._id, outcome);
                 previous = { ...previous, ...outcome };
-                // Only the preparation that research resumed may repeat its own unfinished reading.
+                // Only the preparation that research resumed may repeat its own unperformed reading.
                 if (previous.preparationId !== preparation._id)
                     return {
                         capture: previous,

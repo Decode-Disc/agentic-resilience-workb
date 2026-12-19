@@ -91,7 +91,7 @@ for (const viewport of [
         await editFirstQuestion(page);
         await expect(
             page.getByRole("textbox", {
-                name: "Edit research question",
+                name: "Edit framed question",
                 exact: true,
             }),
         ).toBeFocused();
@@ -142,7 +142,7 @@ test("a short mobile viewport keeps the question editor inside the conversation 
         })
         .toBe(true);
     const input = page.getByRole("textbox", {
-        name: "Edit research question",
+        name: "Edit framed question",
         exact: true,
     });
     await input.fill("Who can change the claims routing rules?");
@@ -265,7 +265,7 @@ test("the shared event and suggestion action are reachable by scrolling the prog
     );
     const trigger = page.getByRole("button", { name: /questions on/i });
     const suggest = page.getByRole("button", {
-        name: "Suggest research questions",
+        name: "Suggest framed questions",
     });
     await expect(trigger).toBeVisible();
     const box = await page

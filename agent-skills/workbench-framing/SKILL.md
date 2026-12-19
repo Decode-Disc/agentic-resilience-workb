@@ -3,7 +3,7 @@ name: workbench-framing
 description: Use when turning an analyst's research request into an activity and research program, whether the relevant event is identified or ambiguous. Do not use for a simple status lookup.
 ---
 
-# Framing an economic inquiry
+# Framing a research request
 
 Prepare a research program faithful to the analyst's activity and question. Read the [worked cases](examples/worked-cases.md) for identified and ambiguous events, and the [documentary distinctions](../references/documentary-method.md) for attribution and dates.
 

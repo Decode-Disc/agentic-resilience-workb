@@ -153,7 +153,7 @@ export async function seedHistoricalResearchState(
             contributions: [],
             unfinished: options.historicalTimeLimitNote
                 ? [
-                      "The Sources Agent stopped here because its time window ended.",
+                      "The Source researcher stopped here because its time window ended.",
                   ]
                 : [],
             workRequestIds: [],
@@ -204,7 +204,7 @@ export async function seedHistoricalResearchState(
         actor: { type: "system" },
         value: {
             event: "sources_prepared",
-            summary: "The Sources Agent reached its time limit.",
+            summary: "The Source researcher reached its time limit.",
             material: result,
         },
     });

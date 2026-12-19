@@ -99,7 +99,7 @@ async function framingCapacityIssue(
     if (capacity !== null && content.questions.length > capacity)
         return {
             path: "content.questions",
-            expected: `At most ${capacity} research question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
+            expected: `At most ${capacity} framed question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
         };
 }
 

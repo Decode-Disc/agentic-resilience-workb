@@ -98,7 +98,7 @@ type Contribution = {
 type CurrentContribution = Contribution & {
     permittedUse: DocumentaryUse;
     needs: Record<string, DocumentaryUse>;
-    restrictions: readonly Restriction[];
+    checkRestrictions: readonly Restriction[];
 };
 type CurrentQualification = {
     taskId: Id<"aiTaskResults">;
@@ -349,7 +349,7 @@ async function resolveRevisionHistoryInner(
                     ctx,
                     reads,
                     run._id,
-                    contribution.restrictions,
+                    contribution.checkRestrictions,
                     contribution,
                 ),
             );
