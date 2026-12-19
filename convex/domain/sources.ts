@@ -156,7 +156,7 @@ export type SourcesSettlementCause =
     | "window_ended"
     | "execution_interrupted";
 
-/** Explains why documentary work stopped on an unfinished need, naming the Sources Agent consistently. */
+/** Explains why documentary work stopped on an unfinished need, naming the Source researcher consistently. */
 export function sourcesSettlementNote(cause: SourcesSettlementCause): string {
     const actor = `The ${agentName("sources")}`;
     switch (cause) {
@@ -635,7 +635,7 @@ export function summarizeSourcesPreparation(
                 version: need.version,
                 informationPreview: preview(need.information, 128),
                 contributionCount: result?.contributions.length ?? 0,
-                unfinishedCount: result?.unfinished.length ?? 0,
+                unperformedCount: result?.unfinished.length ?? 0,
                 gapPreview: preview(result?.gap, 160),
                 gapPreviewComplete:
                     !result?.gap || Array.from(result.gap).length <= 160,
@@ -1444,7 +1444,7 @@ export function sourcesCompletionAccounting(
         if (known.length)
             add(
                 `${path}.workRequestIds`,
-                `Include all ${known.length} omitted work references for this need from activeWork.work, including failed work. Completion names any failed or unknown work that still needs an unfinished explanation.`,
+                `Include all ${known.length} omitted work references for this need from activeWork.work, including failed work. Completion names any failed or unknown work that still needs an unperformed-work explanation.`,
                 "sources_work_unaccounted",
             );
     }
@@ -1713,7 +1713,7 @@ export async function prepareSourcesMaterial(
                     invalid(
                         outcome,
                         "documentary_quote_invalid",
-                        "Use an adopted contextual reading matching its immutable capture. Recover a valid reading or record unfinished work instead of a gap.",
+                        "Use an adopted contextual reading matching its immutable capture. Recover a valid reading or record unperformed work instead of a gap.",
                     );
                     continue;
                 }
@@ -1765,7 +1765,7 @@ export async function prepareSourcesMaterial(
             invalid(
                 outcome,
                 "sources_work_unfinished",
-                `Explain unfinished work for request IDs ${unfinishedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
+                `Explain unperformed work for request IDs ${unfinishedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
             );
         if (
             !coveredNeeds.has(outcome.needId) &&
@@ -1775,20 +1775,20 @@ export async function prepareSourcesMaterial(
             invalid(
                 outcome,
                 "sources_need_unresolved",
-                "Provide usable controlled material, a supported examined gap, or an explicit unfinished explanation.",
+                "Provide usable controlled material, a supported examined gap, or an explicit unperformed-work explanation.",
             );
         if (readings.length) coverageReadings.set(outcome.needId, readings);
         if (outcome.gap && !examinedNeed)
             invalid(
                 outcome,
                 "documentary_gap_not_examined",
-                "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to the examined material; otherwise record unfinished work.",
+                "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to the examined material; otherwise record unperformed work.",
             );
         if (!outcome.workRequestIds.length && !outcome.unfinished.length)
             invalid(
                 outcome,
                 "sources_work_unfinished",
-                "Explain unfinished work explicitly; unperformed, failed or unknown work is not a documentary gap.",
+                "Explain unperformed work explicitly; unperformed, failed or unknown work is not a documentary gap.",
             );
     }
     if (issues.length) {

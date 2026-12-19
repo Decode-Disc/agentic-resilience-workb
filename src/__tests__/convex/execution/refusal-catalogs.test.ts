@@ -391,7 +391,7 @@ describe("refusal catalogs", () => {
         });
         expect(
             documentaryRefusals.diagnostic("source_candidate_limit"),
-        ).toContain("candidate limit");
+        ).toContain("search-result limit");
         for (const code of [
             "source_candidate_limit",
             "no_prepared_capture",

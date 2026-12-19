@@ -433,7 +433,7 @@ const operationTitles: Partial<
     read_in_context: "Read a passage in context",
     control_research: "Adjust research progression",
     request_approval: "Request research approval",
-    transmit_source_request: "Transmit an analyst instruction",
+    transmit_source_request: "Forward an analyst request",
     discover_sources_for_need: "Find material for a research need",
     submit_documentary_qualification: "Prepare documentary contributions",
     request_documentary_check: "Check a documentary statement",
@@ -457,7 +457,7 @@ const operationResults: Partial<
     transmit_source_request:
         "Instruction transmitted. Treatment is tracked separately.",
     discover_sources_for_need:
-        "Discovery returned its recorded outcome; candidates are not yet supporting evidence.",
+        "Discovery returned its recorded outcome; search results are not yet supporting evidence.",
     submit_documentary_qualification:
         "Documentary contributions recorded with their permitted uses and restrictions.",
     request_documentary_check:
@@ -1248,7 +1248,7 @@ export const performInstruction = internalMutation({
         const outcome =
             run.sourcesProtocol === "sources_mission_v1"
                 ? "Your request is recorded. Transmission waits for the applicable documentary phase and remaining capacity."
-                : "This request is recorded, but it cannot be executed through the documentary operations currently available. Inspect Sources or refine the request within the current research scope.";
+                : "This request is recorded, but it cannot be executed through the documentary operations currently available. Inspect Documents or refine the request within the current research scope.";
         const id = await ctx.db.insert("workbenchInstructions", {
             runId: run._id,
             requestId: request._id,

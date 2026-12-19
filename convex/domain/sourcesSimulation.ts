@@ -8,7 +8,7 @@ import { z } from "zod";
 const snapshot = z.object({
     activeWork: z.object({
         needs: z.array(z.object({ id: z.string() })).min(1),
-        candidates: z.array(
+        searchResults: z.array(
             z.object({
                 sourceId: z.string(),
                 acquisitionReference: z.string(),
@@ -88,7 +88,7 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
             needId,
             query: "simulation documentary workflow",
         });
-    const source = activeWork.candidates[0];
+    const source = activeWork.searchResults[0];
     if (!source)
         return { kind: "blocked", code: "simulation_material_unavailable" };
     if (latest.input.kind === "discover_sources_for_need")

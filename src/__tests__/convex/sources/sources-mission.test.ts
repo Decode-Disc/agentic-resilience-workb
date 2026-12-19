@@ -506,7 +506,7 @@ test("Sources receives the confirmed company and fixed framing even without init
         scope: "Enterprise workflows",
         fixed: true,
     });
-    expect(context.activeWork.candidates).toEqual([]);
+    expect(context.activeWork.searchResults).toEqual([]);
 });
 
 test("admission reserves the space for attributed coverage readings at handoff", async () => {

@@ -169,7 +169,7 @@ test("the registered Sources simulator requests actual discovery instead of manu
     const result = sourcesDefinition.simulate?.({
         activeWork: {
             needs: [{ id: "need", version: 1 }],
-            candidates: [],
+            searchResults: [],
             work: [],
         },
         triggeringRequestsAndResults: [],
@@ -185,7 +185,7 @@ test("simulation context is invalid when the candidate has no acquisition refere
     const result = sourcesDefinition.simulate?.({
         activeWork: {
             needs: [{ id: "need", version: 1 }],
-            candidates: [{ sourceId: "source-1" }],
+            searchResults: [{ sourceId: "source-1" }],
             work: [],
         },
         triggeringRequestsAndResults: [
@@ -227,7 +227,7 @@ const simulationSnapshot = (
 ) => ({
     activeWork: {
         needs: [{ id: "need-1" }],
-        candidates: [
+        searchResults: [
             {
                 sourceId: "source-1",
                 acquisitionReference: "acquisition-ref",
@@ -491,9 +491,9 @@ test("simulated discovery, acquisition, reads and control use real operations wi
     if (observed.kind !== "ready") throw new Error(JSON.stringify(observed));
     const candidate = (
         observed.context.activeWork as {
-            candidates: { sourceId: string; acquisitionReference: string }[];
+            searchResults: { sourceId: string; acquisitionReference: string }[];
         }
-    ).candidates.find((entry) => entry.sourceId === source._id);
+    ).searchResults.find((entry) => entry.sourceId === source._id);
     if (!candidate) throw new Error("Discovery candidate not exposed");
     const execute = async (
         input: FunctionArgs<

@@ -122,7 +122,7 @@ async function preparedConversation(control = false) {
     return { ...f, turn };
 }
 
-test("Workbench can read a full prepared need and unfinished reasons beyond the context preview", async () => {
+test("Workbench can read a full prepared need and unperformed-work reasons beyond the context preview", async () => {
     const f = await preparedConversation();
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.turn.missionId,

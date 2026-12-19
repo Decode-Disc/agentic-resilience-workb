@@ -1255,7 +1255,7 @@ test("the native provider request receives the exact rejected draft with current
                     "@/__tests__/setup/pi-native"
                 );
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v15/workbench-framing/SKILL.md",
                 });
             }
             const replyIndex = requests.length - 1;

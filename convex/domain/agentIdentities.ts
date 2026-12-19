@@ -15,3 +15,18 @@ export type AgentIdentityId = keyof typeof AGENT_IDENTITIES;
 export function agentName(id: AgentIdentityId): string {
     return AGENT_IDENTITIES[id].name;
 }
+
+/** Canonical display names of the research phases, shared by model input and UI surfaces. */
+const PHASE_NAMES = {
+    framing: "Framing",
+    sourcePreparation: "Source preparation",
+    investigation: "Investigation",
+    synthesis: "Synthesis",
+} as const;
+
+export type PhaseId = keyof typeof PHASE_NAMES;
+
+/** Returns the canonical display name for a research phase. */
+export function phaseName(id: PhaseId): string {
+    return PHASE_NAMES[id];
+}

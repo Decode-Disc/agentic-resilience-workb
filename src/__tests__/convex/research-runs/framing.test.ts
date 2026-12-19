@@ -349,7 +349,7 @@ test("Start reports unavailable source preparation when the configured envelope 
     });
     const summary = await researchSummary(t, runId);
     expect(summary).toContain(
-        "Documentary preparation is not available in this workspace, so research cannot start yet.",
+        "Source preparation is not available in this workspace, so research cannot start yet.",
     );
     expect(summary).not.toMatch(/Start research when ready/);
     expect(summary).not.toMatch(/sources_configuration_unavailable/);

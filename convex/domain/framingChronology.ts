@@ -254,7 +254,7 @@ export async function readFramingChronology(
                       issues: [
                           {
                               path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
                           },
                       ],
                   },

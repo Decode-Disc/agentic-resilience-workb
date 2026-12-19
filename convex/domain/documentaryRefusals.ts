@@ -97,7 +97,7 @@ export const documentaryRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Select an index present in the observed search result's candidates. No document was read.",
+            "Select an index present in the observed search results. No document was read.",
     },
     source_continuation_invalid: {
         defaultKind: "refused",
@@ -137,7 +137,7 @@ export const documentaryRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "This source is not approved for use in this scope, so it was not read. Explain the limitation and continue with approved material.",
+            "This document is not approved for use in this scope, so it was not read. Explain the limitation and continue with approved material.",
     },
     source_rejected: {
         defaultKind: "refused",
@@ -269,13 +269,13 @@ export const documentaryRefusals = defineRefusalCatalog({
         defaultKind: "unavailable",
         nature: "permanent",
         diagnostic:
-            "The retrieval search reached its candidate limit. Narrow the query or target specific documents, then retry.",
+            "The retrieval search reached its search-result limit. Narrow the query or target specific documents, then retry.",
     },
     source_candidate_limit: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "The candidate limit for this preparation is reached, so no further candidate was admitted. Continue with already admitted material.",
+            "The search-result limit for this preparation is reached, so no further search result was admitted. Continue with already admitted material.",
     },
     no_prepared_capture: {
         defaultKind: "unavailable",

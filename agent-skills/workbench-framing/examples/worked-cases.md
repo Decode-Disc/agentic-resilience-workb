@@ -28,7 +28,7 @@ Use `{{tool:acquire_document}}` with the observed reference to the May 2 release
 
 Resulting program: examine who receives routing intent, owns operational context and authorizes execution; investigate substitution and value capture. Use a public basis citing the dispatcher release. The article describes an older integration and supplies no second recent workflow event.
 
-Limits: the assistant's commercial adoption and cross-platform execution rights remain research questions.
+Limits: the assistant's commercial adoption and cross-platform execution rights remain framed questions.
 
 ## The analyst's phrase does not establish a workflow change
 
@@ -44,7 +44,7 @@ Limits: a possible workflow change is an investigative question. A conditional b
 
 Request: on August 20, 2026, an analyst asks whether clinics can book appointments outside Fernhill Health "after the recent news". No event is named. Search returns a pricing release dated July 28, an undated page about a scheduling API and a letter titled for the second quarter of 2026.
 
-Selection: read each lead that could be the recent news before ranking them or asking. The letter states that the scheduling API opened to partners on August 6, later than the pricing release. Both events remain plausible meanings of "recent"; the phrase alone identifies neither.
+Selection: read each search result that could be the recent news before ranking them or asking. The letter states that the scheduling API opened to partners on August 6, later than the pricing release. Both events remain plausible meanings of "recent"; the phrase alone identifies neither.
 
 Keep “the recent news” as the event phrase. If the pricing release changes who can book outside the platform, record both events as candidates under `unresolved_event`. If it only comments on valuation, keep it as economic context and use the public API opening as the event. For two supported candidates, record each with their displayed passages. “Who controls appointment booking?” is common. “Does the August opening of the scheduling API let clinics book outside the platform?” carries only the API candidate’s ID in `candidateIds`. Its rationale is “Distinguish buyer access from platform control.” Ask which event the analyst meant.
 

@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { agentName, phaseName } from "@convex/domain/agentIdentities";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
@@ -76,9 +77,20 @@ test("renders phase-clean framing and post-Start contracts with frozen modern to
         "summary",
     ]);
     expect(Object.keys(input.domain.research.actions)).toEqual(["start"]);
-    expect(definition.instructions).not.toMatch(
-        /After launch|Use consult_prepared_material|A refused control|Sources documentaryAssessment|documentaryPreparation\.allowance|retained Sources outcome|executionStop|Handoff time/,
-    );
+    for (const postLaunchText of [
+        "After launch",
+        "Use consult_prepared_material",
+        "A refused control",
+        `${agentName("sources")}'s documentaryAssessment`,
+        "documentaryPreparation.allowance",
+        `retained ${phaseName("sourcePreparation")} outcome`,
+        "executionStop",
+        "Handoff time",
+    ]) {
+        expect(definition.instructions, postLaunchText).not.toContain(
+            postLaunchText,
+        );
+    }
     expect(definition.instructions).toContain("research.summary");
     expect(definition.instructions).toContain(
         "does not establish documentary support",
@@ -375,7 +387,7 @@ test("the native worker persists modern post-Start admission and adopts a source
             requests.push(body);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v15/workbench-framing/SKILL.md",
                 });
             if (requests.length === 2) {
                 const offered = body.tools.find(

@@ -571,8 +571,8 @@ test("large retained handoff stays on detail paths rather than expanding compact
 });
 
 test.each([
-    ["complete", 1, "Sources preparation is complete."],
-    ["blocked", 0, "Sources preparation ended without usable material."],
+    ["complete", 1, "Source preparation is complete."],
+    ["blocked", 0, "Source preparation ended without usable material."],
 ] as const)("a %s documentary handoff remains distinct from research completion", async (outcome, retainedDocumentCount, summary) => {
     const f = await seedResearchStateScenario({
         outcome,
@@ -1011,9 +1011,7 @@ test("dossier reads distinguish a settled partial handoff from pending settlemen
     const overview = await owner.query(api.sourcesWorkspace.overview, {
         runId: f.runId,
     });
-    expect(overview?.researchSummary).not.toContain(
-        "Sources preparation ended",
-    );
+    expect(overview?.researchSummary).not.toContain("Source preparation ended");
 });
 
 test("a settled inquiry with no retained documents reports no usable material", async () => {
@@ -1029,7 +1027,7 @@ test("a settled inquiry with no retained documents reports no usable material", 
     const context = await facts(f);
     expect(context.research).toMatchObject({
         summary: expect.stringContaining(
-            "Sources preparation ended without usable material.",
+            "Source preparation ended without usable material.",
         ),
     });
 });

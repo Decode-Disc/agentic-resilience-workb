@@ -182,7 +182,7 @@ test("commands preserve human prerequisites and reject stale generations without
         }),
     ).toMatchObject({
         outcome: "refused",
-        text: "Research is waiting for source review. Review the proposed sources to continue.",
+        text: "Research is waiting for document review. Review the proposed documents to continue.",
     });
     expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
     const pause = await client.mutation(api.workbench.command, {
@@ -193,7 +193,7 @@ test("commands preserve human prerequisites and reject stale generations without
     });
     expect(pause).toMatchObject({
         outcome: "refused",
-        text: "Research is waiting for source review. Review the proposed sources to continue.",
+        text: "Research is waiting for document review. Review the proposed documents to continue.",
     });
     expect(pause.text).not.toMatch(/changed|stale_execution|source_review/);
     expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);

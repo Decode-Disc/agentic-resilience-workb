@@ -222,7 +222,7 @@ export const commonRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "This operation requires an active analyst turn, which is no longer active. Inspect current state and wait for a new authorized turn.",
+            "This operation requires an active reply, which is no longer active. Inspect current state and wait for a new authorized reply.",
     },
     execution_not_running: {
         defaultKind: "unavailable",

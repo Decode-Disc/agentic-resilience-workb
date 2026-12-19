@@ -6,6 +6,7 @@ import { readConversationWording } from "@convex/execution/conversationBodies";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
+import { agentName, phaseName } from "./agentIdentities";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import { SourceReviewReads } from "./sourceReviewReads";
@@ -80,7 +81,7 @@ export async function readWorkbenchInstructions(
                         : ("limited" as const)
                     : request.status,
                 outcome: finished
-                    ? "This preparation has ended. Inspect Sources for the retained material, limitations and any unfinished work."
+                    ? "This preparation has ended. Inspect Documents for the retained material, limitations and any unperformed work."
                     : request.outcome,
             };
         }),
@@ -285,8 +286,8 @@ export async function processWorkbenchInstructions(
                     preparationId: preparation._id,
                     needId: need.id,
                     outcome: ended
-                        ? "Your request refers to existing Sources work. Inspect its recorded material and limitations."
-                        : "Sources already has this check in its preparation.",
+                        ? `Your request refers to existing ${phaseName("sourcePreparation")} work. Inspect its recorded material and limitations.`
+                        : `The ${agentName("sources")} already has this check in its preparation.`,
                 });
                 continue;
             }
@@ -369,8 +370,7 @@ export async function processWorkbenchInstructions(
                 status: "transmitted",
                 preparationId: preparation._id,
                 needId,
-                outcome:
-                    "Your request was transmitted to Sources. Its treatment is still in progress.",
+                outcome: `Your request was transmitted to the ${agentName("sources")}. Its treatment is still in progress.`,
             });
         }
         if (preparation && data && data !== preparation.sourcesMission)

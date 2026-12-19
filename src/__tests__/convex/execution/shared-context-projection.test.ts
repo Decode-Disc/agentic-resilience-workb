@@ -198,7 +198,9 @@ test("Sources candidate projection omits persistence metadata while retaining se
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const candidate = JSON.parse(context.inputJson).activeWork.candidates.find(
+    const candidate = JSON.parse(
+        context.inputJson,
+    ).activeWork.searchResults.find(
         (c: { sourceId: string }) => c.sourceId === f.sourceId,
     );
     expect(candidate).toBeDefined();

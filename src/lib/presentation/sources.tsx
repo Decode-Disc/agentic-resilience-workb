@@ -1,5 +1,5 @@
 import type { api } from "@convex/_generated/api";
-import { agentName } from "@convex/domain/agentIdentities";
+import { agentName, phaseName } from "@convex/domain/agentIdentities";
 import { documentaryExplanation } from "@convex/domain/sourcesContracts";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
@@ -173,14 +173,14 @@ export function dossierStages(phase: SourcesPhase): DossierStage[] {
             state: unavailable.get(key) ? "unavailable" : "upcoming",
         }) satisfies DossierStage;
     return [
-        { key: "framing", label: "Framing", state: "done" },
+        { key: "framing", label: phaseName("framing"), state: "done" },
         {
             key: "sources",
-            label: "Source preparation",
+            label: phaseName("sourcePreparation"),
             state: sourcesHandedOff(phase) ? "done" : "current",
         },
-        later("investigation", "Investigation"),
-        later("synthesis", "Synthesis"),
+        later("investigation", phaseName("investigation")),
+        later("synthesis", phaseName("synthesis")),
     ];
 }
 

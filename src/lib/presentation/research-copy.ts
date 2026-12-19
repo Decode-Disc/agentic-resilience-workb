@@ -1,5 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
+import { phaseName } from "@convex/domain/agentIdentities";
 import { dimensionLabel as domainDimensionLabel } from "@convex/domain/researchPlan";
 import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -517,7 +518,7 @@ export function dossierStatus(
     if (run.executionStatus === "running")
         return { label: "In progress", tone: "accent", running: true };
     if (run.lifecycleState === "framing")
-        return { label: "Framing", tone: "ink" };
+        return { label: phaseName("framing"), tone: "ink" };
     if (run.completionOutcome === "insufficient_public_evidence")
         return { label: "Limited material", tone: "dashed" };
     if (
@@ -534,7 +535,7 @@ export function dossierStatus(
                     : undefined;
         if (!label || !run.sourcesPhase)
             return {
-                label: "Source preparation handoff recorded",
+                label: `${phaseName("sourcePreparation")} handoff recorded`,
                 tone: "ink",
             };
         // The Sources stage owns this tone; a muted stage reads as dashed in the badge.

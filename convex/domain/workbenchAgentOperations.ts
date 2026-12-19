@@ -115,7 +115,7 @@ const adjustFraming: Extract<
     effectKind: "atomic_effect",
     version: 1,
     description:
-        "Update the proposed activity and research questions before Start research. Read and preserve explicit analyst adjustments. Supply the currently observed revision; stale edits are refused.",
+        "Update the proposed activity and framed questions before Start research. Read and preserve explicit analyst adjustments. Supply the currently observed revision; stale edits are refused.",
     inputValidator: adjustFramingInput,
     resultValidator: operationResultValidator(framingRevisionResult),
     identity: operationReuseIdentity,
@@ -283,7 +283,7 @@ const transmitSourceRequest: NamedAgentOperation<
         }),
     ),
     description:
-        "Register an analyst's documentary instruction with its original message and your interpreted need. Supply a coverage role only for a supported targeted search within the fixed framing. Initial work or an analyst pause may defer transmission. Other requests receive an explicit limitation; this tool does not open another documentary phase.",
+        "Register an analyst's forwarded request with its original message and your interpreted need. Supply a coverage role only for a supported targeted search within the fixed framing. Initial work or an analyst pause may defer transmission. Other requests receive an explicit limitation; this tool does not open another documentary phase.",
 });
 
 /** Host-owned assessment uses the shared durable operation lifecycle, never a model-visible tool. */
@@ -362,7 +362,7 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
     effectKind: "read",
     version: 1,
     description:
-        "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
+        "Read the complete outcome of an observed documentary need, including its gap, unperformed-work reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
     inputValidator: consultPreparedMaterialInput,
     inputZodSchema: guideToolParameters(
         convexToZod(consultPreparedMaterialInput),
@@ -563,7 +563,7 @@ export const adjustFramingWithReceipt: NamedAgentOperation<
     version: FRAMING_RECEIPT_OPERATION_VERSION,
     resultValidator: operationResultValidator(legacyFramingWriteReceipt),
     description:
-        "Save the proposed activity and research questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
+        "Save the proposed activity and framed questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
 });
 
 /** v5 separates discovery from reading; retained v4 keeps its combined operation object. */
@@ -582,7 +582,7 @@ const searchPublicContextOperation: NamedAgentOperation<
     ...publicContextOperation,
     effectKind: "durable_effect",
     description:
-        "Discover public leads about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Candidates are not evidence.",
+        "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence.",
     inputValidator: publicSearchInput,
     inputZodSchema: guideToolParameters(convexToZod(publicSearchInput), {
         query: "Public web search terms about the confirmed company.",
