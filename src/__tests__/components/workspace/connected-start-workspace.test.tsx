@@ -1397,7 +1397,7 @@ test("dossier context summarizes source populations without rendering the entire
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.queryByText("A very long annual filing title")).toBeNull();
     expect(screen.queryByText("Another independent reference")).toBeNull();
-    expect(screen.getByText("2 references · 1 saved capture")).toBeTruthy();
+    expect(screen.getByText("2 references · 1 capture")).toBeTruthy();
 });
 
 test("offers a return to offscreen active Sources work and removes it on completion", async () => {

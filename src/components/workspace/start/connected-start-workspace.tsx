@@ -1132,7 +1132,7 @@ function StartWorkspaceContent({
                     </Button>
                 ) : undefined
             }
-            sourcesSummary={`${snapshot.sources.length} references · ${captured} saved ${captured === 1 ? "capture" : "captures"}`}
+            sourcesSummary={`${snapshot.sources.length} references · ${captured} ${captured === 1 ? "capture" : "captures"}`}
             sources={
                 <DossierContextSources
                     sources={snapshot.sources}
