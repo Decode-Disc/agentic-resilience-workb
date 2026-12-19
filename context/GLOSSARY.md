@@ -148,7 +148,7 @@ _Avoid_: task, todo
 
 **Contribution**:
 What a **Document** brings to a **Documentary need**, drawn from **Passages** and typed as asserted fact, attributed argument, forecast or context.
-_Avoid_: claim, finding
+_Avoid_: claim, finding (in this sense only; an examination or evaluation can still report findings)
 
 **Documentary control**:
 The check of a **Contribution**'s integrity and of its **Permitted use**.
@@ -186,7 +186,7 @@ _Avoid_: complement phase, second pass
 
 **Evidence inventory**:
 The dossier-wide collection of useful context and sourced **Assertions**.
-_Avoid_: corpus, database
+_Avoid_: corpus (it names the captured **Documents**, never this collection), database
 
 **Assertion**:
 An atomic sourced proposition in the **Evidence inventory**, carrying a **Claim class**.
