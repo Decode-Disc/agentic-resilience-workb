@@ -402,7 +402,15 @@ export async function adoptInvocationResponse(
                     },
                 ],
             });
-        return block(response.code, true);
+        // A confirmed transient provider failure leaves the Pi run to its bounded durable retry; exhaustion blocks through the worker.
+        const transientRetry =
+            mission.executionRuntime === "pi-durable" &&
+            response.code === "transport_unavailable" &&
+            receipt?.invocationId === invocation._id &&
+            receipt.status === "failed" &&
+            receipt.dispatchOutcome === "response_received" &&
+            receipt.retryable === true;
+        return block(response.code, !transientRetry);
     }
     if (invocation.provenance === "live") {
         if (

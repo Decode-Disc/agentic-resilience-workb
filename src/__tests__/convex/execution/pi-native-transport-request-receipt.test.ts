@@ -3,7 +3,10 @@ import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
-import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import {
+    nodeActionGenerationDeadline,
+    PROVIDER_RECOVERY_COOLDOWN_MS,
+} from "@convex/resourcePolicy";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
@@ -1008,45 +1011,130 @@ test.each([
     });
 }, 30000);
 
-test.each([
-    { status: 429, errorCode: "transport_unavailable", retryable: true },
-    { status: 401, errorCode: "access_unavailable", retryable: false },
-])("native HTTP $status uses the shared confirmed-failure policy", async ({
-    status,
-    errorCode,
-    retryable,
-}) => {
-    const network = vi.fn(
-        async () =>
-            new Response(
-                JSON.stringify({
-                    error: { message: "Fixture provider refusal" },
-                }),
-                {
-                    status,
-                    headers: { "content-type": "application/json" },
-                },
-            ),
+function providerRefusal(status: number, retryAfterSeconds?: number) {
+    return new Response(
+        JSON.stringify({ error: { message: "Fixture provider refusal" } }),
+        {
+            status,
+            headers: {
+                "content-type": "application/json",
+                ...(retryAfterSeconds === undefined
+                    ? {}
+                    : { "retry-after": String(retryAfterSeconds) }),
+            },
+        },
     );
-    vi.stubGlobal("fetch", network);
+}
+
+/** Lets durable sleeps elapse: each step advances the clock by one second. */
+/** Runs the fixture mission against a provider that answers the nth dispatch, advancing the clock through recovery waits. */
+async function settleAgainst(
+    answer: (dispatch: number, captureId: string) => Response,
+) {
+    const dispatchedAt: number[] = [];
+    let captureId = "";
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            dispatchedAt.push(Date.now());
+            return answer(dispatchedAt.length, captureId);
+        }),
+    );
     const f = await fixture();
+    captureId = f.captureId;
     await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(10),
+        () => vi.advanceTimersByTime(5_000),
         500,
     );
+    return f.t.run(async (ctx) => ({
+        captureId: f.captureId,
+        dispatchedAt,
+        mission: await ctx.db.get(f.missionId),
+        calls: (await ctx.db.query("providerCalls").collect()).filter(
+            (call) => call.operation === "agent_reasoning",
+        ),
+    }));
+}
+
+test("a confirmed transient model failure is retried once after the recovery cooldown and the mission continues", async () => {
+    const observed = await settleAgainst((dispatch, captureId) =>
+        dispatch === 1
+            ? providerRefusal(429)
+            : reply({ kind: "complete", captureIds: [captureId] }),
+    );
+    expect(observed.mission).toMatchObject({
+        status: "completed",
+        result: { captureIds: [observed.captureId] },
+    });
     expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-    ).toEqual([
-        expect.objectContaining({
-            status: "failed",
+        observed.calls.map(({ status, errorCode, retryable, httpStatus }) => ({
+            status,
             errorCode,
             retryable,
+            httpStatus,
+        })),
+    ).toEqual([
+        {
+            status: "failed",
+            errorCode: "transport_unavailable",
+            retryable: true,
+            httpStatus: 429,
+        },
+        {
+            status: "succeeded",
+            errorCode: undefined,
+            retryable: undefined,
+            httpStatus: 200,
+        },
+    ]);
+    const [first, second] = observed.dispatchedAt;
+    assert(first !== undefined && second !== undefined);
+    expect(observed.dispatchedAt).toHaveLength(2);
+    expect(second - first).toBeGreaterThanOrEqual(
+        PROVIDER_RECOVERY_COOLDOWN_MS,
+    );
+}, 60000);
+
+test("a Retry-After longer than the recovery cooldown delays the single retry", async () => {
+    const retryAfterSeconds = PROVIDER_RECOVERY_COOLDOWN_MS / 1_000 + 20;
+    const observed = await settleAgainst((dispatch, captureId) =>
+        dispatch === 1
+            ? providerRefusal(503, retryAfterSeconds)
+            : reply({ kind: "complete", captureIds: [captureId] }),
+    );
+    expect(observed.mission).toMatchObject({ status: "completed" });
+    const [first, second] = observed.dispatchedAt;
+    assert(first !== undefined && second !== undefined);
+    expect(second - first).toBeGreaterThanOrEqual(retryAfterSeconds * 1_000);
+}, 60000);
+
+test("a transient failure that recurs on the retry blocks the mission after exactly one retry", async () => {
+    const observed = await settleAgainst(() => providerRefusal(429));
+    expect(observed.dispatchedAt).toHaveLength(2);
+    expect(observed.calls).toHaveLength(2);
+    expect(observed.mission).toMatchObject({
+        status: "blocked",
+        blockCode: "transport_unavailable",
+    });
+}, 60000);
+
+test("a confirmed non-transient model failure is not retried", async () => {
+    const observed = await settleAgainst(() => providerRefusal(401));
+    expect(observed.dispatchedAt).toHaveLength(1);
+    expect(observed.calls).toEqual([
+        expect.objectContaining({
+            status: "failed",
+            errorCode: "access_unavailable",
+            retryable: false,
             dispatchOutcome: "response_received",
-            httpStatus: status,
+            httpStatus: 401,
         }),
     ]);
-    expect(network).toHaveBeenCalledOnce();
-}, 30000);
+    expect(observed.mission).toMatchObject({
+        status: "blocked",
+        blockCode: "access_unavailable",
+    });
+}, 60000);
 
 test.each([
     "length",

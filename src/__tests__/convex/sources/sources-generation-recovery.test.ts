@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -11,10 +12,7 @@ import { client } from "@/__tests__/setup/sources-time-limit";
 
 restoreTestGlobalsAfterEach();
 
-test.each([
-    "invalid_output",
-    "repetition_stop",
-])("public Resume continues Sources after %s through the worker and documentary handoff", async (code) => {
+async function seedFramedSources() {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
     const f = await seedCapturedSources();
@@ -44,6 +42,61 @@ test.each([
             unfinished: ["Preparation remains unfinished."],
         })),
     };
+    return { f, preparation, completion };
+}
+
+test("a single transient provider refusal is retried inside Sources without asking the analyst to settle", async () => {
+    const { f, completion } = await seedFramedSources();
+    const network = vi.fn(async () =>
+        network.mock.calls.length === 1
+            ? new Response(
+                  JSON.stringify({ error: { message: "Rate limited" } }),
+                  {
+                      status: 429,
+                      headers: { "content-type": "application/json" },
+                  },
+              )
+            : nativeToolReply("submit_completion", completion),
+    );
+    vi.stubGlobal("fetch", network);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(network).toHaveBeenCalledOnce();
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "running",
+    });
+    vi.advanceTimersByTime(PROVIDER_RECOVERY_COOLDOWN_MS);
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    await f.t.mutation(internal.sourcesMission.finish, {
+        missionId: f.missionId,
+        preparationId: f.preparationId,
+        expectedGeneration: 4,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
+        lifecycleState: "sources_prepared",
+        executionStatus: "idle",
+    });
+});
+
+test.each([
+    "invalid_output",
+    "repetition_stop",
+])("public Resume continues Sources after %s through the worker and documentary handoff", async (code) => {
+    const { f, preparation, completion } = await seedFramedSources();
     let resumed = false;
     const resumedBodies: string[] = [];
     const network = vi.fn(async (_url: unknown, init?: RequestInit) => {

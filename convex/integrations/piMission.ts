@@ -31,6 +31,7 @@ import {
     visiblePiProgress,
 } from "@convex/integrations/piModelAdapter";
 import {
+    MODEL_TRANSIENT_RETRY_POLICY,
     NATIVE_WORKER_POLICY,
     PI_IN_SLICE_POLL_INTERVAL_MS,
     PI_IN_SLICE_WAIT_MS,
@@ -100,6 +101,7 @@ import {
 import {
     createBoundedModelFetch,
     generationObservation,
+    isTransientProviderStatus,
     readReportedCost,
 } from "./modelTransport";
 import {
@@ -1572,9 +1574,14 @@ export async function runPiMission(
                         }),
                         ...(received.stopReason === "error"
                             ? {
+                                  // Pi retries only error text it classifies as transient; the confirmed status decides it here.
                                   errorMessage: isContextOverflow(received)
                                       ? "maximum context length exceeded"
-                                      : "model_request_failed",
+                                      : isTransientProviderStatus(
+                                              responseState.httpStatus,
+                                          )
+                                        ? "model_request_failed: service temporarily unavailable"
+                                        : "model_request_failed",
                               }
                             : {}),
                     };
@@ -1870,6 +1877,12 @@ export async function runPiMission(
                     return message.stopReason === "error"
                         ? fauxAssistantMessage([])
                         : message;
+                // A confirmed transient provider failure returns Pi's error turn so its bounded durable retry decides.
+                if (
+                    adopted.code === "transport_unavailable" &&
+                    message.stopReason === "error"
+                )
+                    return message;
                 throw persistedExecutionError(
                     adopted.code,
                     "continuation_unavailable",
@@ -1941,7 +1954,7 @@ export async function runPiMission(
             registry,
             settings: {
                 toolExecution: "sequential",
-                retry: { enabled: false, maxRetries: 0 },
+                retry: MODEL_TRANSIENT_RETRY_POLICY,
                 stream: {
                     maxRetries: generation.maxRetries,
                 },
@@ -1953,7 +1966,11 @@ export async function runPiMission(
             onWake(value) {
                 wake = value;
                 if (value.at !== undefined && value.at > Date.now()) {
-                    resumeAt = value.at;
+                    // A generation retry sleeps until Pi's backoff; a longer provider Retry-After postpones the wake.
+                    resumeAt = Math.max(
+                        value.at,
+                        responseState.retryAfterAt ?? 0,
+                    );
                     yieldSleep();
                 }
             },

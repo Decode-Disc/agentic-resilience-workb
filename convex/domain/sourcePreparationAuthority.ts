@@ -5,7 +5,7 @@ import {
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
     nodeActionGenerationDeadline,
-    PREPARATION_RECOVERY_COOLDOWN_MS,
+    PROVIDER_RECOVERY_COOLDOWN_MS,
     RESOURCE_POLICY_VERSION,
     SOURCE_PREPARATION_INCIDENT_LIMIT,
     SOURCE_PREPARATION_WORK_LIMIT,
@@ -272,7 +272,7 @@ export function earliestRetryAt(
 ) {
     return Math.max(
         (previous.completedAt ?? previous.createdAt) +
-            PREPARATION_RECOVERY_COOLDOWN_MS,
+            PROVIDER_RECOVERY_COOLDOWN_MS,
         previous.retryAfterAt ?? 0,
     );
 }

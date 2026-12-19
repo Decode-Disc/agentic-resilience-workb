@@ -698,14 +698,18 @@ function createAttemptReceipt(
     };
 }
 
+/** Confirmed HTTP statuses that admit the provider recovery attempt. */
+export function isTransientProviderStatus(status: number | undefined) {
+    return [408, 429, 500, 502, 503, 504].includes(status ?? 0);
+}
+
 function httpResponseFailure(
     receipt: AttemptReceipt,
     status: number | undefined,
 ): AttemptFailure {
     const access = status === 401 || status === 402 || status === 403;
     const transient =
-        receipt.httpStatus !== undefined &&
-        [408, 429, 500, 502, 503, 504].includes(status ?? 0);
+        receipt.httpStatus !== undefined && isTransientProviderStatus(status);
     return {
         ...receipt,
         status: "failed",

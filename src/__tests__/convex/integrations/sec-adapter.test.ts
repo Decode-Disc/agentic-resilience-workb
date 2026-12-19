@@ -4,7 +4,7 @@ import {
     createSecCompanyResolver,
     parseSubmissionsFile,
 } from "@convex/integrations/sec";
-import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
+import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
@@ -326,8 +326,7 @@ describe("createSecCompanyResolver", () => {
             );
             if (settled?.completedAt === undefined)
                 throw new Error("Missing SEC settlement");
-            const retryAt =
-                settled.completedAt + PREPARATION_RECOVERY_COOLDOWN_MS;
+            const retryAt = settled.completedAt + PROVIDER_RECOVERY_COOLDOWN_MS;
             await vi.advanceTimersByTimeAsync(retryAt - Date.now() - 1);
             expect(dispatches).toHaveLength(1);
             await vi.advanceTimersByTimeAsync(1);
