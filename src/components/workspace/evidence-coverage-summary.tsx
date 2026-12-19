@@ -102,7 +102,7 @@ export function EvidenceCoverageSummary({
                 </div>
                 <div className="surface-panel p-4">
                     <dt className="text-xs text-muted-foreground">
-                        Sources reviewed
+                        Documents reviewed
                     </dt>
                     <dd className="mt-1 text-xl font-medium">
                         {summary.frozenSources.accepted}
