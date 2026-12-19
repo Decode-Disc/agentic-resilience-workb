@@ -496,6 +496,7 @@ test("a result ready as the durable wait starts is adopted once", async () => {
     const { t, scope, missionId, writer } = await preparePiWorker();
     let dispatches = 0;
     let adoptedWakeCount: number | undefined;
+    const requests: Array<string | undefined> = [];
     vi.spyOn(conversationValidationDefinition, "simulate").mockImplementation(
         () => ({
             kind: "operations",
@@ -559,6 +560,20 @@ test("a result ready as the durable wait starts is adopted once", async () => {
                     if (
                         getFunctionName(reference) ===
                         getFunctionName(
+                            internal.execution.invocationLifecycle
+                                .retainRequest,
+                        )
+                    )
+                        requests.push(
+                            (
+                                args[0] as FunctionArgs<
+                                    typeof internal.execution.invocationLifecycle.retainRequest
+                                >
+                            ).requestJson,
+                        );
+                    if (
+                        getFunctionName(reference) ===
+                        getFunctionName(
                             internal.execution.piControl.closeWorker,
                         )
                     )
@@ -580,6 +595,27 @@ test("a result ready as the durable wait starts is adopted once", async () => {
         status: "completed",
         piResultWakeVersion: 1,
     });
+    // The second dispatch is the durable wait's; its rendered result must carry the identity the state uses.
+    expect(dispatches).toBe(2);
+    const waited = await t.run(async (ctx) =>
+        (await ctx.db.query("agentOperationRequests").collect()).filter(
+            (request) => request.input.kind === "wait_fixture_result",
+        ),
+    );
+    expect(waited).toHaveLength(1);
+    const toolResults = (
+        JSON.parse(requests.at(-1) ?? "{}") as {
+            messages: Array<{
+                role: string;
+                content: Array<{ type: string; text: string }>;
+            }>;
+        }
+    ).messages.filter((message) => message.role === "toolResult");
+    expect(
+        toolResults.map(({ content }) => JSON.parse(content[0]?.text ?? "")),
+    ).toEqual([
+        { kind: "success", requestId: waited[0]?._id, value: { value: 14 } },
+    ]);
 });
 
 async function scheduledResearchWait() {

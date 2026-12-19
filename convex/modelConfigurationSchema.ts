@@ -38,6 +38,8 @@ export const modelPreparationInput = v.object({
     label: v.string(),
     requestKey: v.string(),
     expectedRevision: v.optional(v.number()),
+    /** Smaller window than the provider's, so a local qualification can exercise compaction on a large-window model. */
+    declaredContextWindow: v.optional(v.number()),
 });
 export const modelDescriptor = v.object({
     contextWindow: v.number(),

@@ -1,5 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
-import type { Doc } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     projectWorkbenchOperationAdmission,
     workbenchDefinition,
@@ -113,12 +113,31 @@ test("premature reading calls refuse with no_saved_material naming acquisition",
         const rendered = JSON.parse(
             modelOperationOutcome(
                 definition,
-                outcome as Parameters<typeof modelOperationOutcome>[1],
+                requestId,
+                outcome as Parameters<typeof modelOperationOutcome>[2],
             ),
         ) as { diagnostic?: string };
         expect(rendered.diagnostic).toContain(ACQUIRE_DOCUMENT);
     }
 });
+
+function renderedPreparedMaterialRefusal(
+    requestId: Id<"agentOperationRequests">,
+    outcome: unknown,
+) {
+    const rendered = JSON.parse(
+        modelOperationOutcome(
+            getAgentDefinition("workbench_v1"),
+            requestId,
+            outcome as Parameters<typeof modelOperationOutcome>[2],
+        ),
+    ) as { diagnostic?: string; issues?: unknown };
+    expect(rendered.issues).toBeUndefined();
+    expect(rendered.diagnostic).toContain(
+        "source preparation has not returned settled needs",
+    );
+    return rendered.diagnostic;
+}
 
 test("consult_prepared_material is offered after Start before any settled need and persists unavailable without issues", async () => {
     const admission = projectWorkbenchOperationAdmission({
@@ -174,17 +193,9 @@ test("consult_prepared_material is offered after Start before any settled need a
     });
     expect(outcome).not.toHaveProperty("issues");
 
-    const rendered = JSON.parse(
-        modelOperationOutcome(
-            getAgentDefinition("workbench_v1"),
-            outcome as Parameters<typeof modelOperationOutcome>[1],
-        ),
-    ) as { diagnostic?: string; issues?: unknown };
-    expect(rendered.issues).toBeUndefined();
-    expect(rendered.diagnostic).toContain(
-        "source preparation has not returned settled needs",
+    expect(renderedPreparedMaterialRefusal(requestId, outcome)).not.toContain(
+        "needReferences",
     );
-    expect(rendered.diagnostic).not.toContain("needReferences");
 });
 
 test("consult_prepared_material refusal through normalizeOperationInput persists unavailable without issues", async () => {
@@ -258,16 +269,7 @@ test("consult_prepared_material refusal through normalizeOperationInput persists
         kind: "unavailable",
         code: "prepared_material_unavailable",
     });
-    const rendered = JSON.parse(
-        modelOperationOutcome(
-            getAgentDefinition("workbench_v1"),
-            outcome as Parameters<typeof modelOperationOutcome>[1],
-        ),
-    ) as { diagnostic?: string; issues?: unknown };
-    expect(rendered.issues).toBeUndefined();
-    expect(rendered.diagnostic).toContain(
-        "source preparation has not returned settled needs",
-    );
+    renderedPreparedMaterialRefusal(requestId, outcome);
 });
 
 test("sources_prepared withholds request_approval from tools and method", () => {

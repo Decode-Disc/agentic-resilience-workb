@@ -101,6 +101,12 @@ export const SOURCE_RETRIEVAL_MODE = "lexical" as const;
 
 // Transport/persistence capacities are bytes, not model-context tokens.
 export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;
+/**
+ * Platform constraint: a Convex document identifier encodes at most 23 bytes (5-byte table number, 16-byte
+ * internal id, 2-byte footer) in unpadded base32, so it has at most 37 ASCII characters.
+ * Source: get-convex/convex-backend@1868d1bc crates/value/src/id_v6.rs (MAX_BASE32_LEN).
+ */
+export const MAX_CONVEX_DOCUMENT_ID_CHARS = 37;
 // Storage layout only: larger logical responses are retained as verified fragments.
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.
@@ -396,6 +402,9 @@ export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;
+
+// Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
+export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
 
 export const MODEL_MAX_INPUT_PRICE_PER_MILLION = 0.15;
 

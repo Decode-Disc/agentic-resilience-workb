@@ -1017,8 +1017,15 @@ test.each([
         ?.filter((message) => message.role === "tool")
         .at(-1);
     assert(tool);
+    const framingRequests = await t.run(async (ctx) =>
+        (await ctx.db.query("agentOperationRequests").collect()).filter(
+            (request) => request.input.kind === "adjust_framing",
+        ),
+    );
+    expect(framingRequests).toHaveLength(1);
     expect(JSON.parse(tool.content)).toEqual({
         kind: "success",
+        requestId: framingRequests[0]?._id,
         value: {
             revision: 2,
             eventBasis: "unresolved_event",

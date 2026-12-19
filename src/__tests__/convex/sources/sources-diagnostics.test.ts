@@ -71,7 +71,11 @@ test("mission qualification locates the unreturned passage in a multi-contributi
     ).toMatchObject({ controls: 0, qualifications: [] });
     expect(
         JSON.parse(
-            modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
+            modelOperationOutcome(
+                getAgentDefinition("sources_v1"),
+                requestId,
+                outcome,
+            ),
         ).issues[0].path,
     ).toBe("changes[1].contribution.evidence[1].passageOrder");
     expect(
@@ -176,7 +180,11 @@ test("mission qualification identifies the contribution missing primary-capture 
     ).toEqual([]);
     expect(
         JSON.parse(
-            modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
+            modelOperationOutcome(
+                getAgentDefinition("sources_v1"),
+                requestId,
+                outcome,
+            ),
         ).issues[0].path,
     ).toBe("changes[0].contribution.evidence");
 });
@@ -288,7 +296,11 @@ test("Sources normalization refusal preserves qualification_observation_unavaila
     });
     expect(
         JSON.parse(
-            modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
+            modelOperationOutcome(
+                getAgentDefinition("sources_v1"),
+                requestId,
+                outcome,
+            ),
         ).diagnostic,
     ).toContain("qualification");
 });

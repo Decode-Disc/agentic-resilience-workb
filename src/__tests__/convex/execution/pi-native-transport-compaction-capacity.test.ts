@@ -584,9 +584,8 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
     const { getAgentDefinition } = await import(
         "@convex/execution/agentCatalog"
     );
-    const { modelOperationOutcome } = await import(
-        "@convex/execution/agentDefinition"
-    );
+    const { MAX_MODEL_OPERATION_OUTPUT_BYTES, modelOperationOutcome } =
+        await import("@convex/execution/agentDefinition");
     const { piToolMetadata } = await import(
         "@convex/integrations/piModelAdapter"
     );
@@ -595,6 +594,9 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
     );
     const { MAX_OPERATION_RESULT_BYTES } = await import(
         "@convex/resourcePolicy"
+    );
+    const { longestRequestId: requestId } = await import(
+        "@/__tests__/setup/rendered-request"
     );
     const { BACKGROUND_CONTEXT } = await import(
         "@earendil-works/chord/context"
@@ -656,6 +658,7 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
                         async execute() {
                             const text = modelOperationOutcome(
                                 definition,
+                                requestId,
                                 outcome,
                             );
                             return {
@@ -756,13 +759,22 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
             MAX_OPERATION_RESULT_BYTES,
         );
 
-        const expectedRendered = modelOperationOutcome(definition, {
+        const expectedRendered = modelOperationOutcome(definition, requestId, {
             kind: "success",
             valueJson: exactValueJson,
         });
         expect(Buffer.byteLength(expectedRendered)).toBe(
-            MAX_OPERATION_RESULT_BYTES + 27,
+            MAX_MODEL_OPERATION_OUTPUT_BYTES,
         );
+        targetEntry.content = `${exactContent}x`;
+        const oneByteOver = JSON.stringify(baseObj);
+        targetEntry.content = exactContent;
+        expect(() =>
+            modelOperationOutcome(definition, requestId, {
+                kind: "success",
+                valueJson: oneByteOver,
+            }),
+        ).toThrow(/operation_result_capacity/);
 
         const delivered = await runNativeToolOutcome(toolName, {
             kind: "success",
@@ -771,7 +783,11 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
         expect(delivered.isError).toBe(false);
         expect(delivered.text).toBe(expectedRendered);
         const reparsed = JSON.parse(delivered.text ?? "");
-        expect(reparsed).toEqual({ kind: "success", value: baseObj });
+        expect(reparsed).toEqual({
+            kind: "success",
+            requestId,
+            value: baseObj,
+        });
 
         // Noncanonical historical JSON (extra whitespace) is normalized to canonical JSON and delivered intact
         const noncanonical = `  ${exactValueJson.replace('"continueCursor":', '"continueCursor":   ')}  `;
@@ -795,13 +811,13 @@ test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper histo
         );
         expect(deliveredRefusal.isError).toBe(true);
         expect(deliveredRefusal.text).toBe(
-            modelOperationOutcome(definition, refusalOutcome),
+            modelOperationOutcome(definition, requestId, refusalOutcome),
         );
     }
 
     // Oversized value that still exceeds capacity after canonical normalization is rejected explicitly
     expect(() =>
-        modelOperationOutcome(definition, {
+        modelOperationOutcome(definition, requestId, {
             kind: "success",
             valueJson: JSON.stringify({
                 oversized: "z".repeat(MAX_OPERATION_RESULT_BYTES),

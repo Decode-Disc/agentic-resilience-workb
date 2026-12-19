@@ -1,11 +1,11 @@
 import { internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { skillPackage, skillResource } from "@convex/execution/agentSkills";
 import packages from "@convex/integrations/agentSkillPackages.json";
@@ -19,6 +19,7 @@ import {
     nativeTextReply,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
+import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
     seedWorkbench,
@@ -205,13 +206,21 @@ test("a pinned advisory resolves its method and result contract through its pinn
             { code: "unread_competing_leads", factsJson: '{"leads":[]}' },
         ],
     };
-    const rendered = modelOperationOutcome(definition, stored);
+    const rendered = modelOperationOutcome(
+        definition,
+        renderedRequestId,
+        stored,
+    );
     expect(JSON.parse(rendered).advisories).toEqual([
         { code: "unread_competing_leads", facts: { leads: [] }, method },
     ]);
     addNewerPackage(pkg, "later-qualification-package");
     expect(
-        modelOperationOutcome(getAgentDefinition("workbench_v1"), stored),
+        modelOperationOutcome(
+            getAgentDefinition("workbench_v1"),
+            renderedRequestId,
+            stored,
+        ),
     ).toBe(rendered);
 });
 

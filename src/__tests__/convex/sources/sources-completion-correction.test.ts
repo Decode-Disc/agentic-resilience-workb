@@ -483,52 +483,85 @@ test("invalid long need identifiers receive a bounded actionable summary", async
 
 test("native completion refuses feedback that only fits before its tool wrapper", async () => {
     const f = await seedCapturedSources();
-    const count = 1480;
-    // A nondefault admitted envelope exercises feedback capacity independently of normal preparation size.
-    await f.t.run(async (ctx) => {
-        const preparation = await ctx.db.get(f.preparationId);
-        assert(preparation?.sourcesMission);
-        await ctx.db.patch(preparation._id, {
-            sourcesMission: {
-                ...preparation.sourcesMission,
-                envelope: {
-                    ...preparation.sourcesMission.envelope,
-                    maxNeeds: count,
-                },
-            },
-        });
-    });
-    const needs = Array.from({ length: count }, () => ({
-        needId: "",
-        unfinished: [],
-    }));
     const { completeSources } = await import("@convex/domain/sources");
-    const diagnostic: unknown = await f.t
-        .run((ctx) =>
-            completeSources(ctx, f.preparationId, {
-                kind: "complete",
-                needListRevision: 1,
-                needs: needs.map((need) => ({ ...need, workRequestIds: [] })),
-            }),
-        )
-        .catch((error: unknown) => error);
     const { ConvexError } = await import("convex/values");
     const { validate } = await import("convex-helpers/validators");
     const { completionFeedbackValidator } = await import(
         "@convex/execution/operationContracts"
     );
-    assert(diagnostic instanceof ConvexError);
-    const feedback: unknown = diagnostic.data;
-    assert(validate(completionFeedbackValidator, feedback));
-    expect(
-        new TextEncoder().encode(JSON.stringify(feedback)).length,
-    ).toBeLessThanOrEqual(MAX_OPERATION_RESULT_BYTES);
     const { renderCompletionToolRefusal } = await import(
         "@convex/execution/agentDefinition"
     );
+    // A nondefault admitted envelope exercises feedback capacity independently of normal preparation size.
+    const feedbackFor = async (count: number) => {
+        await f.t.run(async (ctx) => {
+            const preparation = await ctx.db.get(f.preparationId);
+            assert(preparation?.sourcesMission);
+            await ctx.db.patch(preparation._id, {
+                sourcesMission: {
+                    ...preparation.sourcesMission,
+                    envelope: {
+                        ...preparation.sourcesMission.envelope,
+                        maxNeeds: count,
+                    },
+                },
+            });
+        });
+        const diagnostic: unknown = await f.t
+            .run((ctx) =>
+                completeSources(ctx, f.preparationId, {
+                    kind: "complete",
+                    needListRevision: 1,
+                    needs: Array.from({ length: count }, () => ({
+                        needId: "",
+                        unfinished: [],
+                        workRequestIds: [],
+                    })),
+                }),
+            )
+            .catch((error: unknown) => error);
+        assert(diagnostic instanceof ConvexError);
+        const feedback: unknown = diagnostic.data;
+        assert(validate(completionFeedbackValidator, feedback));
+        return feedback;
+    };
+    const exceedsToolOutput = (
+        feedback: Awaited<ReturnType<typeof feedbackFor>>,
+    ) => {
+        try {
+            renderCompletionToolRefusal(
+                "completion_correction_required",
+                feedback,
+            );
+            return false;
+        } catch (error) {
+            if (String(error).includes("operation_result_capacity"))
+                return true;
+            throw error;
+        }
+    };
+    // The smallest need count whose rendered refusal exceeds the shared tool-output allowance, derived from the constants.
+    let fits = 1;
+    let exceeds = 2048;
+    expect(exceedsToolOutput(await feedbackFor(fits))).toBe(false);
+    expect(exceedsToolOutput(await feedbackFor(exceeds))).toBe(true);
+    while (exceeds - fits > 1) {
+        const middle = Math.floor((fits + exceeds) / 2);
+        if (exceedsToolOutput(await feedbackFor(middle))) exceeds = middle;
+        else fits = middle;
+    }
+    const count = exceeds;
+    const feedback = await feedbackFor(count);
+    expect(
+        new TextEncoder().encode(JSON.stringify(feedback)).length,
+    ).toBeLessThanOrEqual(MAX_OPERATION_RESULT_BYTES);
     expect(() =>
         renderCompletionToolRefusal("completion_correction_required", feedback),
     ).toThrow("operation_result_capacity");
+    const needs = Array.from({ length: count }, () => ({
+        needId: "",
+        unfinished: [],
+    }));
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,

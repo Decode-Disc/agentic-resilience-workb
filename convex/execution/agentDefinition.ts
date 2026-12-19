@@ -2,7 +2,10 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import type { AgentIdentityId } from "@convex/domain/agentIdentities";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
-import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
+import {
+    MAX_CONVEX_DOCUMENT_ID_CHARS,
+    MAX_OPERATION_RESULT_BYTES,
+} from "@convex/resourcePolicy";
 import {
     type GenericValidator,
     type Infer,
@@ -336,10 +339,18 @@ export function agentToolSchemas(
 }
 
 const MODEL_OPERATION_SUCCESS_WRAPPER_OVERHEAD_BYTES =
-    new TextEncoder().encode(JSON.stringify({ kind: "success", value: null }))
-        .length - new TextEncoder().encode("null").length;
+    new TextEncoder().encode(
+        JSON.stringify({
+            kind: "success",
+            requestId: "x".repeat(MAX_CONVEX_DOCUMENT_ID_CHARS),
+            value: null,
+        }),
+    ).length - new TextEncoder().encode("null").length;
 
-/** Shared native tool-output allowance derived from canonical result capacity plus the success wrapper's exact byte overhead. */
+/**
+ * Shared native tool-output allowance derived from canonical result capacity plus the largest success wrapper's byte overhead.
+ * The completion tool shares it, although its results carry no request identity.
+ */
 export const MAX_MODEL_OPERATION_OUTPUT_BYTES =
     MAX_OPERATION_RESULT_BYTES + MODEL_OPERATION_SUCCESS_WRAPPER_OVERHEAD_BYTES;
 
@@ -397,9 +408,13 @@ const ENGINE_PRECEDENCE_CODES = new Set([
     "completion_must_be_sole_call",
 ]);
 
-/** Keep the canonical outcome intact in Convex while giving the native model readable result data. */
+/**
+ * Keep the canonical outcome intact in Convex while giving the native model readable result data.
+ * The request identity is the one the mission state uses, so the model can match each result to its state entry.
+ */
 function serializeModelOperationOutcome(
     definition: AgentDefinition,
+    requestId: Id<"agentOperationRequests">,
     outcome: OperationOutcome,
 ): string {
     const issues =
@@ -421,6 +436,7 @@ function serializeModelOperationOutcome(
         outcome.kind === "success"
             ? JSON.stringify({
                   kind: "success",
+                  requestId,
                   value: JSON.parse(outcome.valueJson),
                   ...("advisories" in outcome && outcome.advisories?.length
                       ? {
@@ -448,6 +464,7 @@ function serializeModelOperationOutcome(
               })
             : JSON.stringify({
                   ...outcome,
+                  requestId,
                   ...("validation" in outcome ? { validation: undefined } : {}),
                   ...(issues.length ? { issues } : {}),
                   ...(code !== undefined ? { diagnostic } : {}),
@@ -457,11 +474,12 @@ function serializeModelOperationOutcome(
 
 export function renderedOutcomeFits(
     definition: AgentDefinition,
+    requestId: Id<"agentOperationRequests">,
     outcome: OperationOutcome,
 ): boolean {
     return (
         new TextEncoder().encode(
-            serializeModelOperationOutcome(definition, outcome),
+            serializeModelOperationOutcome(definition, requestId, outcome),
         ).length <= MAX_MODEL_OPERATION_OUTPUT_BYTES
     );
 }
@@ -478,10 +496,11 @@ export function isAdmittedRefusalCode(
 
 export function modelOperationOutcome(
     definition: AgentDefinition,
+    requestId: Id<"agentOperationRequests">,
     outcome: OperationOutcome,
 ): string {
     return assertModelToolOutputCapacity(
-        serializeModelOperationOutcome(definition, outcome),
+        serializeModelOperationOutcome(definition, requestId, outcome),
     );
 }
 

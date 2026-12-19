@@ -32,6 +32,7 @@ import {
 } from "@convex/execution/operationNames";
 import type { RefusalCatalog } from "@convex/execution/refusalCatalog";
 import { describe, expect, it } from "vitest";
+import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 
 const catalogs: readonly {
     name: string;
@@ -199,7 +200,7 @@ describe("refusal catalogs", () => {
     });
 
     it("resolves every catalogued code to a specific diagnostic through modelOperationOutcome", () => {
-        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        type Outcome = Parameters<typeof modelOperationOutcome>[2];
         const ownerDefinitions = new Map<string, AgentDefinition>([
             ["common", workbenchDefinition],
             ["documentary", savedMaterialInspectionDefinition],
@@ -218,6 +219,7 @@ describe("refusal catalogs", () => {
                 const rendered = JSON.parse(
                     modelOperationOutcome(
                         definition,
+                        renderedRequestId,
                         catalog.outcome(code) as Outcome,
                     ),
                 ) as { code: string; diagnostic?: string };
@@ -234,10 +236,10 @@ describe("refusal catalogs", () => {
     });
 
     it("explains Sources documentary-check input refusals instead of the generic fallback", () => {
-        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        type Outcome = Parameters<typeof modelOperationOutcome>[2];
         const render = (code: string) =>
             JSON.parse(
-                modelOperationOutcome(sourcesDefinition, {
+                modelOperationOutcome(sourcesDefinition, renderedRequestId, {
                     kind: "refused",
                     code,
                 } as Outcome),
@@ -261,9 +263,9 @@ describe("refusal catalogs", () => {
     });
 
     it("explains disabled paid public search as configuration, not documentary absence", () => {
-        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        type Outcome = Parameters<typeof modelOperationOutcome>[2];
         const rendered = JSON.parse(
-            modelOperationOutcome(workbenchDefinition, {
+            modelOperationOutcome(workbenchDefinition, renderedRequestId, {
                 kind: "unavailable",
                 code: "paid_work_disabled",
             } as Outcome),
@@ -276,9 +278,9 @@ describe("refusal catalogs", () => {
     });
 
     it("renders per-field repair diagnostics for invalid_operation_input instead of the catalog entry", () => {
-        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        type Outcome = Parameters<typeof modelOperationOutcome>[2];
         const rendered = JSON.parse(
-            modelOperationOutcome(workbenchDefinition, {
+            modelOperationOutcome(workbenchDefinition, renderedRequestId, {
                 kind: "refused",
                 code: "invalid_operation_input",
                 issues: [
@@ -309,12 +311,12 @@ describe("refusal catalogs", () => {
     });
 
     it("renders a specific diagnostic for every dispatch authority failure code", () => {
-        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        type Outcome = Parameters<typeof modelOperationOutcome>[2];
         expect(AUTHORITY_FAILURE_CODES.length).toBeGreaterThan(0);
         for (const code of AUTHORITY_FAILURE_CODES) {
             expect(commonRefusals.has(code), code).toBe(true);
             const rendered = JSON.parse(
-                modelOperationOutcome(workbenchDefinition, {
+                modelOperationOutcome(workbenchDefinition, renderedRequestId, {
                     kind: "refused",
                     code,
                 } as Outcome),

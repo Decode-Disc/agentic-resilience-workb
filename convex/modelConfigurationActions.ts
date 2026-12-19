@@ -8,6 +8,7 @@ import {
 import { browserModelMetadata } from "@convex/fixtures/browserModelMetadata";
 import { verifyResponseControlModel as verifyDecisionsModel } from "@convex/integrations/responseCoherence";
 import {
+    MIN_MODEL_CONTEXT_WINDOW_TOKENS,
     MODEL_CATALOG_MAX_ENDPOINTS,
     MODEL_CATALOG_MAX_RESPONSE_BYTES,
     MODEL_CATALOG_MAX_ROWS,
@@ -266,11 +267,16 @@ async function prepareModel(
             descriptor.inputPrice > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
             descriptor.outputPrice > MODEL_MAX_OUTPUT_PRICE_PER_MILLION ||
             !Number.isSafeInteger(descriptor.contextWindow) ||
-            descriptor.contextWindow < 32768 ||
+            descriptor.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
             !Number.isSafeInteger(descriptor.maxTokens) ||
             descriptor.maxTokens < 1
         )
             throw new Error("model_not_compatible");
+        if (args.declaredContextWindow !== undefined) {
+            if (args.declaredContextWindow > descriptor.contextWindow)
+                throw new Error("model_not_compatible");
+            descriptor.contextWindow = args.declaredContextWindow;
+        }
         if (!args.provider) {
             const active = endpoints.filter(
                 (endpoint) => endpoint.status === 0,
@@ -291,9 +297,15 @@ async function prepareModel(
                 bounds.length > 0 &&
                 bounds.every((bound): bound is number => bound !== undefined)
             )
-                descriptor.verifiedRouteMaxOutputTokens = Math.max(
-                    Math.min(descriptor.maxTokens, descriptor.contextWindow),
-                    ...bounds,
+                descriptor.verifiedRouteMaxOutputTokens = Math.min(
+                    Math.max(
+                        Math.min(
+                            descriptor.maxTokens,
+                            descriptor.contextWindow,
+                        ),
+                        ...bounds,
+                    ),
+                    args.declaredContextWindow ?? Number.POSITIVE_INFINITY,
                 );
         }
         const profiles = await prepareNativeProfiles(
