@@ -9,6 +9,7 @@ import {
     checkModelContracts,
     checkOperationNamesInSource,
     checkRefusalCodesInSource,
+    checkStructuredOutputContractInSource,
     operationNamesFromSource,
 } from "../../../scripts/check-model-contracts.ts";
 import { authoredContent } from "../../../scripts/sync-agent-skills.ts";
@@ -634,4 +635,50 @@ test("checkModelContracts flags a defineRefusalCatalog file missing from refusal
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+test("structured-output entry points require the shared response-contract middleware", () => {
+    withSources(
+        {
+            unpaired:
+                'import { generateText, Output } from "ai"; export const run = () => generateText({ output: Output.object({ schema: {} }) });',
+            renamed:
+                'import { generateObject as structured } from "ai"; export { structured };',
+            namespace:
+                'import * as ai from "ai"; export const run = ai.generateText;',
+            paired: [
+                'import { Output } from "ai";',
+                'import { responseContractMiddleware } from "../convex/integrations/responseContract.ts";',
+                "export const parts = [Output, responseContractMiddleware];",
+            ].join("\n"),
+            typeOnly:
+                'import type { Output } from "ai"; export type Shape = Output;',
+            unrelated:
+                'import { generateText, tool } from "ai"; export const parts = [generateText, tool];',
+        },
+        (sources) => {
+            const findingsFor = (name) =>
+                checkStructuredOutputContractInSource(
+                    sources.get(name),
+                    `scripts/${name}.ts`,
+                ).map(({ rule, line, message }) => ({
+                    rule,
+                    line,
+                    entryPoint: message.split(" from ")[0],
+                }));
+            const rule = "structured-output-without-response-contract";
+            assert.deepEqual(findingsFor("unpaired"), [
+                { rule, line: 1, entryPoint: "Output" },
+            ]);
+            assert.deepEqual(findingsFor("renamed"), [
+                { rule, line: 1, entryPoint: "generateObject" },
+            ]);
+            assert.deepEqual(findingsFor("namespace"), [
+                { rule, line: 1, entryPoint: "* as ai" },
+            ]);
+            assert.deepEqual(findingsFor("paired"), []);
+            assert.deepEqual(findingsFor("typeOnly"), []);
+            assert.deepEqual(findingsFor("unrelated"), []);
+        },
+    );
 });

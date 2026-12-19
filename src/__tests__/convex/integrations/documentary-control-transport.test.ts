@@ -2,7 +2,10 @@ import type { DocumentaryContribution } from "@convex/domain/sourcesContracts";
 import { examineDocumentaryContributions } from "@convex/integrations/documentaryControl";
 import { expect, test } from "vitest";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
-import { providerFixtureResponse } from "@/__tests__/setup/model-stream";
+import {
+    expectResponseContractInSystemMessage,
+    providerFixtureResponse,
+} from "@/__tests__/setup/model-stream";
 
 const contribution: DocumentaryContribution = {
     id: "documentary-contribution",
@@ -195,6 +198,7 @@ test("new documentary examinations bind provider findings to the submitted ident
             },
         },
     });
+    expectResponseContractInSystemMessage(wire);
 });
 
 test("a legacy findings array is refused by the current schema without losing the raw reply", async () => {

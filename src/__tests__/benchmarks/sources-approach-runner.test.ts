@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { SOURCE_COVERAGE_ROLES } from "@convex/domain/sourceSelectionPolicy";
 import { expect, test, vi } from "vitest";
+import { expectResponseContractInSystemMessage } from "@/__tests__/setup/model-stream";
 
 const { runSourcesMission } = (await import(
     new URL(
@@ -382,10 +383,15 @@ test("responsive study generation continues beyond the former call timeout withi
 });
 
 test("the fixed pipeline materializes real structured output and retains its useful clauses", async () => {
+    let wire: Parameters<typeof expectResponseContractInSystemMessage>[0] = {};
     const result = await runSourcesMission({
         ...options(),
-        fetch: async () => envelope(proposal()),
+        fetch: async (_url, init) => {
+            wire = JSON.parse(String(init?.body));
+            return envelope(proposal());
+        },
     });
+    expectResponseContractInSystemMessage(wire);
     expect(result.stopReason).toBeUndefined();
     expect(
         result.sources[0]?.qualification?.findings[0]?.passages[0]?.quotation,

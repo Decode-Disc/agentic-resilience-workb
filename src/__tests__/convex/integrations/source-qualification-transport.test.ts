@@ -2,7 +2,10 @@ import { prepareQualificationInput } from "@convex/domain/sourceQualification";
 import { SOURCE_COVERAGE_ROLES } from "@convex/domain/sourceSelectionPolicy";
 import { qualifySourceDocument } from "@convex/integrations/sourceQualification";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
-import { streamingModelFetch } from "@/__tests__/setup/model-stream";
+import {
+    expectResponseContractInSystemMessage,
+    streamingModelFetch,
+} from "@/__tests__/setup/model-stream";
 
 // Frozen provider-metadata fixtures, not live catalogue defaults.
 const qualificationRoute = {
@@ -178,8 +181,15 @@ test.each([
     expect(body.tools).toBeUndefined();
     expect(body.messages[0]).toMatchObject({
         role: "system",
-        content: [{ type: "text", text: input.request.instructions }],
+        content: [{ type: "text" }],
     });
+    expect(
+        body.messages[0].content[0].text.slice(
+            0,
+            input.request.instructions.length,
+        ),
+    ).toBe(input.request.instructions);
+    expectResponseContractInSystemMessage(body);
     expect(JSON.parse(body.messages[1].content).document.passages).toEqual(
         input.request.document.passages,
     );
@@ -368,7 +378,17 @@ test.each([
     const schemaBytes = encoder.encode(
         JSON.stringify(body.response_format.json_schema.schema),
     ).byteLength;
-    expect(messageBytes + schemaBytes).toBeLessThanOrEqual(128 * 1024);
+    // The transport also states the schema in the system message; the allowance covers the prepared request and one schema copy.
+    const system = messages[0]?.content;
+    if (!Array.isArray(system) || !system[0])
+        throw new Error("Missing system message");
+    const statedContractBytes = encoder.encode(
+        system[0].text.slice(input.request.instructions.length),
+    ).byteLength;
+    expect(statedContractBytes).toBeGreaterThan(schemaBytes);
+    expect(
+        messageBytes - statedContractBytes + schemaBytes,
+    ).toBeLessThanOrEqual(128 * 1024);
     expect(input.readingCompleteness).toBe("partial");
 });
 
