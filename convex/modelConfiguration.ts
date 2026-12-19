@@ -23,6 +23,7 @@ import {
     validResponseControlConfiguration,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
+    MIN_MODEL_CONTEXT_WINDOW_TOKENS,
     MODEL_MAX_INPUT_PRICE_PER_MILLION,
     MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     NATIVE_PROFILE_BATCH_SIZE,
@@ -266,7 +267,11 @@ export const beginPreparation = internalMutation({
             !args.label.trim() ||
             args.label.length > 100 ||
             !args.requestKey ||
-            args.requestKey.length > 200
+            args.requestKey.length > 200 ||
+            (args.declaredContextWindow !== undefined &&
+                (!Number.isSafeInteger(args.declaredContextWindow) ||
+                    args.declaredContextWindow <
+                        MIN_MODEL_CONTEXT_WINDOW_TOKENS))
         )
             throw executionError("invalid_model_configuration");
         const hash = sha256Hex(stableStringify(args));
@@ -789,7 +794,7 @@ export const finishPreparation = internalMutation({
         const d = args.descriptor;
         if (
             !Number.isSafeInteger(d.contextWindow) ||
-            d.contextWindow < 32768 ||
+            d.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
             !Number.isSafeInteger(d.maxTokens) ||
             d.maxTokens < 1 ||
             (d.verifiedRouteMaxOutputTokens !== undefined &&

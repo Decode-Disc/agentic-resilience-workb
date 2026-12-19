@@ -1804,3 +1804,96 @@ test("failed endpoint metadata settles preparation without publishing a partial 
         status: "failed",
     });
 });
+
+function declaredWindowMetadata(model: string) {
+    return vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://openrouter.ai/api/v1/models")
+            return Response.json({
+                data: [
+                    {
+                        id: model,
+                        context_length: 1048576,
+                        pricing: {
+                            prompt: "0.00000003",
+                            completion: "0.0000001",
+                        },
+                        top_provider: { max_completion_tokens: 131072 },
+                        supported_parameters: ["tools", "max_tokens"],
+                    },
+                ],
+            });
+        if (url === `https://openrouter.ai/api/v1/models/${model}/endpoints`)
+            return Response.json({
+                data: {
+                    id: model,
+                    endpoints: [
+                        {
+                            status: 0,
+                            context_length: 1048576,
+                            max_completion_tokens: 131072,
+                        },
+                    ],
+                },
+            });
+        throw new Error(
+            "Inference and unapproved metadata requests are forbidden",
+        );
+    });
+}
+
+test("a declared context window reduces the prepared model capacity that every consumer reads", async () => {
+    const { t, admin } = await setup();
+    const model = "example/declared-window";
+    vi.stubGlobal("fetch", declaredWindowMetadata(model));
+    const prepared = await admin.action(api.modelConfigurationActions.prepare, {
+        model,
+        label: "Declared window",
+        requestKey: "declared-window",
+        declaredContextWindow: 65536,
+    });
+    expect(prepared.ready).toBe(true);
+    const revision = await t.run((ctx) =>
+        ctx.db.query("modelRevisions").first(),
+    );
+    expect(revision?.descriptor).toMatchObject({
+        contextWindow: 65536,
+        maxTokens: 131072,
+        verifiedRouteMaxOutputTokens: 65536,
+    });
+    const profiles = await t.run((ctx) =>
+        ctx.db.query("nativeInputProfiles").collect(),
+    );
+    expect(profiles.length).toBeGreaterThan(0);
+    for (const profile of profiles)
+        expect(profile.effectiveMaxOutputTokens).toBeLessThanOrEqual(65536);
+});
+
+test.each([
+    { declaredContextWindow: 32767, failure: "invalid_model_configuration" },
+    { declaredContextWindow: 1048577, failure: "model_not_compatible" },
+])("a declared context window outside the model's real capacity is refused: $declaredContextWindow", async ({
+    declaredContextWindow,
+    failure,
+}) => {
+    const { t, admin } = await setup();
+    const model = "example/declared-window";
+    vi.stubGlobal("fetch", declaredWindowMetadata(model));
+    const preparing = admin.action(api.modelConfigurationActions.prepare, {
+        model,
+        label: "Declared window",
+        requestKey: `declared-window-${declaredContextWindow}`,
+        declaredContextWindow,
+    });
+    if (failure === "invalid_model_configuration")
+        await expect(preparing).rejects.toThrow(failure);
+    else {
+        expect((await preparing).ready).toBe(false);
+        expect(
+            await t.run((ctx) => ctx.db.query("modelCatalog").first()),
+        ).toMatchObject({ status: "failed", failure });
+    }
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+});

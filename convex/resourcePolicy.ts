@@ -403,6 +403,9 @@ export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;
 
+// Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
+export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
+
 export const MODEL_MAX_INPUT_PRICE_PER_MILLION = 0.15;
 
 export const MODEL_MAX_OUTPUT_PRICE_PER_MILLION = 0.6;
