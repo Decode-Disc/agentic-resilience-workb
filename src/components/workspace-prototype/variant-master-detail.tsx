@@ -37,7 +37,7 @@ export function VariantMasterDetail() {
                             aria-hidden="true"
                             className="size-3"
                         />
-                        <span>Sources</span>
+                        <span>Documents</span>
                         <HugeiconsIcon
                             icon={ArrowRight01Icon}
                             aria-hidden="true"
@@ -56,7 +56,7 @@ export function VariantMasterDetail() {
                     aria-labelledby="claim-list">
                     <div className="mb-4 flex items-center justify-between gap-3">
                         <h2 id="claim-list" className="text-sm font-medium">
-                            Claims requiring attention
+                            Assertions requiring attention
                         </h2>
                         <Badge variant="secondary">3</Badge>
                     </div>
@@ -146,7 +146,7 @@ export function VariantMasterDetail() {
                                     icon={CheckmarkCircle02Icon}
                                     data-icon="inline-start"
                                 />
-                                Approve claim
+                                Approve assertion
                             </Button>
                             <Button variant="outline">Request revision</Button>
                         </div>

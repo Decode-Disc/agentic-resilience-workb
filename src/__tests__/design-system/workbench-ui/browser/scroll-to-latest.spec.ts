@@ -31,7 +31,7 @@ for (const screen of ["framing", "launched"] as const) {
                         name:
                             screen === "framing"
                                 ? "Refine the framing in your own words"
-                                : "Ask about the sources",
+                                : "Ask about the documents",
                     })
                     .fill(
                         Array.from(

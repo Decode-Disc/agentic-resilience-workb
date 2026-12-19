@@ -206,7 +206,8 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
         } catch (error) {
             const sourceErrorMessage = sourceAddErrorMessage(error);
             setCreationError(
-                sourceErrorMessage === "We couldn't add that source. Try again."
+                sourceErrorMessage ===
+                    "We couldn't add that document. Try again."
                     ? "We couldn't start this research dossier. Try again."
                     : sourceErrorMessage,
             );

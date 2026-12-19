@@ -92,7 +92,7 @@ for (const width of [1440, 390]) {
             await expect(historyPanel).toBeVisible();
 
             const followup = page.getByRole("textbox", {
-                name: "Ask about the sources",
+                name: "Ask about the documents",
                 exact: true,
             });
             if (width === 390)

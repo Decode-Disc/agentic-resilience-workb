@@ -118,7 +118,7 @@ const ANALYST_CAPABILITY_COPY: Record<AnalystCapability, string> = {
     public_context_search: "public searches and readings are unavailable",
     sources_mission: "source preparation is unavailable",
     documentary_qualification: "documentary qualification is unavailable",
-    source_previews: "source previews are unavailable",
+    source_previews: "document previews are unavailable",
 };
 
 /**
@@ -178,7 +178,7 @@ export function researchProgramReadiness(
 
 /** Why a new question cannot be added; shared by the disabled control and a refused save. */
 export function questionCapacityCopy(capacity: number) {
-    return `This workspace can prepare sources for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
+    return `This workspace can prepare documents for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
 }
 
 /** Why a question cannot be added or suggested while another question's wording is open for editing. */

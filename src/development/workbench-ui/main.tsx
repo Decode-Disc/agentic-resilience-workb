@@ -396,7 +396,7 @@ function Gallery() {
                                 onChange={(event) =>
                                     setQuery(event.target.value)
                                 }
-                                placeholder="Composer, sources, navigation…"
+                                placeholder="Composer, documents, navigation…"
                             />
                         </label>
                         <fieldset aria-label="Example categories">

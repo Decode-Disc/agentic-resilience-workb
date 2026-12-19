@@ -26,7 +26,7 @@ for (const [width, height] of [
                 .getByRole("button", { name: "Ask AI", exact: true })
                 .click();
         const composer = page.getByRole("textbox", {
-            name: "Ask about the sources",
+            name: "Ask about the documents",
             exact: true,
         });
         await composer.fill(
@@ -47,7 +47,7 @@ for (const [width, height] of [
         });
         const scrollBox = await scroll.boundingBox();
         const composerBox = await page
-            .getByRole("form", { name: "Message the workbench" })
+            .getByRole("form", { name: "Message the Research partner" })
             .boundingBox();
         await page.screenshot({
             path: `/tmp/chat-scroll-clearance-${width}-${height}.png`,

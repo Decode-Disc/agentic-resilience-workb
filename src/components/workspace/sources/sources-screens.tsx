@@ -928,7 +928,7 @@ export function SourcesReaderScreen({
                                                     className={
                                                         styles.drawerClose
                                                     }
-                                                    aria-label="Close source"
+                                                    aria-label="Close document"
                                                 />
                                             }>
                                             <Icon

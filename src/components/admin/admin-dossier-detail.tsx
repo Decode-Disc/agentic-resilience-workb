@@ -251,7 +251,7 @@ function DossierDetailBody({
             <AdminReasonDialog
                 open={withdrawing}
                 title="Withdraw dossier"
-                description="Withdrawing stops unfinished work, removes the dossier from the analyst's workspace list and releases its analysis once. Completed results stay readable through their direct link."
+                description="Withdrawing stops any work in progress, removes the dossier from the analyst's workspace list and releases its analysis once. Completed results stay readable through their direct link."
                 reasonLabel="Reason for withdrawal"
                 confirmLabel="Confirm withdrawal"
                 pendingLabel="Withdrawing…"

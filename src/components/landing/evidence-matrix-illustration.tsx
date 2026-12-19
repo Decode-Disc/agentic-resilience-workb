@@ -82,7 +82,7 @@ const rows: readonly MatrixRow[] = [
         useDetails: {
             q1: {
                 rationale:
-                    "Insurer-owned routing rules oppose the claim that ExampleCo controls coordination decisions.",
+                    "Insurer-owned routing rules oppose the assertion that ExampleCo controls coordination decisions.",
                 control: supportedUse,
                 limitation:
                     "The platform may still control other operational steps.",

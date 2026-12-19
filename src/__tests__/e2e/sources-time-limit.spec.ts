@@ -119,7 +119,7 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await page.goto(`/workspace/${runId}?section=sources`);
     await expect(
         page.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
             level: 1,
         }),
     ).toBeVisible({ timeout: 30000 });
@@ -318,7 +318,7 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
     await page.goto(`/workspace/${runId}?section=sources`);
     await expect(
         page.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
             level: 1,
         }),
     ).toBeVisible({ timeout: 30000 });

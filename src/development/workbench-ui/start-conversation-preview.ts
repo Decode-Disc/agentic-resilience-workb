@@ -620,7 +620,7 @@ type PreviewScreen =
 const launchText =
     "Research started. The Source researcher is preparing the documentary material.";
 const preparationReply =
-    "## Material ready for examination\n\nThe illustrative corpus includes company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Gaps: analyst coverage and an unavailable patent search.\n\nThis mock establishes no conclusion about CCC.";
+    "## Material ready for examination\n\nThe illustrative documents include company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Gaps: analyst coverage and an unavailable patent search.\n\nThis mock establishes no conclusion about CCC.";
 export const preparationQuestionExample = {
     id: "during-preparation",
     label: "Example: ask during preparation",
@@ -815,7 +815,7 @@ function advancePreparation(state: PreviewConversation): PreviewConversation {
                                         ...item,
                                         state: "completed" as const,
                                         summary:
-                                            "Filing and earnings candidates listed; contents remain unverified.",
+                                            "Filing and earnings search results listed; contents remain unverified.",
                                     }
                                   : item,
                           ),
@@ -826,7 +826,7 @@ function advancePreparation(state: PreviewConversation): PreviewConversation {
                               summary:
                                   "Looking for insurer integration and workflow documentation.",
                               details:
-                                  "Illustrative candidate search, not a verified reading or analytical finding.",
+                                  "Illustrative document search, not a verified reading or analytical finding.",
                           },
                       ],
                   },
@@ -856,7 +856,7 @@ function endPreparation(
                                     state: outcome,
                                     summary:
                                         outcome === "completed"
-                                            ? "Candidates listed; contents remain unverified."
+                                            ? "Search results listed; contents remain unverified."
                                             : "Work stopped; recorded inputs remain available.",
                                 },
                       ),
@@ -869,7 +869,7 @@ function endPreparation(
                 text:
                     outcome === "completed"
                         ? preparationReply
-                        : "The Source researcher stopped its illustrative preparation. Recorded inputs and any listed candidates remain available. Resume or restart illustrative work to continue this preview.",
+                        : "The Source researcher stopped its illustrative preparation. Recorded inputs and any listed search results remain available. Resume or restart illustrative work to continue this preview.",
             },
         ],
     });

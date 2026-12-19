@@ -222,7 +222,7 @@ function DossierList({
                                                     <p
                                                         key={failure.sourceId}
                                                         className="break-all font-mono text-[10px] text-muted-foreground">
-                                                        Source{" "}
+                                                        Document{" "}
                                                         {failure.sourceId}:{" "}
                                                         {failure.reasonCode}
                                                     </p>

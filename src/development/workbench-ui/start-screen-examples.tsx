@@ -545,7 +545,7 @@ function FramingExample({
             }
             label={
                 state.launched
-                    ? "Ask about the sources"
+                    ? "Ask about the documents"
                     : needsContext
                       ? "Or describe another scope…"
                       : "Refine the framing in your own words"
@@ -1011,7 +1011,7 @@ function ResearchExample({
             conversationComposer={
                 <ConversationComposer
                     {...composerControls}
-                    label="Ask about the sources"
+                    label="Ask about the documents"
                     inputRef={inputRef}
                     onResumeQueue={controller.resumeQueue}
                     compact

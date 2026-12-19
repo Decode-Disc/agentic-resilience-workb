@@ -11,18 +11,20 @@ test("the document matrix leads to a selected source in the reader and back", as
     await page.goto("/?layout=sources&screen=matrix&theme=light");
     await expect(
         page.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
         }),
     ).toBeVisible();
     await expect(
-        page.getByRole("navigation", { name: "Sources location" }),
+        page.getByRole("navigation", { name: "Documents location" }),
     ).toHaveCount(0);
 
     const call = page.getByRole("button", { name: "Q2 2025 earnings call" });
     await call.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/screen=reader/);
-    const location = page.getByRole("navigation", { name: "Sources location" });
+    const location = page.getByRole("navigation", {
+        name: "Documents location",
+    });
     await expect(location.locator("[aria-current=page]")).toHaveText(
         "Q2 2025 earnings call",
     );
@@ -31,7 +33,7 @@ test("the document matrix leads to a selected source in the reader and back", as
     ).toBeVisible();
 
     await page
-        .getByRole("navigation", { name: "Sources" })
+        .getByRole("navigation", { name: "Documents" })
         .getByRole("button", { name: /Form 10-K · FY2025/ })
         .click();
     await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
@@ -99,7 +101,7 @@ test("the handed-off Sources result in Progress maps documentary needs to the qu
 
     await page.getByRole("button", { name: /How preparation ran/ }).click();
     await expect(
-        page.getByRole("heading", { name: "Collect sources" }),
+        page.getByRole("heading", { name: "Collect documents" }),
     ).toBeVisible();
     expect(errors).toEqual([]);
 });
@@ -125,11 +127,11 @@ test("matrix filter menus, removable filters and the empty state stay coherent",
     page,
 }) => {
     await page.goto("/?layout=sources&screen=matrix&theme=light");
-    const count = page.getByRole("status").filter({ hasText: "sources" });
-    await expect(count).toHaveText("38 of 38 sources");
+    const count = page.getByRole("status").filter({ hasText: "documents" });
+    await expect(count).toHaveText("38 of 38 documents");
     await page.getByRole("button", { name: "Reading", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Partial" }).click();
-    await expect(count).toHaveText("5 of 38 sources");
+    await expect(count).toHaveText("5 of 38 documents");
     await expect(
         page.getByRole("button", { name: "Investor day 2025" }),
     ).toBeVisible();
@@ -137,19 +139,19 @@ test("matrix filter menus, removable filters and the empty state stay coherent",
     await page
         .getByRole("button", { name: "Remove filter Reading: Partial" })
         .click();
-    await expect(count).toHaveText("38 of 38 sources");
+    await expect(count).toHaveText("38 of 38 documents");
 
     await page.getByRole("button", { name: "Selection", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Excluded" }).click();
     await page
-        .getByRole("searchbox", { name: "Search sources" })
+        .getByRole("searchbox", { name: "Search documents" })
         .fill("patent");
-    await expect(count).toHaveText("0 of 38 sources");
-    await expect(page.getByText("No source matches")).toBeVisible();
-    await page.getByRole("button", { name: "Show all sources" }).click();
-    await expect(count).toHaveText("38 of 38 sources");
+    await expect(count).toHaveText("0 of 38 documents");
+    await expect(page.getByText("No document matches")).toBeVisible();
+    await page.getByRole("button", { name: "Show all documents" }).click();
+    await expect(count).toHaveText("38 of 38 documents");
     await expect(
-        page.getByRole("searchbox", { name: "Search sources" }),
+        page.getByRole("searchbox", { name: "Search documents" }),
     ).toHaveValue("");
     await expect(
         page.getByRole("button", { name: /Remove filter/ }),
@@ -192,7 +194,7 @@ test("Sources shows an available capture with unverified completeness on desktop
         await page.setViewportSize(viewport);
         await page.goto("/?layout=sources&screen=matrix&theme=light");
         await page
-            .getByRole("searchbox", { name: "Search sources" })
+            .getByRole("searchbox", { name: "Search documents" })
             .fill("Industry overview");
         const row = page
             .getByRole("row")
@@ -216,10 +218,12 @@ test("matrix pages through every source and keeps the current source in view", a
     page,
 }) => {
     await page.goto("/?layout=sources&screen=matrix&theme=light");
-    const table = page.getByRole("table", { name: "Source matrix" });
+    const table = page.getByRole("table", { name: "Document matrix" });
     await expect(table.locator("tbody tr")).toHaveCount(10);
     await expect(page.getByText("1–10 of 38")).toBeVisible();
-    const pages = page.getByRole("navigation", { name: "Source matrix pages" });
+    const pages = page.getByRole("navigation", {
+        name: "Document matrix pages",
+    });
     await pages.getByRole("button", { name: "Go to next page" }).click();
     await expect(page.getByText("11–20 of 38")).toBeVisible();
     await page
@@ -271,11 +275,11 @@ test.describe("on a touch screen", () => {
     test("the source drawer closes from its header", async ({ page }) => {
         await page.goto("/?layout=sources&screen=reader&theme=light");
         await page
-            .getByRole("navigation", { name: "Sources" })
+            .getByRole("navigation", { name: "Documents" })
             .getByRole("button", { name: /Form 10-K · FY2025/ })
             .tap();
         const drawer = page.getByRole("dialog", { name: "Form 10-K · FY2025" });
-        const close = drawer.getByRole("button", { name: "Close source" });
+        const close = drawer.getByRole("button", { name: "Close document" });
         // Both measurements must share a frame while the drawer is moving.
         const { closeCentre, titleBox } = await close.evaluate((button) => {
             const title = button.closest("header")?.querySelector("h2");
@@ -302,7 +306,10 @@ test("a conflict in the source list opens straight on that conflict", async ({
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/?layout=sources&screen=reader&theme=light");
-    const list = page.getByRole("navigation", { name: "Sources", exact: true });
+    const list = page.getByRole("navigation", {
+        name: "Documents",
+        exact: true,
+    });
     await list.getByRole("button", { name: /Calls and investor/ }).click();
     await list
         .getByRole("button", {
@@ -380,7 +387,7 @@ test("narrow reader lists sources and opens the document in a drawer", async ({
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=sources&screen=reader&theme=dark");
     const item = page
-        .getByRole("navigation", { name: "Sources", exact: true })
+        .getByRole("navigation", { name: "Documents", exact: true })
         .getByRole("button", { name: /Form 10-K · FY2025/ });
     await item.click();
     const drawer = page.getByRole("dialog", { name: "Form 10-K · FY2025" });
@@ -409,7 +416,10 @@ test("medium reader keeps the list beside the document without a drawer, inside 
     const errors = collectPageErrors(page, "console");
     await page.setViewportSize({ width: 1024, height: 800 });
     await page.goto("/?layout=sources&screen=reader&theme=light");
-    const list = page.getByRole("navigation", { name: "Sources", exact: true });
+    const list = page.getByRole("navigation", {
+        name: "Documents",
+        exact: true,
+    });
     await list.getByRole("button", { name: /Calls and investor/ }).click();
     await list.getByRole("button", { name: /^Q2 2025 earnings call/ }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -441,7 +451,7 @@ test("inventory dock restores focus and unconnected actions say so", async ({
     await expect(dock).toBeFocused();
 
     await page
-        .getByRole("navigation", { name: "Sources" })
+        .getByRole("navigation", { name: "Documents" })
         .getByRole("button", { name: /Form 10-K/ })
         .click();
     const drawer = page.getByRole("dialog", { name: "Form 10-K · FY2025" });

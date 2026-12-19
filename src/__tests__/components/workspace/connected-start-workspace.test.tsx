@@ -522,7 +522,9 @@ test("selecting a slash control executes it immediately without submitting a mod
 test("the simple model selector sends a versioned dossier choice", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
-        screen.getByRole("button", { name: "Workbench model and effort" }),
+        screen.getByRole("button", {
+            name: "Research partner model and effort",
+        }),
     );
     const option = await screen.findByRole("menuitemradio", {
         name: "DeepSeek V4.1 Flash 1017",
@@ -757,7 +759,7 @@ test("a program at documentary capacity shows its limit and cannot grow, while S
         screen.getByRole("button", {
             name: "Add research question",
             description:
-                "This workspace can prepare sources for up to 3 research questions. Edit a question to change focus.",
+                "This workspace can prepare documents for up to 3 research questions. Edit a question to change focus.",
         }),
     ).toBeTruthy();
     expect(
@@ -1020,7 +1022,9 @@ test("the PastaUI effort menu sends a persisted choice and preserves the draft",
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Keep this draft" } });
     fireEvent.click(
-        screen.getByRole("button", { name: "Workbench model and effort" }),
+        screen.getByRole("button", {
+            name: "Research partner model and effort",
+        }),
     );
     fireEvent.click(
         await screen.findByRole("menuitem", { name: /Effort Low/ }),
@@ -1125,7 +1129,9 @@ test.each([
     const view = render(<ConnectedStartWorkspace runId={runId} />);
     const choose = async () => {
         fireEvent.click(
-            screen.getByRole("button", { name: "Workbench model and effort" }),
+            screen.getByRole("button", {
+                name: "Research partner model and effort",
+            }),
         );
         const option = await screen.findByRole("menuitemradio", {
             name: "DeepSeek V4.1 Flash 1017",
@@ -2152,10 +2158,10 @@ test("the candidate revision displays the authorized program-level citation with
         screen.getByRole("radiogroup", { name: /recent news/ }),
     ).toBeTruthy();
 
-    const open = screen.getByRole("button", { name: "Source" });
+    const open = screen.getByRole("button", { name: "Document" });
     fireEvent.click(open);
     const reader = within(
-        await screen.findByRole("dialog", { name: "Cited source" }),
+        await screen.findByRole("dialog", { name: "Cited document" }),
     );
     expect(reader.getByText("Service bulletin")).toBeTruthy();
     expect(reader.getByText("Partial capture · example.org")).toBeTruthy();
@@ -2174,7 +2180,7 @@ test("the candidate revision displays the authorized program-level citation with
     fireEvent.click(reader.getByRole("button", { name: "Close" }));
     await waitFor(() =>
         expect(
-            screen.queryByRole("dialog", { name: "Cited source" }),
+            screen.queryByRole("dialog", { name: "Cited document" }),
         ).toBeNull(),
     );
     expect(

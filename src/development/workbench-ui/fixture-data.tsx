@@ -272,7 +272,7 @@ export function illustrativeActivity(index: number): ConversationWorkItem {
             <p>
                 Illustrative retained passage for material {index}. This longer
                 detail exercises the activity reader without implying that any
-                source was retrieved or verified.
+                document was retrieved or verified.
             </p>
         ),
     };

@@ -35,7 +35,7 @@ export function WorkCard(props: WorkCardProps) {
                 className={cn("wb-glass", styles.card, className)}
                 style={style}>
                 <span className={styles.header}>
-                    <span className="wb-label">Sources</span>
+                    <span className="wb-label">Documents</span>
                     <Badge tone="ink">
                         <WorkbenchIcon
                             name="check"

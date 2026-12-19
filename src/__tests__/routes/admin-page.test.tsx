@@ -623,7 +623,7 @@ test("shows reserved-for-validation slots and restores an unused reservation", a
 test("names review decisions and opens the dossier inspection", async () => {
     render(<AdminPage search={{ section: "dossiers", view: "reviews" }} />);
 
-    expect(await screen.findByText("Source review")).toBeTruthy();
+    expect(await screen.findByText("Document review")).toBeTruthy();
     expect(screen.getByText("Approved")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/source_review/);
 

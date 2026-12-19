@@ -422,7 +422,7 @@ function ConversationComposerContent({
             <ConversationQueue />
             <ComposerPrimitive.Root
                 data-slot="prompt-composer"
-                aria-label="Message the workbench"
+                aria-label="Message the Research partner"
                 onSubmit={
                     submission
                         ? (event) => {

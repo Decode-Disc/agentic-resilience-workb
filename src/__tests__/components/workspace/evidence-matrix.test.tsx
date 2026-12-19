@@ -441,12 +441,12 @@ test("declares showcase evidence and shows partial source retrieval limits", () 
 
     expect(screen.getByText("Showcase evidence")).toBeTruthy();
     expect(
-        screen.getByText(/Some sources could not be fully retrieved/i),
+        screen.getByText(/Some documents could not be fully retrieved/i),
     ).toBeTruthy();
     expect(
-        screen.getByText(/1 source returned partial evidence/i),
+        screen.getByText(/1 document returned partial evidence/i),
     ).toBeTruthy();
-    expect(screen.getByText(/1 source could not be retrieved/i)).toBeTruthy();
+    expect(screen.getByText(/1 document could not be retrieved/i)).toBeTruthy();
 });
 
 test("renders all four classifications with counter evidence and Unknown limits", async () => {

@@ -220,7 +220,7 @@ test("Back and Forward retain the same conversation and preparation mission", as
         .getByRole("button", { name: "Start research", exact: true })
         .click();
     await page
-        .getByRole("textbox", { name: "Ask about the sources" })
+        .getByRole("textbox", { name: "Ask about the documents" })
         .fill("Keep this draft across navigation.");
     const turn = page
         .getByRole("log")
@@ -235,7 +235,7 @@ test("Back and Forward retain the same conversation and preparation mission", as
         }),
     ).toBeVisible();
     await expect(
-        page.getByRole("textbox", { name: "Ask about the sources" }),
+        page.getByRole("textbox", { name: "Ask about the documents" }),
     ).toHaveValue("Keep this draft across navigation.");
     await page.goForward();
     await expect(page).toHaveURL(/screen=launched/);
@@ -243,7 +243,7 @@ test("Back and Forward retain the same conversation and preparation mission", as
     await expect(turn).toHaveAttribute("data-mission-id", id ?? "");
     await expect(turn).toHaveAttribute("data-state", "running");
     await expect(
-        page.getByRole("textbox", { name: "Ask about the sources" }),
+        page.getByRole("textbox", { name: "Ask about the documents" }),
     ).toHaveValue("Keep this draft across navigation.");
 });
 
@@ -266,7 +266,7 @@ for (const width of [1440, 390]) {
                 .click();
         await page
             .getByRole("textbox", {
-                name: "Ask about the sources",
+                name: "Ask about the documents",
                 exact: true,
             })
             .fill("Keep this follow-up draft.");
@@ -295,7 +295,7 @@ for (const width of [1440, 390]) {
             .filter({ hasText: "Accepted research program" });
         await expect(header).toBeVisible();
         const composer = program.getByRole("textbox", {
-            name: "Ask about the sources",
+            name: "Ask about the documents",
             exact: true,
         });
         await expect(composer).toBeInViewport();

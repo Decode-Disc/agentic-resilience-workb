@@ -647,7 +647,7 @@ it("keeps a source without a reader inspectable and hides comparison when no can
     ).toBe(source);
 
     expect(sheet.getByText("No passage found")).toBeTruthy();
-    expect(sheet.queryByRole("button", { name: "Read source" })).toBeNull();
+    expect(sheet.queryByRole("button", { name: "Read document" })).toBeNull();
     view.rerender(
         <FramingProposal
             questions={[]}

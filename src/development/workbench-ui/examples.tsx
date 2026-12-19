@@ -657,7 +657,7 @@ function ControlConclusionExample() {
                         }}>
                         <ControlConclusion
                             kind="unestablished"
-                            detail="examined · 2 sources">
+                            detail="examined · 2 documents">
                             The examination does not establish it. Not a
                             refutation.
                         </ControlConclusion>
@@ -1005,8 +1005,8 @@ function ButtonExample() {
         <>
             <div className={cn(styles.row)}>
                 <Button variant="default">Open workbench</Button>
-                <Button variant="outline">Add source link</Button>
-                <Button variant="secondary">Inspect sources</Button>
+                <Button variant="outline">Add document link</Button>
+                <Button variant="secondary">Inspect documents</Button>
                 <Button variant="ghost">Show details</Button>
                 <Button variant="destructive">Remove reference</Button>
                 <Button variant="link">Open original</Button>

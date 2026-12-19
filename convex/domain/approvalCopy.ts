@@ -42,17 +42,17 @@ export const approvalActionCopy: Record<ApprovalAction, ApprovalActionCopy> = {
     continue_sources_preparation: {
         label: "Continue preparation",
         consequence:
-            "Keeps gathering sources in another preparation window, using more of this dossier's research capacity.",
+            "Keeps gathering documents in another preparation window, using more of this dossier's research capacity.",
         alwaysLabel: "Always continue",
         declineLabel: "Don't continue",
-        declineConsequence: "No further sources are gathered for now.",
+        declineConsequence: "No further documents are gathered for now.",
         grantedLabel: "Continue preparation automatically",
         systemTitle: `The ${agentName("sources")} reached its time limit`,
     },
     settle_sources_preparation: {
         label: "Use what's prepared",
         consequence:
-            "Finishes preparation with the sources already captured and records what it did not cover.",
+            "Finishes preparation with the documents already captured and records what it did not cover.",
         alwaysLabel: "Always use what's prepared",
         declineLabel: "Not yet",
         declineConsequence: "The prepared material is not handed off for now.",

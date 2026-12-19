@@ -55,7 +55,7 @@ export function EvidenceClaimDetail({
                     role="note"
                     className="rounded-lg border border-review/30 bg-review/10 p-3 text-xs leading-relaxed text-muted-foreground">
                     {isUnknown
-                        ? "This is marked Unknown: the current source set does not resolve the underlying question."
+                        ? "This is marked Unknown: the current document set does not resolve the underlying question."
                         : "Counter-evidence is visible above alongside supporting passages."}
                 </div>
             ) : null}

@@ -72,7 +72,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
             inventory.getByRole("button", { name: "Inference", exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
         await inventory.getByRole("button", { name: "All", exact: true }).click();
-        await expect(inventory.getByRole("button", { name: /^Open Fact claim:/ })).toHaveCount(2);
+        await expect(inventory.getByRole("button", { name: /^Open Fact assertion:/ })).toHaveCount(2);
         await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
         await page.screenshot({
             path: info.outputPath(`inventory-${width}.png`),
@@ -109,14 +109,14 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         await expect(page).not.toHaveURL(/inventory=1/);
         await expect(
             page.getByRole("heading", {
-                name: "Sources has not started",
+                name: "Source preparation has not started",
             }),
         ).toBeVisible();
         await page.goto(`/workspace/${source.runId}?section=sources`);
         // A dossier still in framing explains that Sources has not started yet.
         await expect(
             page.getByRole("heading", {
-                name: "Sources has not started",
+                name: "Source preparation has not started",
             }),
         ).toBeVisible();
         for (const theme of ["light", "dark"]) {

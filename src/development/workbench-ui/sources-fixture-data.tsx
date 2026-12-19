@@ -21,7 +21,7 @@ export const preparationView: SourcesPreparationView = {
         "29 documents retained across 8 documentary needs. 1 need found no public document. 2 needs have unperformed work.",
     stop: "The Source researcher stopped because its time window ended.",
     description:
-        "A shared foundation plus searches aimed at Q1–Q4. Each source is collected once and reused by every question.",
+        "A shared foundation plus searches aimed at Q1–Q4. Each document is collected once and reused by every question.",
     collect: {
         candidates: 47,
         reused: 8,
@@ -45,7 +45,7 @@ export const preparationView: SourcesPreparationView = {
             notEstablished: 6,
             unfinished: 1,
         },
-        note: "Source text is read as data, never as instructions",
+        note: "Document text is read as data, never as instructions",
     },
     organize: {
         selected: 29,
@@ -59,7 +59,7 @@ export const preparationView: SourcesPreparationView = {
             {
                 id: "opposing",
                 role: "opposing",
-                text: "4 sources kept on purpose",
+                text: "4 documents kept on purpose",
             },
             {
                 id: "excluded",
@@ -971,7 +971,7 @@ const listItem = (
     metaTone?: "counter",
 ): SourceReaderListItem => {
     const source = illustrativeSources.find((item) => item.id === id);
-    if (!source) throw new Error(`Unknown illustrative source ${id}`);
+    if (!source) throw new Error(`Unknown illustrative document ${id}`);
     return {
         id,
         docType: source.docType,

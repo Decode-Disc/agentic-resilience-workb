@@ -86,7 +86,7 @@ it("retains an unsent draft after failed delivery and records it once on explici
     fireEvent.click(fail);
     fireEvent.keyDown(fail, { key: "Escape" });
     const form = within(
-        screen.getByRole("form", { name: "Message the workbench" }),
+        screen.getByRole("form", { name: "Message the Research partner" }),
     );
     const log = within(screen.getByRole("log"));
     const input = form.getByRole<HTMLTextAreaElement>("textbox", {

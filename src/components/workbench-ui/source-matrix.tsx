@@ -74,7 +74,7 @@ export interface SourceMatrixProps {
 
 const columns = [
     [
-        "Source",
+        "Document",
         undefined,
         "The captured document, who authored it and where it comes from.",
     ],
@@ -86,22 +86,22 @@ const columns = [
     [
         "Contributions",
         176,
-        "Assertions this source contributes, by claim class. Every bar uses the same scale, so rows compare.",
+        "Assertions this document contributes, by claim class. Every bar uses the same scale, so rows compare.",
     ],
     [
         "Restriction",
         220,
-        "Limits on how the source's material may be used in the analysis.",
+        "Limits on how this document's material may be used in the analysis.",
     ],
     [
         "Control",
         150,
-        "What checking this source against other documents found.",
+        "What checking this document against other documents found.",
     ],
     [
         "Selection",
         130,
-        "Whether the source is used for the questions, kept as context, excluded or still pending.",
+        "Whether this document is used for the questions, kept as context, excluded or still pending.",
     ],
 ] as const;
 const dash = "—";

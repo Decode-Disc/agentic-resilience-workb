@@ -121,7 +121,7 @@ export function AdminProviderCallInspection({
                         <dd>{call.preparationId ?? "None"}</dd>
                     </div>
                     <div className="flex flex-wrap gap-x-4">
-                        <dt>Source</dt>
+                        <dt>Document</dt>
                         <dd>{call.sourceId ?? "None"}</dd>
                     </div>
                 </dl>

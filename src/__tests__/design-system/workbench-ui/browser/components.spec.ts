@@ -63,7 +63,7 @@ test("START company picker closes with Escape and restores keyboard focus", asyn
     await page.keyboard.press("Tab");
     await expect(
         page.getByRole("textbox", {
-            name: "Research request — optional research angle",
+            name: "Research request",
         }),
     ).toBeFocused();
 });
@@ -103,7 +103,7 @@ test("START confirmation preserves the approved company card and opens framing w
     ).toBeVisible();
     await expect(
         page.getByRole("textbox", {
-            name: "Research request — optional research angle",
+            name: "Research request",
         }),
     ).toHaveCount(0);
     await page.getByRole("radio", { name: /Independent scrutiny/ }).check();
@@ -130,12 +130,12 @@ test("START public reference controls stage and remove links locally", async ({
         .getByRole("menuitem", { name: "Attach references", exact: true })
         .click();
     const dialog = page.getByRole("dialog", {
-        name: "Add public sources",
+        name: "Add public documents",
         exact: true,
     });
     await expect(dialog).toBeVisible();
     await dialog
-        .getByRole("textbox", { name: "Public source link", exact: true })
+        .getByRole("textbox", { name: "Public document link", exact: true })
         .fill("https://example.org/report");
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
     await expect(
@@ -273,7 +273,7 @@ test("START angle suggestions populate and focus the request composer", async ({
         })
         .click();
     const request = page.getByRole("textbox", {
-        name: "Research request — optional research angle",
+        name: "Research request",
     });
     await expect(request).toHaveText(
         "Which integrations would an agent have to replace?",
@@ -658,7 +658,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.getByRole("button", { name: "Ask AI", exact: true }).click();
         const followUp = page.getByRole("textbox", {
-            name: "Ask about the sources",
+            name: "Ask about the documents",
         });
         await followUp.fill("Keep this draft\nwith a second line");
         await page

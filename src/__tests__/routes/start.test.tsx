@@ -841,7 +841,7 @@ describe("StartResearchPage", () => {
             }),
         ).toBeTruthy();
 
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "http://example.com/private-report" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
@@ -849,7 +849,7 @@ describe("StartResearchPage", () => {
             /beginning with https:\/\//i,
         );
 
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "https://example.com/public-report" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
@@ -867,7 +867,7 @@ describe("StartResearchPage", () => {
             screen.getByText("https://example.com/public-report"),
         ).toBeTruthy();
 
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "https://example.com/investor-update" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
@@ -937,9 +937,12 @@ describe("StartResearchPage", () => {
             "https://example.com/public-report#overview",
             "https://example.com/public-report#summary",
         ]) {
-            fireEvent.change(references.getByLabelText(/Public source link/i), {
-                target: { value: url },
-            });
+            fireEvent.change(
+                references.getByLabelText(/Public document link/i),
+                {
+                    target: { value: url },
+                },
+            );
             fireEvent.click(references.getByRole("button", { name: /^Add$/i }));
             await waitFor(() =>
                 expect(submitManualUrl).toHaveBeenCalledTimes(
@@ -997,7 +1000,7 @@ describe("StartResearchPage", () => {
         fireEvent.click(
             screen.getByRole("menuitem", { name: /Attach references/i }),
         );
-        fireEvent.change(screen.getByLabelText(/Public source link/i), {
+        fireEvent.change(screen.getByLabelText(/Public document link/i), {
             target: { value: "https://example.com/expired-report" },
         });
         fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
@@ -1041,7 +1044,9 @@ describe("StartResearchPage", () => {
         });
         renderWithInvitationAccess(<StartResearchPage />);
         fireEvent.click(
-            screen.getByRole("button", { name: "Workbench model and effort" }),
+            screen.getByRole("button", {
+                name: "Research partner model and effort",
+            }),
         );
         fireEvent.click(
             await screen.findByRole("menuitemradio", { name: "Second model" }),

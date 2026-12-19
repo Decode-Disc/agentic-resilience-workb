@@ -193,7 +193,7 @@ export function EvidenceClaimList({
                     onClick={onLoadMore}
                     disabled={isLoadingMore}>
                     {isLoadingMore
-                        ? "Loading more claims"
+                        ? "Loading more assertions"
                         : "Load more assertions"}
                 </Button>
             ) : null}

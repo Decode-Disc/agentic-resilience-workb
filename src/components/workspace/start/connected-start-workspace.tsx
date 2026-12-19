@@ -1518,7 +1518,7 @@ function StartWorkspaceContent({
                                                 {insufficient
                                                     ? "No source preparation completed"
                                                     : sourceState === "running"
-                                                      ? "Preparing source discovery"
+                                                      ? "Preparing document discovery"
                                                       : "No documents recorded"}
                                             </EmptyTitle>
                                             <EmptyDescription>
@@ -1595,8 +1595,8 @@ function DossierContextSources({
             {sources.length > 0 && (
                 <Input
                     type="search"
-                    aria-label="Find a source"
-                    placeholder="Find a source"
+                    aria-label="Find a document"
+                    placeholder="Find a document"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                 />
@@ -1618,7 +1618,7 @@ function DossierContextSources({
             {!matches.length && (
                 <p className="chat-context-empty">
                     {sources.length
-                        ? "No matching source. Try another title."
+                        ? "No matching document. Try another title."
                         : "No references supplied."}
                 </p>
             )}
@@ -1633,7 +1633,7 @@ function DossierContextSources({
                             search: { section: "sources" },
                         })
                     }>
-                    Inspect source workspace
+                    Inspect documents
                     <Icon iconNode={ArrowRight01Icon} size={14} />
                 </Button>
             )}

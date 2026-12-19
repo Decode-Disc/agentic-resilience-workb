@@ -218,7 +218,7 @@ const kindOrder: readonly ContributionKind[] = [
 ];
 
 export const documentaryContributionTerms = {
-    help: "What this source contributes, by documentary kind: asserted facts, attributed arguments, forecasts and context. Every bar uses the same scale, so rows compare.",
+    help: "What this document contributes, by documentary kind: asserted facts, attributed arguments, forecasts and context. Every bar uses the same scale, so rows compare.",
     legend: "contributions by documentary kind",
 };
 

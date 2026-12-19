@@ -33,7 +33,7 @@ const scenarios: Record<string, { title: string; steps: StudyStep[] }> = {
         steps: [
             {
                 label: "Find company reporting",
-                detail: "Reporting candidates retained for documentary inquiry.",
+                detail: "Reporting search results retained for documentary inquiry.",
             },
             {
                 label: "Read integration documentation",

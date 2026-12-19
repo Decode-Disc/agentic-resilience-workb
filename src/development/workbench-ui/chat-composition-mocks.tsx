@@ -35,9 +35,9 @@ const compositions = [
     },
     {
         id: "grouped",
-        name: "Grouped turns",
+        name: "Grouped replies",
         description:
-            "Work is grouped by turn; the attached action opens when needed.",
+            "Work is grouped by reply; the attached action opens when needed.",
         marker: "02",
     },
     {
@@ -58,7 +58,7 @@ const questions = [
 const choices = [
     "Photo-led claims, from intake to estimate",
     "Coordination between insurers and repairers",
-    "Use the scope Workbench proposes",
+    "Use the scope the Research partner proposes",
 ] as const;
 const researchWork = [
     {
@@ -470,7 +470,7 @@ function MockConversation({
                                 className="cm-composer"
                                 aria-label={`${study.name} composer`}>
                                 <ComposerPrimitive.Input
-                                    aria-label={`Message Workbench in ${study.name}`}
+                                    aria-label={`Message the Research partner in ${study.name}`}
                                     placeholder={
                                         launched
                                             ? "Ask about the material…"

@@ -47,7 +47,7 @@ export function BrowserView({
                     size="sm"
                 />
                 <output
-                    aria-label="Source address"
+                    aria-label="Document address"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-2 py-1">
                     <Icon
                         iconNode={ExternalLinkIcon}

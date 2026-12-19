@@ -55,8 +55,8 @@ export function EvidenceCoverageSummary({
                         yet
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        Your approved sources are preserved. No assertions were
-                        produced, and no assessment is available. Close
+                        Your approved documents are preserved. No assertions
+                        were produced, and no assessment is available. Close
                         Inventory, then open Overview to inspect the dossier’s
                         status.
                     </p>
@@ -68,14 +68,14 @@ export function EvidenceCoverageSummary({
                     role="status"
                     className="rounded-xl border border-review/30 bg-review/10 p-4">
                     <p className="text-sm font-medium text-foreground">
-                        Some sources could not be fully retrieved
+                        Some documents could not be fully retrieved
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {summary.frozenSources.partial > 0
-                            ? `${summary.frozenSources.partial} source${summary.frozenSources.partial === 1 ? "" : "s"} returned partial evidence.`
+                            ? `${summary.frozenSources.partial} document${summary.frozenSources.partial === 1 ? "" : "s"} returned partial evidence.`
                             : ""}{" "}
                         {summary.frozenSources.failed > 0
-                            ? `${summary.frozenSources.failed} source${summary.frozenSources.failed === 1 ? "" : "s"} could not be retrieved.`
+                            ? `${summary.frozenSources.failed} document${summary.frozenSources.failed === 1 ? "" : "s"} could not be retrieved.`
                             : ""}{" "}
                         Available evidence remains visible below.
                     </p>

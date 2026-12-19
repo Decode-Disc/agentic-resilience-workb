@@ -42,11 +42,11 @@ for (const theme of ["light", "dark"])
                 await page.clock.runFor(300);
             }
             const input = page.getByRole("textbox", {
-                name: "Ask about the sources",
+                name: "Ask about the documents",
                 exact: true,
             });
             const form = page.getByRole("form", {
-                name: "Message the workbench",
+                name: "Message the Research partner",
             });
             await expect(
                 form.getByRole("button", {

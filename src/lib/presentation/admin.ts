@@ -71,7 +71,7 @@ const CAPABILITY_LABELS: Record<ReadinessEntry["capability"], string> = {
     public_context_search: "Public context search",
     sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
-    source_previews: "Source previews",
+    source_previews: "Document previews",
 };
 
 const CAUSE_COPY: Record<

@@ -46,7 +46,7 @@ for (const theme of ["dark", "light"] as const) {
             ).toHaveCount(0);
             await expect(
                 page.getByRole("textbox", {
-                    name: "Ask about the sources",
+                    name: "Ask about the documents",
                     exact: true,
                 }),
             ).toBeEditable();
@@ -90,7 +90,7 @@ for (const theme of ["dark", "light"] as const) {
                 await page.clock.runFor(300);
             }
             const composer = page.getByRole("textbox", {
-                name: "Ask about the sources",
+                name: "Ask about the documents",
                 exact: true,
             });
             await expect(composer).toHaveValue(

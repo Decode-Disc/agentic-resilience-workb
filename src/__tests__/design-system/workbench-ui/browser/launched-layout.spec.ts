@@ -39,7 +39,7 @@ for (const width of [320, 390, 768]) {
         });
         await expect(dialog).toBeVisible();
         const input = dialog.getByRole("textbox", {
-            name: "Ask about the sources",
+            name: "Ask about the documents",
         });
         await input.fill(
             Array.from(
@@ -94,7 +94,7 @@ for (const width of [320, 390, 768]) {
             await page.setViewportSize({ width: 1440, height: 1000 });
             await expect(readingAnchor).toBeInViewport();
             await expect(
-                page.getByRole("textbox", { name: "Ask about the sources" }),
+                page.getByRole("textbox", { name: "Ask about the documents" }),
             ).toHaveValue("Keep this question while I inspect the progress.");
             await page.setViewportSize({ width, height: 844 });
             await expect(dialog).toBeVisible();
@@ -194,7 +194,7 @@ test("conversation stays on the left and retains its draft across resizing", asy
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto("/?layout=start&screen=launched&theme=dark");
     const input = page.getByRole("textbox", {
-        name: "Ask about the sources",
+        name: "Ask about the documents",
         exact: true,
     });
     await input.fill("Keep this question while I inspect the material.");

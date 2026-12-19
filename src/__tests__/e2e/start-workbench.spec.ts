@@ -256,20 +256,20 @@ for (const viewport of [
             await context.click();
         const contextCard = page.locator(".chat-context-card");
         await contextCard
-            .getByRole("button", { name: "Show sources", exact: true })
+            .getByRole("button", { name: "Show documents", exact: true })
             .click();
         const sourceSearch = contextCard.getByRole("searchbox", {
-            name: "Find a source",
+            name: "Find a document",
         });
         await expect(sourceSearch).toBeVisible();
         await sourceSearch.fill("No source has this illustrative title");
         await expect(
-            contextCard.getByText("No matching source. Try another title."),
+            contextCard.getByText("No matching document. Try another title."),
         ).toBeVisible();
         await sourceSearch.fill("");
         await expect(
             contextCard.getByRole("button", {
-                name: "Inspect source workspace",
+                name: "Inspect documents",
                 exact: true,
             }),
         ).toBeVisible();

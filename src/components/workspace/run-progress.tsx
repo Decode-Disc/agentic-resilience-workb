@@ -151,10 +151,10 @@ export function RunProgress({
                                 : run.lifecycleState ===
                                         "extracting_evidence" ||
                                     run.lifecycleState === "evidence_ready"
-                                  ? "Some research sources were unavailable. Inspect the approved set in Documents and consider any evidence gaps during review."
+                                  ? "Some documents were unavailable. Inspect the approved set in Documents and consider any evidence gaps during review."
                                   : canAddManualSource
-                                    ? "Independent web discovery is unavailable. Filing sources remain available, and you can add a public source manually."
-                                    : "Independent web discovery is unavailable. Filing sources remain available in Documents."}
+                                    ? "Independent web discovery is unavailable. Filings remain available, and you can add a public document manually."
+                                    : "Independent web discovery is unavailable. Filings remain available in Documents."}
                         </p>
                     </div>
                 ) : null}

@@ -17,7 +17,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
     public_context_search: "Public context search",
     sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
-    source_previews: "Source previews",
+    source_previews: "Document previews",
 };
 
 /** One terminal line per capability, for the local-development summary. */

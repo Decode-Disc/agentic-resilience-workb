@@ -230,7 +230,7 @@ test("START compact activities reveal useful material and keep their keyboard di
         ),
     ).toBeVisible();
     await expect(
-        page.getByRole("textbox", { name: "Ask about the sources" }),
+        page.getByRole("textbox", { name: "Ask about the documents" }),
     ).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -315,7 +315,7 @@ for (const theme of ["light", "dark"]) {
                 name: "Refine the framing in your own words",
             });
             const composer = page.getByRole("form", {
-                name: "Message the workbench",
+                name: "Message the Research partner",
             });
             const height = async () =>
                 (await composer.boundingBox())?.height ?? 0;
@@ -375,7 +375,7 @@ for (const width of [390, 1440]) {
         });
         await context.focus();
         await page.keyboard.press("Enter");
-        for (const name of ["Research questions", "Sources"])
+        for (const name of ["Research questions", "Documents"])
             await expect(
                 page
                     .locator(".chat-context-card")
@@ -391,7 +391,7 @@ for (const width of [390, 1440]) {
         await expect(source).toHaveCount(0);
         await page
             .locator(".chat-context-card")
-            .getByRole("button", { name: "Show sources", exact: true })
+            .getByRole("button", { name: "Show documents", exact: true })
             .click();
         await source.click();
         await expect(
@@ -491,7 +491,7 @@ for (const width of [390, 1440])
             }),
         ).toBeVisible();
         const composer = page.getByRole("form", {
-            name: "Message the workbench",
+            name: "Message the Research partner",
         });
         const before = await composer.boundingBox();
         const runWorkControl = async (name: string) => {
@@ -522,7 +522,7 @@ for (const width of [390, 1440])
         await group.click();
         await expect(
             log.getByText(
-                "Filing and earnings candidates listed; contents remain unverified.",
+                "Filing and earnings search results listed; contents remain unverified.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -628,7 +628,7 @@ for (const width of [390, 1440])
                 ),
         ).toBeVisible();
         await expect(
-            page.getByRole("textbox", { name: "Ask about the sources" }),
+            page.getByRole("textbox", { name: "Ask about the documents" }),
         ).toHaveValue("Keep this trial draft.");
         await runWorkControl("Finish illustrative work");
         await expect(group).toHaveAttribute("aria-expanded", "false");

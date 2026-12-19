@@ -42,7 +42,7 @@ export const prototypeClaims = [
         statement:
             "The durability of CCC's orchestration advantage under agent-native insurance workflows is not established publicly.",
         dimension: "Agentic exposure",
-        evidence: "Cross-source evidence review",
+        evidence: "Cross-document evidence review",
         locator: "Coverage gap AR-07",
         counterEvidence:
             "Recent product announcements describe AI functionality but do not establish durable economic control.",

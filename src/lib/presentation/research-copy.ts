@@ -98,7 +98,7 @@ export function sourceAddErrorMessage(error: unknown): string {
         return "This document is already in this dossier.";
     }
     if (code === "candidate_limit") {
-        return "This dossier has reached its source review limit. Review the existing search results before continuing.";
+        return "This dossier has reached its document review limit. Review the existing search results before continuing.";
     }
     if (code === "intake_rate_limited") {
         return "Too many documents were added at once. Wait a moment before trying again.";
@@ -110,7 +110,7 @@ export function sourceAddErrorMessage(error: unknown): string {
         return "This dossier isn't accepting new documents at this stage.";
     }
     if (code === "stale_execution") {
-        return "The dossier changed while this source was being added. Refresh and try again.";
+        return "The dossier changed while this document was being added. Refresh and try again.";
     }
     if (code === "not_authenticated" || code === "not_authorized") {
         return "Your access to this dossier could not be verified. Refresh and try again.";
@@ -148,7 +148,7 @@ export function sourceAddErrorMessage(error: unknown): string {
         return "That document is temporarily unavailable. Try again.";
     }
     if (errorText(error).includes("source candidate limit")) {
-        return "This dossier has reached its source review limit. Review the existing search results before continuing.";
+        return "This dossier has reached its document review limit. Review the existing search results before continuing.";
     }
     return "We couldn't add that document. Try again.";
 }
@@ -161,8 +161,8 @@ const lifecycleLabels = {
     checking_public_evidence: "Checking public evidence",
     awaiting_evidence_sufficiency_review: "Review evidence coverage",
     discovering_sources: "Gathering public documents",
-    awaiting_source_review: "Review source set",
-    corpus_approved: "Source set approved",
+    awaiting_source_review: "Review document set",
+    corpus_approved: "Document set approved",
     extracting_evidence: "Reviewing evidence passages",
     evidence_ready: "Evidence ready for assessment",
     assessing_dimensions: "Preparing dimension assessments",
@@ -201,13 +201,13 @@ const eventLabels = {
     research_plan_created: "Research focus prepared",
     source_discovery_progress: "Public documents reviewed",
     source_recovery_started: "Searching for additional documents",
-    source_recovery_completed: "Source search finished",
+    source_recovery_completed: "Search for documents finished",
     source_preparation_progress: "Documents checked",
-    source_preparation_completed: "Source checks finished",
-    corpus_revision_approved: "Source set approved",
-    corpus_revision_started: "New source revision started",
-    evidence_source_progress: "Evidence source reviewed",
-    claim_generation_paused: "Claim generation paused",
+    source_preparation_completed: "Document checks finished",
+    corpus_revision_approved: "Document set approved",
+    corpus_revision_started: "New document revision started",
+    evidence_source_progress: "Evidence document reviewed",
+    claim_generation_paused: "Assertion extraction paused",
     evidence_ready: "Evidence ready",
 } satisfies Record<RunEvent["type"], string>;
 
@@ -380,13 +380,13 @@ export const evidenceStatusCopy = {
         eyebrow: "Evidence review",
         title: "Evidence is temporarily unavailable",
         description:
-            "Claim generation is not available for this dossier right now. Your approved sources are preserved for when preparation can continue.",
+            "Assertion extraction is not available for this dossier right now. Your approved documents are preserved for when preparation can continue.",
     },
     failed: {
         eyebrow: "Evidence review",
         title: "Evidence could not be prepared",
         description:
-            "Your approved source set is preserved. Review Sources to inspect the collection before trying again.",
+            "Your approved document set is preserved. Review Documents to inspect the collection before trying again.",
     },
 } satisfies Record<
     "ready" | "preparing" | "unavailable" | "failed",
@@ -452,7 +452,7 @@ export function providerErrorLabel(errorCode: string): string {
 
 const checkpointLabels: Record<AdminCheckpointEvent["checkpoint"], string> = {
     evidence_sufficiency_review: "Evidence coverage review",
-    source_review: "Source review",
+    source_review: "Document review",
     assessment_review: "Assessment review",
 };
 

@@ -84,7 +84,7 @@ for (const viewport of [
         await page.getByRole("tab", { name: /^Agent models/ }).click();
         await expect(
             page.getByRole("combobox", {
-                name: "Workbench model",
+                name: "Research partner model",
                 exact: true,
             }),
         ).toContainText("GLM-5.3-Flash");

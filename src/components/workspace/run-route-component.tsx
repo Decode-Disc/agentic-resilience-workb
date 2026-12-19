@@ -53,7 +53,7 @@ function sourcesFallbackCopy(
         return {
             title: "Documents view unavailable for this dossier",
             description:
-                "This dossier was prepared with a source review that is no longer available. Start a new analysis to use the current Documents view.",
+                "This dossier was prepared with a document review that is no longer available. Start a new analysis to use the current Documents view.",
         };
     const presentation = sourcesPhasePresentation(run.sourcesPhase);
     const state = presentation.workState;

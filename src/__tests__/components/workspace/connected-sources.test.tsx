@@ -299,7 +299,7 @@ test("Sources opens on the document matrix without a preparation step", () => {
     ).toBeTruthy();
     expect(screen.getByText("Form 10-K · FY2025")).toBeTruthy();
     expect(
-        screen.queryByRole("button", { name: /Inspect sources/ }),
+        screen.queryByRole("button", { name: /Inspect documents/ }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "Preparation" })).toBeNull();
     expect(document.body.textContent).not.toMatch(rawValues);
@@ -827,7 +827,7 @@ test("on a phone, a source opened from preparation opens straight in its drawer,
             name: "Form 10-K · FY2025",
         });
         fireEvent.click(
-            within(drawer).getByRole("button", { name: "Close source" }),
+            within(drawer).getByRole("button", { name: "Close document" }),
         );
         // Reloading the address afterwards shows the list, not the drawer again.
         await waitFor(() =>

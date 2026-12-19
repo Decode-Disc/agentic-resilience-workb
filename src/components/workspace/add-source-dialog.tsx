@@ -114,7 +114,7 @@ export function AddSourceDialog({
         const candidate = urlInput.trim();
         if (!validatePublicSourceUrl(candidate)) {
             setError(
-                "Enter a valid public source link beginning with https://.",
+                "Enter a valid public document link beginning with https://.",
             );
             return;
         }
@@ -127,7 +127,7 @@ export function AddSourceDialog({
             if (onAdd) {
                 await onAdd(candidate);
                 setUrlInput("");
-                setConfirmation("Source added for your review.");
+                setConfirmation("Document added for your review.");
             } else if (urls && onUrlsChange) {
                 if (urls.includes(candidate)) {
                     setError("This reference has already been added.");
@@ -136,7 +136,7 @@ export function AddSourceDialog({
                 }
                 onUrlsChange([...urls, candidate]);
                 setUrlInput("");
-                setConfirmation("Source added for your review.");
+                setConfirmation("Document added for your review.");
             }
         } catch (caught) {
             setError(sourceAddErrorMessage(caught));
@@ -172,7 +172,7 @@ export function AddSourceDialog({
                                 size={14}
                                 className="opacity-70"
                             />
-                            Public source link
+                            Public document link
                         </Label>
                         <div className="flex flex-col gap-1 sm:flex-row">
                             <InputGroup className="flex-1">
@@ -319,7 +319,7 @@ export function AddSourceDialog({
                                 align="center"
                                 className="max-w-xs text-center">
                                 File upload is not supported in this prototype.
-                                Add only public source links.
+                                Add only public document links.
                             </TooltipContent>
                         </Tooltip>
                     </TooltipProvider>
