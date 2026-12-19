@@ -16,6 +16,7 @@ The [glossary](GLOSSARY.md) owns domain vocabulary. Code identifiers, stored rec
 
 | Glossary term | Earlier name and code identifiers |
 | --- | --- |
+| Research request | research angle, research question in the Overview stage panel; `researchAngle` |
 | Research partner | Workbench, Workbench Agent; agent id `workbench` |
 | Source researcher | Sources, Sources Agent; agent id `sources` |
 | Investigator, Synthesist | Investigation Agent, Synthesis Agent; agent ids `investigation`, `synthesis` |
