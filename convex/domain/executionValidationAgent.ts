@@ -9,6 +9,11 @@ import {
     CHECK_FIXTURE_VALUE,
     SUBMIT_COMPLETION_TOOL,
 } from "@convex/execution/operationNames";
+import {
+    guideToolParameters,
+    WORKING_NOTES_GUIDANCE,
+} from "@convex/execution/toolParameterGuidance";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import {
     validationCompletionValidator,
@@ -35,6 +40,13 @@ export const executionValidationDefinition: AgentDefinition & {
     stateValidator: validationStateValidator,
     resultValidator: validationResultValidator,
     completionValidator: validationCompletionValidator,
+    completionInputZodSchema: guideToolParameters(
+        convexToZod(validationCompletionValidator),
+        {
+            total: { evident: "deterministic fixture sum" },
+            workingNotes: WORKING_NOTES_GUIDANCE,
+        },
+    ),
     operations: validationOperations,
     operationDiagnostic: validationRefusals.diagnostic,
     initialState(scope) {

@@ -392,6 +392,9 @@ const discoveryOrientation = {
     independent: "Prioritize independent material that can test the account.",
 };
 
+/** Parameter guidance for the discovery focus wherever a search tool offers it. */
+export const DISCOVERY_FOCUS_GUIDANCE = `Omit to follow the launch coverage priority. Choose a focus only for a targeted check based on observed gaps. mixed: ${discoveryOrientation.mixed} official: ${discoveryOrientation.official} independent: ${discoveryOrientation.independent}`;
+
 /** Coverage priorities have the same meaning during framing and documentary discovery. */
 export function coveragePresetGuidance(preset?: CoveragePreset) {
     return preset
@@ -449,25 +452,28 @@ export function reconstructQualification(
         : [];
     const changed = new Set<string>();
     for (const [index, change] of input.changes.entries()) {
-        if (
-            change.contributionId !== undefined &&
-            !change.contributionId.trim()
-        )
+        const id = change.contributionId ?? sha256Hex(`${requestKey}:${index}`);
+        const existing = contributions.findIndex((c) => c.id === id);
+        // Contributions are only replaced or appended, so an unobserved or repeated identity is an input mistake, never staleness.
+        if (change.contributionId !== undefined && existing < 0)
             throw executionError("qualification_invalid", [
                 {
                     path: `changes[${index}].contributionId`,
                     expected:
-                        "Omit contributionId for a new contribution; supply a nonblank observed identity for a correction.",
+                        "Omit contributionId for a new contribution; for a correction, supply the observed identity of a contribution of this capture's qualification.",
                 },
             ]);
-        const id = change.contributionId ?? sha256Hex(`${requestKey}:${index}`);
-        const existing = contributions.findIndex((c) => c.id === id);
+        if (changed.has(id))
+            throw executionError("qualification_invalid", [
+                {
+                    path: `changes[${index}].contributionId`,
+                    expected:
+                        "Correct each contribution at most once per submission; combine its changes into one entry.",
+                },
+            ]);
         if (
-            changed.has(id) ||
             (change.contributionId !== undefined &&
-                (existing < 0 ||
-                    contributions[existing]?.version !==
-                        change.expectedVersion)) ||
+                contributions[existing]?.version !== change.expectedVersion) ||
             (change.contributionId === undefined &&
                 change.expectedVersion !== undefined)
         )

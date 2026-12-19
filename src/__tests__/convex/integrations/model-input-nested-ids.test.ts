@@ -87,7 +87,7 @@ test("Workbench v21 describes framing scope, candidate membership and the active
     });
 });
 
-test("initial and established v21 framing projections bind one active message and preserve the canonical stored input fields", () => {
+test("initial and established v21 framing projections bind one active message and preserve the canonical stored input fields", async () => {
     const definition = getAgentDefinition("workbench_v1");
     const q = {
         id: "control",
@@ -110,9 +110,29 @@ test("initial and established v21 framing projections bind one active message an
                 conversationInstructions: { messages },
             }).adjust_framing;
             assert(tool?.inputZodSchema);
-            expect(tool.description).toContain(
-                "Keep company and event claims out of the rationale.",
-            );
+            expect(tool.description).not.toContain("rationale");
+            expect(
+                await agentOperationInputSchema(tool).jsonSchema,
+            ).toMatchObject({
+                properties: {
+                    content: {
+                        properties: {
+                            questions: {
+                                items: {
+                                    properties: {
+                                        rationale: {
+                                            description:
+                                                expect.stringContaining(
+                                                    "Keep company and event claims out of it.",
+                                                ),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            });
             const candidate = {
                 kind: "unresolved_event",
                 activityExcerpt: "Ordering",

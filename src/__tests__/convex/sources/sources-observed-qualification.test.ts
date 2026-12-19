@@ -7,11 +7,11 @@ import {
     agentOperationInputSchema,
     piInputProfileKey,
 } from "@convex/integrations/modelInput";
-import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import {
     modelConfigurationKey,
     recommendedReasoningEffort,
 } from "@convex/integrations/modelRouting";
+import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import { prepareNativeProfiles } from "@convex/integrations/piModelProfiles";
 import {
     SOURCES_MAX_EVIDENCE_REFERENCES,
@@ -76,7 +76,7 @@ test("the offered Sources tool states its existing contribution capacity before 
     );
 });
 
-test("Sources matches acquire_document and qualification guidance to runtime acceptance", () => {
+test("Sources matches acquire_document and qualification guidance to runtime acceptance", async () => {
     const v11 = getAgentDefinition("sources_v1");
     expect(v11.operations.acquire_document).toBeDefined();
     const v11AcquireDescription =
@@ -101,7 +101,7 @@ test("Sources matches acquire_document and qualification guidance to runtime acc
             "expectedTaskId",
         );
         expect(observedTool.description).toContain(
-            "Omit expectedTaskId and expectedVersion; the harness binds versions",
+            "The harness binds versions from this invocation's observed qualification",
         );
     }
 
@@ -116,10 +116,30 @@ test("Sources matches acquire_document and qualification guidance to runtime acc
             unmarkedChanges.element.kind === "object",
     );
     expect(unmarkedChanges.element.fields).toHaveProperty("expectedVersion");
-    expect(unmarkedTool.description).toContain(
-        "Supply expectedTaskId as the observed task ID or null for the first qualification; supply the observed expectedVersion when correcting a contribution and omit it when adding one",
-    );
+    expect(unmarkedTool.description).not.toContain("expectedTaskId");
     expect(unmarkedTool.description).not.toContain("The harness binds");
+    expect(
+        await agentOperationInputSchema(unmarkedTool).jsonSchema,
+    ).toMatchObject({
+        properties: {
+            expectedTaskId: {
+                description: expect.stringContaining(
+                    "or null for its first qualification",
+                ),
+            },
+            changes: {
+                items: {
+                    properties: {
+                        expectedVersion: {
+                            description: expect.stringContaining(
+                                "omit when adding a contribution",
+                            ),
+                        },
+                    },
+                },
+            },
+        },
+    });
 
     expect(v11.instructions).toContain(
         "follow the version-field contract exposed by submit_documentary_qualification",
@@ -273,6 +293,22 @@ test("Sources qualification tool schema declares minItems and maxItems on change
             description: metadata.description,
             parameters: await metadata.parameters,
         };
+        expect(piTool.description).not.toContain("contributionId");
+        expect(piTool.parameters).toMatchObject({
+            properties: {
+                changes: {
+                    items: {
+                        properties: {
+                            contributionId: {
+                                description: expect.stringContaining(
+                                    "Omit for a new contribution",
+                                ),
+                            },
+                        },
+                    },
+                },
+            },
+        });
         const callForCount = (count: number) => ({
             type: "toolCall" as const,
             id: `call-${entry.variant}-${count}`,

@@ -143,6 +143,8 @@ export type AgentDefinition = {
     stateValidator: Validator<AgentState, "required", string>;
     resultValidator: Validator<AgentResult, "required", string>;
     completionValidator: Validator<AgentCompletion, "required", string>;
+    /** Model-facing schema of the native completion tool, carrying its parameter guidance; it must accept what `completionValidator` accepts. */
+    completionInputZodSchema?: import("zod").ZodObject;
     operations: Record<string, AgentOperationDefinition>;
     initialState(scope: AgentScope): {
         state: AgentState;
@@ -284,7 +286,12 @@ function isObjectCompletionValidator(
 export function agentToolSchemas(
     definition: Pick<AgentDefinition, "operations" | "modelOperation"> &
         Partial<
-            Pick<AgentDefinition, "completionTransport" | "completionValidator">
+            Pick<
+                AgentDefinition,
+                | "completionTransport"
+                | "completionValidator"
+                | "completionInputZodSchema"
+            >
         >,
     snapshot?: unknown,
     variant?: Record<string, AgentToolProjection>,
@@ -330,6 +337,9 @@ export function agentToolSchemas(
         tools[SUBMIT_COMPLETION_TOOL] = {
             description: SUBMIT_COMPLETION_DESCRIPTION,
             inputValidator: completionValidator,
+            ...(definition.completionInputZodSchema
+                ? { inputZodSchema: definition.completionInputZodSchema }
+                : {}),
             resultContractKey: operationResultKey(
                 submitCompletionResultValidator,
             ),

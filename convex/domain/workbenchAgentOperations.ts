@@ -34,7 +34,9 @@ import {
     operationResultValidator,
     validateOperationValue,
 } from "@convex/execution/operationResults";
+import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import { documentaryRefusals } from "./documentaryRefusals";
 import { isUnresolvedEvent } from "./framingCondition";
@@ -53,7 +55,7 @@ import {
     framingPublicReferences,
 } from "./framingProvenance";
 import { savedMaterialOperations } from "./savedMaterialAgentOperations";
-import { readPreparedNeed } from "./sources";
+import { DISCOVERY_FOCUS_GUIDANCE, readPreparedNeed } from "./sources";
 import { preparedNeedInspectionValidator } from "./sourcesContracts";
 import { executionStatusValidator } from "./validators";
 import {
@@ -360,8 +362,14 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
     effectKind: "read",
     version: 1,
     description:
-        "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Choose needId from documentaryPreparation.needReferences. Context previews are incomplete; this operation does not retrieve source passages or start research.",
+        "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
     inputValidator: consultPreparedMaterialInput,
+    inputZodSchema: guideToolParameters(
+        convexToZod(consultPreparedMaterialInput),
+        {
+            needId: "An observed need identity from documentaryPreparation.needReferences.",
+        },
+    ),
     resultValidator: operationResultValidator(preparedNeedInspectionValidator),
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, runId) {
@@ -432,6 +440,9 @@ const requestApprovalOperation: NamedAgentOperation<typeof REQUEST_APPROVAL> =
         ...instructionBehavior,
         version: 1,
         inputValidator: requestApprovalInput,
+        inputZodSchema: guideToolParameters(convexToZod(requestApprovalInput), {
+            action: "The research action you inferred from the person's message.",
+        }),
         resultValidator: operationResultValidator(
             requestApprovalResultValidator,
         ),
@@ -573,6 +584,10 @@ const searchPublicContextOperation: NamedAgentOperation<
     description:
         "Discover public leads about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Candidates are not evidence.",
     inputValidator: publicSearchInput,
+    inputZodSchema: guideToolParameters(convexToZod(publicSearchInput), {
+        query: "Public web search terms about the confirmed company.",
+        focus: DISCOVERY_FOCUS_GUIDANCE,
+    }),
     resultValidator: operationResultValidator(publicSearchOutcomeValidator),
     async validateOutcome(request, outcome, ctx) {
         if (outcome.kind !== "success") return outcome;

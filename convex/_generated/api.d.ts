@@ -199,6 +199,7 @@ import type * as execution_researchControlCore from "../execution/researchContro
 import type * as execution_retainedText from "../execution/retainedText.js";
 import type * as execution_simulation from "../execution/simulation.js";
 import type * as execution_tableValidators from "../execution/tableValidators.js";
+import type * as execution_toolParameterGuidance from "../execution/toolParameterGuidance.js";
 import type * as fixtureManifestStore from "../fixtureManifestStore.js";
 import type * as fixtures_browserModelMetadata from "../fixtures/browserModelMetadata.js";
 import type * as fixtures_cccShowcase from "../fixtures/cccShowcase.js";
@@ -236,6 +237,7 @@ import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRe
 import type * as integrations_previewConfiguration from "../integrations/previewConfiguration.js";
 import type * as integrations_publicPdfEvidence from "../integrations/publicPdfEvidence.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
+import type * as integrations_responseContract from "../integrations/responseContract.js";
 import type * as integrations_sec from "../integrations/sec.js";
 import type * as integrations_secEvidence from "../integrations/secEvidence.js";
 import type * as integrations_showcaseClaimAdapter from "../integrations/showcaseClaimAdapter.js";
@@ -501,6 +503,7 @@ declare const fullApi: ApiFromModules<{
   "execution/retainedText": typeof execution_retainedText;
   "execution/simulation": typeof execution_simulation;
   "execution/tableValidators": typeof execution_tableValidators;
+  "execution/toolParameterGuidance": typeof execution_toolParameterGuidance;
   fixtureManifestStore: typeof fixtureManifestStore;
   "fixtures/browserModelMetadata": typeof fixtures_browserModelMetadata;
   "fixtures/cccShowcase": typeof fixtures_cccShowcase;
@@ -538,6 +541,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/previewConfiguration": typeof integrations_previewConfiguration;
   "integrations/publicPdfEvidence": typeof integrations_publicPdfEvidence;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
+  "integrations/responseContract": typeof integrations_responseContract;
   "integrations/sec": typeof integrations_sec;
   "integrations/secEvidence": typeof integrations_secEvidence;
   "integrations/showcaseClaimAdapter": typeof integrations_showcaseClaimAdapter;
