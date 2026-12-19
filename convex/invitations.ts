@@ -231,12 +231,18 @@ export const consumeClaimAttempt = internalMutation({
     args: { authUserId: v.id("users") },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const globalStatus = await rateLimiter.limit(
-            ctx,
-            "invitationClaimGlobal",
-        );
-        if (!globalStatus.ok) {
-            throw new Error("Too many access code attempts. Try again later.");
+        // The global window guards an exposed deployment against enumerating four-digit codes. A loopback deployment is
+        // reachable only from the developer's machine, where browser tests and qualification runs admit many sessions.
+        if (!isLoopbackDeployment()) {
+            const globalStatus = await rateLimiter.limit(
+                ctx,
+                "invitationClaimGlobal",
+            );
+            if (!globalStatus.ok) {
+                throw new Error(
+                    "Too many access code attempts. Try again later.",
+                );
+            }
         }
 
         const perUserStatus = await rateLimiter.limit(

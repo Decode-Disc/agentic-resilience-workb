@@ -324,7 +324,7 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 
 | Boundary | Accepted limit |
 | --- | --- |
-| Access attempts | 5 per anonymous identity and 25 deployment-wide per 15 minutes. |
+| Access attempts | 5 per anonymous identity and 25 deployment-wide per 15 minutes; the deployment-wide window applies only to non-loopback deployments, so local browser tests and qualifications are not throttled. |
 | Ranked company search | 40 search results, locally paginated from 1 immutable result. |
 | Website enrichment | 30-day cache; max 5 metadata results; 3 displayed + selected/session; 12/session & 25/deployment per 15m; 1 attempt, 5s timeout. |
 | Visual preview | 1 h cache; 2 renders per visitor/run/source per 30 s. |

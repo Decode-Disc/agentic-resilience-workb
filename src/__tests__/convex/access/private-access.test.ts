@@ -4,7 +4,7 @@ import { digestInvitationCode } from "@convex/domain/invitationCodes";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 
 const modules = import.meta.glob("/convex/**/*.ts");
@@ -308,6 +308,7 @@ test("access codes reject values outside the four-digit contract", async () => {
 });
 
 test("access codes lock one anonymous session after five failed attempts", async () => {
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     process.env.INVITATION_CODE_PEPPER = invitationPepper;
@@ -328,6 +329,59 @@ test("access codes lock one anonymous session after five failed attempts", async
     await expect(
         user.action(claimInvitation, { code: invitationCodes[1] ?? "" }),
     ).rejects.toThrow("Too many access code attempts");
+});
+
+async function claimFromFreshSessions(
+    t: ReturnType<typeof convexTest>,
+    count: number,
+) {
+    const outcomes: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+        const userId = await t.run((ctx) =>
+            ctx.db.insert("users", { isAnonymous: true }),
+        );
+        const user = t.withIdentity({ subject: `${userId}|session` });
+        outcomes.push(
+            await user.action(claimInvitation, { code: "0101" }).then(
+                () => "claimed",
+                (error: Error) => error.message,
+            ),
+        );
+    }
+    return outcomes;
+}
+
+test("an exposed deployment refuses access code attempts beyond the global window", async () => {
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://example.convex.cloud");
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    process.env.INVITATION_CODE_PEPPER = invitationPepper;
+    await t.mutation(seedInvitations, {
+        invitations: await buildInvitationSeed(),
+    });
+
+    const outcomes = await claimFromFreshSessions(t, 26);
+
+    expect(outcomes.slice(0, 25)).toEqual(
+        Array(25).fill(expect.stringContaining("Access code is not available")),
+    );
+    expect(outcomes[25]).toContain("Too many access code attempts");
+});
+
+test("a local deployment admits access code attempts from many sessions without the global window", async () => {
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    process.env.INVITATION_CODE_PEPPER = invitationPepper;
+    await t.mutation(seedInvitations, {
+        invitations: await buildInvitationSeed(),
+    });
+
+    const outcomes = await claimFromFreshSessions(t, 26);
+
+    expect(outcomes).toEqual(
+        Array(26).fill(expect.stringContaining("Access code is not available")),
+    );
 });
 
 test("an expired preflight cannot consume quota or create a run", async () => {
