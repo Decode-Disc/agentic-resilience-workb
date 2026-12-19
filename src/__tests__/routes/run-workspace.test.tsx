@@ -65,7 +65,7 @@ describe("production run workspace", () => {
         );
         expect(
             screen
-                .getByRole("link", { name: "Sources" })
+                .getByRole("link", { name: "Documents" })
                 .getAttribute("aria-current"),
         ).toBe("page");
         expect(screen.getByRole("link", { name: "Overview" })).toBeTruthy();
@@ -85,9 +85,9 @@ describe("production run workspace", () => {
         render(
             <WorkspaceNavigation runId={"run-1" as never} section="sources" />,
         );
-        const sources = screen.getByRole("link", { name: "Sources" });
+        const sources = screen.getByRole("link", { name: "Documents" });
         expect(sources.getAttribute("aria-current")).toBe("page");
-        expect(sources.textContent).toContain("Sources");
+        expect(sources.textContent).toContain("Documents");
         // Other sections stay reachable by icon; their names remain accessible.
         expect(screen.getByRole("link", { name: "Overview" }).textContent).toBe(
             "",

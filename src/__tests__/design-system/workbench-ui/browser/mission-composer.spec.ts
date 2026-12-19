@@ -33,7 +33,7 @@ for (const [width, height] of [
             "Do not restart or change the research.\nWhat usable documentary material is available,\nand what remains unfinished?",
         );
         const mission = page.getByRole("button", {
-            name: "Inspect Sources Agent mission: Documentary preparation",
+            name: "Inspect Source researcher mission: Source preparation",
             exact: true,
         });
         await expect(mission).toBeVisible();
@@ -68,7 +68,7 @@ for (const [width, height] of [
         await expect(
             page
                 .getByRole("region", {
-                    name: "Sources Agent · Documentary preparation",
+                    name: "Source researcher · Source preparation",
                     exact: true,
                 })
                 .getByText("Find company reporting", { exact: true }),

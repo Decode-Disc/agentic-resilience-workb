@@ -11,7 +11,7 @@ const scratch =
 const raw =
     /approval_|sources_time_limit|execution_time_limit|stale_execution|_research\b/;
 
-const CARD_TITLE = "The Sources Agent reached its time limit";
+const CARD_TITLE = "The Source researcher reached its time limit";
 const TIME_LIMIT_CHOICES = [
     "Use what's prepared",
     "Continue preparation",
@@ -239,7 +239,7 @@ test("using what's prepared settles a limited run without a grant at 1440px", as
     await fixture("settleSourcesFixture", runId, fixtureKey);
     await expect(
         page.getByText(
-            "The Sources Agent stopped here because you chose to use what was prepared.",
+            "The Source researcher stopped here because you chose to use what was prepared.",
             { exact: false },
         ),
     ).toBeVisible({ timeout: 30000 });

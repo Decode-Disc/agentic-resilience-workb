@@ -28,7 +28,7 @@ import {
     totalSources,
 } from "./sources-fixture-data";
 
-// The document matrix is the Sources landing; the preparation result lives in Progress.
+// The document matrix is the Documents landing; the preparation result lives in Progress.
 export const sourcesScreenNames = ["matrix", "reader"] as const;
 export type SourcesScreenName = (typeof sourcesScreenNames)[number];
 
@@ -68,7 +68,7 @@ function PreviewSectionNavigation({
                 },
                 {
                     key: "sources",
-                    label: "Sources",
+                    label: "Documents",
                     current: true,
                     render: <button type="button" />,
                 },
@@ -84,7 +84,7 @@ function PreviewSectionNavigation({
     );
 }
 
-/** Sources workflow screens with illustrative data and local interactions only. */
+/** Documents workflow screens with illustrative data and local interactions only. */
 export function SourcesScreenPreview({
     name,
     theme,

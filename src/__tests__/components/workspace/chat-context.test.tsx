@@ -44,10 +44,10 @@ it("shows scope, program and sources together without drill-down views", async (
     ).toEqual(["Q1Position", "Q2Switching"]);
     // Without a destination, the labels are an index, not commands.
     expect(program.getAllByRole("button")).toEqual([showQuestions]);
-    const sources = within(card.getByRole("region", { name: "Sources" }));
+    const sources = within(card.getByRole("region", { name: "Documents" }));
     expect(sources.getByText("1 reference")).toBeTruthy();
     expect(sources.queryByText("One supplied reference.")).toBeNull();
-    fireEvent.click(sources.getByRole("button", { name: "Show sources" }));
+    fireEvent.click(sources.getByRole("button", { name: "Show documents" }));
     expect(await sources.findByText("One supplied reference.")).toBeTruthy();
     expect(
         card.queryByRole("button", { name: "Back to research context" }),

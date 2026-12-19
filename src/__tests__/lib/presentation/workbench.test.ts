@@ -98,7 +98,7 @@ test("an unavailable Workbench model is explained without assuming the dossier i
     ]) {
         const copy = workbenchFailureCopy(code);
         expect(copy).toBe(
-            "The Workbench Agent cannot respond right now. Your dossier and messages are saved; send your message again later.",
+            "The Research partner cannot respond right now. Your dossier and messages are saved; send your message again later.",
         );
         expect(copy).not.toMatch(/framing|route|configuration|paid/i);
     }

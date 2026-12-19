@@ -294,7 +294,7 @@ test("Sources opens on the document matrix without a preparation step", () => {
     renderSources();
     expect(
         screen.getByRole("heading", {
-            name: "Sources, captures and contributions",
+            name: "Documents, captures and contributions",
         }),
     ).toBeTruthy();
     expect(screen.getByText("Form 10-K · FY2025")).toBeTruthy();
@@ -403,7 +403,7 @@ test("the Progress Sources result accounts for every candidate and names conflic
     expect(screen.getByText("SEC filings")).toBeTruthy();
     expect(
         screen.getByText(
-            "Sources assessment: No usable independent material found",
+            "Source preparation assessment: No usable independent material found",
         ),
     ).toBeTruthy();
     expect(document.body.textContent).not.toMatch(
@@ -421,7 +421,7 @@ test("the Progress Sources result accounts for every candidate and names conflic
     ).toBeTruthy();
     expect(screen.getByText("1 captured, not retained")).toBeTruthy();
     expect(
-        screen.getByText("4 candidates without an available capture"),
+        screen.getByText("4 search results without an available capture"),
     ).toBeTruthy();
     expect(
         screen.getByText("1 contribution in documentary conflict"),
@@ -453,7 +453,7 @@ test("the matrix keeps reading, documentary contributions and selection separate
     const { onSearchChange } = renderSources({
         search: { sourcesView: "matrix" },
     });
-    const table = screen.getByRole("table", { name: "Source matrix" });
+    const table = screen.getByRole("table", { name: "Document matrix" });
     const annual = within(table)
         .getByRole("button", { name: "Form 10-K · FY2025" })
         .closest("tr");
@@ -470,7 +470,7 @@ test("the matrix keeps reading, documentary contributions and selection separate
     expect(screen.getByText("Capturing")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(rawValues);
     fireEvent.change(
-        screen.getByRole("searchbox", { name: "Search sources" }),
+        screen.getByRole("searchbox", { name: "Search documents" }),
         {
             target: { value: "blog" },
         },
@@ -947,9 +947,9 @@ test("the Progress Sources result states the current stop once and keeps a diffe
         materialOutcome: "partial",
         research: { ...overview.research, status: "paused" },
         researchSummary:
-            "Research is paused. Recorded stop: The Sources Agent stopped because its model response could not be used.",
+            "Research is paused. Recorded stop: The Source researcher stopped because its model response could not be used.",
         currentStop:
-            "The Sources Agent stopped because its model response could not be used.",
+            "The Source researcher stopped because its model response could not be used.",
         needs: overview.needs.map((need) => ({
             ...need,
             outcome: "unfinished",
@@ -1369,7 +1369,7 @@ test("the disclosure withholds raw identifiers and placeholder explanations", ()
     expect(copy).toContain(
         "No readable explanation was recorded for this earlier decision.",
     );
-    expect(copy).toContain("Objection details unavailable.");
+    expect(copy).toContain("Restriction details unavailable.");
 });
 
 const twoPassageReading = (prior: Earlier): Reading => {

@@ -137,8 +137,8 @@ function WorkEntries({
             ))}
             {!condensed && (
                 <span className="cm-work-note">
-                    {research ? "Documentary preparation" : "Research framing"}{" "}
-                    · illustrative state
+                    {research ? "Source preparation" : "Research framing"} ·
+                    illustrative state
                 </span>
             )}
         </div>
@@ -459,7 +459,10 @@ function MockConversation({
                             ) : (
                                 <div className="cm-research-banner">
                                     <span className="cm-pending-state" />
-                                    <span>Sources is preparing material</span>
+                                    <span>
+                                        The Source researcher is preparing
+                                        material
+                                    </span>
                                     <span>Discussion remains available</span>
                                 </div>
                             )}

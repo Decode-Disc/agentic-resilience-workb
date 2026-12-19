@@ -1654,11 +1654,13 @@ function SourcesStateGlyph({ mark }: { mark: SourcesStateMark }) {
  */
 export function StageOverview({
     question,
+    scope,
     questions = [],
     uncertainty,
     stages,
 }: {
     question: string;
+    scope: string;
     questions?: readonly StartFramingQuestion[];
     uncertainty?: FramingUncertainty;
     stages: readonly DossierStage[];
@@ -1684,7 +1686,7 @@ export function StageOverview({
                         <span>{`${program.count} ${program.count === 1 ? "question" : "questions"}`}</span>
                     )}
                     <FramingDialog
-                        scope={question}
+                        scope={scope}
                         questions={questions}
                         uncertainty={uncertainty}
                     />

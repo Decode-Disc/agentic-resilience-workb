@@ -98,7 +98,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         const sourceUrl = `/workspace/${source.runId}?section=sources&view=inspect&coverage=official_commercial_terms`;
         await page.goto(sourceUrl);
         await expect(
-            navigation.getByRole("link", { name: "Sources", exact: true }),
+            navigation.getByRole("link", { name: "Documents", exact: true }),
         ).toHaveAttribute("aria-current", "page");
         await dock.click();
         await expect(inventory).toBeVisible();

@@ -43,7 +43,7 @@ test("a handoff completes Sources without opening unavailable stages", () => {
 test("stage labels reuse the workspace section names", () => {
     expect(dossierStages("collecting").map((stage) => stage.label)).toEqual([
         "Framing",
-        "Sources",
+        "Source preparation",
         "Investigation",
         "Synthesis",
     ]);

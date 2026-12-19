@@ -120,7 +120,7 @@ test("source preparation belongs to the same history and survives completion and
     await page.keyboard.press("Escape");
     await expect(turn).toHaveAttribute("data-state", "completed");
     const group = turn.getByRole("button", {
-        name: "Inspect Sources Agent mission: Documentary preparation",
+        name: "Inspect Source researcher mission: Source preparation",
     });
     await expect(group).toHaveAttribute("aria-expanded", "false");
     await expect(log).toContainText("Material ready for examination");

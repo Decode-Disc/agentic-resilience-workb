@@ -97,7 +97,7 @@ for (const theme of ["light", "dark"])
             await expect(queue).toBeVisible();
             await expect(
                 page.getByRole("log").getByRole("status", {
-                    name: "Sources Agent mission status",
+                    name: "Source researcher mission status",
                 }),
             ).toContainText("Working");
             await input.fill("");

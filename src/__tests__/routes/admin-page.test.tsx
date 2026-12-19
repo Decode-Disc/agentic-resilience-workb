@@ -1220,7 +1220,7 @@ test("budget sections start closed with summaries; editing marks the section cha
     expect(screen.getByText("15 min")).toBeTruthy();
     expect(screen.queryByLabelText("Acquisitions")).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: /Sources preparation/ }),
+        screen.getByRole("button", { name: /Source preparation(?! envelope)/ }),
     );
     fireEvent.change(screen.getByLabelText("Preparation window (minutes)"), {
         target: { value: "20" },
@@ -1265,7 +1265,7 @@ test("editing only the window sends only the window", async () => {
         await screen.findByRole("button", { name: "Edit budgets" }),
     );
     fireEvent.click(
-        screen.getByRole("button", { name: /Sources preparation/ }),
+        screen.getByRole("button", { name: /Source preparation(?! envelope)/ }),
     );
     fireEvent.change(screen.getByLabelText("Preparation window (minutes)"), {
         target: { value: "20" },
@@ -1312,7 +1312,9 @@ test("an out-of-bounds budget shows an inline error and makes no call", async ()
     fireEvent.click(
         await screen.findByRole("button", { name: "Edit budgets" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Sources envelope/ }));
+    fireEvent.click(
+        screen.getByRole("button", { name: /Source preparation envelope/ }),
+    );
     fireEvent.change(screen.getByLabelText("Acquisitions"), {
         target: { value: "61" },
     });
@@ -1322,7 +1324,9 @@ test("an out-of-bounds budget shows an inline error and makes no call", async ()
         ),
     ).toBeTruthy();
     // A section with a field error stays open even when its header is clicked.
-    fireEvent.click(screen.getByRole("button", { name: /Sources envelope/ }));
+    fireEvent.click(
+        screen.getByRole("button", { name: /Source preparation envelope/ }),
+    );
     expect(screen.getByLabelText("Acquisitions")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
         "disabled",

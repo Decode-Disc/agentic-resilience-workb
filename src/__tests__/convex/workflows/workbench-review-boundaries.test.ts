@@ -56,7 +56,7 @@ async function framedDiscovery() {
     };
 }
 
-test("Workbench cannot start documentary preparation while qualification is disabled", async () => {
+test("Workbench cannot start source preparation while qualification is disabled", async () => {
     const network = vi.fn(() => {
         throw new Error("Unexpected external I/O");
     });

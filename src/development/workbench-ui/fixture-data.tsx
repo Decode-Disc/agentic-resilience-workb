@@ -105,7 +105,7 @@ export const matrixRows: (MatrixRow & { changedAt: number })[] = [
         useDetails: {
             Q1: {
                 rationale:
-                    "Insurer-owned rules limit the claim that running the workflow establishes decision authority.",
+                    "Insurer-owned rules limit the assertion that running the workflow establishes decision authority.",
                 control: <Badge tone="counter">Contested</Badge>,
                 limitation:
                     "The boundary between insurer decisions and platform execution still needs reconciliation.",

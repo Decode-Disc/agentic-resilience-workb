@@ -23,7 +23,7 @@ export function StartAngleSuggestions({
     return (
         <section
             className={styles.angles}
-            aria-label="Suggested research angles">
+            aria-label="Suggested research requests">
             <div
                 className={styles.angleList}
                 data-expanded={expanded || undefined}>
@@ -48,7 +48,7 @@ export function StartAngleSuggestions({
                     <button
                         type="button"
                         className={styles.moreAngles}
-                        aria-label={`Show ${hiddenCount} more ${hiddenCount === 1 ? "angle" : "angles"}`}
+                        aria-label={`Show ${hiddenCount} more ${hiddenCount === 1 ? "request" : "requests"}`}
                         onClick={() => {
                             flushSync(() => setExpanded(true));
                             firstHidden.current?.focus();

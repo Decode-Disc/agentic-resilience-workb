@@ -29,7 +29,7 @@ type StudyState = ConversationWorkItem["state"];
 type StudyStep = { label: string; detail: string };
 const scenarios: Record<string, { title: string; steps: StudyStep[] }> = {
     sources: {
-        title: "Documentary preparation",
+        title: "Source preparation",
         steps: [
             {
                 label: "Find company reporting",

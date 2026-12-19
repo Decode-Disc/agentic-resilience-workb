@@ -67,9 +67,9 @@ export const MODEL_AGENTS: Record<
     Infer<typeof modelAgent>,
     { label: string; implemented: boolean }
 > = {
-    workbench: { label: "Workbench", implemented: true },
+    workbench: { label: "Research partner", implemented: true },
     sources: {
-        label: "Sources · documentary preparation",
+        label: "Source researcher",
         implemented: true,
     },
     investigation: { label: "Investigation", implemented: false },

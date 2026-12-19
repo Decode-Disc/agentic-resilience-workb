@@ -126,7 +126,7 @@ test("does not advertise manual source intake after corpus approval", () => {
     ).toBeNull();
     expect(
         screen.getByText(
-            /Independent web discovery is unavailable\. Filing sources remain available in Sources\./i,
+            /Independent web discovery is unavailable\. Filing sources remain available in Documents\./i,
         ),
     ).toBeTruthy();
 });
@@ -163,7 +163,7 @@ test.each([
     expect(screen.getByText(title)).toBeTruthy();
     expect(
         screen.getByText(
-            "Some research sources were unavailable. Inspect the approved set in Sources and consider any evidence gaps during review.",
+            "Some research sources were unavailable. Inspect the approved set in Documents and consider any evidence gaps during review.",
         ),
     ).toBeTruthy();
     expect(
@@ -196,7 +196,7 @@ test("a run that failed before Sources prepared material is reported as stopped,
     render(<RunRouteComponent runId={"run-1" as never} section="sources" />);
     expect(
         screen.getByRole("heading", {
-            name: "Documentary preparation stopped",
+            name: "Source preparation stopped",
         }),
     ).toBeTruthy();
     expect(screen.queryByText(/Preparing documentary sources/)).toBeNull();

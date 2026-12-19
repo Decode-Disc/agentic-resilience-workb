@@ -426,7 +426,7 @@ const operationTitles: Partial<
     adjust_framing: "Adjust the research program",
     consult_run_state: "Inspect dossier progress",
     consult_mission_state: "Inspect recorded work",
-    consult_prepared_material: "Inspect documentary preparation",
+    consult_prepared_material: "Inspect Source preparation",
     check_response_coherence: "Check response consistency",
     consult_conversation: "Read earlier conversation",
     search_available_material: "Search retained documentary material",

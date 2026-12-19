@@ -18,8 +18,8 @@ import { readerContributions, readerPages } from "./fixture-data";
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
     summary:
-        "29 documents retained across 8 documentary needs. 1 need found no public document. 2 needs have unfinished work.",
-    stop: "The Sources Agent stopped because its time window ended.",
+        "29 documents retained across 8 documentary needs. 1 need found no public document. 2 needs have unperformed work.",
+    stop: "The Source researcher stopped because its time window ended.",
     description:
         "A shared foundation plus searches aimed at Q1–Q4. Each source is collected once and reused by every question.",
     collect: {
@@ -737,7 +737,7 @@ function additionalSources(): IllustrativeSource[] {
             "Third-party",
             "full",
             [documentaryContributionSegment("attributed_argument", 1)],
-            "Unattributed claims",
+            "Unattributed assertions",
         ),
     ];
 }
@@ -927,7 +927,7 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         relationship: "Regulator",
         reading: "unavailable",
         restriction: "Failed capture, not irrelevance",
-        control: <Badge tone="dashed">Unfinished</Badge>,
+        control: <Badge tone="dashed">Unperformed</Badge>,
         document: {
             meta: "public register · capture unavailable",
             pages: [],

@@ -340,7 +340,7 @@ test("START a specific request receives a framing directly and needs an explicit
     );
     await expect(
         page.getByRole("log").getByRole("article", {
-            name: "Workbench Agent message",
+            name: "Research partner message",
             exact: true,
         }),
     ).toBeVisible();

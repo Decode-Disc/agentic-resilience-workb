@@ -78,7 +78,7 @@ test("each accepted condition raises one item, in priority order", () => {
         title: "GLM-5.3-Flash needs an update",
         action: { kind: "refresh_model", catalogId: "glm" },
     });
-    expect(items[1]?.detail).toContain("Workbench Agent");
+    expect(items[1]?.detail).toContain("Research partner");
     expect(items[2]).toMatchObject({
         title: "ServiceNow, Inc. stopped with a failure",
         action: { kind: "open_dossier", runId: "run-1" },

@@ -26,7 +26,7 @@ const BLOCK_COPY: Record<string, string> = {
     sources_configuration_unavailable:
         "The research configuration for this step is unavailable. Review your current dossier before trying again.",
     sources_capacity_exhausted:
-        "The documentary preparation capacity for this dossier has been reached.",
+        "The source preparation capacity for this dossier has been reached.",
     sources_time_limit_decision:
         "A preparation decision is required before research can continue.",
     human_prerequisite_required:

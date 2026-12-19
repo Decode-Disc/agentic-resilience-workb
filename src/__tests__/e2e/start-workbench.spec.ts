@@ -81,7 +81,7 @@ for (const viewport of [
         }
         const workDetails = page
             .getByRole("button", {
-                name: "Inspect work for this turn",
+                name: "Inspect work for this reply",
                 exact: true,
             })
             .first();

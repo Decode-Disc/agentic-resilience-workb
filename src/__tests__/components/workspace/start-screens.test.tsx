@@ -77,7 +77,7 @@ describe("Start presentation without backend providers", () => {
         );
 
         fireEvent.click(
-            screen.getByRole("button", { name: "Show 2 more angles" }),
+            screen.getByRole("button", { name: "Show 2 more requests" }),
         );
 
         expect(screen.queryByRole("button", { name: /more angle/ })).toBeNull();

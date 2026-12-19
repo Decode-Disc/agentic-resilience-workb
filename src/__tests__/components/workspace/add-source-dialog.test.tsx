@@ -59,8 +59,8 @@ describe("AddSourceDialog", () => {
     test.each([
         ["duplicate_source", /already in this dossier/i],
         ["intake_rate_limited", /wait a moment before trying again/i],
-        ["preparation_expired", /add this source again before starting/i],
-        ["dossier_not_accepting_sources", /isn't accepting new sources/i],
+        ["preparation_expired", /add this document again before starting/i],
+        ["dossier_not_accepting_sources", /isn't accepting new documents/i],
     ])("renders safe copy for %s", async (code, expectedMessage) => {
         render(
             <AddSourceDialog
@@ -99,7 +99,7 @@ describe("AddSourceDialog", () => {
 
         expect(await screen.findByRole("dialog")).toBeTruthy();
         expect(
-            screen.getByRole("heading", { name: /Add public sources/i }),
+            screen.getByRole("heading", { name: /Add public documents/i }),
         ).toBeTruthy();
     });
 
@@ -188,7 +188,7 @@ describe("AddSourceDialog", () => {
 
         expect(
             await screen.findByText(
-                /We couldn't add that source\. Try again\./i,
+                /We couldn't add that document\. Try again\./i,
             ),
         ).toBeTruthy();
         expect(screen.queryByText(/CONVEX|retry limit/i)).toBeNull();

@@ -12,7 +12,7 @@ export type ChronologyReading = {
     title?: string;
     dates?: DocumentDates;
 };
-export type ChronologyLead = {
+export type ChronologySearchResult = {
     url: string;
     title: string;
     publishedDate?: ComparisonDate;
@@ -30,7 +30,7 @@ export function comparisonDate({ dates }: ChronologyReading) {
 
 /** Returns canonical documentary facts for an open candidate comparison. */
 export function competingLeadFacts(
-    leads: ChronologyLead[],
+    leads: ChronologySearchResult[],
     readings: ChronologyReading[],
     cited: ChronologyReading[],
     basis: "open" | "public" | "unresolved_event" = "open",

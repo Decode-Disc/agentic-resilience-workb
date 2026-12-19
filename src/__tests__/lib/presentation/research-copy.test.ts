@@ -18,7 +18,7 @@ test("recoverable research interruption is not labelled as an analyst review pre
 });
 
 test.each([
-    ["source_preparation_progress", "Sources checked"],
+    ["source_preparation_progress", "Documents checked"],
     ["source_preparation_completed", "Source checks finished"],
 ] as const)("translates %s without exposing workflow or provider details", (event, expected) => {
     const label = eventLabel(event);

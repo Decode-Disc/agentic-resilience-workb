@@ -837,7 +837,7 @@ describe("StartResearchPage", () => {
         );
         expect(
             await screen.findByRole("heading", {
-                name: /Add public sources/i,
+                name: /Add public documents/i,
             }),
         ).toBeTruthy();
 
@@ -931,7 +931,7 @@ describe("StartResearchPage", () => {
             screen.getByRole("menuitem", { name: /Attach references/i }),
         );
         const references = within(
-            await screen.findByRole("dialog", { name: "Add public sources" }),
+            await screen.findByRole("dialog", { name: "Add public documents" }),
         );
         for (const url of [
             "https://example.com/public-report#overview",
@@ -1012,7 +1012,7 @@ describe("StartResearchPage", () => {
         );
 
         expect(
-            await screen.findByText(/add this source again before starting/i),
+            await screen.findByText(/add this document again before starting/i),
         ).toBeTruthy();
         expect(screen.queryByText(/manual_source_intake|CONVEX/i)).toBeNull();
     });
@@ -1285,7 +1285,7 @@ describe("StartAnalysisRoute", () => {
         ).toBeTruthy();
         expect(researchRequest()).toBeTruthy();
         expect(
-            screen.getByRole("region", { name: "Suggested research angles" }),
+            screen.getByRole("region", { name: "Suggested research requests" }),
         ).toBeTruthy();
         expect(
             screen.getByRole("button", {

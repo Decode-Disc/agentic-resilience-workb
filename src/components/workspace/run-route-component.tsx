@@ -45,21 +45,21 @@ function sourcesFallbackCopy(
 ) {
     if (run.lifecycleState === "framing")
         return {
-            title: "Sources has not started",
+            title: "Source preparation has not started",
             description:
-                "Documentary preparation starts when you start the research.",
+                "Source preparation starts when you start the research.",
         };
     if (!run.sourcesProtocol)
         return {
-            title: "Sources view unavailable for this dossier",
+            title: "Documents view unavailable for this dossier",
             description:
-                "This dossier was prepared with a source review that is no longer available. Start a new analysis to use the current Sources view.",
+                "This dossier was prepared with a source review that is no longer available. Start a new analysis to use the current Documents view.",
         };
     const presentation = sourcesPhasePresentation(run.sourcesPhase);
     const state = presentation.workState;
     if (state === "running")
         return {
-            title: "Preparing documentary sources",
+            title: "Preparing documentary material",
             description: `The ${agentName("sources")} is gathering public documents. Its preparation appears here as soon as discovery returns.`,
         };
     return { title: presentation.title, description: presentation.detail };

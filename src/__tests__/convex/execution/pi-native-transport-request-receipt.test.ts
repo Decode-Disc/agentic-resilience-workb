@@ -1770,7 +1770,7 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
         if (requests.length > 2)
             throw new Error("Unexpected additional provider request");
         return reply(
-            "Sources preparation ended with partial material. The Sources Agent's model response could not be used. Four retained documents are distinct from five consultable captures. The economic investigation remains unfinished.",
+            "Sources preparation ended with partial material. The Source researcher's model response could not be used. Four retained documents are distinct from five consultable captures. The economic investigation remains unfinished.",
         );
     });
     vi.stubGlobal("fetch", network);

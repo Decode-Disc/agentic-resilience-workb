@@ -418,7 +418,7 @@ test("START grouped work precedes the assistant answer and keeps details optiona
         .click();
     await page.keyboard.press("Escape");
     const group = page.getByRole("button", {
-        name: "Inspect work for this turn",
+        name: "Inspect work for this reply",
         exact: true,
     });
     await expect(group).toHaveAttribute("aria-expanded", "false");
@@ -477,7 +477,7 @@ for (const width of [390, 1440])
             .locator('[data-slot="conversation-mission"]')
             .last()
             .getByRole("button", {
-                name: "Inspect Sources Agent mission: Documentary preparation",
+                name: "Inspect Source researcher mission: Source preparation",
                 exact: true,
             });
         await expect(group).toHaveAttribute("aria-expanded", "false");

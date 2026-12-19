@@ -1418,7 +1418,7 @@ export function ConversationContext({
                     </Button>
                 </div>
                 <PopoverDescription className="sr-only">
-                    Current research scope, program, sources and work in
+                    Current research scope, program, documents and work in
                     progress.
                 </PopoverDescription>
                 <ScrollArea
@@ -1528,15 +1528,15 @@ export function ConversationContext({
                             </section>
                         )}
                         <Collapsible
-                            render={<section aria-label="Sources" />}
+                            render={<section aria-label="Documents" />}
                             className="chat-context-sources">
                             <header className="chat-context-section-heading">
-                                <h2>Sources</h2>
+                                <h2>Documents</h2>
                                 <CollapsibleTrigger
                                     render={
                                         <Button variant="ghost" size="xs" />
                                     }
-                                    aria-label="Show sources">
+                                    aria-label="Show documents">
                                     {sourcesSummary ?? "Show"}
                                     <Icon
                                         iconNode={ArrowDown01Icon}

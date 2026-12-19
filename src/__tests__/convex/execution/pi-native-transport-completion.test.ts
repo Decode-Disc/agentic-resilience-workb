@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { runPiMission } from "@convex/integrations/piMission";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
@@ -779,7 +780,11 @@ test.each([
         requestKey: `native-validation:${scenario}`,
         expectedGeneration: 1,
     });
-    await f.t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 3 }));
+    await f.t.run((ctx) =>
+        ctx.db.patch(missionId, {
+            definitionVersion: currentVersions.conversation_validation_v1,
+        }),
+    );
     await f.t.mutation(internal.execution.missions.resume, {
         missionId,
         expectedGeneration: 1,

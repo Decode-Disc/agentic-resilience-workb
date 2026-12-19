@@ -1,6 +1,6 @@
 import {
-    type ChronologyLead,
     type ChronologyReading,
+    type ChronologySearchResult,
     competingLeadFacts,
 } from "@convex/domain/framingAdvisories";
 import {
@@ -30,7 +30,7 @@ export const competingLeadAdvisory = internalQuery({
             return null;
         const missionId = request.missionId;
         const authority = { ...request, messageId: request.input.messageId };
-        const leads: ChronologyLead[] = [];
+        const leads: ChronologySearchResult[] = [];
         const readings: ChronologyReading[] = [];
         const previous = new Set<string>();
         const code = "unread_competing_leads";

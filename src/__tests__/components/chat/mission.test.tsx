@@ -6,9 +6,9 @@ import { ConversationThread } from "@/components/chat/conversation-thread";
 import { useWorkbenchConversation } from "@/components/chat/workbench-conversation";
 
 const agents = {
-    workbench: { id: "workbench", name: "Workbench Agent" },
-    sources: { id: "sources", name: "Sources Agent" },
-    investigation: { id: "investigation", name: "Investigation Agent" },
+    workbench: { id: "workbench", name: "Research partner" },
+    sources: { id: "sources", name: "Source researcher" },
+    investigation: { id: "investigation", name: "Investigator" },
 };
 function MissionHistory({ completed = false }: { completed?: boolean }) {
     const conversation = useWorkbenchConversation({
@@ -42,7 +42,7 @@ function MissionHistory({ completed = false }: { completed?: boolean }) {
             {
                 id: "documents",
                 agentId: "sources",
-                title: "Documentary preparation",
+                title: "Source preparation",
                 state: completed
                     ? ("completed" as const)
                     : ("running" as const),
@@ -82,10 +82,10 @@ function MissionHistory({ completed = false }: { completed?: boolean }) {
 it("renders independently attributed missions in one chronological conversation", () => {
     render(<MissionHistory />);
     const sources = screen.getByRole("region", {
-        name: "Sources Agent · Documentary preparation",
+        name: "Source researcher · Source preparation",
     });
     const investigation = screen.getByRole("region", {
-        name: "Investigation Agent · Examine decision rights",
+        name: "Investigator · Examine decision rights",
     });
     expect(
         within(sources).getByRole("button", {
@@ -104,10 +104,10 @@ it("folds one completed mission without folding another agent's running work or 
     const { rerender } = render(<MissionHistory />);
     rerender(<MissionHistory completed />);
     const sources = screen.getByRole("region", {
-        name: "Sources Agent · Documentary preparation",
+        name: "Source researcher · Source preparation",
     });
     const trigger = within(sources).getByRole("button", {
-        name: "Inspect Sources Agent mission: Documentary preparation",
+        name: "Inspect Source researcher mission: Source preparation",
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(
@@ -149,7 +149,7 @@ it("shows a newly started mission before its first operation is recorded", () =>
     );
     expect(
         screen.getByRole("region", {
-            name: "Investigation Agent · Examine decision rights",
+            name: "Investigator · Examine decision rights",
         }),
     ).toBeTruthy();
     expect(screen.getByText("Working")).toBeTruthy();
@@ -162,7 +162,7 @@ it("refreshes a running duration and fixes it at the supplied completion time", 
         const mission = {
             id: "clock",
             agentId: "sources",
-            title: "Documentary preparation",
+            title: "Source preparation",
             state: "running" as const,
             startedAt: "2026-10-31T10:00:00Z",
             operations: [
@@ -193,13 +193,15 @@ it("refreshes a running duration and fixes it at the supplied completion time", 
             />,
         );
         expect(
-            screen.getByRole("timer", { name: "Sources Agent work duration" })
-                .textContent,
+            screen.getByRole("timer", {
+                name: "Source researcher work duration",
+            }).textContent,
         ).toBe("1m 05s");
         act(() => vi.advanceTimersByTime(10000));
         expect(
-            screen.getByRole("timer", { name: "Sources Agent work duration" })
-                .textContent,
+            screen.getByRole("timer", {
+                name: "Source researcher work duration",
+            }).textContent,
         ).toBe("1m 05s");
     } finally {
         vi.useRealTimers();
@@ -213,7 +215,7 @@ it("shows supplied mission progress without inventing a zero operation count", (
             mission={{
                 id: "aggregate",
                 agentId: "sources",
-                title: "Documentary preparation",
+                title: "Source preparation",
                 state: "completed",
                 operations: [],
                 summary: "3 references · 0 captures",
@@ -225,7 +227,7 @@ it("shows supplied mission progress without inventing a zero operation count", (
     expect(screen.queryByText(/0 operations/)).toBeNull();
     fireEvent.click(
         screen.getByRole("button", {
-            name: "Inspect Sources Agent mission: Documentary preparation",
+            name: "Inspect Source researcher mission: Source preparation",
         }),
     );
     expect(
@@ -243,7 +245,7 @@ it("keeps a long running mission compact and opens its retained activity on dema
     const mission = {
         id: "long-mission",
         agentId: "sources",
-        title: "Documentary preparation",
+        title: "Source preparation",
         state: "running" as const,
         operations,
     };
@@ -251,7 +253,7 @@ it("keeps a long running mission compact and opens its retained activity on dema
         <ConversationMission agent={agents.sources} mission={mission} />,
     );
     const trigger = screen.getByRole("button", {
-        name: "Inspect Sources Agent mission: Documentary preparation",
+        name: "Inspect Source researcher mission: Source preparation",
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Recorded activity 37")).toBeTruthy();
@@ -282,7 +284,7 @@ it("returns focus from the latest activity to its mission summary when work fini
     const mission = {
         id: "focused-preview",
         agentId: "sources",
-        title: "Documentary preparation",
+        title: "Source preparation",
         state: "running" as const,
         operations: [
             {
@@ -309,7 +311,7 @@ it("returns focus from the latest activity to its mission summary when work fini
     );
     expect(document.activeElement).toBe(
         screen.getByRole("button", {
-            name: "Inspect Sources Agent mission: Documentary preparation",
+            name: "Inspect Source researcher mission: Source preparation",
         }),
     );
 });

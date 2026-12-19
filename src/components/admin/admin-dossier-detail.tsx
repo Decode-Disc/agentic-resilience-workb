@@ -228,7 +228,7 @@ function DossierDetailBody({
             <AdminReasonDialog
                 open={reopening}
                 title="Reopen at time limit"
-                description="This dossier failed when Sources preparation reached its deadline. Reopening keeps the material already gathered and asks the analyst, in the dossier conversation, whether to continue preparation or use what's prepared. Nothing new runs until they decide."
+                description="This dossier failed when Source preparation reached its deadline. Reopening keeps the material already gathered and asks the analyst, in the dossier conversation, whether to continue preparation or use what's prepared. Nothing new runs until they decide."
                 reasonLabel="Reason for reopening"
                 confirmLabel="Confirm reopening"
                 pendingLabel="Reopening…"

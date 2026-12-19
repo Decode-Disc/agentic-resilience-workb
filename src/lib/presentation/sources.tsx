@@ -73,14 +73,14 @@ const phaseCopy: Record<
         workState: "waiting",
         label: "Waiting",
         outcome: "Waiting",
-        title: "Documentary preparation is waiting",
+        title: "Source preparation is waiting",
         detail: `${sourcesAgent} is waiting before its next step. Captured material remains inspectable.`,
     },
     paused: {
         workState: "paused",
         label: "Paused",
         outcome: "Paused",
-        title: "Documentary preparation paused",
+        title: "Source preparation paused",
         detail: "Research is paused. Captured material remains inspectable.",
     },
     time_limit: {
@@ -101,28 +101,28 @@ const phaseCopy: Record<
         workState: "completed",
         label: "Complete with limits",
         outcome: "Prepared with limits",
-        title: "Documentary preparation completed with limits",
-        detail: `${sourcesAgent} handed off its material. Some needs have gaps or unfinished work. Investigation is not available yet.`,
+        title: "Source preparation completed with limits",
+        detail: `${sourcesAgent} handed off its material. Some needs have gaps or unperformed work. Investigation is not available yet.`,
     },
     ended_without_material: {
         workState: "blocked",
         label: "No material",
         outcome: "No material",
         title: "No usable material prepared",
-        detail: `${sourcesAgent} handed off without retaining any document. You can inspect any available captures and leads in Sources. Investigation is not available yet.`,
+        detail: `${sourcesAgent} handed off without retaining any document. You can inspect any available captures and search results in Documents. Investigation is not available yet.`,
     },
     interrupted: {
         workState: "interrupted",
         label: "Interrupted",
         outcome: "Interrupted",
-        title: "Documentary preparation interrupted",
+        title: "Source preparation interrupted",
         detail: `${sourcesAgent} stopped before handing off its material. Captured documents remain visible.`,
     },
     failed: {
         workState: "interrupted",
         label: "Stopped",
         outcome: "Stopped",
-        title: "Documentary preparation stopped",
+        title: "Source preparation stopped",
         detail: "Preparation stopped before handing off its material. Captured documents remain available for inspection.",
     },
     insufficient_evidence: {
@@ -176,7 +176,7 @@ export function dossierStages(phase: SourcesPhase): DossierStage[] {
         { key: "framing", label: "Framing", state: "done" },
         {
             key: "sources",
-            label: "Sources",
+            label: "Source preparation",
             state: sourcesHandedOff(phase) ? "done" : "current",
         },
         later("investigation", "Investigation"),
@@ -659,7 +659,7 @@ export function sourcesPreparationView(
                       ? `${plural(gaps, ["need", "needs"])} found no usable public document.`
                       : undefined,
                   unfinished
-                      ? `${plural(unfinished, ["need", "needs"])} ${unfinished === 1 ? "has" : "have"} unfinished work.`
+                      ? `${plural(unfinished, ["need", "needs"])} ${unfinished === 1 ? "has" : "have"} unperformed work.`
                       : undefined,
               ]
                   .filter(Boolean)
@@ -699,11 +699,11 @@ export function sourcesPreparationView(
                           status:
                               search.outcome === "performed"
                                   ? "Completed"
-                                  : "Unfinished",
+                                  : "Unperformed",
                       })),
                       assessments: coverage.assessments.map((assessment) => ({
                           needId: assessment.needId,
-                          statement: `Sources assessment: ${assessment.statement}`,
+                          statement: `Source preparation assessment: ${assessment.statement}`,
                           sources: [
                               ...new Set(
                                   assessment.readings.map(
@@ -714,7 +714,7 @@ export function sourcesPreparationView(
                               sourceId,
                               label:
                                   rowsById.get(sourceId)?.title ??
-                                  "Read source",
+                                  "Read document",
                           })),
                       })),
                   },
@@ -799,7 +799,7 @@ export function sourcesPreparationView(
                           {
                               id: "lead",
                               role: "lead" as const,
-                              text: `${plural(overview.organize.notRetainedWithoutAvailableCapture, ["candidate", "candidates"])} without an available capture`,
+                              text: `${plural(overview.organize.notRetainedWithoutAvailableCapture, ["search result", "search results"])} without an available capture`,
                           },
                       ]
                     : []),
@@ -1114,7 +1114,7 @@ export function sourcesReaderDocument(
                           statement ?? "Earlier wording unavailable.",
                       earlierObjection: objectionText
                           ? `${objectionNeed ? needScope(objectionNeed) : "the passage"}: ${objectionText}`
-                          : "Objection details unavailable.",
+                          : "Restriction details unavailable.",
                       revisedWording: revised ?? "Revised wording unavailable.",
                   }
                 : {}),
@@ -1157,7 +1157,7 @@ export function sourcesReaderDocument(
                 const preview = documentaryCommentary(
                     documentaryExplanation(objection.diagnosticPreview),
                 );
-                if (!preview) return "Objection details unavailable.";
+                if (!preview) return "Restriction details unavailable.";
                 return objection.diagnosticComplete ? preview : `${preview}…`;
             };
             const scopedNotes = contribution.needIds.flatMap((id) => {

@@ -1,5 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import { initializeSources } from "@convex/domain/sources";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     bindAgentDefinition,
     registeredAgentDefinitions,
@@ -415,7 +416,7 @@ test("an explicitly pinned native-tool conversation refuses a historical backend
         assert(turn);
         await ctx.db.patch(turn.conversationId, {
             definitionId: "conversation_validation_v1",
-            definitionVersion: 3,
+            definitionVersion: currentVersions.conversation_validation_v1,
         });
     });
     await expect(

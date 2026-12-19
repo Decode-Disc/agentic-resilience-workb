@@ -68,10 +68,10 @@ const RUNTIME_SYNC_TAG = "aui-sync";
 const NO_MESSAGES: ThreadMessageLike[] = [];
 
 /**
- * The research angle sent at launch: the analyst's sentence with any company block written as the
+ * The research request sent at launch: the analyst's sentence with any company block written as the
  * company's legal name, whitespace left by removed blocks collapsed.
  */
-export function researchAngleText(composerText: string) {
+export function researchRequestText(composerText: string) {
     return defaultDirectiveFormatter
         .parse(composerText)
         .map((segment) =>
@@ -222,7 +222,7 @@ export function ResearchComposerView({
                                     submitMode="none"
                                     cancelOnEscape={false}
                                     placeholder={placeholder}
-                                    aria-label="Research request — optional research angle"
+                                    aria-label="Research request"
                                     directiveChip={CompanyBlock}
                                     className={styles.editor}
                                     style={{ overflowY: "visible" }}>

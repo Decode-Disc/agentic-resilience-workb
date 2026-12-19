@@ -51,10 +51,11 @@ export function EvidenceCoverageSummary({
                     role="status"
                     className="rounded-xl border border-review/30 bg-review/10 p-4">
                     <p className="text-sm font-medium text-foreground">
-                        Claim generation is not available for this dossier yet
+                        Assertion extraction is not available for this dossier
+                        yet
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        Your approved sources are preserved. No claims were
+                        Your approved sources are preserved. No assertions were
                         produced, and no assessment is available. Close
                         Inventory, then open Overview to inspect the dossier’s
                         status.
@@ -84,7 +85,7 @@ export function EvidenceCoverageSummary({
             <dl className="grid gap-3 sm:grid-cols-3">
                 <div className="surface-panel p-4">
                     <dt className="text-xs text-muted-foreground">
-                        Claims available
+                        Assertions available
                     </dt>
                     <dd className="mt-1 text-xl font-medium">
                         {summary.claimCount}
@@ -117,10 +118,10 @@ export function EvidenceCoverageSummary({
             summary.lifecycleState === "evidence_ready" ? (
                 <Empty className="surface-panel min-h-36 p-6">
                     <EmptyHeader>
-                        <EmptyTitle>No evidence claims</EmptyTitle>
+                        <EmptyTitle>No evidence assertions</EmptyTitle>
                         <EmptyDescription>
-                            Extraction completed without a usable claim in this
-                            dossier.
+                            Extraction completed without a usable assertion in
+                            this dossier.
                         </EmptyDescription>
                     </EmptyHeader>
                 </Empty>

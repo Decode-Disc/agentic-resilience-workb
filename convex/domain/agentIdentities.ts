@@ -3,10 +3,10 @@ export type AgentIdentity = { readonly id: string; readonly name: string };
 
 /** Canonical registry of agent display identities shared across Convex definitions and UI surfaces. */
 export const AGENT_IDENTITIES = {
-    workbench: { id: "workbench", name: "Workbench Agent" },
-    sources: { id: "sources", name: "Sources Agent" },
-    investigation: { id: "investigation", name: "Investigation Agent" },
-    synthesis: { id: "synthesis", name: "Synthesis Agent" },
+    workbench: { id: "workbench", name: "Research partner" },
+    sources: { id: "sources", name: "Source researcher" },
+    investigation: { id: "investigation", name: "Investigator" },
+    synthesis: { id: "synthesis", name: "Synthesist" },
 } as const satisfies Record<string, AgentIdentity>;
 
 export type AgentIdentityId = keyof typeof AGENT_IDENTITIES;

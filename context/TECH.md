@@ -16,17 +16,21 @@ The [glossary](GLOSSARY.md) owns domain vocabulary. Code identifiers, stored rec
 
 | Glossary term | Earlier name and code identifiers |
 | --- | --- |
-| Research request | research angle, research question in the Overview stage panel; `researchAngle` |
-| Research partner | Workbench, Workbench Agent; agent id `workbench` |
-| Source researcher | Sources, Sources Agent; agent id `sources` |
+| Dossier | run; `researchRuns` table, `runId`, route parameter `$runId` |
+| Research request | research angle, research question in the Overview stage panel; stored `researchAngle` on the dossier. The research context projection also returns a computed `researchAngle` that holds the framed program, not the request |
+| Framed questions | dimensions; `researchPlanQuestions`, `dimensionKeys` |
+| Research partner | Workbench, Workbench Agent; agent id `workbench`, definition id `workbench_v1` |
+| Source researcher | Sources, Sources Agent; agent id `sources`, definition id `sources_v1` |
 | Investigator, Synthesist | Investigation Agent, Synthesis Agent; agent ids `investigation`, `synthesis` |
-| Source preparation | Sources mission or phase; `sources_mission_v1`, `sourcesMission` |
-| Reply | turn; `turn`, `turnId` |
-| Forwarded request | instruction, transmitted request; `transmit_source_request` |
-| Search result | candidate; `candidate`, `candidates` |
-| Restriction | documentary objection; `objections` on documentary controls |
+| Source preparation | Sources mission or phase, documentary preparation; protocol `sources_mission_v1`, `sourcesMission`, `sourcesEnvelope`, `sourcesPhase`, `sources_coverage_v1` |
+| Document | source; `sources` table and `sourceId`, which identify documents, not their producers |
+| Assertion | claim; `claims`, `claimEvidence`, `claimDimensionLinks` (Claim class values match the glossary) |
+| Reply | turn; `agentConversationTurns`, `turnId`, `activeTurnId`. Execution-loop counters such as `noProgressTurns` count model turns and keep that meaning |
+| Forwarded request | instruction, transmitted request; operation `transmit_source_request`, `workbenchInstructions` table. `instructionVersion` is the prompt version and keeps that meaning |
+| Search result | candidate, lead; `candidates` on discovery results. Framing event candidates and qualification `candidateHash` are other concepts and keep their names |
+| Restriction | documentary objection; `objections`, `objectionCount` on documentary controls |
 | Unperformed work | unfinished work; `unfinished` |
-| Follow-up search round | documentary complement; `complementSearches` |
+| Follow-up search round | documentary complement; phase `investigation_complement`, `complementSearches` |
 
 ### Local development
 

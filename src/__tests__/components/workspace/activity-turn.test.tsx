@@ -157,7 +157,7 @@ it("keeps each agent's supplied execution state readable independently of other 
                 mission={{
                     id: "sources",
                     agentId: "sources",
-                    title: "Documentary preparation",
+                    title: "Source preparation",
                     state,
                     operations: [{ ...reporting, state }],
                 }}
@@ -186,18 +186,19 @@ it("keeps each agent's supplied execution state readable independently of other 
     for (const [state, label] of cases) {
         view.rerender(renderMissions(state));
         expect(
-            screen.getByRole("status", { name: "Sources Agent mission status" })
-                .textContent,
+            screen.getByRole("status", {
+                name: "Source researcher mission status",
+            }).textContent,
         ).toBe(label);
         expect(
             screen.getByRole("status", {
-                name: "Workbench Agent mission status",
+                name: "Research partner mission status",
             }).textContent,
         ).toBe("Working");
         expect(
             screen
                 .getByRole("button", {
-                    name: "Inspect Sources Agent mission: Documentary preparation",
+                    name: "Inspect Source researcher mission: Source preparation",
                 })
                 .getAttribute("aria-expanded"),
         ).toBe("false");
@@ -237,7 +238,7 @@ it("keeps direct response work free of repeated agent identity and leaves the an
         />,
     );
     const group = screen.getByRole("button", {
-        name: "Inspect work for this turn",
+        name: "Inspect work for this reply",
     });
     expect(group.textContent).not.toContain("Dossier specialist");
     expect(group.textContent).toContain("Work in progress");

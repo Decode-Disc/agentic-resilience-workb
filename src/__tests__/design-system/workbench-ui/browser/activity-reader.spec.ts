@@ -21,11 +21,11 @@ for (const width of [1440, 1024, 768, 390, 320]) {
         });
         await page.goto("/?component=ActivityReader&theme=dark");
         const sources = page.getByRole("region", {
-            name: "Sources Agent · Documentary preparation",
+            name: "Source researcher · Source preparation",
             exact: true,
         });
         const trigger = sources.getByRole("button", {
-            name: "Inspect Sources Agent mission: Documentary preparation",
+            name: "Inspect Source researcher mission: Source preparation",
         });
         await expect(trigger).toHaveAttribute("aria-expanded", "false");
         await expect(
@@ -160,12 +160,12 @@ for (const width of [1440, 1024, 768, 390, 320]) {
             )
             .toBeCloseTo(retained.offset, 0);
         const workbench = page.getByRole("region", {
-            name: "Workbench Agent · Inspect dossier",
+            name: "Research partner · Inspect dossier",
             exact: true,
         });
         await expect(
             workbench.getByRole("button", {
-                name: "Inspect Workbench Agent mission: Inspect dossier",
+                name: "Inspect Research partner mission: Inspect dossier",
             }),
         ).toHaveAttribute("aria-expanded", "false");
         await page

@@ -48,7 +48,7 @@ test("collapsed by default; expanding names only needed blocked capabilities pla
     );
     expect(detail.textContent).toContain("Existing results stay readable");
     // Unneeded capabilities and every internal detail stay out.
-    expect(detail.textContent).not.toContain("documentary preparation");
+    expect(detail.textContent).not.toContain("source preparation");
     expect(detail.textContent).not.toMatch(
         /OPENROUTER|EXA_API_KEY|SEC_USER_AGENT|missing_|paid_work|_off|blocked/i,
     );

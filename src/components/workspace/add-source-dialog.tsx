@@ -148,7 +148,7 @@ export function AddSourceDialog({
     const content = (
         <DialogContent finalFocus={finalFocus}>
             <DialogHeader>
-                <DialogTitle>Add public sources</DialogTitle>
+                <DialogTitle>Add public documents</DialogTitle>
                 <DialogDescription>
                     Add public links or review file ingestion options for your
                     research dossier.

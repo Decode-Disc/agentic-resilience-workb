@@ -13,9 +13,9 @@ export type DeploymentReadinessEntry = {
 };
 
 const CAPABILITY_LABELS: Record<string, string> = {
-    workbench_agent: "Workbench agent",
+    workbench_agent: "Research partner",
     public_context_search: "Public context search",
-    sources_mission: "Sources mission",
+    sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
     source_previews: "Source previews",
 };

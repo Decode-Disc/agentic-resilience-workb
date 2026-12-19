@@ -797,9 +797,11 @@ function BudgetsDialog({
         ...("publicContextBudget" in changedPatch
             ? ["Public context budget"]
             : []),
-        ...("sourcesEnvelope" in changedPatch ? ["Sources envelope"] : []),
+        ...("sourcesEnvelope" in changedPatch
+            ? ["Source preparation envelope"]
+            : []),
         ...("sourcesPreparationWindowMinutes" in changedPatch
-            ? ["Sources preparation"]
+            ? ["Source preparation"]
             : []),
     ]);
     const rows = deploymentBudgetRows(settings);

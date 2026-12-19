@@ -10,11 +10,11 @@ for (const width of [1440, 390]) {
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto("/?component=AgentActivity&theme=dark");
         const mission = page.getByRole("region", {
-            name: "Sources Agent · Documentary preparation",
+            name: "Source researcher · Source preparation",
             exact: true,
         });
         const status = mission.getByRole("status", {
-            name: "Sources Agent mission status",
+            name: "Source researcher mission status",
             exact: true,
         });
         await status.scrollIntoViewIfNeeded();
@@ -36,7 +36,7 @@ for (const width of [1440, 390]) {
         await expect.poll(() => runningLoops(status)).toBeGreaterThan(0);
         await mission
             .getByRole("button", {
-                name: "Inspect Sources Agent mission: Documentary preparation",
+                name: "Inspect Source researcher mission: Source preparation",
                 exact: true,
             })
             .click();

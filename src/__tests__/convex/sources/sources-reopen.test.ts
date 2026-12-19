@@ -280,7 +280,7 @@ test("a reopened dossier without remaining capacity goes straight to the handove
     expect(overview.needs.length).toBeGreaterThan(0);
     for (const need of overview.needs) {
         expect(need.unfinished).toEqual([
-            "The Sources Agent stopped here because the dossier's searches, retrievals or checks were used up.",
+            "The Source researcher stopped here because the dossier's searches, retrievals or checks were used up.",
         ]);
     }
     expect(preparation?.settlementRequestedAt).toBeUndefined();

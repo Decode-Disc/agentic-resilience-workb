@@ -58,7 +58,7 @@ const outcomes: Record<NeedOutcome, { label: string; legend: string }> = {
     },
     prepared: { label: "Prepared", legend: "Prepared material" },
     gap: { label: "Gap", legend: "Searched, nothing usable" },
-    unfinished: { label: "Unfinished", legend: "Work not completed" },
+    unfinished: { label: "Unperformed", legend: "Work not carried out" },
 };
 const outcomeOrder: readonly NeedOutcome[] = [
     "in_progress",
@@ -192,7 +192,7 @@ function NeedOutcomeSummary({
         ) : need.outcome === "on_hold" ? (
             <Badge tone="dashed">On hold</Badge>
         ) : need.outcome === "unfinished" ? (
-            <Badge tone="dashed">Unfinished</Badge>
+            <Badge tone="dashed">Unperformed</Badge>
         ) : null;
     const showCounts =
         !badge || Boolean(need.documents) || Boolean(need.contributions);

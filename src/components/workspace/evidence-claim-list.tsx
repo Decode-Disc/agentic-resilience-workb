@@ -86,14 +86,14 @@ export function EvidenceClaimList({
 
     return (
         <section
-            aria-label="Evidence claims"
+            aria-label="Evidence assertions"
             className="flex flex-col gap-4 h-full">
             <div className="flex flex-wrap items-center gap-2">
                 <p className="text-xs text-muted-foreground">
-                    {visibleCount} of {total} claims shown
+                    {visibleCount} of {total} assertions shown
                 </p>
                 <fieldset
-                    aria-label="Filter evidence claims by classification"
+                    aria-label="Filter evidence assertions by classification"
                     className="flex flex-wrap gap-1">
                     {CLASSIFICATION_FILTERS.map((option) => (
                         <button
@@ -114,7 +114,7 @@ export function EvidenceClaimList({
             {isLoadingInitial ? (
                 <div
                     role="status"
-                    aria-label="Loading evidence claims"
+                    aria-label="Loading evidence assertions"
                     aria-busy="true"
                     className="space-y-3">
                     {["first", "second", "third"].map((key) => (
@@ -128,19 +128,19 @@ export function EvidenceClaimList({
                 <Empty className="surface-panel min-h-40 p-6">
                     <EmptyHeader>
                         <EmptyTitle>
-                            More evidence claims may be available
+                            More evidence assertions may be available
                         </EmptyTitle>
                         <EmptyDescription>
                             {isFiltered
-                                ? "More claims may match this filter. Load more to keep searching."
-                                : "More evidence claims may still be pending. Load more to keep searching."}
+                                ? "More assertions may match this filter. Load more to keep searching."
+                                : "More evidence assertions may still be pending. Load more to keep searching."}
                         </EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             ) : isEmpty ? (
                 <Empty className="surface-panel min-h-40 p-6">
                     <EmptyHeader>
-                        <EmptyTitle>No evidence claims</EmptyTitle>
+                        <EmptyTitle>No evidence assertions</EmptyTitle>
                         <EmptyDescription>{emptyDescription}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
@@ -154,7 +154,7 @@ export function EvidenceClaimList({
                                 <button
                                     type="button"
                                     aria-pressed={active}
-                                    aria-label={`Open ${claim.classification} claim: ${claim.statement}`}
+                                    aria-label={`Open ${claim.classification} assertion: ${claim.statement}`}
                                     className="w-full rounded-xl p-3 text-left ring-1 ring-transparent hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring data-[active=true]:bg-muted data-[active=true]:ring-1 data-[active=true]:ring-foreground/10"
                                     data-active={active}
                                     onClick={() => onSelect(claim.claimId)}>
@@ -192,7 +192,9 @@ export function EvidenceClaimList({
                     className="self-start"
                     onClick={onLoadMore}
                     disabled={isLoadingMore}>
-                    {isLoadingMore ? "Loading more claims" : "Load more claims"}
+                    {isLoadingMore
+                        ? "Loading more claims"
+                        : "Load more assertions"}
                 </Button>
             ) : null}
         </section>

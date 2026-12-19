@@ -308,11 +308,11 @@ test.describe("evidence matrix deterministic browser gate", () => {
         );
         void fixtureKey;
 
-        await expect(page.getByText("4 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("4 of 4 assertions shown")).toBeVisible();
 
         // Fact filter narrows to the two seeded Fact claims.
         await page.getByRole("button", { name: "Fact", exact: true }).click();
-        await expect(page.getByText("2 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("2 of 4 assertions shown")).toBeVisible();
         await expect(
             page.getByRole("button", { name: /^Open Fact claim:/ }),
         ).toHaveCount(2);
@@ -334,7 +334,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
                 "Counter-evidence is visible above alongside supporting passages.",
             ),
         ).toBeVisible();
-        await expect(detail.getByText("Counters this claim")).toBeVisible();
+        await expect(detail.getByText("Counters this assertion")).toBeVisible();
         await expect(detail.getByText("Web page")).toBeVisible();
         await expect(detail.getByText("Added by analyst")).toBeVisible();
 
@@ -354,7 +354,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
         const allButton = page.getByRole("button", { name: "All", exact: true });
         await allButton.focus();
         await page.keyboard.press("Enter");
-        await expect(page.getByText("4 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("4 of 4 assertions shown")).toBeVisible();
     });
 
     test("unavailable scenario preserves sources with analyst-safe copy and zero claims", async ({
@@ -370,7 +370,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
             page.getByText(/Your approved sources are preserved\. No claims were produced, and no assessment is available\./i),
         ).toBeVisible();
         // Zero claims produced: no claim list header or rows are rendered.
-        await expect(page.getByText(/claims shown/i)).not.toBeVisible();
+        await expect(page.getByText(/assertions shown/i)).not.toBeVisible();
         await expect(page.getByRole("button", { name: /^Open / })).toHaveCount(0);
 
         for (const width of [1440, 390]) {
@@ -471,7 +471,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
         await page
             .getByRole("button", { name: "Unknown", exact: true })
             .click();
-        await expect(page.getByText("1 of 4 claims shown")).toBeVisible();
+        await expect(page.getByText("1 of 4 assertions shown")).toBeVisible();
         await expect(
             page.getByRole("button", { name: /^Open Unknown claim:/ }),
         ).toHaveCount(1);

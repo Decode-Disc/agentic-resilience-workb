@@ -41,7 +41,9 @@ export function SourcesWorkspaceFrame({
             <div className={styles.top}>
                 {navigation}
                 {trail.length > 1 && (
-                    <nav aria-label="Sources location" className={styles.trail}>
+                    <nav
+                        aria-label="Documents location"
+                        className={styles.trail}>
                         <ol>
                             {trail.map((step, index) => (
                                 <li key={step.id}>

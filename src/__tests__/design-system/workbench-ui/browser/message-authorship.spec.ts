@@ -19,7 +19,7 @@ for (const screen of ["framing", "launched"] as const) {
             const log = page.getByRole("log");
             await expect(
                 log.getByRole("article", {
-                    name: "Workbench Agent message",
+                    name: "Research partner message",
                     exact: true,
                 }),
             ).toHaveCount(screen === "framing" ? 1 : 2);
@@ -27,7 +27,7 @@ for (const screen of ["framing", "launched"] as const) {
                 log.getByText("Workbench", { exact: true }),
             ).toHaveCount(0);
             await expect(
-                log.getByText("Workbench Agent", { exact: true }),
+                log.getByText("Research partner", { exact: true }),
             ).toHaveCount(0);
             if (screen === "framing") {
                 if (width === 390)
@@ -43,12 +43,12 @@ for (const screen of ["framing", "launched"] as const) {
                     .click();
                 await expect(
                     log.getByRole("article", {
-                        name: "Workbench Agent message",
+                        name: "Research partner message",
                         exact: true,
                     }),
                 ).toHaveCount(2);
                 await expect(
-                    log.getByText("Workbench Agent", { exact: true }),
+                    log.getByText("Research partner", { exact: true }),
                 ).toHaveCount(0);
             }
         });

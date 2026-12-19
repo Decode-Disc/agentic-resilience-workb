@@ -13,7 +13,7 @@ afterEach(() => {
 test("retained Sources compaction retains adopted reading handles in the subsequent model request", async () => {
     vi.useFakeTimers();
     const unfinishedReason =
-        "Scripted compaction check; documentary preparation remains incomplete.";
+        "Scripted compaction check; source preparation remains incomplete.";
     const f = await seedCapturedSources({
         modelResponse(input) {
             const domain = domainSnapshot(input) as {
