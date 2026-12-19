@@ -583,6 +583,19 @@ export async function readSourcesMission(
     return mission;
 }
 
+/** Totals of a prepared result, stated so that no reader derives them from need lists that share contributions. */
+export function preparedMaterialTotals(
+    material: Infer<typeof preparedMaterialValidator>,
+) {
+    return {
+        documentCount: material.documents.length,
+        contributionCount: material.documents.reduce(
+            (count, document) => count + document.contributions.length,
+            0,
+        ),
+    };
+}
+
 /** Required conversational state stays bounded; exact source material remains available through saved-material reads. */
 export function summarizeSourcesPreparation(
     preparation: Doc<"sourceSelectionProposalRebuilds">,
@@ -636,7 +649,7 @@ export function summarizeSourcesPreparation(
         result: data.result
             ? {
                   outcome: data.result.outcome,
-                  documentCount: data.result.documents.length,
+                  ...preparedMaterialTotals(data.result),
                   documents: data.result.documents.map((document) => ({
                       sourceId: document.sourceId,
                       title:
