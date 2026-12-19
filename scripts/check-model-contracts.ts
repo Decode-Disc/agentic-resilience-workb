@@ -796,6 +796,66 @@ export function checkRefusalCatalogCompleteness(
     return findings.sort((a, b) => a.message.localeCompare(b.message));
 }
 
+/** The single owner that states structured response contracts to the model. */
+const RESPONSE_CONTRACT_FILE = "convex/integrations/responseContract.ts";
+const STRUCTURED_OUTPUT_ENTRY_POINTS = new Set([
+    "Output",
+    "generateObject",
+    "streamObject",
+]);
+/** Evaluation records and run outputs are frozen evidence, not maintained call sites. */
+const STRUCTURED_OUTPUT_SKIPPED_DIRECTORIES = [
+    "scripts/evaluations/archives/",
+    "scripts/evaluations/source-selection/runs/",
+];
+
+/**
+ * A structured-output call constrains the reply through `response_format`, which many providers never show the model.
+ * A file that imports an AI SDK structured-output entry point must therefore import the shared response-contract
+ * middleware, which states the schema in the prompt. Dynamic imports of `ai` are not inspected.
+ */
+export function checkStructuredOutputContractInSource(
+    source: ts.SourceFile,
+    file: string,
+): ModelContractFinding[] {
+    if (file === RESPONSE_CONTRACT_FILE) return [];
+    const uses: Array<{ node: ts.Node; name: string }> = [];
+    for (const statement of source.statements) {
+        if (
+            !ts.isImportDeclaration(statement) ||
+            !ts.isStringLiteral(statement.moduleSpecifier) ||
+            statement.moduleSpecifier.text !== "ai"
+        )
+            continue;
+        const clause = statement.importClause;
+        if (!clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword)
+            continue;
+        const bindings = clause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings))
+            uses.push({ node: statement, name: `* as ${bindings.name.text}` });
+        else if (bindings && ts.isNamedImports(bindings))
+            for (const element of bindings.elements) {
+                const imported = (element.propertyName ?? element.name).text;
+                if (
+                    !element.isTypeOnly &&
+                    STRUCTURED_OUTPUT_ENTRY_POINTS.has(imported)
+                )
+                    uses.push({ node: element, name: imported });
+            }
+    }
+    if (
+        !uses.length ||
+        importedModuleFiles(source, file).has(RESPONSE_CONTRACT_FILE)
+    )
+        return [];
+    return uses.map(({ node, name }) => ({
+        file,
+        line: lineOf(source, node),
+        rule: "structured-output-without-response-contract",
+        message: `${name} from "ai" must be paired with responseContractMiddleware from ${RESPONSE_CONTRACT_FILE}, so the model sees the response schema that response_format only enforces`,
+    }));
+}
+
 /** Run all model-contract rules over the repository rooted at `root`. */
 export function checkModelContracts(
     root: string,
@@ -806,6 +866,17 @@ export function checkModelContracts(
     const allConvex = [...tsSources(resolve(root, "convex"))]
         .map((path) => relative(root, path).replaceAll("\\", "/"))
         .filter((file) => !file.startsWith("convex/_generated/"));
+    const structuredOutputScan = [
+        ...allConvex,
+        ...[...tsSources(resolve(root, "scripts"))]
+            .map((path) => relative(root, path).replaceAll("\\", "/"))
+            .filter(
+                (file) =>
+                    !STRUCTURED_OUTPUT_SKIPPED_DIRECTORIES.some((directory) =>
+                        file.startsWith(directory),
+                    ),
+            ),
+    ];
     const refusalScan = allConvex.filter(
         (file) => !REFUSAL_CODE_EXCLUDED_FILES.has(file),
     );
@@ -813,7 +884,7 @@ export function checkModelContracts(
         ...new Set([
             ...modelVisible.map((file) => join(root, file)),
             join(root, OPERATION_NAMES_FILE),
-            ...allConvex.map((file) => join(root, file)),
+            ...structuredOutputScan.map((file) => join(root, file)),
         ]),
     ];
     const findings: ModelContractFinding[] = [];
@@ -853,6 +924,13 @@ export function checkModelContracts(
                 findings.push(...checkRefusalCodesInSource(source, file));
         }
         findings.push(...checkRefusalCatalogCompleteness(sources));
+        for (const file of structuredOutputScan) {
+            const source = sources.get(file);
+            if (source)
+                findings.push(
+                    ...checkStructuredOutputContractInSource(source, file),
+                );
+        }
         for (const file of allConvex) {
             const source = sources.get(file);
             if (source)

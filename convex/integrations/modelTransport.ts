@@ -34,6 +34,7 @@ import {
 } from "ai";
 import type { ZodType } from "zod";
 import { readOpenRouterApiKey } from "./openRouterConfiguration";
+import { responseContractMiddleware } from "./responseContract";
 import type { SourceQualificationRoute } from "./sourceQualificationConfig";
 
 export { agentInputByteLength, agentOperationInputSchema } from "./modelInput";
@@ -470,7 +471,7 @@ function createRoutedModel(
     state: BoundedTransportState,
 ) {
     const settings = modelCallSettings(route).request;
-    return wrapLanguageModel({
+    const bounded = wrapLanguageModel({
         model: provider.chat(route.model, {
             provider: settings.provider,
             usage: settings.usage,
@@ -647,6 +648,11 @@ function createRoutedModel(
                 return result;
             },
         },
+    });
+    // The outer middleware states the response contract before the bounded transport measures capacity.
+    return wrapLanguageModel({
+        model: bounded,
+        middleware: responseContractMiddleware,
     });
 }
 

@@ -14,7 +14,10 @@ import {
     fixtureModelDescriptor,
     modelAttemptAuthority,
 } from "@/__tests__/setup/model-configuration";
-import { streamingModelFetch } from "@/__tests__/setup/model-stream";
+import {
+    expectResponseContractInSystemMessage,
+    streamingModelFetch,
+} from "@/__tests__/setup/model-stream";
 
 const company = {
     cik: "1373715",
@@ -118,6 +121,9 @@ function responseFor(input: PreparedSourceComparisonInput) {
 test("new comparison calls use the admitted model capacity through the real transport", async () => {
     const input = makeInput(true);
     let limit: unknown;
+    let dispatched: Parameters<
+        typeof expectResponseContractInSystemMessage
+    >[0] = {};
     const result = await compareSourceContributions(
         input,
         {
@@ -139,6 +145,7 @@ test("new comparison calls use the admitted model capacity through the real tran
             fetch: streamingModelFetch(async (_url, init) => {
                 const wire = JSON.parse(String(init?.body));
                 limit = wire.max_tokens ?? wire.max_completion_tokens;
+                dispatched = wire;
                 return Response.json({
                     id: "offline-comparison",
                     model: "example/comparison",
@@ -163,6 +170,7 @@ test("new comparison calls use the admitted model capacity through the real tran
     );
     expect(result.status).toBe("succeeded");
     expect(limit).toBe(20000);
+    expectResponseContractInSystemMessage(dispatched);
 });
 
 test("preserves a complete explanation beyond 600 characters through the bounded comparison transport", async () => {

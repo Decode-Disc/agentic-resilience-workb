@@ -8,8 +8,10 @@ import {
     stepCountIs,
     ToolLoopAgent,
     tool,
+    wrapLanguageModel,
 } from "ai";
 import { z } from "zod";
+import { responseContractMiddleware } from "../../../convex/integrations/responseContract.ts";
 import {
     EvaluationBudgetStop,
     redactEvaluationResponse,
@@ -290,7 +292,7 @@ function createMissionModel(
             }
         },
     });
-    const model = provider.chat(options.profile.model, {
+    const chatModel = provider.chat(options.profile.model, {
         provider: {
             only: [options.profile.provider],
             require_parameters: true,
@@ -305,6 +307,10 @@ function createMissionModel(
                 ? { enabled: true, effort: "medium", exclude: true }
                 : { enabled: false, effort: "none", exclude: true },
         usage: { include: true },
+    });
+    const model = wrapLanguageModel({
+        model: chatModel,
+        middleware: responseContractMiddleware,
     });
     return {
         model,

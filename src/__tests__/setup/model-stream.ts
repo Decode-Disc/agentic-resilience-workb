@@ -1,3 +1,4 @@
+import { expect } from "vitest";
 /** Encodes existing external model fixtures as the provider's native SSE protocol. */
 export function providerFixtureResponse(
     value: unknown,
@@ -136,4 +137,63 @@ export function scopedFixtureControl(
         ),
         objections: [],
     };
+}
+
+type JsonSchemaNode = {
+    description?: unknown;
+    properties?: Record<string, JsonSchemaNode>;
+    [key: string]: unknown;
+};
+
+function schemaContract(
+    node: unknown,
+    names: Set<string>,
+    descriptions: Set<string>,
+) {
+    if (Array.isArray(node)) {
+        for (const item of node) schemaContract(item, names, descriptions);
+        return;
+    }
+    if (!node || typeof node !== "object") return;
+    const schema = node as JsonSchemaNode;
+    if (typeof schema.description === "string")
+        descriptions.add(schema.description);
+    for (const [key, value] of Object.entries(schema)) {
+        if (key === "properties" && value && typeof value === "object")
+            for (const name of Object.keys(value)) names.add(name);
+        schemaContract(value, names, descriptions);
+    }
+}
+
+/**
+ * Asserts that a dispatched structured request states its whole response contract in the system message. Many
+ * providers only use `response_format` to constrain decoding, so field names and descriptions reach the model only
+ * through the prompt. The expectations are read from the dispatched schema itself, so new fields stay covered.
+ */
+export function expectResponseContractInSystemMessage(wire: {
+    response_format?: { json_schema?: { schema?: unknown } };
+    messages?: Array<{ role: string; content: unknown }>;
+}) {
+    const schema = wire.response_format?.json_schema?.schema;
+    const names = new Set<string>();
+    const descriptions = new Set<string>();
+    schemaContract(schema, names, descriptions);
+    expect(names.size).toBeGreaterThan(0);
+    const system = (wire.messages ?? [])
+        .filter((message) => message.role === "system")
+        .map((message) =>
+            typeof message.content === "string"
+                ? message.content
+                : Array.isArray(message.content)
+                  ? message.content
+                        .map((part: { text?: unknown }) =>
+                            typeof part.text === "string" ? part.text : "",
+                        )
+                        .join("")
+                  : "",
+        )
+        .join("\n");
+    for (const name of names) expect(system).toContain(JSON.stringify(name));
+    for (const description of descriptions)
+        expect(system).toContain(JSON.stringify(description).slice(1, -1));
 }
