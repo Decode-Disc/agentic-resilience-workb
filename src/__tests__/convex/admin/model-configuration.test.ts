@@ -1842,17 +1842,23 @@ function declaredWindowMetadata(model: string) {
     });
 }
 
-test("a declared context window reduces the prepared model capacity that every consumer reads", async () => {
+/** Prepares the declared-window fixture model with an administrator-declared context window. */
+async function prepareDeclaredWindow(declaredContextWindow: number) {
     const { t, admin } = await setup();
     const model = "example/declared-window";
     vi.stubGlobal("fetch", declaredWindowMetadata(model));
-    const prepared = await admin.action(api.modelConfigurationActions.prepare, {
+    const preparing = admin.action(api.modelConfigurationActions.prepare, {
         model,
         label: "Declared window",
-        requestKey: "declared-window",
-        declaredContextWindow: 65536,
+        requestKey: `declared-window-${declaredContextWindow}`,
+        declaredContextWindow,
     });
-    expect(prepared.ready).toBe(true);
+    return { t, preparing };
+}
+
+test("a declared context window reduces the prepared model capacity that every consumer reads", async () => {
+    const { t, preparing } = await prepareDeclaredWindow(65536);
+    expect((await preparing).ready).toBe(true);
     const revision = await t.run((ctx) =>
         ctx.db.query("modelRevisions").first(),
     );
@@ -1876,15 +1882,7 @@ test.each([
     declaredContextWindow,
     failure,
 }) => {
-    const { t, admin } = await setup();
-    const model = "example/declared-window";
-    vi.stubGlobal("fetch", declaredWindowMetadata(model));
-    const preparing = admin.action(api.modelConfigurationActions.prepare, {
-        model,
-        label: "Declared window",
-        requestKey: `declared-window-${declaredContextWindow}`,
-        declaredContextWindow,
-    });
+    const { t, preparing } = await prepareDeclaredWindow(declaredContextWindow);
     if (failure === "invalid_model_configuration")
         await expect(preparing).rejects.toThrow(failure);
     else {
