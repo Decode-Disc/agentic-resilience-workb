@@ -10,6 +10,23 @@ Separate domain records, persistence, orchestration, acquisition/normalization, 
 
 Pi replaces new agent execution machinery rather than adding a second business workflow engine. The baseline excludes PostgreSQL, separate object storage, and custom realtime transport; Eve or Vercel Workflow require demonstrated need and an explicit decision. Vercel Hobby is acceptable only within verified limits; routes, credentials, resource settings, showcase identity, and deployment URLs remain configuration.
 
+### Domain terms in code
+
+The [glossary](GLOSSARY.md) owns domain vocabulary. Code identifiers, stored records and parts of this document still use earlier names; keep these identifiers unless a dedicated rename changes them together with their stored records and agent definition versions.
+
+| Glossary term | Earlier name and code identifiers |
+| --- | --- |
+| Research partner | Workbench, Workbench Agent; agent id `workbench` |
+| Source researcher | Sources, Sources Agent; agent id `sources` |
+| Investigator, Synthesist | Investigation Agent, Synthesis Agent; agent ids `investigation`, `synthesis` |
+| Source preparation | Sources mission or phase; `sources_mission_v1`, `sourcesMission` |
+| Reply | turn; `turn`, `turnId` |
+| Forwarded request | instruction, transmitted request; `transmit_source_request` |
+| Search result | candidate; `candidate`, `candidates` |
+| Restriction | documentary objection; `objections` on documentary controls |
+| Unperformed work | unfinished work; `unfinished` |
+| Follow-up search round | documentary complement; `complementSearches` |
+
 ### Local development
 
 `package.json` pins pnpm and Node.js and `.node-version` must match for CI; the supply-chain settings in `pnpm-workspace.yaml` are part of the dependency policy and are not bypassed. Convex CLI 1.51.0 carries a version-scoped pnpm patch for [upstream issue 635](https://github.com/convex/convex-backend/issues/635) so activity-reporting errors warn without stopping the local backend. The standalone preview service in `services/playwright-browser/` is npm-managed by its own lockfile; do not synchronize it with pnpm.
