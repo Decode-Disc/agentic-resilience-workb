@@ -55,7 +55,7 @@ Primary public references:
 
 The prototype is an independent, evidence-first technical contribution to the public research problem described above. It does not claim to calculate ARAF™, reproduce Durable Growth Moat™, predict an investment outcome, or automate Raphaëlle's judgment.
 
-Its purpose is narrower and directly useful: situate a company, investigate an economically relevant activity or workflow, and prepare reasoned appraisals of the decisive questions using public evidence. The analyst should be able to understand where intent originates, who owns operational context, who controls execution, what could be abstracted, and how those observations may affect value capture. Findings remain attached to the investigated scope.
+Its purpose is narrower and directly useful: situate a company, investigate an economically relevant activity or workflow, and prepare reasoned appraisals of the framed questions using public evidence. The analyst should be able to understand where intent originates, who owns operational context, who controls execution, what could be abstracted, and how those observations may affect value capture. Findings remain attached to the investigated scope.
 
 The product therefore demonstrates two different capabilities:
 
