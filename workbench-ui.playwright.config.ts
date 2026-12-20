@@ -33,6 +33,8 @@ export default defineConfig({
             ? { executablePath: process.env.WORKBENCH_UI_BROWSER_PATH }
             : {},
     },
+    globalSetup: "./e2e/temp-root-global-setup.ts",
+    globalTeardown: "./e2e/temp-root-global-teardown.ts",
     webServer: {
         command: `${vite} build ${config} && ${vite} preview ${config} --host 127.0.0.1 --port ${port} --strictPort`,
         url: baseURL,

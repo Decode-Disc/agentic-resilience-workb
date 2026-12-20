@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -975,7 +976,7 @@ function selectedLocalDeployment(root: string): string {
 function nativeEnvironment(root: string, runId: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {
         ...process.env,
-        CONVEX_TMPDIR: process.env.CONVEX_TMPDIR ?? "/tmp",
+        CONVEX_TMPDIR: process.env.CONVEX_TMPDIR ?? tmpdir(),
         CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS:
             process.env.CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS ??
             String(Math.ceil(STARTUP_TIMEOUT_MS / 1000)),

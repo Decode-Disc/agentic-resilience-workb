@@ -3,9 +3,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import { TEST_TEMP_ROOT_PREFIX } from "../setup/test-temp-root.ts";
 
 test("the protocol run owns one temp root resolved by tmpdir()", () => {
-    assert.match(basename(tmpdir()), /^workbench-test-tmp-/);
+    assert.ok(basename(tmpdir()).startsWith(TEST_TEMP_ROOT_PREFIX));
     assert.equal(process.env.TMPDIR, tmpdir());
     assert.equal(process.env.TEMP, tmpdir());
     assert.equal(process.env.TMP, tmpdir());

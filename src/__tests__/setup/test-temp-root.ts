@@ -1,4 +1,5 @@
 import {
+    existsSync,
     lstatSync,
     mkdtempSync,
     readdirSync,
@@ -9,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const TEST_TEMP_ROOT_PREFIX = "workbench-test-tmp-";
+/** Named after the project (`name` in package.json) so run roots are attributable in the system temp directory. */
+export const TEST_TEMP_ROOT_PREFIX = "agentic-resilience-workbench-test-";
 const OWNER_FILE = "owner-pid";
 const TEMP_ENV_VARS = ["TMPDIR", "TEMP", "TMP"] as const;
 
@@ -24,7 +26,9 @@ type ActiveRoot = {
  * a second setup in the same process reuses the root instead of nesting one
  * inside it, and the matching repeated teardown is a no-op.
  */
-const STATE_KEY = Symbol.for("workbench.testTempRoot.active");
+const STATE_KEY = Symbol.for(
+    "agentic-resilience-workbench.testTempRoot.active",
+);
 type TempRootState = { active?: ActiveRoot };
 function tempRootState(): TempRootState {
     const store = globalThis as Record<symbol, TempRootState | undefined>;
@@ -115,18 +119,27 @@ export function clearTestTempRoot(): void {
             });
 }
 
-/** Remove the active root and restore the environment captured at install. */
+/**
+ * Remove the active root and restore the environment captured at install.
+ * Runtime backstop: a root that is missing at teardown fails the run, so a
+ * test that deleted or bypassed the run-owned root cannot pass silently.
+ */
 export function teardownTestTempRoot(): void {
     const state = tempRootState();
     if (!state.active) return;
     const { root, previousEnv } = state.active;
     state.active = undefined;
+    const existed = existsSync(root);
     rmSync(root, { recursive: true, force: true });
     for (const name of TEMP_ENV_VARS) {
         const previous = previousEnv[name];
         if (previous === undefined) delete process.env[name];
         else process.env[name] = previous;
     }
+    if (!existed)
+        throw new Error(
+            `Test temp root ${root} was missing at teardown; the run no longer owns its temporary directory`,
+        );
 }
 
 export function activeTestTempRoot(): string | undefined {

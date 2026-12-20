@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { generateLocalAuthKeys } from "../scripts/bootstrap-worktree.ts";
+import { installTestTempRoot } from "../src/__tests__/setup/test-temp-root.ts";
 
 import {
     chromium,
@@ -53,6 +54,7 @@ async function describeModelSetup(
 }
 
 export default async function globalSetup(config: FullConfig) {
+    installTestTempRoot();
     // Each Actions shard owns a fresh loopback deployment and disposable keys.
     if (process.env.GITHUB_ACTIONS === "true") {
         await setConvexEnvironment({
