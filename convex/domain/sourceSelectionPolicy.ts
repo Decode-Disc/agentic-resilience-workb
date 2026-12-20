@@ -38,23 +38,9 @@ export function hasAnalystSourceProvenance(source: {
     );
 }
 
-export const SOURCE_SELECTION_POLICY_VERSION = "source-selection-v14";
-export const SOURCE_PUBLISHER_REGISTRY_VERSION = "source-publishers-v4";
+const SOURCE_SELECTION_POLICY_VERSION = "source-selection-v14";
 
-/** These policy updates reuse saved qualification and analyst decisions without provider I/O. */
-export function canRefreshSourceSelectionPolicy(
-    policyVersion: string,
-): boolean {
-    return (
-        policyVersion === "source-selection-v10" ||
-        policyVersion === "source-selection-v11" ||
-        policyVersion === "source-selection-v12" ||
-        policyVersion === "source-selection-v13" ||
-        policyVersion === SOURCE_SELECTION_POLICY_VERSION
-    );
-}
-
-export const SOURCE_FAMILIES = [
+const SOURCE_FAMILIES = [
     "regulatory",
     "investor_relations",
     "official_product",
@@ -99,7 +85,7 @@ export const SOURCE_AUTHORITY_TIERS = [
     "analyst_supplied",
 ] as const;
 
-export const SOURCE_COMPANY_LINKAGE_BASES = [
+const SOURCE_COMPANY_LINKAGE_BASES = [
     "structural",
     "discovery_metadata",
     "unverified",
@@ -167,7 +153,7 @@ export type SourceSelectionDisposition =
     | "recommended"
     | "needs_attention"
     | "alternative";
-export const SOURCE_SELECTION_REASON_CODES = [
+const SOURCE_SELECTION_REASON_CODES = [
     "added_by_analyst",
     "required_family_coverage",
     "ranked_fill",
@@ -566,9 +552,7 @@ const AUTHORITY_PRIORITY: Record<SourceAuthorityTier, number> = {
     unverified: 6,
 };
 
-export const FAMILY_BY_ROLE: Readonly<
-    Record<SourceCoverageRole, SourceFamily>
-> = {
+const FAMILY_BY_ROLE: Readonly<Record<SourceCoverageRole, SourceFamily>> = {
     regulatory_annual: "regulatory",
     regulatory_interim: "regulatory",
     regulatory_material_event: "regulatory",
@@ -1449,23 +1433,8 @@ function classifyMetadataCandidate(
     };
 }
 
-/** Reuses source eligibility's host and company classifier for comparison context. */
-export function classifySourceComparisonContext(
-    candidate: SourceSelectionCandidate,
-    company: SourceSelectionCompany | undefined,
-) {
-    const classified = classifyMetadataCandidate(candidate, company);
-    return {
-        authorityTier: classified.authorityTier,
-        companyLinkageBasis: classified.companyLinkageBasis,
-        companyIdentityConfirmed: classified.companyIdentityConfirmed,
-        documentKind: classified.documentKind,
-        coverageRole: classified.declaredCoverageRoles[0],
-    };
-}
-
 /** Document kinds describe suitability for full coverage; narrower contributions can remain useful. */
-export const SOURCE_ROLE_REQUIREMENTS: Readonly<
+const SOURCE_ROLE_REQUIREMENTS: Readonly<
     Record<
         SourceCoverageRole,
         { documentKinds: readonly SourceDocumentKind[]; description: string }

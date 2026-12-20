@@ -1,5 +1,7 @@
 # Source qualification comparison, 20 October 2026
 
+> **Superseded 2026-12-20.** The runnable study scripts that produced this report were retired together with the one-shot source qualification and comparison operations they measured, which documentary control (`source_documentary_control`) replaced. Git history keeps the retired scripts; the frozen evidence and protocol texts in this folder remain unchanged.
+
 > **Dated evidence.** Preserve the observations and limitations below. Its status, requirements and permissions describe that checkpoint, not current authority. Use the [current document owners](../../../AGENTS.md#document-authority-and-required-reading) and [delivery roadmap](../../../docs/ROADMAP.md); no historical budget or execution permission is renewed.
 
 ## Decision supported by this experiment

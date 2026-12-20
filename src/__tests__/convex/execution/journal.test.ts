@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { advanceSha256, sha256Hex } from "@convex/domain/sourcePassages";
+import { advanceSha256 } from "@convex/domain/hashing";
+import { sha256Hex } from "@convex/domain/sourcePassages";
 import { recordMissionEvent } from "@convex/execution/authority";
 import {
     projectMissionHistoryEvent,
@@ -539,7 +540,7 @@ test("new invocations identify their journal version without expanding continuat
 
 async function oneShotFixture(
     logicalInputHash?: string,
-    operation = "source_qualification",
+    operation = "source_documentary_control",
     existing?: Parameters<typeof seedSourcePreparation>[1],
 ) {
     const fixture = await seedSourcePreparation({ models: true }, existing);

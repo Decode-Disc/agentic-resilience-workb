@@ -95,7 +95,6 @@ import type * as domain_sourcePreparationAuthority from "../domain/sourcePrepara
 import type * as domain_sourceQualification from "../domain/sourceQualification.js";
 import type * as domain_sourceQualificationVersions from "../domain/sourceQualificationVersions.js";
 import type * as domain_sourceRetrievalPolicy from "../domain/sourceRetrievalPolicy.js";
-import type * as domain_sourceRetrievalResult from "../domain/sourceRetrievalResult.js";
 import type * as domain_sourceReviewProjection from "../domain/sourceReviewProjection.js";
 import type * as domain_sourceReviewReads from "../domain/sourceReviewReads.js";
 import type * as domain_sourceRevisionHistory from "../domain/sourceRevisionHistory.js";
@@ -243,7 +242,6 @@ import type * as integrations_secEvidence from "../integrations/secEvidence.js";
 import type * as integrations_showcaseClaimAdapter from "../integrations/showcaseClaimAdapter.js";
 import type * as integrations_showcaseVerifierAdapter from "../integrations/showcaseVerifierAdapter.js";
 import type * as integrations_sourceEmbeddings from "../integrations/sourceEmbeddings.js";
-import type * as integrations_sourceQualification from "../integrations/sourceQualification.js";
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as invitations from "../invitations.js";
@@ -399,7 +397,6 @@ declare const fullApi: ApiFromModules<{
   "domain/sourceQualification": typeof domain_sourceQualification;
   "domain/sourceQualificationVersions": typeof domain_sourceQualificationVersions;
   "domain/sourceRetrievalPolicy": typeof domain_sourceRetrievalPolicy;
-  "domain/sourceRetrievalResult": typeof domain_sourceRetrievalResult;
   "domain/sourceReviewProjection": typeof domain_sourceReviewProjection;
   "domain/sourceReviewReads": typeof domain_sourceReviewReads;
   "domain/sourceRevisionHistory": typeof domain_sourceRevisionHistory;
@@ -547,7 +544,6 @@ declare const fullApi: ApiFromModules<{
   "integrations/showcaseClaimAdapter": typeof integrations_showcaseClaimAdapter;
   "integrations/showcaseVerifierAdapter": typeof integrations_showcaseVerifierAdapter;
   "integrations/sourceEmbeddings": typeof integrations_sourceEmbeddings;
-  "integrations/sourceQualification": typeof integrations_sourceQualification;
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   invitations: typeof invitations;

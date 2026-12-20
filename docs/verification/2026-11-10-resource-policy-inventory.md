@@ -2,6 +2,8 @@
 
 Status update — 2026-11-24: the aggregate 64 KiB generated-response refusal described below is superseded by fragmented response retention and complete logical conversation publication. Page/tool-result bounds remain separate. The current contract is in [TECH](../../context/TECH.md#shared-execution-structure); this report and its original execution evidence remain historical. Local publication/runtime verification of the replacement is pending.
 
+Supersession note — 2026-12-20: the rows below that name `convex/domain/sourceQualification.ts`, `convex/domain/sourceComparison.ts` or the `scripts/evaluations/source-selection/` study runners describe retired code. The one-shot `source_qualification` and `source_comparison` operations and their runnable study scripts were deleted when documentary control replaced them; Git history keeps the retired code, and the frozen evidence under `scripts/evaluations/**/runs/**` and `archives/**` is unchanged. No current bound should be taken from those rows.
+
 ## Result and evidence boundary
 
 The project has an existing resource-limits module, but effective policy is distributed across domain constants, environment resolvers, schemas, SDK settings, provider receipts, qualification relays, browser-service configuration and tooling. Moving their numbers into one file would not, by itself, correct premature termination. The first correction must distinguish actual authority and capacity from conservative proxies and caller-local cutoffs, then preserve those distinctions through transport, persistence and recovery.

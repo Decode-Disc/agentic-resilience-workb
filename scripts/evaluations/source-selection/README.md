@@ -1,5 +1,7 @@
 # Source-quality evaluation tools
 
+> **Superseded 2026-12-20.** The runnable study scripts in this folder were retired together with the one-shot source qualification and comparison operations they measured, which documentary control (`source_documentary_control`) replaced. The frozen runs, archives and recorded protocol texts remain untouched, and Git history keeps the retired scripts. This README is retained as a historical document; instructions below that invoke deleted scripts no longer run.
+
 This README documents the evaluation runners and their files. Product outcomes belong in [PRODUCT.md](../../../PRODUCT.md#evaluation-and-demonstration); the project skill [$workbench-evaluation](../../../.agents/skills/workbench-evaluation/SKILL.md) guides protocol design, interpretation and evidence preservation. Results and historical settings belong in the reports linked below. These tools do not select an application model or approve sources.
 
 Run commands from the repository root using its installed Node, pnpm and dependencies. Examples use placeholder paths that must be replaced with existing study inputs.

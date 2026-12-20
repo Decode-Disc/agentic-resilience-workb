@@ -320,34 +320,15 @@ export const SOURCE_CONTEXT_PAGE_CHARACTERS = 6000;
 
 export const MAX_INSPECTED_CAPTURES = 64;
 
-export const SOURCE_COMPARISON_MAX_INPUT_BYTES = 128 * 1024;
-
 export const SOURCE_COMPARISON_MAX_FINDINGS = 15;
-
-export const SOURCE_COMPARISON_MAX_CANDIDATES = 60;
-
-export const SOURCE_COMPARISON_MAX_PRIMARY_CAPTURES = 8;
 
 export const SOURCE_COMPARISON_MAX_PASSAGES_PER_FINDING = 6;
 
 export const SOURCE_COMPARISON_MAX_CONTEXT_PASSAGES_PER_FINDING = 2;
 
-export const SOURCE_COMPARISON_MAX_PRIMARY_PASSAGES = 64;
-
-export const SOURCE_COMPARISON_CONTEXT_EXPANSION_BYTES = 32 * 1024;
-
 export const SOURCE_COMPARISON_MAX_OUTPUT_BYTES = 700 * 1024;
 
-export const SOURCE_COMPARISON_MAX_AGGREGATE_CAPTURE_BYTES = 32 * 1024 * 1024;
-
-export const MAX_QUALIFICATION_INPUT_BYTES = 128 * 1024;
-
 export const MAX_QUALIFICATION_FINDINGS = 15;
-
-export const MAX_SOURCE_CONTRIBUTIONS_PER_ROLE = 2;
-
-// A proposal stores comparison references in one Convex array; this is a format capacity, not an attempt allowance.
-export const MAX_COMPARISON_HISTORY_REFERENCES = 8192;
 
 /** Leaves room under Convex's transaction ceilings for authority, preparation and lifecycle reads. */
 export const SOURCES_HANDOFF_READ_CAPACITY = {

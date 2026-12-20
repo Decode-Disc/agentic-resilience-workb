@@ -1,11 +1,6 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { activeDocumentaryCaptureOwner } from "@convex/domain/documentaryAccess";
-import { readPreparationSourceDecision } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_RETRIEVAL_VERSION } from "@convex/domain/sourceRetrievalPolicy";
-import {
-    readPinnedComparisonReview,
-    readPinnedSourceQualification,
-} from "@convex/domain/sourceUsage";
 import {
     ARTIFACT_CLEANUP_PAGE_SIZE,
     ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS,
@@ -89,7 +84,19 @@ async function readApprovedPreparation(
         sourceId: Id<"sources">;
         runId: Id<"researchRuns">;
     },
-) {
+): Promise<
+    | {
+          capture: Doc<"sourceCaptures">;
+          requiredSpans?: Array<{
+              startOffset: number;
+              endOffset: number;
+              quotation?: string;
+          }>;
+          preparationVersion?: typeof SOURCE_RETRIEVAL_VERSION;
+      }
+    | null
+    | undefined
+> {
     const revision = await ctx.db.get(args.corpusRevisionId);
     const proposal = revision?.sourceSelectionProposalId
         ? await ctx.db.get(revision.sourceSelectionProposalId)
@@ -119,97 +126,7 @@ async function readApprovedPreparation(
         capture.sourceId !== args.sourceId
     )
         return null;
-    const requiredSpans: Array<{
-        startOffset: number;
-        endOffset: number;
-        quotation?: string;
-    }> = [];
-    const items = await ctx.db
-        .query("sourceSelectionProposalItems")
-        .withIndex("by_proposal_and_source", (q) =>
-            q.eq("proposalId", proposal._id),
-        )
-        .take(61);
-    if (items.length > 60) throw new Error("Approved source limit exceeded");
-    for (const target of items) {
-        if (
-            !target.comparisonTaskIds?.length ||
-            (await readPreparationSourceDecision(ctx.db, target)) !== "accepted"
-        )
-            continue;
-        const review = await readPinnedComparisonReview(
-            ctx.db,
-            target,
-            await readPinnedSourceQualification(ctx.db, target),
-        );
-        for (const reference of review.requiredPrimaryReferences) {
-            if (reference.sourceId !== args.sourceId) continue;
-            if (
-                reference.captureId !== capture._id ||
-                reference.contentHash !== capture.contentHash ||
-                !Number.isSafeInteger(reference.startOffset) ||
-                !Number.isSafeInteger(reference.endOffset) ||
-                reference.startOffset < 0 ||
-                reference.endOffset - reference.startOffset !==
-                    reference.quotation.length
-            )
-                throw new Error(
-                    "Approved comparison reference identity mismatch",
-                );
-            requiredSpans.push({
-                startOffset: reference.startOffset,
-                endOffset: reference.endOffset,
-                quotation: reference.quotation,
-            });
-        }
-    }
-    const task = item?.qualificationTaskId
-        ? await ctx.db.get(item.qualificationTaskId)
-        : null;
-    const output = task?.output;
-    if (output?.kind !== "source_qualification")
-        return {
-            capture,
-            ...(requiredSpans.length
-                ? {
-                      requiredSpans,
-                      preparationVersion:
-                          SOURCE_RETRIEVAL_VERSION as typeof SOURCE_RETRIEVAL_VERSION,
-                  }
-                : {}),
-        };
-    if (
-        task?.runId !== args.runId ||
-        task.sourceId !== args.sourceId ||
-        output.sourceCaptureId !== capture._id ||
-        output.contentHash !== capture.contentHash
-    )
-        throw new Error("Approved qualification identity mismatch");
-    const q = output.qualification;
-    const keys = new Set(
-        [
-            ...q.companyPassages,
-            ...q.reportingPeriodPassages,
-            ...q.findings.flatMap((f) => [...f.passages, ...f.periodPassages]),
-            ...q.limitations.flatMap((l) => l.passages),
-        ].map((p) => p.passageKey),
-    );
-    const references = output.selectedPassages.filter((p) =>
-        keys.has(p.passageKey),
-    );
-    if (keys.size !== references.length)
-        throw new Error("Approved qualification references are unavailable");
-    requiredSpans.push(
-        ...references.map(({ startOffset, endOffset }) => ({
-            startOffset,
-            endOffset,
-        })),
-    );
-    return {
-        capture,
-        requiredSpans,
-        preparationVersion: output.retrieval?.version,
-    };
+    return { capture };
 }
 
 async function assertMaterializedReferences(

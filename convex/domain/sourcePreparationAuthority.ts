@@ -49,11 +49,7 @@ export const SOURCE_PREPARATION_EXECUTION_PLAN_VERSION =
     SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION;
 
 /** The preparation model operations that own a one-shot visible output stream. */
-const ONE_SHOT_PREPARATION_OPERATIONS = [
-    "source_qualification",
-    "source_comparison",
-    "source_documentary_control",
-] as const;
+const ONE_SHOT_PREPARATION_OPERATIONS = ["source_documentary_control"] as const;
 
 export function isOneShotPreparationOperation(operation: string) {
     return ONE_SHOT_PREPARATION_OPERATIONS.some((value) => value === operation);
@@ -371,11 +367,7 @@ export function nextPreparationAttempt(
         return { errorCode: "billing_conflict" };
     if (kind === "terminal")
         return { errorCode: last.errorCode ?? "terminal_failure" };
-    const modelOperation = [
-        "source_qualification",
-        "source_comparison",
-    ].includes(last.operation);
-    if (!modelOperation && last.attempt >= INITIAL_PREPARATION_ATTEMPTS + 1)
+    if (last.attempt >= INITIAL_PREPARATION_ATTEMPTS + 1)
         return { errorCode: "recovery_attempt_exhausted" };
     if ((last.retryAfterAt ?? 0) > now)
         return { errorCode: "recovery_cooldown", retryAt: last.retryAfterAt };
@@ -712,35 +704,6 @@ export async function assertPreparationSettlementFence(
     const state = await readCurrentPreparation(db, args, "settlement");
     if (state.preparation.resourcePolicy !== RESOURCE_POLICY_VERSION)
         throw sourcePreparationError("resource_policy_unsupported");
-    return state;
-}
-
-/** Comparisons can reuse earlier proposal pins after new targeted content arrives, without reopening retrieval or qualification. */
-export async function assertPreparationComparisonFence(
-    db: GenericDatabaseReader<DataModel>,
-    args: {
-        preparationId: Id<"sourceSelectionProposalRebuilds">;
-        sourceId: Id<"sources">;
-        sourceCaptureId?: Id<"sourceCaptures">;
-        qualificationTaskId?: Id<"aiTaskResults">;
-        now: number;
-    },
-) {
-    const state = await assertPreparationExecutionFence(db, {
-        preparationId: args.preparationId,
-        now: args.now,
-    });
-    const scope = state.preparation.manualSourceIds;
-    if (scope && !scope.includes(args.sourceId))
-        throw sourcePreparationError("source_outside_preparation");
-    if (
-        (await readPreparationSourceDecision(db, {
-            runId: state.run._id,
-            corpusRevisionId: state.revision._id,
-            sourceId: args.sourceId,
-        })) === "rejected"
-    )
-        throw sourcePreparationError("source_rejected");
     return state;
 }
 

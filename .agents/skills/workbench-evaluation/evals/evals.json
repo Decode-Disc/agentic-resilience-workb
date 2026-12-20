@@ -25,7 +25,7 @@
       "expected_output": "A trace of the relevant stage boundaries identifying the first demonstrated loss or the specific missing observation, without an unsupported causal claim or a new benchmark campaign.",
       "files": [
         "../../../convex/domain/sourceComparison.ts",
-        "../../../scripts/evaluations/source-selection/retrieval-replay.ts",
+        "../../../scripts/evaluations/source-selection/REPORT.md",
         "../../../scripts/evaluations/source-selection/README.md"
       ],
       "expectations": [

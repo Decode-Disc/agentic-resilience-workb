@@ -14,7 +14,7 @@ export const PDF_LOCATOR_VERSION = "pdf-v1";
 
 export { completeCharacterBoundary } from "./hashing";
 
-export const webLocatorValidator = v.object({
+const webLocatorValidator = v.object({
     kind: v.literal("web"),
     canonicalUrl: v.string(),
     sourceVersionHash: v.string(),
@@ -27,7 +27,7 @@ export const webLocatorValidator = v.object({
     contextAfter: v.optional(v.string()),
 });
 
-export const pdfLocatorValidator = v.object({
+const pdfLocatorValidator = v.object({
     kind: v.literal("pdf"),
     canonicalUrl: v.string(),
     sourceVersionHash: v.string(),
@@ -93,9 +93,7 @@ type ExtractedPassage = NormalizedPassage & {
 
 // SHA-256 round constants (64 words).
 export {
-    advanceSha256,
     type Sha256Checkpoint,
-    sha256CheckpointHex,
     sha256Hex,
     stableStringify,
 } from "./hashing";
@@ -124,7 +122,7 @@ export function computePassageKey(args: {
 }
 
 /** Gives prose, tables and examples room before short navigation labels when reading is bounded. This is a formatting priority, not evidence qualification. */
-export function hasDetailedPassageContent(quotation: string): boolean {
+function hasDetailedPassageContent(quotation: string): boolean {
     const text = quotation
         .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
         .replace(/<[^>]+>/g, "")

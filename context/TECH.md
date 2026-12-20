@@ -260,7 +260,7 @@ The schema owns legacy record shapes. These invariants must hold: decisions (`So
 
 ### Captures and qualification
 
-Retain normalized content, resolved URL, timestamp, hash, and parser versions. Preparation uses all structured passages when they fit the one-shot input allowance, else scoped retrieval. Scoped `no_substantive_content` withholds conflicting contributions while preserving independent ones; targeted additions remain pending. Targeted comparison binds exact hashes, spans and aliases and distinguishes `No conflict observed` from inconclusive or possible conflict.
+Retain normalized content, resolved URL, timestamp, hash, and parser versions. Preparation uses all structured passages when they fit the one-shot input allowance, else scoped retrieval. Scoped `no_substantive_content` withholds conflicting contributions while preserving independent ones; targeted additions remain pending. Documentary control is the only structured preparation operation; the retired one-shot qualification and comparison operations are deleted.
 
 ### Scoped retrieval
 
@@ -333,15 +333,13 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 | Acquisition & normalized | 16 MiB each (declared/decompressed); max 400 PDF pages and 5 redirects. |
 | Analytical passages | 512 per source; quotations max 4,000 chars; fail explicitly on broken pins. |
 | Source acquisition attempts | 2 initial (+1 explicit recovery for preparation); [SEC retry admission](#sec-retry-admission) and 10s abortable timeout; Exa Contents 120s timeout. |
-| One-shot qual/comp | 128 KiB serialized input; prepared capability native output (no fixed output-token fallback); mission deadline + 10s grace. |
 | Documentary control | Routed model context window, checked with the transport's token estimate before dispatch (`context_capacity`); inputs and journaled requests above 512 KiB are retained as fragments; prepared capability native output; mission deadline + 10s grace. |
 | Native replay storage | Commits above 512 KiB are fragmented; cumulative 32 MiB per conversation or mission; replay pages ≤256 commits / 2 MiB, checking cancellation and the 25s lease clock. |
 | Preparation accounting | Constants `SOURCE_PREPARATION_WORK_LIMIT` (120 valid responses) + `SOURCE_PREPARATION_INCIDENT_LIMIT` (40 confirmed dispatched failures), both reserved pre-dispatch (ceiling = sum, 160) and frozen on each preparation at claim. |
 | Preparation execution | Positive preparation window from the effective deployment settings (default 15 minutes), frozen as `deadlineAt` at claim and renewal; qualification runs keep `researchDurationMs`. |
 | Preparation route ceiling | USD 0.15 / 1M input tokens and USD 0.60 / 1M output tokens. |
 | Qualification mandate | Scenarios within 160 work units / 60 acquisitions; context expiry at most 2 h. |
-| Comparison retrieval | 60 metadata search results, 8 primary captures (16 MiB/capture, 32 MiB aggregate reads); 6 priority + 2 context passages/finding. |
-| Shared comparison context | 32 KiB soft allowance; hard 64 passages / 128 KiB; max 8 citations/finding; 700 KiB materialized output. |
+| One-shot materialized output | 700 KiB. |
 | Structured parsing & retrieval | 100,000 blocks & 20,000 searchable units/capture; 64 lexical hits/capture/tx (fused 64); vector top 256. |
 | Embeddings & allowance | Max 32 inputs/request, 2 active attempts/dossier, 30s, 1 MiB, 833,333 submitted UTF-8 bytes/dossier (USD 0.01 @ USD 0.012/1M). |
 

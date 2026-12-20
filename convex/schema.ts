@@ -7,7 +7,6 @@ import {
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { sourceCoverageRoleValidator as coverageRoleValidator } from "@convex/domain/sourceCoverageRole";
 import {
-    retrievalMetadataValidator,
     SOURCE_RETRIEVAL_RANKING_POLICY,
     storedCaptureDocumentValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
@@ -34,10 +33,7 @@ import {
 import { assessmentDimensionKeyValidator } from "./domain/researchPlan";
 import { runPurposeValidator } from "./domain/runPurpose";
 import { showcaseClaimOutputValidator } from "./domain/showcaseManifest";
-import {
-    sourceComparisonOutcomesSchema,
-    sourceComparisonOutputSchema,
-} from "./domain/sourceComparison";
+import { sourceComparisonOutcomesSchema } from "./domain/sourceComparison";
 import { sourceLocatorValidator } from "./domain/sourcePassages";
 import {
     preparationBudgetValidator,
@@ -48,11 +44,7 @@ import {
     sourcePreparationStopCodeValidator,
     structuredOutputPolicyValidator,
 } from "./domain/sourcePreparationAuthority";
-import {
-    qualificationSelectionStrategyValidator,
-    SOURCE_QUALIFICATION_INPUT_POLICY,
-    sourceQualificationValidator,
-} from "./domain/sourceQualification";
+import { SOURCE_QUALIFICATION_INPUT_POLICY } from "./domain/sourceQualification";
 import {
     sourceAuthorityTierValidator,
     sourceCoverageRoleValidator,
@@ -774,7 +766,6 @@ export default defineSchema({
         sourceId: v.id("sources"),
         sourceCaptureId: v.optional(v.id("sourceCaptures")),
         qualificationTaskId: v.optional(v.id("aiTaskResults")),
-        comparisonTaskIds: v.optional(v.array(v.id("aiTaskResults"))),
         comparisonOutcomes: v.optional(
             zodToConvex(sourceComparisonOutcomesSchema),
         ),
@@ -1107,14 +1098,11 @@ export default defineSchema({
         .index("by_run_and_decision_key", ["runId", "decisionKey"])
         .index("by_occurred_at", ["occurredAt"]),
     aiTaskResults: defineTable({
-        comparisonContextHash: v.optional(v.string()),
         sourceId: v.optional(v.id("sources")),
         sourceCaptureId: v.optional(v.id("sourceCaptures")),
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
         taskType: v.union(
-            v.literal("source_qualification"),
-            v.literal("source_comparison"),
             v.literal("showcase_claim_extraction"),
             v.literal("semantic_verification"),
             v.literal("documentary_qualification"),
@@ -1129,29 +1117,6 @@ export default defineSchema({
         output: v.union(
             documentaryQualificationOutput,
             documentaryControlOutput,
-            v.object({
-                kind: v.literal("source_qualification"),
-                selectionStrategy: v.optional(
-                    qualificationSelectionStrategyValidator,
-                ),
-                retrieval: v.optional(retrievalMetadataValidator),
-                sourceCaptureId: v.id("sourceCaptures"),
-                qualification: sourceQualificationValidator,
-                contentHash: v.string(),
-                readingCompleteness: v.union(
-                    v.literal("complete"),
-                    v.literal("partial"),
-                ),
-                omittedPassageCount: v.number(),
-                selectedPassages: v.array(
-                    v.object({
-                        passageKey: v.string(),
-                        startOffset: v.number(),
-                        endOffset: v.number(),
-                    }),
-                ),
-            }),
-            zodToConvex(sourceComparisonOutputSchema),
             v.object({
                 kind: v.literal("claim_extraction"),
                 claimCount: v.number(),

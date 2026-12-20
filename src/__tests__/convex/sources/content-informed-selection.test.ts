@@ -412,3 +412,32 @@ test("scopes restrictions by role and preserves the frozen policy of an approved
         ).usage,
     ).toBe("documentary");
 });
+
+test("an unresolved secondary-source financial premise cannot regain unrestricted use", () => {
+    const finding = {
+        role: "independent_analysis_primary" as const,
+        kind: "reported_outcome" as const,
+        summary: "FY2025 revenue was USD 22,500 million.",
+        relevance: "A financial premise for the thesis.",
+        scope: "Author-reported revenue; not verified against the issuer.",
+        passages: [
+            {
+                passageKey: "p0",
+                quotation: "FY2025 revenue was USD 22,500 million.",
+            },
+        ],
+        period: "unspecified" as const,
+        periodPassages: [],
+        dependsOnFlaggedAssertion: false,
+    };
+    expect(
+        sourceFindingUsage(finding, "documentary", "inconclusive"),
+    ).toMatchObject({
+        usage: "verification_required",
+        reasonCodes: ["comparison_required"],
+    });
+    expect(
+        sourceFindingUsage(finding, "documentary", "no_conflict_observed")
+            .usage,
+    ).toBe("documentary");
+});
