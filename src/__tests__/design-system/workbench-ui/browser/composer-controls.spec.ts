@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -101,7 +103,7 @@ for (const theme of ["light", "dark"])
                 page.getByRole("option", { name: /\/model/ }),
             ).toBeVisible();
             await page.screenshot({
-                path: `/tmp/composer-controls-${theme}-${width}.png`,
+                path: join(tmpdir(), `composer-controls-${theme}-${width}.png`),
             });
             expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);

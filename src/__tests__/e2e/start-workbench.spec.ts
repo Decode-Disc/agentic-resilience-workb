@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
@@ -170,14 +172,14 @@ for (const viewport of [
             )
             .toEqual({ wide: false, tall: false });
         await page.screenshot({
-            path: `/tmp/start-workbench-${viewport.name}-light.png`,
+            path: join(tmpdir(), `start-workbench-${viewport.name}-light.png`),
         });
         await page
             .getByRole("button", { name: "Switch theme", exact: true })
             .click();
         await expect(page.locator("html")).toHaveClass(/dark/);
         await page.screenshot({
-            path: `/tmp/start-workbench-${viewport.name}-dark.png`,
+            path: join(tmpdir(), `start-workbench-${viewport.name}-dark.png`),
         });
         await page.reload();
         await expect(
@@ -308,7 +310,7 @@ for (const viewport of [
             page.getByText("ANALYST_URL", { exact: true }),
         ).toHaveCount(0);
         await page.screenshot({
-            path: `/tmp/start-sources-${viewport.name}.png`,
+            path: join(tmpdir(), `start-sources-${viewport.name}.png`),
         });
         expect(errors).toEqual([]);
     });
@@ -374,7 +376,9 @@ test("Start research launches the real transaction and spends nothing in a brows
     expect(body).not.toMatch(
         /paid_work_disabled|source_preparation|Uncaught Error|CONVEX/,
     );
-    await page.screenshot({ path: "/tmp/start-workbench-launched.png" });
+    await page.screenshot({
+        path: join(tmpdir(), "start-workbench-launched.png"),
+    });
 
     await page.reload();
     await expect(start).toHaveCount(0, { timeout: 60000 });

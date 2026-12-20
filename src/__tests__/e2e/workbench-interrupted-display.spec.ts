@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -76,13 +78,16 @@ for (const width of [1440, 390, 320]) {
                 .click({ trial: true });
             await expect(input).toBeFocused();
             await page.screenshot({
-                path: `/tmp/workbench-interrupted-${width}-short.png`,
+                path: join(
+                    tmpdir(),
+                    `workbench-interrupted-${width}-short.png`,
+                ),
             });
             await page.setViewportSize({ width, height: 844 });
             await expect.poll(visible).toBe(true);
         }
         await page.screenshot({
-            path: `/tmp/workbench-interrupted-${width}.png`,
+            path: join(tmpdir(), `workbench-interrupted-${width}.png`),
         });
         await page.reload();
         await expect(

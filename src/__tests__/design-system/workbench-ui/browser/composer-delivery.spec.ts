@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -65,7 +67,7 @@ for (const theme of ["light", "dark"])
                 }),
             ).toBeVisible();
             await page.screenshot({
-                path: `/tmp/t3-stop-${theme}-${width}.png`,
+                path: join(tmpdir(), `t3-stop-${theme}-${width}.png`),
             });
             await input.fill("Keep the evidence gap visible.");
             await input.press("Enter");

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 
 for (const [width, height] of [
@@ -50,7 +52,10 @@ for (const [width, height] of [
             .getByRole("form", { name: "Message the Research partner" })
             .boundingBox();
         await page.screenshot({
-            path: `/tmp/chat-scroll-clearance-${width}-${height}.png`,
+            path: join(
+                tmpdir(),
+                `chat-scroll-clearance-${width}-${height}.png`,
+            ),
         });
         if (!scrollBox || !composerBox)
             throw new Error("Conversation and composer must be visible");

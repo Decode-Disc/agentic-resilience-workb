@@ -10,7 +10,10 @@ export default defineConfig({
         maxWorkers: 4,
         // Concurrent UI, CLI and workflow integration tests exceed Vitest's 5s default.
         testTimeout: 15_000,
-        globalSetup: ["./src/__tests__/setup/native-profile-store.global.ts"],
+        globalSetup: [
+            "./src/__tests__/setup/test-temp-root.global.ts",
+            "./src/__tests__/setup/native-profile-store.global.ts",
+        ],
         projects: [
             {
                 extends: true,

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
@@ -60,7 +62,7 @@ for (const width of [1440, 390])
                 ),
             ).toBe(true);
             await page.screenshot({
-                path: `/tmp/question-entry-${theme}-${width}.png`,
+                path: join(tmpdir(), `question-entry-${theme}-${width}.png`),
             });
             await add.click();
             await expect(
