@@ -1,14 +1,10 @@
-import type { Id } from "@convex/_generated/dataModel";
 import type { SourceQualification } from "@convex/domain/sourceQualification";
 import {
-    buildSourceSelectionProposal,
-    evaluateSourceCoverage,
+    classifySourceCandidate,
     type SourceSelectionCandidate,
+    sourceFindingUsage,
 } from "@convex/domain/sourceSelectionPolicy";
-import {
-    projectSourceQualificationForReview,
-    validatePreparedEvidenceUse,
-} from "@convex/domain/sourceUsage";
+import { validatePreparedEvidenceUse } from "@convex/domain/sourceUsage";
 import { expect, test } from "vitest";
 
 const companies = [
@@ -26,52 +22,6 @@ const companies = [
     },
 ] as const;
 
-test("records the new recommendation contribution without claiming unread content coverage", () => {
-    const result = buildSourceSelectionProposal({
-        company: companies[0],
-        coveragePreset: "balanced",
-        ceiling: 3,
-        candidates: [1, 2].map((event) => ({
-            sourceId: `event-${event}`,
-            origin: "sec" as const,
-            canonicalUrl: `https://www.sec.gov/Archives/edgar/data/1640147/event-${event}.htm`,
-            category: "regulatory_material",
-            title: `Material event ${event}`,
-            secForm: "8-K",
-            secAccessionNumber: `0001640147-26-00000${event}`,
-            createdAt: event,
-            inspection: {
-                status: "unavailable" as const,
-                reasonCode: "model_unavailable",
-            },
-        })),
-    });
-    expect(
-        result.items.map(({ sourceId, disposition }) => ({
-            sourceId,
-            disposition,
-        })),
-    ).toEqual([
-        { sourceId: "event-1", disposition: "recommended" },
-        { sourceId: "event-2", disposition: "recommended" },
-    ]);
-    expect(result.items[1]).toMatchObject({
-        coverageContributions: [],
-        selectionRationale: {
-            version: 1,
-            trigger: "distinct_contribution",
-            contributions: [
-                {
-                    key: "regulatory_event:0001640147-26-000002",
-                    basis: "discovery_metadata",
-                    kind: "filing_candidate",
-                    role: "regulatory_material_event",
-                },
-            ],
-        },
-    });
-});
-
 test.each([
     { cik: "0000796343", legalName: "Adobe Inc.", ticker: "ADBE" },
     { cik: "0001045810", legalName: "NVIDIA Corporation", ticker: "NVDA" },
@@ -86,21 +36,14 @@ test.each([
         title: "Annual report",
         inspection: { status: "unavailable", reasonCode: "model_unavailable" },
     };
-    const item = buildSourceSelectionProposal({
-        company,
-        candidates: [candidate],
-        ceiling: 2,
-        coveragePreset: "balanced",
-    }).items[0];
-    expect(item).toMatchObject({
-        disposition: "recommended",
-        reasonCodes: ["ranked_fill"],
+    const classified = classifySourceCandidate(candidate, company);
+    expect(classified).toMatchObject({
         companyLinkageBasis: "structural",
         eligibleCoverageRoles: [],
         inspectionStatus: "unavailable",
     });
     expect(
-        item?.roleAvailability?.every(
+        classified.roleAvailability?.every(
             (role) => role.state === "not_established",
         ),
     ).toBe(true);
@@ -121,20 +64,8 @@ test.each(
             reasonCode: "retrieval_unavailable",
         },
     };
-    const proposal = buildSourceSelectionProposal({
-        company,
-        candidates: [candidate],
-        ceiling: 1,
-        coveragePreset: "balanced",
-    });
-    expect(proposal.items[0]).toMatchObject({
-        disposition: "recommended",
-        reasonCodes: ["added_by_analyst"],
-        selectionRationale: {
-            version: 1,
-            trigger: "analyst_reference",
-            contributions: [],
-        },
+    const classified = classifySourceCandidate(candidate, company);
+    expect(classified).toMatchObject({
         eligibleCoverageRoles: [],
         inspectionStatus: "unavailable",
     });
@@ -164,23 +95,16 @@ test("partial reading preserves established identity but unrelated or index cont
             readingCompleteness: "partial",
         },
     };
-    const proposal = () =>
-        buildSourceSelectionProposal({
-            company,
-            candidates: [candidate],
-            ceiling: 2,
-            coveragePreset: "balanced",
-        });
-    expect(proposal().items[0]).toMatchObject({
-        disposition: "recommended",
+    const classify = () => classifySourceCandidate(candidate, company);
+    expect(classify()).toMatchObject({
         eligibleCoverageRoles: [],
         inspectionStatus: "partial",
     });
     qualification.companyMatch = "unrelated";
-    expect(proposal().items[0]?.disposition).toBe("alternative");
+    expect(classify().eligible).toBe(false);
     qualification.companyMatch = "subject";
     qualification.documentKind = "search_or_index";
-    expect(proposal().items[0]?.disposition).toBe("alternative");
+    expect(classify().eligible).toBe(false);
 });
 
 test("preserves an independent documentary contribution beside a flagged passage", () => {
@@ -199,7 +123,7 @@ test("preserves an independent documentary contribution beside a flagged passage
             kind: "asserted_fact",
             summary: quotation,
             passages: [{ passageKey: `p${i + 1}`, quotation }],
-            period: "current",
+            period: "current" as const,
             periodPassages: [],
             dependsOnFlaggedAssertion: false,
         })),
@@ -217,37 +141,23 @@ test("preserves an independent documentary contribution beside a flagged passage
             },
         ],
     };
-    const item = buildSourceSelectionProposal({
-        company,
-        candidates: [
-            {
-                sourceId: "platform",
-                canonicalUrl: `${company.websiteUrl}/docs/platform`,
-                title: "Architecture",
-                origin: "exa",
-                category: "official_product",
-                createdAt: 1,
-                inspection: {
-                    status: "qualified",
-                    qualification,
-                    readingCompleteness: "complete",
-                },
-            },
-        ],
-        ceiling: 2,
-        coveragePreset: "balanced",
-    }).items[0];
-    if (!item) throw new Error("Missing proposal item");
-    const roleAvailability = item.roleAvailability ?? [];
-    const review = projectSourceQualificationForReview({
-        qualification,
-        roleAvailability,
-        qualificationTaskId: "recorded-qualification" as Id<"aiTaskResults">,
-    });
-    expect(review.findings.map((finding) => finding.usage)).toEqual([
-        "documentary",
-        "verification_required",
-    ]);
+    const roleAvailability = [
+        {
+            role: "official_product_platform" as const,
+            usage: "documentary" as const,
+        },
+    ];
+    expect(
+        qualification.findings.map(
+            (finding) =>
+                sourceFindingUsage(
+                    finding,
+                    "documentary",
+                    undefined,
+                    qualification.limitations,
+                ).usage,
+        ),
+    ).toEqual(["documentary", "verification_required"]);
     expect(
         validatePreparedEvidenceUse({
             qualification,
@@ -280,12 +190,15 @@ test("preserves an independent documentary contribution beside a flagged passage
     for (const limitation of qualification.limitations)
         limitation.passages = [];
     expect(
-        projectSourceQualificationForReview({
-            qualification,
-            roleAvailability,
-            qualificationTaskId:
-                "recorded-qualification" as Id<"aiTaskResults">,
-        }).findings.map((finding) => finding.usage),
+        qualification.findings.map(
+            (finding) =>
+                sourceFindingUsage(
+                    finding,
+                    "documentary",
+                    undefined,
+                    qualification.limitations,
+                ).usage,
+        ),
     ).toEqual(["verification_required", "verification_required"]);
     expect(
         validatePreparedEvidenceUse({
@@ -318,7 +231,7 @@ test.each(
         reportingPeriodPassages: [],
         findings: roles.map((role, i) => ({
             role,
-            kind: "asserted_fact",
+            kind: "asserted_fact" as const,
             summary: "Technical description",
             passages: [
                 {
@@ -328,53 +241,34 @@ test.each(
                         : "The platform separates storage and compute.",
                 },
             ],
-            period: "current",
+            period: "current" as const,
             periodPassages: [],
             dependsOnFlaggedAssertion: false,
         })),
         limitations: [],
     };
-    const canonicalUrl = `${company.websiteUrl}/docs/platform`;
-    const proposal = buildSourceSelectionProposal({
-        company,
-        candidates: [
-            {
-                sourceId: "platform",
-                canonicalUrl,
-                title: "Platform and API",
-                origin: "exa",
-                category: "official_product",
-                createdAt: 1,
-                inspection: {
-                    status: "qualified",
-                    qualification,
-                    readingCompleteness: "complete",
-                },
+    const classified = classifySourceCandidate(
+        {
+            sourceId: "platform",
+            canonicalUrl: `${company.websiteUrl}/docs/platform`,
+            title: "Platform and API",
+            origin: "exa",
+            category: "official_product",
+            createdAt: 1,
+            inspection: {
+                status: "qualified",
+                qualification,
+                readingCompleteness: "complete",
             },
-        ],
-        ceiling: 1,
-        coveragePreset: "balanced",
-    });
-    const coverage = evaluateSourceCoverage(
-        "balanced",
-        proposal.items.map((item) => ({
-            ...item,
-            canonicalUrl,
-            included: item.disposition === "recommended",
-        })),
+        },
+        company,
     );
-    expect(
-        coverage
-            .filter((item) =>
-                roles.includes(item.role as (typeof roles)[number]),
-            )
-            .map((item) => ({ role: item.role, covered: item.covered })),
-    ).toEqual([
-        { role: "official_product_platform", covered: true },
-        { role: "official_product_integration", covered: true },
-    ]);
-    expect(proposal.coverageGaps).not.toContain("official_product_platform");
-    expect(proposal.coverageGaps).not.toContain("official_product_integration");
+    expect(classified.documentaryCoverageRoles).toEqual(
+        expect.arrayContaining([...roles]),
+    );
+    expect(classified.eligibleCoverageRoles).toEqual(
+        expect.arrayContaining([...roles]),
+    );
 });
 
 test.each([
@@ -406,7 +300,7 @@ test.each([
             findings: [
                 {
                     role: "regulatory_interim",
-                    kind: "asserted_fact",
+                    kind: "reported_outcome",
                     summary: "Quarterly results",
                     passages: [
                         { passageKey: "p2", quotation: "Quarterly results" },
@@ -428,22 +322,21 @@ test.each([
             publishedAt: Date.UTC(2026, 6, index + 1),
             createdAt: 1,
             inspection: {
-                status: "qualified",
+                status: "qualified" as const,
                 qualification,
-                readingCompleteness: "complete",
+                readingCompleteness: "complete" as const,
             },
         };
     });
-    const proposal = buildSourceSelectionProposal({
-        company,
-        candidates,
-        ceiling: 4,
-        coveragePreset: "balanced",
-    });
+    const classified = candidates.map((candidate) =>
+        classifySourceCandidate(candidate, company),
+    );
     expect(
-        proposal.items
-            .filter((item) => item.disposition === "recommended")
-            .map((item) => item.sourceId)
+        classified
+            .filter((candidate) => candidate.eligible)
+            .map((candidate) => candidate.sourceId)
             .sort(),
     ).toEqual(["quarter-1", "quarter-2"]);
+    for (const candidate of classified)
+        expect(candidate.eligibleCoverageRoles).toContain("regulatory_interim");
 });

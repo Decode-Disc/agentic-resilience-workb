@@ -6,111 +6,25 @@ import {
 import { executionError } from "@convex/execution/errors";
 import {
     MAX_CLAIM_STATEMENT_CHARS,
-    MAX_QUALIFICATION_FINDINGS,
-    MAX_QUOTATION_CHARS,
-    SOURCE_COMPARISON_MAX_CONTEXT_PASSAGES_PER_FINDING,
-    SOURCE_COMPARISON_MAX_PASSAGES_PER_FINDING,
     SOURCES_MAX_EVIDENCE_REFERENCES,
 } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import type { Infer } from "convex/values";
-import { zodToConvex } from "convex-helpers/server/zod4";
-import { z } from "zod";
 import type { ClaimClassification, EvidenceRelation } from "./claims";
-import {
-    type SourceComparisonDisposition,
-    sourceComparisonDispositionSchema,
-} from "./sourceComparison";
+import type { SourceComparisonDisposition } from "./sourceComparison";
 import { sha256Hex } from "./sourcePassages";
 import type { SourceQualification } from "./sourceQualification";
-import { sourceQualificationSchema } from "./sourceQualification";
 import type { SourceReviewReads } from "./sourceReviewReads";
 import type {
     SourceCoverageRole,
     SourceRoleAvailability,
 } from "./sourceSelectionPolicy";
-import {
-    SOURCE_EVIDENCE_USAGES,
-    sourceFindingUsage,
-} from "./sourceSelectionPolicy";
+import { sourceFindingUsage } from "./sourceSelectionPolicy";
 import type {
     documentaryEvidenceSelectionValidator,
     documentaryQuoteValidator,
     SourcesPreparation,
 } from "./sourcesContracts";
-
-const sourceComparisonReviewDetailsSchema = z
-    .object({
-        explanation: z.string().min(1).max(600),
-        primaryPassages: z
-            .array(
-                z
-                    .object({
-                        title: z.string().min(1).max(500),
-                        canonicalUrl: z.string().min(1).max(2048),
-                        quotation: z.string().min(1).max(MAX_QUOTATION_CHARS),
-                    })
-                    .strict(),
-            )
-            .max(
-                SOURCE_COMPARISON_MAX_PASSAGES_PER_FINDING +
-                    SOURCE_COMPARISON_MAX_CONTEXT_PASSAGES_PER_FINDING,
-            ),
-    })
-    .strict();
-type SourceComparisonReviewDetails = z.infer<
-    typeof sourceComparisonReviewDetailsSchema
->;
-export const sourceQualificationReviewValidator = zodToConvex(
-    sourceQualificationSchema.extend({
-        findings: z
-            .array(
-                sourceQualificationSchema.shape.findings.element.extend({
-                    findingKey: z.string(),
-                    usage: z.enum(SOURCE_EVIDENCE_USAGES),
-                    reasonCodes: z.array(z.string()).optional(),
-                    comparisonOutcome:
-                        sourceComparisonDispositionSchema.optional(),
-                    comparisonDetails:
-                        sourceComparisonReviewDetailsSchema.optional(),
-                }),
-            )
-            .max(MAX_QUALIFICATION_FINDINGS),
-    }),
-);
-
-/** Keeps citation restrictions visible even when a role also contains documentary material. */
-export function projectSourceQualificationForReview(input: {
-    qualification: SourceQualification;
-    qualificationTaskId: Doc<"aiTaskResults">["_id"];
-    roleAvailability: Array<Pick<SourceRoleAvailability, "role" | "usage">>;
-    selectionPolicyVersion?: string;
-    comparisonOutcomes?: Record<number, SourceComparisonDisposition>;
-    comparisonDetails?: Record<number, SourceComparisonReviewDetails>;
-}) {
-    return {
-        ...input.qualification,
-        findings: input.qualification.findings.map((finding, ordinal) => ({
-            ...finding,
-            findingKey: `${input.qualificationTaskId}:${ordinal}`,
-            ...sourceFindingUsage(
-                finding,
-                input.roleAvailability.find(
-                    (role) => role.role === finding.role,
-                )?.usage ?? "blocked",
-                input.comparisonOutcomes?.[ordinal],
-                input.qualification.limitations,
-                input.selectionPolicyVersion,
-            ),
-            ...(input.comparisonOutcomes?.[ordinal]
-                ? { comparisonOutcome: input.comparisonOutcomes[ordinal] }
-                : {}),
-            ...(input.comparisonDetails?.[ordinal]
-                ? { comparisonDetails: input.comparisonDetails[ordinal] }
-                : {}),
-        })),
-    };
-}
 
 /** Resolves usage only from the approved proposal and the version's captured-content identity. */
 export async function readPreparedSourceUsage(
@@ -138,7 +52,6 @@ export async function readPreparedSourceUsage(
         qualification: null,
         qualificationTaskId: undefined,
         comparisonOutcomes: {} as Record<number, SourceComparisonDisposition>,
-        comparisonDetails: {} as Record<number, SourceComparisonReviewDetails>,
         sourceTitle: source?.title ?? "",
         roleAvailability: item?.roleAvailability ?? [],
         selectionPolicyVersion: proposal?.policyVersion,

@@ -37,7 +37,7 @@ function createRestrictionScopeSchema(passageKey: z.ZodType<string>) {
     ]);
 }
 
-export const sourceQualificationSchema = z
+const sourceQualificationSchema = z
     .object({
         companyMatch: z.enum([
             "subject",

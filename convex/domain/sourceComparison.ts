@@ -38,7 +38,7 @@ const SOURCE_COMPARISON_DISPOSITIONS = [
     "inconclusive",
 ] as const;
 
-export const sourceComparisonDispositionSchema = z.enum(
+const sourceComparisonDispositionSchema = z.enum(
     SOURCE_COMPARISON_DISPOSITIONS,
 );
 export const sourceComparisonOutcomesSchema = z

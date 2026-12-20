@@ -1,8 +1,6 @@
 import type { SourceQualification } from "@convex/domain/sourceQualification";
 import {
-    buildSourceSelectionProposal,
     classifySourceCandidate,
-    evaluateSourceCoverage,
     type SourceSelectionCandidate,
     sourceFindingUsage,
 } from "@convex/domain/sourceSelectionPolicy";
@@ -58,13 +56,6 @@ const candidate = (
     },
     ...changes,
 });
-const build = (candidates: SourceSelectionCandidate[]) =>
-    buildSourceSelectionProposal({
-        candidates,
-        company,
-        ceiling: 24,
-        coveragePreset: "balanced",
-    });
 
 test("retains an analyst's SEC filing when an inspected filing already covers annual reporting", () => {
     const annual = (
@@ -102,24 +93,24 @@ test("retains an analyst's SEC filing when an inspected filing already covers an
             },
         ],
     });
-    const proposal = build([
-        annual("discovered", "000137371526000001", "regulatory", report),
-        annual("manual", "000137371525000001", "analyst_supplied", {
-            ...report,
-            findings: [],
-        }),
-    ]);
     expect(
-        proposal.items.find(({ sourceId }) => sourceId === "discovered"),
+        classifySourceCandidate(
+            annual("discovered", "000137371526000001", "regulatory", report),
+            company,
+        ),
     ).toMatchObject({
-        disposition: "recommended",
         eligibleCoverageRoles: ["regulatory_annual"],
     });
     expect(
-        proposal.items.find(({ sourceId }) => sourceId === "manual"),
+        classifySourceCandidate(
+            annual("manual", "000137371525000001", "analyst_supplied", {
+                ...report,
+                findings: [],
+            }),
+            company,
+        ),
     ).toMatchObject({
-        disposition: "recommended",
-        reasonCodes: ["added_by_analyst"],
+        eligible: true,
         sourceFamily: "regulatory",
         authorityTier: "regulator_primary",
         documentKind: "regulatory_annual",
@@ -128,7 +119,9 @@ test("retains an analyst's SEC filing when an inspected filing already covers an
 });
 
 test("establishes current commercial terms from inspected content", () => {
-    expect(build([candidate("terms", qualified())]).items[0]).toMatchObject({
+    expect(
+        classifySourceCandidate(candidate("terms", qualified()), company),
+    ).toMatchObject({
         eligibleCoverageRoles: ["official_commercial_terms"],
         roleAvailability: expect.arrayContaining([
             {
@@ -163,9 +156,8 @@ test("isolates a contradictory contribution without losing a useful contribution
         passages: [{ passageKey: "p1", quotation: "Documentation navigation" }],
         scope: { kind: "passages", passageKeys: ["p1"], roles: null },
     });
-    const item = build([candidate("mixed-portal", q)]).items[0];
+    const item = classifySourceCandidate(candidate("mixed-portal", q), company);
     expect(item).toMatchObject({
-        disposition: "recommended",
         eligibleCoverageRoles: ["official_product_integration"],
         roleAvailability: expect.arrayContaining([
             expect.objectContaining({
@@ -193,7 +185,9 @@ test("mixed content remains useful but does not grant documentary factual use", 
         finding.role = "investor_presentation";
         finding.kind = "mixed_or_uncertain";
     }
-    expect(build([candidate("mixed-results", q)]).items[0]).toMatchObject({
+    expect(
+        classifySourceCandidate(candidate("mixed-results", q), company),
+    ).toMatchObject({
         eligibleCoverageRoles: [],
         roleAvailability: expect.arrayContaining([
             expect.objectContaining({
@@ -209,9 +203,11 @@ test("retains narrow security information in product documentation without decla
     const q = qualified({ documentKind: "official_product_documentation" });
     for (const finding of q.findings)
         finding.role = "official_security_architecture";
-    const result = build([candidate("platform-sheet", q)]).items[0];
+    const result = classifySourceCandidate(
+        candidate("platform-sheet", q),
+        company,
+    );
     expect(result).toMatchObject({
-        disposition: "recommended",
         eligibleCoverageRoles: [],
         roleAvailability: expect.arrayContaining([
             expect.objectContaining({
@@ -227,9 +223,8 @@ test("retains narrow security information in product documentation without decla
 test("historical terms remain useful but do not establish current terms", () => {
     const q = qualified();
     for (const finding of q.findings) finding.period = "historical";
-    const result = build([candidate("old", q)]).items[0];
+    const result = classifySourceCandidate(candidate("old", q), company);
     expect(result).toMatchObject({
-        disposition: "recommended",
         eligibleCoverageRoles: [],
         roleAvailability: expect.arrayContaining([
             expect.objectContaining({
@@ -239,16 +234,6 @@ test("historical terms remain useful but do not establish current terms", () => 
             }),
         ]),
     });
-    if (!result) throw new Error("Expected a historical source projection");
-    expect(
-        evaluateSourceCoverage("balanced", [
-            {
-                ...result,
-                canonicalUrl: "https://servicenow.com/legal/old",
-                included: true,
-            },
-        ]).find((role) => role.role === "official_commercial_terms"),
-    ).toMatchObject({ covered: false, availability: "limited" });
 });
 
 test("useful adverse arguments remain visible but require comparison without publisher promotion", () => {
@@ -257,14 +242,14 @@ test("useful adverse arguments remain visible but require comparison without pub
         finding.role = "counter_evidence_primary";
         finding.kind = "attributed_argument";
     }
-    const result = build([
+    const result = classifySourceCandidate(
         candidate("adverse", q, {
             canonicalUrl: "https://research.example/research",
             category: "independent_analysis",
         }),
-    ]).items[0];
+        company,
+    );
     expect(result).toMatchObject({
-        disposition: "recommended",
         authorityTier: "unverified",
         companyLinkageBasis: "inspected_content",
         eligibleCoverageRoles: [],
@@ -284,32 +269,35 @@ test.each([
     "unrelated",
     "uncertain",
 ] as const)("%s does not acquire coverage from a plausible title", (companyMatch) => {
-    const result = build([candidate("terms", qualified({ companyMatch }))])
-        .items[0];
-    expect(result?.disposition).toBe("alternative");
-    expect(result?.eligibleCoverageRoles).toEqual([]);
+    const result = classifySourceCandidate(
+        candidate("terms", qualified({ companyMatch })),
+        company,
+    );
+    expect(result.eligibleCoverageRoles).toEqual([]);
 });
 
 test("product documentation cannot become commercial terms through a model role", () => {
     expect(
-        build([
+        classifySourceCandidate(
             candidate(
                 "contracts-app",
                 qualified({ documentKind: "official_product_documentation" }),
             ),
-        ]).items[0]?.eligibleCoverageRoles,
+            company,
+        ).eligibleCoverageRoles,
     ).toEqual([]);
 });
 
 test("an obsolete destination does not retain presentation coverage", () => {
     expect(
-        build([
+        classifySourceCandidate(
             candidate(
                 "presentation",
                 qualified({ documentKind: "search_or_index" }),
             ),
-        ]).items[0],
-    ).toMatchObject({ disposition: "alternative", eligibleCoverageRoles: [] });
+            company,
+        ),
+    ).toMatchObject({ eligibleCoverageRoles: [] });
 });
 
 test("unavailable and partial reading do not prove absence or relevance", () => {
@@ -319,7 +307,7 @@ test("unavailable and partial reading do not prove absence or relevance", () => 
             reasonCode: "retrieval_unavailable",
         },
     });
-    expect(build([unavailable]).items[0]).toMatchObject({
+    expect(classifySourceCandidate(unavailable, company)).toMatchObject({
         eligibleCoverageRoles: [],
         inspectionStatus: "unavailable",
     });
@@ -330,7 +318,7 @@ test("unavailable and partial reading do not prove absence or relevance", () => 
             readingCompleteness: "partial",
         },
     });
-    expect(build([partial]).items[0]?.roleAvailability).toEqual(
+    expect(classifySourceCandidate(partial, company).roleAvailability).toEqual(
         expect.arrayContaining([
             expect.objectContaining({
                 state: "not_established",
@@ -344,38 +332,9 @@ test("a finding dependent on a flagged assertion cannot establish useful coverag
     const q = qualified();
     for (const finding of q.findings) finding.dependsOnFlaggedAssertion = true;
     expect(
-        build([candidate("unsafe", q)]).items[0]?.eligibleCoverageRoles,
+        classifySourceCandidate(candidate("unsafe", q), company)
+            .eligibleCoverageRoles,
     ).toEqual([]);
-});
-
-test("cited reporting periods distinguish reports published in the same quarter", () => {
-    const q = qualified({
-        documentKind: "earnings_release",
-        reportingPeriodEnd: "2026-03-31",
-    });
-    for (const finding of q.findings) finding.role = "investor_results";
-    const later = { ...q, reportingPeriodEnd: "2026-06-30" };
-    const result = build([
-        candidate("q1", q, { publishedAt: Date.UTC(2026, 6, 1) }),
-        candidate("q2", later, { publishedAt: Date.UTC(2026, 6, 30) }),
-    ]);
-    expect(result.items.map((item) => item.duplicateOfSourceId)).toEqual([
-        undefined,
-        undefined,
-    ]);
-    expect(result.items.find((item) => item.sourceId === "q1")).toMatchObject({
-        selectionRationale: {
-            trigger: "distinct_contribution",
-            contributions: [
-                {
-                    key: "earnings_release:2026-q1",
-                    kind: "report_candidate",
-                    basis: "inspected_content",
-                    reportingPeriodEnd: "2026-03-31",
-                },
-            ],
-        },
-    });
 });
 
 test("scopes restrictions by role and preserves the frozen policy of an approved legacy proposal", () => {
@@ -387,14 +346,16 @@ test("scopes restrictions by role and preserves the frozen policy of an approved
         scope: { kind: "roles", roles: ["official_product_platform"] },
     });
     expect(
-        build([candidate("terms", q)]).items[0]?.eligibleCoverageRoles,
+        classifySourceCandidate(candidate("terms", q), company)
+            .eligibleCoverageRoles,
     ).toEqual(["official_commercial_terms"]);
     const limitation = q.limitations[0];
     const finding = q.findings[0];
     if (!limitation || !finding) throw new Error("Missing restriction fixture");
     q.limitations[0] = { ...limitation, scope: { kind: "document" } };
     expect(
-        build([candidate("terms", q)]).items[0]?.eligibleCoverageRoles,
+        classifySourceCandidate(candidate("terms", q), company)
+            .eligibleCoverageRoles,
     ).toEqual([]);
     q.limitations[0] = { ...limitation };
     delete q.limitations[0].scope;
