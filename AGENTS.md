@@ -10,7 +10,7 @@ Make the economic question, useful interpretation and inspectable evidence immed
 
 ## Document Authority and Required Reading
 
-Read `PRODUCT.md` before product planning or implementation, relevant sections of `context/TECH.md` before technical work, and `DESIGN.md` for interface changes. Use `docs/ROADMAP.md` for delivery state and next work; consult `context/PROJECT.md` only for deeper context about the candidature purpose.
+Read `PRODUCT.md` before product planning or implementation, `context/GLOSSARY.md` (and apply [domain-modeling](.agents/skills/domain-modeling/SKILL.md)) before proposing or changing domain terms, contracts, or schemas, relevant sections of `context/TECH.md` before technical work, and `DESIGN.md` for interface changes. Use `docs/ROADMAP.md` for delivery state and next work; consult `context/PROJECT.md` only for deeper context about the candidature purpose.
 
 `pnpm docs:check` reads [the documentation registry](documentation-policy.json) in order: the first matching path applies (`*`: one path segment; `**`: descendants). Word warnings are advisory; never discard requirements to meet them. `excluded` paths are ignored by the checker; `retired` paths cause `pnpm docs:check` to fail if recreated, and links targeting gitignored paths are rejected.
 
