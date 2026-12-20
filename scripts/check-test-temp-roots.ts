@@ -110,13 +110,14 @@ function collectScannedFiles(root: string): string[] {
 }
 
 type ImportBindings = {
-    /** Local names bound to `tmpdir` from the OS module. */
-    tmpdirLocals: Set<string>;
+    /** Declaring identifiers of local bindings to `tmpdir` from the OS module. */
+    tmpdirLocals: Set<ts.Identifier>;
     /** Local names bound to `mkdtemp`/`mkdtempSync` from the FS module. */
     mkdtempLocals: Set<string>;
     /** Local names bound to path propagators from the path module. */
     pathLocals: Set<string>;
-    osNamespaces: Set<string>;
+    /** Declaring identifiers of OS module namespace or default imports. */
+    osNamespaces: Set<ts.Identifier>;
     importedElsewhere: Set<string>;
 };
 
@@ -147,14 +148,14 @@ function importBindings(source: ts.SourceFile): ImportBindings {
         if (!clause) continue;
         const named = clause.namedBindings;
         if (named && ts.isNamespaceImport(named)) {
-            if (kind === "os") bindings.osNamespaces.add(named.name.text);
+            if (kind === "os") bindings.osNamespaces.add(named.name);
             else bindings.importedElsewhere.add(named.name.text);
         } else if (named && ts.isNamedImports(named)) {
             for (const element of named.elements) {
                 const imported = (element.propertyName ?? element.name).text;
                 const local = element.name.text;
                 if (kind === "os" && imported === "tmpdir")
-                    bindings.tmpdirLocals.add(local);
+                    bindings.tmpdirLocals.add(element.name);
                 else if (kind === "fs" && MKDTEMP_NAMES.has(imported))
                     bindings.mkdtempLocals.add(local);
                 else if (kind === "path" && PATH_PROPAGATORS.has(imported))
@@ -163,7 +164,7 @@ function importBindings(source: ts.SourceFile): ImportBindings {
             }
         }
         if (clause.name && kind === "os")
-            bindings.osNamespaces.add(clause.name.text);
+            bindings.osNamespaces.add(clause.name);
     }
     // Dynamic `const { tmpdir } = await import("node:os")` bindings.
     const collectDynamic = (node: ts.Node) => {
@@ -195,7 +196,7 @@ function importBindings(source: ts.SourceFile): ImportBindings {
                             ? element.propertyName.text
                             : local;
                     if (kind === "os" && imported === "tmpdir")
-                        bindings.tmpdirLocals.add(local);
+                        bindings.tmpdirLocals.add(nameNode);
                     else if (kind === "fs" && MKDTEMP_NAMES.has(imported))
                         bindings.mkdtempLocals.add(local);
                     else if (kind === "path" && PATH_PROPAGATORS.has(imported))
@@ -210,23 +211,20 @@ function importBindings(source: ts.SourceFile): ImportBindings {
     return bindings;
 }
 
-function isTmpdirCall(node: ts.Node, bindings: ImportBindings): boolean {
+/** True for `tmpdir()` or `os.tmpdir()` whose callee resolves to the OS module import, not a same-named local. */
+function isTmpdirCall(node: ts.Node, state: DerivationState): boolean {
     if (!ts.isCallExpression(node)) return false;
     const callee = unwrap(node.expression);
     if (ts.isIdentifier(callee))
-        return (
-            bindings.tmpdirLocals.has(callee.text) ||
-            (callee.text === "tmpdir" &&
-                !bindings.importedElsewhere.has(callee.text))
-        );
-    if (ts.isPropertyAccessExpression(callee))
+        return state.tmpdirBindings.has(state.identity(callee));
+    if (ts.isPropertyAccessExpression(callee)) {
+        const namespace = unwrap(callee.expression);
         return (
             callee.name.text === "tmpdir" &&
-            ts.isIdentifier(unwrap(callee.expression)) &&
-            bindings.osNamespaces.has(
-                (unwrap(callee.expression) as ts.Identifier).text,
-            )
+            ts.isIdentifier(namespace) &&
+            state.osNamespaceBindings.has(state.identity(namespace))
         );
+    }
     return false;
 }
 
@@ -258,9 +256,24 @@ function isPathPropagatorCall(
     );
 }
 
+/** The `Project.checker` symbol lookups used for scope-correct binding identity. */
+type SymbolIdentityChecker = {
+    getSymbolAtLocation(
+        nodes: readonly ts.Node[],
+    ): readonly ({ readonly id: number } | undefined)[];
+    getShorthandAssignmentValueSymbol(
+        node: ts.Node,
+    ): { readonly id: number } | undefined;
+};
+
 type DerivationState = {
+    /** Scope-correct binding identity of an identifier (its checker symbol). */
+    identity: (node: ts.Identifier) => string;
+    tmpdirBindings: ReadonlySet<string>;
+    osNamespaceBindings: ReadonlySet<string>;
+    /** Bindings whose every declaration and assignment in this file is derived. */
     vars: ReadonlySet<string>;
-    /** Property names assigned a derived value by some object literal in this file (e.g. a fixture's `root`). */
+    /** `binding.property` keys whose every assignment in this file is derived (e.g. a fixture's `root`). */
     props: ReadonlySet<string>;
 };
 
@@ -270,15 +283,19 @@ function isDerivedFromTmpdir(
     bindings: ImportBindings,
     state: DerivationState,
 ): boolean {
-    const { vars: derivedVars, props: derivedProps } = state;
     node = unwrap(node);
     if (ts.isAwaitExpression(node))
         return isDerivedFromTmpdir(node.expression, bindings, state);
-    if (ts.isIdentifier(node)) return derivedVars.has(node.text);
-    if (ts.isPropertyAccessExpression(node))
-        return derivedProps.has(node.name.text);
+    if (ts.isIdentifier(node)) return state.vars.has(state.identity(node));
+    if (ts.isPropertyAccessExpression(node)) {
+        const receiver = unwrap(node.expression);
+        return (
+            ts.isIdentifier(receiver) &&
+            state.props.has(`${state.identity(receiver)}.${node.name.text}`)
+        );
+    }
     if (ts.isCallExpression(node)) {
-        if (isTmpdirCall(node, bindings)) return true;
+        if (isTmpdirCall(node, state)) return true;
         if (isMkdtempCall(node, bindings))
             return (
                 node.arguments[0] !== undefined &&
@@ -357,13 +374,16 @@ function checkSourceFile(
     root: string,
     file: string,
     source: ts.SourceFile,
+    checker: SymbolIdentityChecker,
 ): TempRootBypassFinding[] {
     const path = relative(root, file).replaceAll("\\", "/");
     const bindings = importBindings(source);
-    // Same-name declarations in different scopes are kept together: derivation
-    // is flow-insensitive by name, so any derived initializer counts.
+    // Name-keyed initializers serve only constant folding of literal paths,
+    // where matching any same-name constant can only add findings.
     const initializers = new Map<string, ts.Node[]>();
+    const identifiers: ts.Identifier[] = [];
     const collectInitializers = (node: ts.Node) => {
+        if (ts.isIdentifier(node)) identifiers.push(node);
         if (
             ts.isVariableDeclaration(node) &&
             ts.isIdentifier(node.name) &&
@@ -376,52 +396,186 @@ function checkSourceFile(
         node.forEachChild(collectInitializers);
     };
     collectInitializers(source);
-    const objectProperties = new Map<string, ts.Node>();
-    const collectProperties = (node: ts.Node) => {
-        if (ts.isObjectLiteralExpression(node))
-            for (const property of node.properties) {
-                if (ts.isPropertyAssignment(property))
-                    objectProperties.set(
-                        property.name.getText(source).replaceAll(/["']/g, ""),
-                        property.initializer,
-                    );
-                else if (
-                    ts.isShorthandPropertyAssignment(property) &&
-                    ts.isIdentifier(property.name)
-                )
-                    objectProperties.set(property.name.text, property.name);
-            }
-        node.forEachChild(collectProperties);
+    const symbols = checker.getSymbolAtLocation(identifiers);
+    const identities = new Map(
+        identifiers.map((node, index) => [
+            node,
+            symbols[index]?.id.toString() ?? `unresolved:${node.text}`,
+        ]),
+    );
+    // `{ root }` names the property symbol; its value is the local binding.
+    for (const node of identifiers)
+        if (ts.isShorthandPropertyAssignment(node.parent)) {
+            const value = checker.getShorthandAssignmentValueSymbol(
+                node.parent,
+            );
+            if (value) identities.set(node, value.id.toString());
+        }
+    const identity = (node: ts.Identifier) =>
+        identities.get(node) ?? `unresolved:${node.text}`;
+    // Every value a binding (or `binding.property`) can hold in this file.
+    // Bindings with no recorded value (parameters, destructured names, loop
+    // variables, imports) are never derived.
+    const values = new Map<string, ts.Node[]>();
+    const addValue = (key: string, value: ts.Node) => {
+        const existing = values.get(key) ?? [];
+        existing.push(value);
+        values.set(key, existing);
     };
-    collectProperties(source);
-    const derivedVars = new Set<string>();
-    const derivedProps = new Set<string>();
+    // A call to a same-file function stands for every value it returns, so a
+    // fixture factory such as `const f = fixture()` keeps its derived `root`.
+    const functionReturns = new Map<string, ts.Node[]>();
+    const collectFunctions = (node: ts.Node) => {
+        if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+            const returns: ts.Node[] = [];
+            const collectReturns = (child: ts.Node) => {
+                if (ts.isReturnStatement(child))
+                    returns.push(child.expression ?? child);
+                if (
+                    !ts.isFunctionDeclaration(child) &&
+                    !ts.isFunctionExpression(child) &&
+                    !ts.isArrowFunction(child) &&
+                    !ts.isMethodDeclaration(child)
+                )
+                    child.forEachChild(collectReturns);
+            };
+            node.body.forEachChild(collectReturns);
+            functionReturns.set(identity(node.name), returns);
+        }
+        node.forEachChild(collectFunctions);
+    };
+    collectFunctions(source);
+    const addObjectValue = (
+        binding: string,
+        value: ts.Node,
+        expanding: ReadonlySet<string> = new Set(),
+    ) => {
+        const call = unwrap(value);
+        const callee = ts.isCallExpression(call)
+            ? unwrap(call.expression)
+            : undefined;
+        const returns =
+            callee && ts.isIdentifier(callee)
+                ? functionReturns.get(identity(callee))
+                : undefined;
+        if (callee && ts.isIdentifier(callee) && returns) {
+            const key = identity(callee);
+            if (expanding.has(key)) addValue(binding, value);
+            else
+                for (const returned of returns)
+                    addObjectValue(
+                        binding,
+                        returned,
+                        new Set([...expanding, key]),
+                    );
+            return;
+        }
+        addValue(binding, value);
+        const literal = unwrap(value);
+        if (!ts.isObjectLiteralExpression(literal)) return;
+        for (const property of literal.properties) {
+            if (ts.isPropertyAssignment(property))
+                addValue(
+                    `${binding}.${property.name.getText(source).replaceAll(/["']/g, "")}`,
+                    property.initializer,
+                );
+            else if (
+                ts.isShorthandPropertyAssignment(property) &&
+                ts.isIdentifier(property.name)
+            )
+                addValue(`${binding}.${property.name.text}`, property.name);
+        }
+    };
+    const collectValues = (node: ts.Node) => {
+        if (
+            ts.isVariableDeclaration(node) &&
+            ts.isIdentifier(node.name) &&
+            node.initializer
+        )
+            addObjectValue(identity(node.name), node.initializer);
+        else if (
+            ts.isBinaryExpression(node) &&
+            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+        ) {
+            const target = unwrap(node.left);
+            if (ts.isIdentifier(target))
+                addObjectValue(identity(target), node.right);
+            else if (ts.isPropertyAccessExpression(target)) {
+                const receiver = unwrap(target.expression);
+                if (ts.isIdentifier(receiver))
+                    addValue(
+                        `${identity(receiver)}.${target.name.text}`,
+                        node.right,
+                    );
+            }
+        }
+        node.forEachChild(collectValues);
+    };
+    collectValues(source);
+    // A property read through a binding is trusted only when that binding is
+    // only ever an object literal without spreads and never escapes: every
+    // other reference is `binding.property`, so no alias, callee or computed
+    // key can replace the property.
+    const escaped = new Set<string>();
+    for (const node of identifiers) {
+        const parent = node.parent;
+        const declaration =
+            (ts.isVariableDeclaration(parent) && parent.name === node) ||
+            (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+            (ts.isPropertyAssignment(parent) && parent.name === node);
+        const propertyReceiver =
+            ts.isPropertyAccessExpression(parent) && parent.expression === node;
+        if (!declaration && !propertyReceiver) escaped.add(identity(node));
+    }
+    const literalOnly = new Set(
+        [...values]
+            .filter(
+                ([key, candidates]) =>
+                    !key.includes(".") &&
+                    !escaped.has(key) &&
+                    candidates.every((candidate) => {
+                        const literal = unwrap(candidate);
+                        return (
+                            ts.isObjectLiteralExpression(literal) &&
+                            !literal.properties.some(ts.isSpreadAssignment)
+                        );
+                    }),
+            )
+            .map(([key]) => key),
+    );
+    // Greatest fixpoint: start from every key and drop each one that can hold
+    // a non-derived value, so self-referencing growth (`dir = join(dir, x)`)
+    // stays derived while any foreign value disqualifies the binding.
+    const derivedVars = new Set(
+        [...values.keys()].filter((key) => !key.includes(".")),
+    );
+    const derivedProps = new Set(
+        [...values.keys()].filter(
+            (key) =>
+                key.includes(".") &&
+                literalOnly.has(key.slice(0, key.indexOf("."))),
+        ),
+    );
     const derivationState: DerivationState = {
+        identity,
+        tmpdirBindings: new Set([...bindings.tmpdirLocals].map(identity)),
+        osNamespaceBindings: new Set([...bindings.osNamespaces].map(identity)),
         vars: derivedVars,
         props: derivedProps,
     };
     for (let changed = true; changed; ) {
         changed = false;
-        for (const [name, candidates] of initializers) {
-            if (
-                !derivedVars.has(name) &&
-                candidates.some((initializer) =>
-                    isDerivedFromTmpdir(initializer, bindings, derivationState),
-                )
-            ) {
-                derivedVars.add(name);
-                changed = true;
-            }
-        }
-        for (const [name, initializer] of objectProperties) {
-            if (
-                !derivedProps.has(name) &&
-                isDerivedFromTmpdir(initializer, bindings, derivationState)
-            ) {
-                derivedProps.add(name);
-                changed = true;
-            }
-        }
+        for (const derived of [derivedVars, derivedProps])
+            for (const key of derived)
+                if (
+                    !(values.get(key) ?? []).every((value) =>
+                        isDerivedFromTmpdir(value, bindings, derivationState),
+                    )
+                ) {
+                    derived.delete(key);
+                    changed = true;
+                }
     }
     const findings: TempRootBypassFinding[] = [];
     const report = (node: ts.Node, rule: string, message: string) =>
@@ -514,7 +668,7 @@ function checkSourceFile(
                 report(
                     node,
                     "mkdtemp-base-not-tmpdir",
-                    "mkdtemp base is not built from tmpdir() (or a variable assigned from it in this file); the created directory would escape the per-run root",
+                    "mkdtemp base is not built from tmpdir() through bindings of this file; the created directory would escape the per-run root",
                 );
         }
         node.forEachChild((child) => visit(child, node));
@@ -526,9 +680,11 @@ function checkSourceFile(
 /**
  * Scan every test tree and test entry point for temp-root bypasses: literal
  * or constructed system temp paths, temp-environment access, and `mkdtemp`
- * calls whose base is not derived from `tmpdir()`. The check reasons about
- * call arguments through the TypeScript AST; it cannot follow values that
- * arrive from other modules or from runtime computation (see AGENTS.md).
+ * calls whose base is not derived from `tmpdir()`. Derivation follows checker
+ * symbols within one file: a binding counts only when every value it can hold
+ * there comes from `tmpdir()`, and anything arriving from another module or a
+ * parameter is rejected. Literal paths are recognized only when they fold to
+ * a constant in the scanned file.
  */
 export function checkTestTempRoots(
     root: string,
@@ -541,11 +697,13 @@ export function checkTestTempRoots(
         for (const file of files) {
             const project = snapshot.getDefaultProjectForFile(file);
             const source = project?.program.getSourceFile(file);
-            if (!source)
+            if (!project || !source)
                 throw new Error(
                     `Cannot parse ${relative(root, file)} for the temp-root check`,
                 );
-            findings.push(...checkSourceFile(root, file, source));
+            findings.push(
+                ...checkSourceFile(root, file, source, project.checker),
+            );
         }
     } finally {
         api.close();

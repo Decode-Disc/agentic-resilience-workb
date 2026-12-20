@@ -121,8 +121,9 @@ export function clearTestTempRoot(): void {
 
 /**
  * Remove the active root and restore the environment captured at install.
- * Runtime backstop: a root that is missing at teardown fails the run, so a
- * test that deleted or bypassed the run-owned root cannot pass silently.
+ * A root that is missing at teardown fails the run, so a test that deleted
+ * the run-owned root cannot pass silently. Paths that bypass the root are
+ * the static guard's job (`scripts/check-test-temp-roots.ts`).
  */
 export function teardownTestTempRoot(): void {
     const state = tempRootState();

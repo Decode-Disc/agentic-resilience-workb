@@ -7,7 +7,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, inject, test } from "vitest";
 import { checkTestTempRoots } from "../../../scripts/check-test-temp-roots.ts";
 import {
@@ -83,67 +83,104 @@ test("pruning removes only dead-owner roots of this mechanism", () => {
     }
 });
 
+/** Run the drift guard over a throwaway repository made of the given files. */
+function scanFixture(files: Readonly<Record<string, string>>) {
+    const fixture = mkdtempSync(join(tmpdir(), "temp-root-guard-fixture-"));
+    try {
+        for (const [path, text] of Object.entries(files)) {
+            mkdirSync(join(fixture, dirname(path)), { recursive: true });
+            writeFileSync(join(fixture, path), text);
+        }
+        return checkTestTempRoots(fixture);
+    } finally {
+        rmSync(fixture, { recursive: true, force: true });
+    }
+}
+
 test("the drift guard flags literal, constructed, env-read and non-tmpdir mkdtemp bypasses, not tmpdir() use", () => {
     // Fixture text is built dynamically so this file does not itself trip the guard.
     const tmp = "tmp";
     const envName = "TMPDIR";
-    const fixture = mkdtempSync(join(tmpdir(), "temp-root-guard-fixture-"));
-    try {
-        mkdirSync(join(fixture, "src/__tests__/setup"), {
-            recursive: true,
-        });
-        writeFileSync(
-            join(fixture, "package.json"),
-            JSON.stringify({
-                scripts: {
-                    "test:unit": `${envName}=/${tmp} vitest run`,
-                    "test:protocol": "node --test",
-                },
-            }),
-        );
-        writeFileSync(
-            join(fixture, "src/__tests__/leak.ts"),
-            [
-                'import { mkdtempSync } from "node:fs";',
-                'import { join } from "node:path";',
-                `export const a = mkdtempSync(join("/", "${tmp}", "leak-"));`,
-                `export const b = mkdtempSync(\`/${tmp}/leak-\`);`,
-                `export const c = process.env.${envName} ?? "x";`,
-                `export const d = "/" + "${tmp}" + "/leak-";`,
-                `export const e = "/${tmp}/leak-";`,
-            ].join("\n"),
-        );
-        writeFileSync(
-            join(fixture, "src/__tests__/fine.ts"),
-            [
-                'import { mkdtempSync } from "node:fs";',
-                'import { tmpdir } from "node:os";',
-                'import { join } from "node:path";',
-                'const base = join(tmpdir(), "x-");',
-                "export const ok = mkdtempSync(base);",
-                'export const ok2 = mkdtempSync(join(base, "y-"));',
-            ].join("\n"),
-        );
-        writeFileSync(
-            join(fixture, "src/__tests__/setup/test-temp-root.ts"),
-            `process.env.${envName} = "owned";`,
-        );
-        const findings = checkTestTempRoots(fixture);
-        const rules = new Set(findings.map((finding) => finding.rule));
-        expect(rules).toContain("literal-temp-path");
-        expect(rules).toContain("constructed-temp-path");
-        expect(rules).toContain("temp-env-access");
-        expect(rules).toContain("mkdtemp-base-not-tmpdir");
-        expect(rules).toContain("script-temp-env");
-        expect(
-            findings.filter((finding) => finding.path.endsWith("fine.ts")),
-        ).toEqual([]);
-        expect(
-            findings.filter((finding) =>
-                finding.path.endsWith("setup/test-temp-root.ts"),
-            ),
-        ).toEqual([]);
-    } finally {
-        rmSync(fixture, { recursive: true, force: true });
-    }
+    const findings = scanFixture({
+        "package.json": JSON.stringify({
+            scripts: {
+                "test:unit": `${envName}=/${tmp} vitest run`,
+                "test:protocol": "node --test",
+            },
+        }),
+        "src/__tests__/leak.ts": [
+            'import { mkdtempSync } from "node:fs";',
+            'import { join } from "node:path";',
+            `export const a = mkdtempSync(join("/", "${tmp}", "leak-"));`,
+            `export const b = mkdtempSync(\`/${tmp}/leak-\`);`,
+            `export const c = process.env.${envName} ?? "x";`,
+            `export const d = "/" + "${tmp}" + "/leak-";`,
+            `export const e = "/${tmp}/leak-";`,
+        ].join("\n"),
+        "src/__tests__/fine.ts": [
+            'import { mkdtempSync } from "node:fs";',
+            'import { tmpdir } from "node:os";',
+            'import { join } from "node:path";',
+            'const base = join(tmpdir(), "x-");',
+            "export const ok = mkdtempSync(base);",
+            'export const ok2 = mkdtempSync(join(base, "y-"));',
+            "let grown = base;",
+            'grown = join(grown, "z-");',
+            "export const ok3 = mkdtempSync(grown);",
+            "const fixture = { root: base };",
+            'export const ok4 = mkdtempSync(join(fixture.root, "w-"));',
+            'function makeFixture() { const root = join(tmpdir(), "f-"); return { root }; }',
+            "const made = makeFixture();",
+            'export const ok5 = mkdtempSync(join(made.root, "v-"));',
+        ].join("\n"),
+        "src/__tests__/setup/test-temp-root.ts": `process.env.${envName} = "owned";`,
+    });
+    const rules = new Set(findings.map((finding) => finding.rule));
+    expect(rules).toContain("literal-temp-path");
+    expect(rules).toContain("constructed-temp-path");
+    expect(rules).toContain("temp-env-access");
+    expect(rules).toContain("mkdtemp-base-not-tmpdir");
+    expect(rules).toContain("script-temp-env");
+    expect(
+        findings.filter((finding) => finding.path.endsWith("fine.ts")),
+    ).toEqual([]);
+    expect(
+        findings.filter((finding) =>
+            finding.path.endsWith("setup/test-temp-root.ts"),
+        ),
+    ).toEqual([]);
+});
+
+test("the drift guard derives a base only when every value its binding can hold in the file comes from tmpdir()", () => {
+    const findings = scanFixture({
+        "src/__tests__/shadow.ts": [
+            'import { mkdtempSync } from "node:fs";',
+            'import { tmpdir } from "node:os";',
+            'import { join } from "node:path";',
+            'import { shared } from "./elsewhere";',
+            'function a() { const base = join(tmpdir(), "x-"); return mkdtempSync(base); }',
+            "function b() { const base = process.cwd(); return mkdtempSync(base); }",
+            'let moved = join(tmpdir(), "y-");',
+            "moved = process.cwd();",
+            "export const c = mkdtempSync(moved);",
+            'function d(dir: string) { return mkdtempSync(join(dir, "z-")); }',
+            'const dir = join(tmpdir(), "d-");',
+            'const owned = { root: join(tmpdir(), "r-") };',
+            'export const e = mkdtempSync(join(shared.root, "w-"));',
+            "function foreign() { const root = process.cwd(); return { root }; }",
+            "const other = foreign();",
+            'export const g = mkdtempSync(join(other.root, "u-"));',
+            'const box = { root: join(tmpdir(), "b-") };',
+            "const alias = box;",
+            "alias.root = process.cwd();",
+            'export const h = mkdtempSync(join(box.root, "t-"));',
+            'function inner() { const tmpdir = () => process.cwd(); return mkdtempSync(join(tmpdir(), "s-")); }',
+            "export { a, b, d, dir, inner, owned };",
+        ].join("\n"),
+    });
+    expect(
+        findings
+            .filter((finding) => finding.rule === "mkdtemp-base-not-tmpdir")
+            .map((finding) => finding.line),
+    ).toEqual([6, 9, 10, 13, 16, 20, 21]);
 });
