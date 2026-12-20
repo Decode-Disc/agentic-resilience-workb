@@ -269,7 +269,7 @@ test("admin can inspect preparation configuration and dispatch evidence without 
         workflowVersion: 1,
         stepKey: "source_preparation",
         service: "model" as const,
-        operation: "source_qualification",
+        operation: "source_documentary_control",
         inputHash: "a".repeat(64),
         operationKey: `${(await t.run((ctx) => ctx.db.get(preparationId)))?.operationKey}:step:source_preparation:input:${"a".repeat(64)}:attempt:1`,
         attempt: 1,

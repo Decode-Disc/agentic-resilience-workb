@@ -15,10 +15,6 @@ import {
     findCaptureIndex,
     sourceCaptureScopeKey,
 } from "./sourceRetrievalPolicy";
-import {
-    readComparisonHistory,
-    readPinnedComparisonReview,
-} from "./sourceUsage";
 
 /** Shares immutable evidence reads within one authorized query, never across transactions. */
 export class SourceReviewReads {
@@ -33,14 +29,6 @@ export class SourceReviewReads {
     private readonly sourceRows = new Map<
         Id<"sources">,
         Promise<Doc<"sources"> | null>
-    >();
-    private readonly qualifications = new Map<
-        Id<"sources">,
-        Promise<Doc<"aiTaskResults">[]>
-    >();
-    private readonly comparisons = new Map<
-        Id<"sources">,
-        Promise<Doc<"aiTaskResults">[]>
     >();
     private readonly captureRows = new Map<
         Id<"sources">,
@@ -76,10 +64,6 @@ export class SourceReviewReads {
     >();
     private bytes = 0;
     private ranges = 0;
-    private readonly reviews = new Map<
-        string,
-        ReturnType<typeof readPinnedComparisonReview>
-    >();
     private searchResults?: Promise<Doc<"sources">[]>;
 
     constructor(
@@ -371,69 +355,6 @@ export class SourceReviewReads {
                 return rows;
             });
         return this.searchResults;
-    }
-    qualificationHistory(sourceId: Id<"sources">) {
-        let value = this.qualifications.get(sourceId);
-        if (!value) {
-            value = this.db
-                .query("aiTaskResults")
-                .withIndex("by_source_and_task_type_and_created_at", (q) =>
-                    q
-                        .eq("sourceId", sourceId)
-                        .eq("taskType", "source_qualification"),
-                )
-                .order("desc")
-                .take(4)
-                .then((rows) => {
-                    for (const row of rows)
-                        this.tasks.set(row._id, Promise.resolve(row));
-                    return rows;
-                });
-            this.qualifications.set(sourceId, value);
-        }
-        return value;
-    }
-    comparisonHistory(sourceId: Id<"sources">) {
-        let value = this.comparisons.get(sourceId);
-        if (!value) {
-            value = (async () => {
-                const rows: Doc<"aiTaskResults">[] = [];
-                for await (const row of readComparisonHistory(this.db, {
-                    sourceId,
-                })) {
-                    rows.push(row);
-                    this.tasks.set(row._id, Promise.resolve(row));
-                }
-                return rows;
-            })();
-            this.comparisons.set(sourceId, value);
-        }
-        return value;
-    }
-    comparisonReview(
-        item: Parameters<typeof readPinnedComparisonReview>[1],
-        qualification: Parameters<typeof readPinnedComparisonReview>[2],
-    ) {
-        const key = JSON.stringify([
-            item.runId,
-            item.corpusRevisionId,
-            item.sourceId,
-            qualification?.qualificationTaskId,
-            qualification?.sourceCaptureId,
-            qualification?.contentHash,
-            item.comparisonTaskIds,
-        ]);
-        let value = this.reviews.get(key);
-        if (!value) {
-            value = readPinnedComparisonReview(
-                this.db,
-                item,
-                qualification,
-                this,
-            );
-            this.reviews.set(key, value);
-        }
-        return value;
     }
     captureHistory(sourceId: Id<"sources">) {
         let value = this.captureRows.get(sourceId);

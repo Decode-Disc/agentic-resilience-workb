@@ -12,10 +12,7 @@ import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts"
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
-import {
-    type DocumentaryControlAttempt,
-    examineDocumentaryContributions,
-} from "@convex/integrations/documentaryControl";
+import { examineDocumentaryContributions } from "@convex/integrations/documentaryControl";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
 import { simulatedDocumentaryControl } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -160,7 +157,7 @@ export async function examineContributions(
               },
               providerCallId: undefined,
           }
-        : await executePreparationModel<DocumentaryControlAttempt>(ctx, {
+        : await executePreparationModel(ctx, {
               preparation,
               executionDeadlineAt,
               operationRequestId: args.requestId,

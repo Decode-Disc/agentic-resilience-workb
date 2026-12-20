@@ -37,7 +37,7 @@ async function activePreparation(modelLimits = { work: 120, incidents: 40 }) {
             workflowVersion: 1,
             stepKey: "source_preparation",
             service: "model" as const,
-            operation: "source_qualification",
+            operation: "source_documentary_control",
             inputHash,
             operationKey: `${preparation.operationKey}:step:source_preparation:input:${inputHash}:attempt:${number}`,
             attempt: number,
@@ -45,52 +45,6 @@ async function activePreparation(modelLimits = { work: 120, incidents: 40 }) {
     };
     return { ...fixture, preparationId, preparation, attempt };
 }
-
-test("an explicit recovery can reserve a fourth lifetime attempt", async () => {
-    const { t, preparationId, preparation, attempt } =
-        await activePreparation();
-    const input = attempt("recoverable", 4);
-    await t.run(async (ctx) => {
-        const { _id, _creationTime, ...previous } = preparation;
-        const previousId = await ctx.db.insert(
-            "sourceSelectionProposalRebuilds",
-            {
-                ...previous,
-                operationKey: "previous-execution",
-                status: "partial",
-                createdAt: Date.now() - 30_000,
-            },
-        );
-        await ctx.db.patch(preparationId, { resumesPreparationId: previousId });
-        for (let number = 1; number <= 3; number++) {
-            await ctx.db.insert("providerCalls", {
-                ...attempt("recoverable", number),
-                preparationId: previousId,
-                status: "failed",
-                errorCode: "transport_unavailable",
-                dispatchOutcome: "response_received",
-                httpStatus: 503,
-                createdAt: Date.now() - 25_000,
-                completedAt: Date.now() - 20_000,
-            });
-        }
-    });
-    expect(
-        await t.query(internal.providerCalls.nextPreparationAttemptForInput, {
-            preparationId,
-            sourceId: input.sourceId,
-            operation: input.operation,
-            inputHash: input.inputHash,
-            now: Date.now(),
-        }),
-    ).toMatchObject({ attempt: 4 });
-    expect(
-        await t.mutation(internal.providerCalls.recordAttempt, {
-            ...input,
-            status: "started",
-        }),
-    ).toMatchObject({ shouldExecute: true });
-});
 
 test.each([
     ["a document read", "get_contents", 4, { attempt: 3 }],
@@ -102,7 +56,7 @@ test.each([
     ],
     [
         "a paid model assessment",
-        "source_qualification",
+        "source_documentary_control",
         4,
         { errorCode: "explicit_recovery_required" },
     ],
@@ -159,8 +113,6 @@ test.each([
         ]),
     ]),
     ...[
-        "source_qualification",
-        "source_comparison",
         "source_documentary_control",
         "source_embedding",
         "source_need_search",

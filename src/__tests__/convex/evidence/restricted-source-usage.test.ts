@@ -286,19 +286,47 @@ test("a role containing actual results cannot grant factual use to its forecasts
 import { internal } from "@convex/_generated/api";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
+async function retrieveSeededSource(
+    t: Awaited<ReturnType<typeof seedInspectedEvidence>>["t"],
+    args: Awaited<ReturnType<typeof seedInspectedEvidence>>["args"],
+) {
+    const materialized = await t.action(
+        internal.evidenceActions.retrieveAndNormalizeExaSource,
+        args,
+    );
+    expect(materialized.status).toBe("succeeded");
+}
+
+async function insertProposingTask(
+    t: Awaited<ReturnType<typeof seedInspectedEvidence>>["t"],
+    args: Pick<
+        Awaited<ReturnType<typeof seedInspectedEvidence>>["args"],
+        "runId" | "corpusRevisionId"
+    >,
+) {
+    return t.run(async (ctx) => {
+        const taskId = await ctx.db.insert("aiTaskResults", {
+            runId: args.runId,
+            corpusRevisionId: args.corpusRevisionId,
+            taskType: "semantic_verification",
+            executionMode: "showcase",
+            schemaVersion: "test-verifier-v1",
+            adapterVersion: "test-verifier",
+            inputHash: "test-input",
+            output: {
+                kind: "semantic_verification",
+                label: "entailed",
+                evidenceReferences: [],
+            },
+            createdAt: Date.now(),
+        });
+        return ctx.db.get(taskId);
+    });
+}
+
 test("recency uses the approved source row's date across claims citing the same source", async () => {
     const { t, args, sourceId, captureId, corpusRevisionId } =
         await seedInspectedEvidence({
-            qualification: {
-                ...qualification,
-                documentKind: "official_product_documentation",
-                limitations: [],
-                findings: qualification.findings.map((finding) => ({
-                    ...finding,
-                    role: "official_product_platform",
-                    kind: "asserted_fact",
-                })),
-            },
             text: passage.exactQuotation,
         });
     const asOfTime = Date.UTC(2026, 4, 8);
@@ -320,13 +348,9 @@ test("recency uses the approved source row's date across claims citing the same 
             ],
         });
     });
-    const materialized = await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    expect(materialized.status).toBe("succeeded");
+    await retrieveSeededSource(t, args);
+    const task = await insertProposingTask(t, args);
     const claimIds = await t.run(async (ctx) => {
-        const task = await ctx.db.query("aiTaskResults").first();
         const sourcePassage = await ctx.db.query("sourcePassages").first();
         if (!task || !sourcePassage)
             throw new Error("Missing qualified fixture");
@@ -355,6 +379,16 @@ test("recency uses the approved source row's date across claims citing the same 
             claimIds.push(claimId);
         }
         return claimIds;
+    });
+    await t.run(async (ctx) => {
+        const revision = await ctx.db.get(corpusRevisionId);
+        if (revision?.sourceSelectionProposalId)
+            await ctx.db.patch(revision.sourceSelectionProposalId, {
+                sourcePreparationId: undefined,
+            });
+        const version = await ctx.db.query("sourceVersions").first();
+        if (version)
+            await ctx.db.patch(version._id, { sourceCaptureId: undefined });
     });
     const policyArgs = {
         runId: args.runId,
@@ -391,16 +425,11 @@ test("recency uses the approved source row's date across claims citing the same 
 
 test("the real evidence policy blocks a factual claim supported by an approved unverified argument", async () => {
     const { t, args } = await seedInspectedEvidence({
-        qualification,
         text: passage.exactQuotation,
     });
-    const materialized = await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    expect(materialized.status).toBe("succeeded");
+    await retrieveSeededSource(t, args);
+    const task = await insertProposingTask(t, args);
     const claimId = await t.run(async (ctx) => {
-        const task = await ctx.db.query("aiTaskResults").first();
         const sourcePassage = await ctx.db.query("sourcePassages").first();
         if (!task || !sourcePassage)
             throw new Error("Missing qualified fixture");
@@ -443,181 +472,6 @@ test("the real evidence policy blocks a factual claim supported by an approved u
     expect(evaluation?.normalizedInputs.supportingSourceIds).toEqual([]);
 });
 
-test("an attributed hypothesis is constructed from approved records and remains outside factual corroboration", async () => {
-    const { t, args } = await seedInspectedEvidence({
-        qualification,
-        text: passage.exactQuotation,
-        comparison: true,
-    });
-    await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    const claimId = await t.mutation(
-        internal.claimGeneration.proposeAttributedHypothesis,
-        { ...args, role: "counter_evidence_primary" },
-    );
-    const replay = await t.mutation(
-        internal.claimGeneration.proposeAttributedHypothesis,
-        { ...args, role: "counter_evidence_primary" },
-    );
-    expect(replay).toBe(claimId);
-    const claim = await t.run((ctx) => ctx.db.get(claimId));
-    expect(claim).toMatchObject({
-        classification: "Hypothesis",
-        statement: expect.stringContaining(
-            'The source "Workflow products" presents this argument:',
-        ),
-    });
-    await t.action(internal.policyEvaluations.evaluatePolicyForRun, {
-        runId: args.runId,
-        executionGeneration: args.executionGeneration,
-    });
-    const evaluation = await t.run((ctx) =>
-        ctx.db
-            .query("policyEvaluations")
-            .withIndex("by_claim", (q) => q.eq("claimId", claimId))
-            .first(),
-    );
-    expect(evaluation?.structuralResult).toEqual({ status: "valid" });
-    expect(evaluation?.normalizedInputs.supportingSourceIds).toEqual([]);
-    expect(
-        evaluation?.rules.find((rule) => rule.ruleId === "policy.authority")
-            ?.outcome,
-    ).toBe("needs_review");
-});
-
-test("an approved attributed finding without an applicable comparison cannot create a hypothesis", async () => {
-    const { t, args } = await seedInspectedEvidence({
-        qualification,
-        text: passage.exactQuotation,
-    });
-    await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-
-    await expect(
-        t.mutation(internal.claimGeneration.proposeAttributedHypothesis, {
-            ...args,
-            role: "counter_evidence_primary",
-        }),
-    ).rejects.toThrow("source_usage_restricted");
-    expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(
-        0,
-    );
-});
-
-test("hypothesis persistence respects the approved finding's usage restriction", async () => {
-    const { t, args } = await seedInspectedEvidence({
-        qualification,
-        text: passage.exactQuotation,
-    });
-    await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    await t.run(async (ctx) => {
-        const item = await ctx.db.query("sourceSelectionProposalItems").first();
-        if (!item) throw new Error("Missing approved proposal item");
-        await ctx.db.patch(item._id, {
-            roleAvailability: [
-                {
-                    role: "counter_evidence_primary",
-                    state: "not_established",
-                    usage: "blocked",
-                    reasonCodes: ["test_restriction"],
-                },
-            ],
-        });
-    });
-    await expect(
-        t.mutation(internal.claimGeneration.proposeAttributedHypothesis, {
-            ...args,
-            role: "counter_evidence_primary",
-        }),
-    ).rejects.toThrow("source_usage_restricted");
-    expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(
-        0,
-    );
-});
-
-test("precise hypothesis creation selects the second finding and replays without duplicate claims", async () => {
-    const first = qualification.findings[0];
-    if (!first) throw new Error("Missing argument fixture");
-    const forecast = "The company expects revenue growth next year.";
-    const text = `${passage.exactQuotation}\n\n${forecast}`;
-    const { t, args } = await seedInspectedEvidence({
-        text,
-        comparison: true,
-        qualification: {
-            ...qualification,
-            findings: [
-                first,
-                {
-                    ...first,
-                    kind: "forecast",
-                    passages: [{ passageKey: "p1", quotation: forecast }],
-                },
-            ],
-        },
-    });
-    await t.run(async (ctx) => {
-        const task = await ctx.db.query("aiTaskResults").first();
-        if (task?.output.kind !== "source_qualification")
-            throw new Error("Missing captured qualification");
-        await ctx.db.patch(task._id, {
-            output: {
-                ...task.output,
-                selectedPassages: [
-                    {
-                        passageKey: "p0",
-                        startOffset: 0,
-                        endOffset: passage.exactQuotation.length,
-                    },
-                    {
-                        passageKey: "p1",
-                        startOffset: passage.exactQuotation.length + 2,
-                        endOffset: text.length,
-                    },
-                ],
-            },
-        });
-    });
-    await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    await expect(
-        t.mutation(internal.claimGeneration.proposeAttributedHypothesis, {
-            ...args,
-            role: "counter_evidence_primary",
-        }),
-    ).rejects.toThrow("Attributed finding selection is ambiguous");
-    const selected = {
-        ...args,
-        role: "counter_evidence_primary" as const,
-        findingIndex: 1,
-    };
-    const id = await t.mutation(
-        internal.claimGeneration.proposeAttributedHypothesis,
-        selected,
-    );
-    expect(
-        await t.mutation(
-            internal.claimGeneration.proposeAttributedHypothesis,
-            selected,
-        ),
-    ).toBe(id);
-    expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({
-        statement:
-            'The source "Workflow products" presents this forecast: "The company expects revenue growth next year."',
-    });
-    expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(
-        1,
-    );
-});
-
 import {
     CLAIM_SCHEMA_VERSION,
     clearShowcaseManifests,
@@ -631,7 +485,6 @@ afterEach(() => clearShowcaseManifests());
 
 test("claim persistence rejects a fixture that promotes an unverified argument to fact", async () => {
     const { t, args } = await seedInspectedEvidence({
-        qualification,
         text: passage.exactQuotation,
     });
     await t.action(
@@ -675,39 +528,6 @@ test("claim persistence rejects a fixture that promotes an unverified argument t
     ).rejects.toThrow("source_usage_restricted");
     expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(
         0,
-    );
-});
-
-test("the same attributed passage under two documentary roles proposes one hypothesis", async () => {
-    const finding = qualification.findings[0];
-    if (!finding) throw new Error("Missing fixture argument");
-    const { t, args } = await seedInspectedEvidence({
-        comparison: true,
-        qualification: {
-            ...qualification,
-            findings: [
-                finding,
-                { ...finding, role: "counter_evidence_secondary" },
-            ],
-        },
-        text: passage.exactQuotation,
-    });
-    await t.action(
-        internal.evidenceActions.retrieveAndNormalizeExaSource,
-        args,
-    );
-    const first = await t.mutation(
-        internal.claimGeneration.proposeAttributedHypothesis,
-        { ...args, role: "counter_evidence_primary" },
-    );
-    expect(
-        await t.mutation(internal.claimGeneration.proposeAttributedHypothesis, {
-            ...args,
-            role: "counter_evidence_secondary",
-        }),
-    ).toBe(first);
-    expect(await t.run((ctx) => ctx.db.query("claims").collect())).toHaveLength(
-        1,
     );
 });
 

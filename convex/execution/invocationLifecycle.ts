@@ -8,10 +8,7 @@ import {
 } from "@convex/_generated/server";
 import { preparedAnalystWording } from "@convex/domain/preparedAnalystWording";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    assertPreparationComparisonFence,
-    assertPreparationExecutionFence,
-} from "@convex/domain/sourcePreparationAuthority";
+import { assertPreparationExecutionFence } from "@convex/domain/sourcePreparationAuthority";
 import {
     projectSourcesCompletionAdmission,
     projectSourcesOperationAdmission,
@@ -296,21 +293,11 @@ async function requireDispatchAuthority(
                 null,
                 receipt.preparationId,
             );
-        if (receipt.operation === "source_comparison") {
-            if (!receipt.sourceId)
-                throw executionError("provider_receipt_required");
-            await assertPreparationComparisonFence(ctx.db, {
-                preparationId: receipt.preparationId,
-                sourceId: receipt.sourceId,
-                now: Date.now(),
-            });
-        } else {
-            await assertPreparationExecutionFence(ctx.db, {
-                preparationId: receipt.preparationId,
-                sourceId: receipt.sourceId,
-                now: Date.now(),
-            });
-        }
+        await assertPreparationExecutionFence(ctx.db, {
+            preparationId: receipt.preparationId,
+            sourceId: receipt.sourceId,
+            now: Date.now(),
+        });
     }
     return invocation;
 }
@@ -1281,18 +1268,11 @@ export const beginOneShot = internalMutation({
             !isOneShotPreparationOperation(receipt.operation)
         )
             throw executionError("one_shot_not_authorized");
-        if (receipt.operation === "source_comparison" && receipt.sourceId)
-            await assertPreparationComparisonFence(ctx.db, {
-                preparationId: receipt.preparationId,
-                sourceId: receipt.sourceId,
-                now: Date.now(),
-            });
-        else
-            await assertPreparationExecutionFence(ctx.db, {
-                preparationId: receipt.preparationId,
-                sourceId: receipt.sourceId,
-                now: Date.now(),
-            });
+        await assertPreparationExecutionFence(ctx.db, {
+            preparationId: receipt.preparationId,
+            sourceId: receipt.sourceId,
+            now: Date.now(),
+        });
         const runId = receipt.runId;
         const existing = await ctx.db
             .query("agentInvocations")

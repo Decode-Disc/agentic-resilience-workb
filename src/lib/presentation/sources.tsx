@@ -931,7 +931,7 @@ function documentaryCommentary(
     const normalized = text?.replace(/\s+/g, " ").trim();
     if (!normalized) return undefined;
     const internalDetails =
-        /\b(?:possible_conflict|no_conflict_observed|source_comparison|source_qualification|documentary_conflict|not_established|asserted_fact|attributed_argument|attributed_argument_only|context_only|provider_unavailable|invalid_output|not_run|paid_work_disabled|source_preparation|execution_interrupted|attempt_outcome_unknown|operation_outcome_unknown|aiTaskResults|sourceCaptures)\b/i.test(
+        /\b(?:possible_conflict|no_conflict_observed|source_documentary_control|documentary_conflict|not_established|asserted_fact|attributed_argument|attributed_argument_only|context_only|provider_unavailable|invalid_output|not_run|paid_work_disabled|source_preparation|execution_interrupted|attempt_outcome_unknown|operation_outcome_unknown|aiTaskResults|sourceCaptures)\b/i.test(
             normalized,
         ) ||
         // Our own deployment configuration, never a documentary fact.

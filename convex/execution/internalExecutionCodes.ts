@@ -38,10 +38,6 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal missing source-capture record lookup in sourceCaptures.",
     company_unavailable:
         "Internal company record missing during source capture.",
-    comparison_attempt_invalid:
-        "Internal source-comparison provider-call attempt invariant.",
-    comparison_history_capacity_reached:
-        "Internal qualification usage comparison history bound.",
     completion_correlation_invalid:
         "Internal Pi completion/invocation correlation mismatch.",
     continuation_capacity:

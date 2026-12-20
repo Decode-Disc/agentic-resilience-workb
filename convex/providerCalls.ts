@@ -83,7 +83,6 @@ import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
     ACCOUNTED_UNKNOWN_OUTCOME,
-    assertPreparationComparisonFence,
     assertPreparationExecutionFence,
     earliestRetryAt,
     INITIAL_PREPARATION_ATTEMPTS,
@@ -421,9 +420,7 @@ export const nextPreparationAttemptForInput = internalQuery({
             preparationId: args.preparationId,
             now: args.now,
         });
-        await (args.operation === "source_comparison"
-            ? assertPreparationComparisonFence
-            : assertPreparationExecutionFence)(ctx.db, {
+        await assertPreparationExecutionFence(ctx.db, {
             preparationId: args.preparationId,
             sourceId: args.sourceId,
             now: args.now,
@@ -435,11 +432,7 @@ export const nextPreparationAttemptForInput = internalQuery({
         const plan = nextPreparationAttempt(calls, preparation, args.now);
         if (
             !plan.attempt ||
-            ![
-                "source_qualification",
-                "source_comparison",
-                "source_documentary_control",
-            ].includes(args.operation)
+            !["source_documentary_control"].includes(args.operation)
         )
             return {
                 ...plan,
@@ -1002,20 +995,13 @@ export const recordAttempt = internalMutation({
             (!args.preparationId ||
                 !args.inputHash ||
                 !/^[a-f0-9]{64}$/.test(args.inputHash) ||
-                ![
-                    "source_qualification",
-                    "source_comparison",
-                    "source_documentary_control",
-                    "source_embedding",
-                ].includes(args.operation) ||
+                !["source_documentary_control", "source_embedding"].includes(
+                    args.operation,
+                ) ||
                 !Number.isSafeInteger(args.attempt) ||
                 args.attempt < 1)
         ) {
-            throw sourcePreparationError(
-                args.operation === "source_comparison"
-                    ? "comparison_attempt_invalid"
-                    : "qualification_attempt_invalid",
-            );
+            throw sourcePreparationError("qualification_attempt_invalid");
         }
         if (args.preparationId) {
             const preparation = await ctx.db.get(args.preparationId);
@@ -1039,35 +1025,23 @@ export const recordAttempt = internalMutation({
             }
             if (args.service === "model") {
                 const operationStep =
-                    args.operation === "source_comparison"
-                        ? "source_comparison"
-                        : args.operation === "source_embedding"
-                          ? "source_embedding"
-                          : "source_preparation";
+                    args.operation === "source_embedding"
+                        ? "source_embedding"
+                        : "source_preparation";
                 if (
                     args.operationKey !==
                     `${preparation.operationKey}:step:${operationStep}:input:${args.inputHash}:attempt:${args.attempt}`
                 )
                     throw sourcePreparationError(
-                        args.operation === "source_comparison"
-                            ? "comparison_attempt_invalid"
-                            : "qualification_attempt_invalid",
+                        "qualification_attempt_invalid",
                     );
             }
             if (args.status === "started") {
-                if (args.operation === "source_comparison" && args.sourceId) {
-                    await assertPreparationComparisonFence(ctx.db, {
-                        preparationId: args.preparationId,
-                        sourceId: args.sourceId,
-                        now,
-                    });
-                } else {
-                    await assertPreparationExecutionFence(ctx.db, {
-                        preparationId: args.preparationId,
-                        sourceId: args.sourceId,
-                        now,
-                    });
-                }
+                await assertPreparationExecutionFence(ctx.db, {
+                    preparationId: args.preparationId,
+                    sourceId: args.sourceId,
+                    now,
+                });
             }
         }
         if (

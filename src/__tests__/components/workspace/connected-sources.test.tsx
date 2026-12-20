@@ -605,7 +605,7 @@ test.each([
     },
     {
         field: "diagnostic",
-        value: "documentary_conflict: ECONNRESET during source_qualification.",
+        value: "documentary_conflict: ECONNRESET during source_documentary_control.",
     },
     { field: "attribution", value: "SOURCE_QUALIFICATION_ENABLED" },
     {
@@ -1338,7 +1338,7 @@ test("the disclosure withholds raw identifiers and placeholder explanations", ()
     const prior = normalPrior({
         comparison: "amended_from",
         statement: "target-42",
-        reason: "source_qualification: ECONNRESET",
+        reason: "source_documentary_control: ECONNRESET",
         restrictions: [
             {
                 needIds: ["workflow"],
@@ -1359,7 +1359,7 @@ test("the disclosure withholds raw identifiers and placeholder explanations", ()
     const copy = document.body.textContent ?? "";
     for (const raw of [
         "target-42",
-        "source_qualification",
+        "source_documentary_control",
         "ECONNRESET",
         "550e8400-e29b-41d4-a716-446655440000",
         "SOURCES_QUALIFICATION_ENABLED",

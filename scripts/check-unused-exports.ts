@@ -32,6 +32,9 @@ const KEY_SEPARATOR = "\0";
  * check fails if an entry is removed, unexported, or gains a runtime importer.
  */
 const TEST_ONLY_ALLOWLIST = new Set<string>([
+    "convex/domain/sourcePassages.ts:LOCATOR_VERSION",
+    "convex/domain/sourcePassages.ts:PDF_LOCATOR_VERSION",
+    "convex/domain/sourceQualificationVersions.ts:SOURCE_QUALIFICATION_VERSION",
     "convex/domain/documentaryUsePolicy.ts:controlledDocumentaryUse",
     "convex/domain/evidencePolicy.ts:POLICY_RULE_IDS",
     "convex/domain/showcaseManifest.ts:clearShowcaseManifests",

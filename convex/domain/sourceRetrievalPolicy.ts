@@ -149,7 +149,7 @@ export type SourcePassageRankIdentity = {
 };
 
 /** Database identities never decide between distinct captured passages. */
-export function compareSourcePassageRanks(
+function compareSourcePassageRanks(
     a: SourcePassageRankIdentity,
     b: SourcePassageRankIdentity,
 ): number {
@@ -220,23 +220,6 @@ export function shortRetrievalQuery(text: string): string {
         return focused.slice(0, 16).join(" ");
     }
     return tokens.slice(0, 16).join(" ");
-}
-/** Shared comparison query input; retrieval applies the same bounded normalization in every caller. */
-export function sourceComparisonQuery(
-    finding: {
-        passages: readonly { quotation: string }[];
-        period: string;
-        summary?: string;
-        relevance?: string;
-        scope?: string;
-    },
-    reportingPeriodEnd: string | null,
-): string {
-    const assertion =
-        finding.relevance && finding.summary
-            ? `${finding.summary} ${finding.scope ?? ""}`
-            : finding.passages.map((p) => p.quotation).join(" ");
-    return `${assertion} ${finding.period} ${reportingPeriodEnd ?? ""}`;
 }
 /** Equal-weight RRF avoids comparing incompatible lexical and cosine score scales. */
 export function fuseRetrievalRanks(

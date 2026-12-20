@@ -17,10 +17,6 @@ import {
 } from "@convex/execution/observedReply";
 import type { DocumentaryControlAttempt } from "@convex/integrations/documentaryControl";
 import type { AttemptDependencies } from "@convex/integrations/modelTransport";
-import type {
-    QualificationAttemptResult,
-    SourceComparisonAttemptResult,
-} from "@convex/integrations/sourceQualification";
 import type { SourceQualificationRoute } from "@convex/integrations/sourceQualificationConfig";
 import { resolveGenerationAuthority } from "@convex/resourcePolicy";
 import type { FunctionReturnType } from "convex/server";
@@ -32,12 +28,7 @@ type PreparationModelReceipt = {
 };
 
 /** Owns dispatch admission, pinned routing, bounded technical retry and receipts for structured documentary tasks. */
-export async function executePreparationModel<
-    Result extends
-        | QualificationAttemptResult
-        | SourceComparisonAttemptResult
-        | DocumentaryControlAttempt,
->(
+export async function executePreparationModel(
     ctx: ActionCtx,
     input: {
         preparation: Doc<"sourceSelectionProposalRebuilds">;
@@ -46,10 +37,7 @@ export async function executePreparationModel<
         operationEpoch?: number;
         scheduledRecovery?: "structured_model_v1";
         sourceId: Id<"sources">;
-        operation:
-            | "source_qualification"
-            | "source_comparison"
-            | "source_documentary_control";
+        operation: "source_documentary_control";
         inputHash: string;
         invocationInputJson: string;
         validate?: () => Promise<void>;
@@ -66,11 +54,11 @@ export async function executePreparationModel<
                 | "finishVisibleOutput"
             >,
             previousDiagnostic?: Doc<"providerCalls">["diagnostic"],
-        ) => Promise<Result>;
+        ) => Promise<DocumentaryControlAttempt>;
     },
 ): Promise<
     | {
-          result: Result;
+          result: DocumentaryControlAttempt;
           providerCallId: Id<"providerCalls">;
           receipt: PreparationModelReceipt;
       }
@@ -163,7 +151,7 @@ export async function executePreparationModel<
             stepKey: "source_preparation",
             service: "model" as const,
             operation: input.operation,
-            operationKey: `${preparation.operationKey}:step:${input.operation === "source_comparison" ? "source_comparison" : "source_preparation"}:input:${input.inputHash}:attempt:${plan.attempt}`,
+            operationKey: `${preparation.operationKey}:step:source_preparation:input:${input.inputHash}:attempt:${plan.attempt}`,
             attempt: plan.attempt,
         };
         let claimed: FunctionReturnType<
@@ -194,7 +182,7 @@ export async function executePreparationModel<
                 inputJson: input.invocationInputJson,
             },
         );
-        let result: Result | undefined;
+        let result: DocumentaryControlAttempt | undefined;
         const reasoning: string[] = [];
         let providerIdentityObserved = false;
         try {
@@ -300,38 +288,11 @@ export async function executePreparationModel<
                 inputHash: input.inputHash,
             },
         };
-        if (result.status === "not_run") {
-            const captureFailure = await ctx.runMutation(
-                internal.execution.invocationLifecycle.finishOneShot,
-                {
-                    invocationId,
-                    attempt: {
-                        ...attempt,
-                        ...receipt,
-                        status: "failed",
-                        errorCode: result.reason,
-                        dispatchOutcome: "not_dispatched",
-                        retryable: false,
-                    },
-                    outputJson: JSON.stringify({
-                        status: result.status,
-                        reason: result.reason,
-                        output: result.output,
-                    }),
-                },
-            );
-            if (captureFailure)
-                return { reasonCode: captureFailure, providerCallId, receipt };
-            return { result, providerCallId, receipt };
-        }
         const outputJson = JSON.stringify(
             result.status === "succeeded"
                 ? {
                       status: result.status,
-                      result:
-                          "qualification" in result
-                              ? result.qualification
-                              : result.output,
+                      result: result.output,
                   }
                 : {
                       status: result.status,
