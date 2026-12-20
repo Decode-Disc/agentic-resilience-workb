@@ -376,7 +376,7 @@ function MockConversation({
                                     {launched
                                         ? "The useful distinction is coordination versus authority. The investigation will test whether replacing CCC would require rebuilding a shared workflow, or substituting modules within one the insurer already controls."
                                         : proposal
-                                          ? "I’ve prepared a scope and three research questions. You can refine the proposal below, or start with it as shown."
+                                          ? "I’ve prepared a scope and three framed questions. You can refine the proposal below, or start with it as shown."
                                           : "One boundary needs your direction before I frame the research: the photo-led claim itself, or the coordination between insurers and repairers."}
                                 </p>
                                 {composition === "reading" && (

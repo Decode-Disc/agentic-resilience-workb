@@ -58,7 +58,7 @@ async function sourceCompletion(text = "Unfinished 😀 ".repeat(12_500)) {
         kind: "complete" as const,
         needs: before.needs.map((need, index) => ({
             needId: need.id,
-            unfinished: [
+            unperformed: [
                 index === 0 ? text : "No controlled material is available.",
             ],
         })),
@@ -149,8 +149,8 @@ test("Sources adopts staged material once and preserves its original normalized 
         material: state.preparation?.sourcesMission?.result,
     });
     expect(persisted.material.outcome).toBe("blocked");
-    expect(persisted.material.needs[0].unfinished).toEqual(
-        f.response.needs[0]?.unfinished,
+    expect(persisted.material.needs[0].unperformed).toEqual(
+        f.response.needs[0]?.unperformed,
     );
     assert(state.invocation?.receivedOutputTextId);
     expect(state.invocation.outputTextId).toBe(
@@ -286,7 +286,7 @@ test("dossier purge finds staged result bytes from the first fragment", async ()
 test("oversized documentary needs retain original bytes and return bounded capacity feedback", async () => {
     const baseline = getDocumentSize({
         needs: [
-            { needId: "common-context", unfinished: [""], workRequestIds: [] },
+            { needId: "common-context", unperformed: [""], workRequestIds: [] },
         ],
     });
     const text = "x".repeat(CONVEX_MAX_DOCUMENT_BYTES - baseline + 1);

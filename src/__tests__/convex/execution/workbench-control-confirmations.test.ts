@@ -211,7 +211,7 @@ test.each([
         effective: false,
         thenResume: false,
         expected:
-            "Research is waiting for source review. Review the proposed sources to continue.",
+            "Research is waiting for document review. Review the proposed documents to continue.",
     },
     {
         mode: "pause superseded by resume",

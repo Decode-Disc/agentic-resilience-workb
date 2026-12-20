@@ -80,7 +80,7 @@ export class SourceReviewReads {
         string,
         ReturnType<typeof readPinnedComparisonReview>
     >();
-    private candidates?: Promise<Doc<"sources">[]>;
+    private searchResults?: Promise<Doc<"sources">[]>;
 
     constructor(
         private readonly db: GenericDatabaseReader<DataModel>,
@@ -361,7 +361,7 @@ export class SourceReviewReads {
         return value;
     }
     sources() {
-        this.candidates ??= this.db
+        this.searchResults ??= this.db
             .query("sources")
             .withIndex("by_run_and_url", (q) => q.eq("runId", this.runId))
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1)
@@ -370,7 +370,7 @@ export class SourceReviewReads {
                     this.sourceRows.set(row._id, Promise.resolve(row));
                 return rows;
             });
-        return this.candidates;
+        return this.searchResults;
     }
     qualificationHistory(sourceId: Id<"sources">) {
         let value = this.qualifications.get(sourceId);

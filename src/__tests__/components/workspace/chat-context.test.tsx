@@ -28,12 +28,12 @@ it("shows scope, program and sources together without drill-down views", async (
         ),
     ).toBeTruthy();
     const program = within(
-        card.getByRole("region", { name: "Research questions" }),
+        card.getByRole("region", { name: "Framed questions" }),
     );
     // The program stays folded behind its count; the dock already shows it in full.
     expect(program.queryByRole("list")).toBeNull();
     const showQuestions = program.getByRole("button", {
-        name: "Show research questions",
+        name: "Show framed questions",
     });
     expect(showQuestions.textContent).toBe("2 questions");
     fireEvent.click(showQuestions);
@@ -52,9 +52,7 @@ it("shows scope, program and sources together without drill-down views", async (
     expect(
         card.queryByRole("button", { name: "Back to research context" }),
     ).toBeNull();
-    expect(
-        card.queryByRole("button", { name: "Research questions" }),
-    ).toBeNull();
+    expect(card.queryByRole("button", { name: "Framed questions" })).toBeNull();
 });
 
 it("reduces work to the current status line instead of repeating the conversation", async () => {
@@ -184,11 +182,11 @@ it("names the program state and opens a question from its number", async () => {
         />,
     );
     const program = within(
-        await screen.findByRole("region", { name: "Research questions" }),
+        await screen.findByRole("region", { name: "Framed questions" }),
     );
     expect(program.queryByText("Proposed · not started")).toBeNull();
     fireEvent.click(
-        program.getByRole("button", { name: "Show research questions" }),
+        program.getByRole("button", { name: "Show framed questions" }),
     );
     expect(await program.findByText("Proposed · not started")).toBeTruthy();
     fireEvent.click(

@@ -172,7 +172,7 @@ test("a Workbench proposal beyond documentary capacity is refused with guidance 
             {
                 path: "content.questions",
                 expected:
-                    "At most 1 research question; documentary preparation cannot take on more in this workspace.",
+                    "At most 1 framed question; documentary preparation cannot take on more in this workspace.",
             },
         ],
     });

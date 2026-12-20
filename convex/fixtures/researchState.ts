@@ -110,8 +110,8 @@ export async function seedHistoricalResearchState(
                 inputHash: "historical-control",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
-                    control: { findings: {}, objections: [] },
+                    contractVersion: 3,
+                    control: { findings: {}, restrictions: [] },
                 },
             },
         });
@@ -151,9 +151,9 @@ export async function seedHistoricalResearchState(
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
             contributions: [],
-            unfinished: options.historicalTimeLimitNote
+            unperformed: options.historicalTimeLimitNote
                 ? [
-                      "The Sources Agent stopped here because its time window ended.",
+                      "The Source researcher stopped here because its time window ended.",
                   ]
                 : [],
             workRequestIds: [],
@@ -204,7 +204,7 @@ export async function seedHistoricalResearchState(
         actor: { type: "system" },
         value: {
             event: "sources_prepared",
-            summary: "The Sources Agent reached its time limit.",
+            summary: "The Source researcher reached its time limit.",
             material: result,
         },
     });

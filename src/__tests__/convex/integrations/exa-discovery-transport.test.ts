@@ -95,13 +95,13 @@ test("a preparation deadline cancels an in-flight search without another request
     expect(fetch).toHaveBeenCalledOnce();
 });
 
-test("candidate validation releases a stalled DNS lookup when preparation is cancelled", async () => {
-    const { validateExaCandidates } = await import(
-        "@convex/integrations/exaCandidateValidation"
+test("search-result validation releases a stalled DNS lookup when preparation is cancelled", async () => {
+    const { validateExaSearchResults } = await import(
+        "@convex/integrations/exaSearchResultValidation"
     );
     const cancellation = new AbortController();
     const resolve = vi.fn<() => Promise<string[]>>(() => new Promise(() => {}));
-    const pending = validateExaCandidates(
+    const pending = validateExaSearchResults(
         [{ canonicalUrl: "https://example.com/source" }],
         resolve,
         cancellation.signal,

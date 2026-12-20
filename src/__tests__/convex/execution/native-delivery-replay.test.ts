@@ -1179,7 +1179,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [
+                    unperformed: [
                         "Search allowance for saved material was exhausted (6/6).",
                     ],
                     readRequestIds: [f.readRequestId],
@@ -1655,7 +1655,7 @@ test("native Workbench consultation preserves captured and retained sets through
                 ...control.output,
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: Object.fromEntries(
                             contributions.map((entry) => [
@@ -1668,7 +1668,7 @@ test("native Workbench consultation preserves captured and retained sets through
                                 },
                             ]),
                         ),
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },
@@ -1834,7 +1834,7 @@ test("native Workbench consultation preserves captured and retained sets through
     const historicalReceipt = requests[2]?.messages.find(
         (message) =>
             message.role === "tool" &&
-            message.content?.includes('"unfinished"'),
+            message.content?.includes('"unperformed"'),
     );
     assert(historicalReceipt?.content);
     expect(JSON.parse(historicalReceipt.content)).toMatchObject({
@@ -1845,8 +1845,8 @@ test("native Workbench consultation preserves captured and retained sets through
                 before.preparation?.sourcesMission?.needListRevision,
             outcome: {
                 needId,
-                unfinished: [
-                    "The Sources Agent stopped here because its time window ended.",
+                unperformed: [
+                    "The Source researcher stopped here because its time window ended.",
                 ],
             },
         },

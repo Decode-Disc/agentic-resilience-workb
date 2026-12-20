@@ -285,7 +285,7 @@ test("a code-owned confirmation does not consume a changed-facts review", async 
             .map((message) => message.text),
     ).toEqual([
         "Your dossier is available.",
-        "No resume was executed. Sources preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
+        "No resume was executed. Source preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
     ]);
     expect(
         (await f.t.run((ctx) => ctx.db.get(baseline._id)))

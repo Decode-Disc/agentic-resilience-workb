@@ -48,7 +48,7 @@ import {
     documentaryContributionValidator,
     documentaryExaminationValidator,
     documentaryFindingValidator,
-    documentaryObjectionPreviewValidator,
+    documentaryRestrictionPreviewValidator,
     sourceDocumentStateValidator,
     sourcesCoverage,
 } from "@convex/domain/sourcesContracts";
@@ -81,12 +81,12 @@ export const needOutcomeValidator = v.union(
     v.literal("on_hold"),
     v.literal("prepared"),
     v.literal("gap"),
-    v.literal("unfinished"),
+    v.literal("unperformed"),
 );
 const overviewValidator = v.object({
     research: researchStateValidator,
     researchSummary: v.string(),
-    /** The Sources mission's recorded stop in analyst wording, shared with the research summary. */
+    /** The Source preparation stop in analyst wording, shared with the research summary. */
     currentStop: v.union(v.string(), v.null()),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     preparationStatus,
@@ -112,7 +112,7 @@ const overviewValidator = v.object({
             questionIds: v.array(v.string()),
             outcome: needOutcomeValidator,
             gap: v.optional(v.string()),
-            unfinished: v.array(v.string()),
+            unperformed: v.array(v.string()),
             documents: v.number(),
             /** The documents serving this need: the handed-off result, or served contributions before handoff. */
             sourceIds: v.array(v.id("sources")),
@@ -121,7 +121,7 @@ const overviewValidator = v.object({
         }),
     ),
     collect: v.object({
-        candidates: v.number(),
+        searchResults: v.number(),
         searches: v.number(),
         acquisitions: v.number(),
     }),
@@ -132,7 +132,7 @@ const overviewValidator = v.object({
         unknown: v.number(),
         unavailable: v.number(),
         capturing: v.number(),
-        /** Candidates that were never captured: open leads, not judged irrelevant. */
+        /** Search results that were never captured: open search results, not judged irrelevant. */
         notCaptured: v.number(),
     }),
     /** Every control performed, including documents later not retained. */
@@ -214,7 +214,7 @@ export const readerValidator = v.object({
             /** Effective use after controls, exclusions and restrictions. */
             permittedUse,
             needs: v.record(v.string(), permittedUse),
-            objections: v.array(documentaryObjectionPreviewValidator),
+            restrictions: v.array(documentaryRestrictionPreviewValidator),
             /** What the control reported; it never widens the effective use. */
             reportedUse: v.optional(permittedUse),
             conclusion: v.optional(conclusion),
@@ -386,7 +386,7 @@ async function sourceRows(
     );
 }
 
-/** Needs, questions and preparation figures for the Sources overview; null for dossiers without the Sources protocol. */
+/** Needs, questions and preparation figures for the Source preparation overview; null for dossiers without the Source preparation protocol. */
 export const overview = query({
     args: { runId: v.id("researchRuns") },
     returns: v.union(v.null(), overviewValidator),
@@ -408,7 +408,7 @@ export const overview = query({
                 ? ("in_progress" as const)
                 : isResumableResearchPause(run)
                   ? ("on_hold" as const)
-                  : ("unfinished" as const);
+                  : ("unperformed" as const);
         const framingId =
             run.fixedFramingRevisionId ?? run.currentFramingRevisionId;
         const framing = framingId ? await ctx.db.get(framingId) : null;
@@ -470,13 +470,13 @@ export const overview = query({
                 questionIds: need.commonContext ? [] : need.questionIds,
                 outcome: !outcome
                     ? unsettledOutcome
-                    : outcome.unfinished.length
-                      ? ("unfinished" as const)
+                    : outcome.unperformed.length
+                      ? ("unperformed" as const)
                       : outcome.contributions.length
                         ? ("prepared" as const)
                         : ("gap" as const),
                 ...(outcome?.gap ? { gap: outcome.gap } : {}),
-                unfinished: outcome?.unfinished ?? [],
+                unperformed: outcome?.unperformed ?? [],
                 documents: outcome
                     ? new Set(
                           outcome.contributions.map(
@@ -521,7 +521,7 @@ export const overview = query({
             ),
             needs,
             collect: {
-                candidates: rows.length,
+                searchResults: rows.length,
                 searches: data.searches,
                 acquisitions: data.acquisitions,
             },
@@ -707,7 +707,7 @@ async function sourceReader(
             ),
             permittedUse: contribution.permittedUse,
             needs: contribution.needs,
-            objections: contribution.objections,
+            restrictions: contribution.restrictions,
             ...(contribution.finding
                 ? {
                       conclusion: contribution.finding.conclusion,
@@ -715,7 +715,7 @@ async function sourceReader(
                       reportedUse: contribution.finding.reportedUse,
                   }
                 : {}),
-            restricted: contribution.restrictions.some(
+            restricted: contribution.checkRestrictions.some(
                 (restriction) => restriction.version === contribution.version,
             ),
         })) ?? [];

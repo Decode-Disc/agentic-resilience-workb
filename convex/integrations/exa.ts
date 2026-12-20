@@ -440,7 +440,7 @@ export type ExaSearchClient = {
     }>;
 };
 
-export type DiscoveredSourceCandidate = {
+export type DiscoveredSearchResult = {
     canonicalUrl: string;
     title: string;
     publishedAt?: number;
@@ -449,8 +449,8 @@ export type DiscoveredSourceCandidate = {
     providerResultPosition: number;
 };
 
-export type ExaCandidateBatch<Candidate> = {
-    candidates: ReadonlyArray<Candidate>;
+export type ExaSearchResultBatch<SearchResult> = {
+    searchResults: ReadonlyArray<SearchResult>;
     rejected: number;
     searchTime?: number;
     costDollars?: number;
@@ -494,7 +494,7 @@ export type ExaCompanySearchClient = {
  */
 export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
     search(query: string): Promise<
-        ExaCandidateBatch<{
+        ExaSearchResultBatch<{
             url: string;
             entityName: string;
         }>
@@ -508,7 +508,8 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
                 numResults: 5,
                 contents: false,
             });
-            const candidates: Array<{ url: string; entityName: string }> = [];
+            const searchResults: Array<{ url: string; entityName: string }> =
+                [];
             let rejected = 0;
             for (const result of response.results) {
                 try {
@@ -528,7 +529,7 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
                             ?.properties?.name ??
                         result.title?.trim() ??
                         url.hostname;
-                    candidates.push({
+                    searchResults.push({
                         url: url.toString(),
                         entityName: entityName ?? url.hostname,
                     });
@@ -537,7 +538,7 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
                 }
             }
             return {
-                candidates,
+                searchResults,
                 rejected,
                 searchTime: response.searchTime,
                 costDollars: response.costDollars?.total,
@@ -546,7 +547,7 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
     };
 }
 
-/** Classifies validated discovery independently of candidate adoption or provider transport success. */
+/** Classifies validated discovery independently of search-result adoption or provider transport success. */
 export function exaDiscoveryDisposition(accepted: number, rejected: number) {
     if (!accepted && rejected > 0) return "failed" as const;
     return rejected > 0 ? ("partial" as const) : ("succeeded" as const);
@@ -557,7 +558,7 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
         query: string,
         limit: number,
         includeDomains?: ReadonlyArray<string>,
-    ): Promise<ExaCandidateBatch<DiscoveredSourceCandidate>>;
+    ): Promise<ExaSearchResultBatch<DiscoveredSearchResult>>;
 } {
     return {
         async search(query, limit, includeDomains) {
@@ -569,7 +570,7 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                     ? { includeDomains: [...includeDomains] }
                     : {}),
             });
-            const candidates: Array<DiscoveredSourceCandidate> = [];
+            const searchResults: Array<DiscoveredSearchResult> = [];
             let rejected = response.rejectedResults ?? 0;
             for (const [
                 providerResultPosition,
@@ -591,7 +592,7 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                         result.publishedDate,
                         "search",
                     );
-                    candidates.push({
+                    searchResults.push({
                         canonicalUrl: url.toString(),
                         title: result.title?.trim() || url.hostname,
                         publishedAt:
@@ -605,7 +606,7 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                 }
             }
             return {
-                candidates,
+                searchResults,
                 rejected,
                 searchTime: response.searchTime,
                 costDollars: response.costDollars?.total,

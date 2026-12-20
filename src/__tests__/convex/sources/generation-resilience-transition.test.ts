@@ -182,7 +182,7 @@ test("a retained handoff keeps its membership and original control while current
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [],
                         contributions: [
                             {

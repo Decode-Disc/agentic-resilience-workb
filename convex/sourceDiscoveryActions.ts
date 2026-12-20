@@ -29,7 +29,7 @@ function filingDay(filing: SecFiling) {
 }
 
 /** Carries the SEC index download's document identity and filing date into discovery. */
-export function secFilingCandidate(
+export function secFilingSearchResult(
     cik: string,
     filing: SecFiling,
     providerResultPosition: number,
@@ -155,29 +155,29 @@ export const discoverForRun = internalAction({
             { runId: args.runId },
         );
         const initialCapacity = await ctx.runQuery(
-            internal.sourceDiscovery.getCandidateCapacity,
+            internal.sourceDiscovery.getSearchResultCapacity,
             {
                 runId: args.runId,
                 executionGeneration: context.executionGeneration,
             },
         );
-        const candidates = fetchId
+        const searchResults = fetchId
             ? selectSecFilingsForDiscovery(
                   args.filings,
                   Math.min(8, initialCapacity.remaining),
                   context.researchAngle,
               ).map((filing, index) =>
-                  secFilingCandidate(args.cik, filing, index, fetchId),
+                  secFilingSearchResult(args.cik, filing, index, fetchId),
               )
             : [];
         const result = await ctx.runMutation(
-            internal.sourceDiscovery.persistCandidates,
+            internal.sourceDiscovery.persistSearchResults,
             {
                 runId: args.runId,
                 corpusRevisionId: context.corpusRevisionId,
                 executionGeneration: context.executionGeneration,
                 operationKey: `run:${args.runId}:workflow:2:generation:${context.executionGeneration}:corpus:${context.corpusRevisionId}:step:discover_sources:sec`,
-                candidates,
+                searchResults,
             },
         );
         if (result.total >= initialCapacity.limit) {

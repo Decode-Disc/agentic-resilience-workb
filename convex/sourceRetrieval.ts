@@ -38,7 +38,7 @@ import {
 import {
     MAX_SOURCE_EMBEDDING_BATCH_TEXTS,
     MAX_SOURCE_EMBEDDING_TEXT_BYTES,
-    MAX_SOURCE_SEARCH_CANDIDATES,
+    MAX_SOURCE_SEARCH_RESULTS,
     SOURCE_EMBEDDING_DIMENSIONS,
 } from "./resourcePolicy";
 import schema from "./schema";
@@ -345,7 +345,7 @@ async function publishCaptureIndex(
     if (
         !Number.isSafeInteger(args.candidateCount) ||
         args.candidateCount < 0 ||
-        args.candidateCount > MAX_SOURCE_SEARCH_CANDIDATES
+        args.candidateCount > MAX_SOURCE_SEARCH_RESULTS
     )
         throw sourcePreparationError("retrieval_index_invalid");
     const existing = await captureIndexAtScope(ctx.db, key, capture._id);

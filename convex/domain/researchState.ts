@@ -5,7 +5,7 @@ import { readApprovalFacts } from "@convex/execution/approvalCore";
 import { executionError } from "@convex/execution/errors";
 import { generationInterruption } from "@convex/execution/missionData";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
-import { agentName } from "./agentIdentities";
+import { agentName, phaseName } from "./agentIdentities";
 import { researchStartBlock } from "./framingEditAuthority";
 import { type ResearchState, researchStatus } from "./researchStateContracts";
 import { SourceReviewReads } from "./sourceReviewReads";
@@ -202,7 +202,7 @@ async function readState(
     };
 }
 
-/** The single analyst-facing sentence for the Sources mission's recorded stop; every surface reuses it rather than translating block codes again. */
+/** The single analyst-facing sentence for the Source preparation stop; every surface reuses it rather than translating block codes again. */
 export function sourcesCurrentStop(state: ResearchState): string | null {
     const stop = state.sources?.executionStop;
     if (!stop) return null;
@@ -232,9 +232,9 @@ function startBlockSummary(reason: string | null) {
         case "framing_invalid":
             return null;
         case "sources_configuration_unavailable":
-            return "Documentary preparation is not available in this workspace, so research cannot start yet.";
+            return `${phaseName("sourcePreparation")} is not available in this workspace, so research cannot start yet.`;
         case "sources_need_capacity":
-            return "The program has more questions than documentary preparation can take on in this workspace; research can start after questions are removed.";
+            return `The program has more questions than ${phaseName("sourcePreparation")} can take on in this workspace; research can start after questions are removed.`;
         case "analysis_limit_reached":
             return "Every analysis available to this workspace has been used, so research cannot start.";
         case "execution_slot_unavailable":
@@ -276,7 +276,7 @@ export function formatResearchSummary(state: ResearchState): string {
         state.phase === "awaiting_source_review"
     )
         summary =
-            "Research is waiting for source review. Review the proposed sources to continue.";
+            "Research is waiting for document review. Review the proposed documents to continue.";
     else if (state.pauseReason && state.pauseReason !== "analyst")
         summary =
             "Research is waiting for an analyst decision. Complete the pending review to continue.";
@@ -292,25 +292,24 @@ export function formatResearchSummary(state: ResearchState): string {
     ) {
         const outcome =
             sourcePhase === "ended_without_material"
-                ? "Sources preparation ended without usable material."
+                ? `${phaseName("sourcePreparation")} ended without usable material.`
                 : sourcePhase === "completed_with_limits"
-                  ? "Sources preparation ended with partial material."
-                  : "Sources preparation is complete.";
+                  ? `${phaseName("sourcePreparation")} ended with partial material.`
+                  : `${phaseName("sourcePreparation")} is complete.`;
         summary =
             terminal || status === "running" || status === "paused"
                 ? `${summary} ${outcome}`
                 : outcome;
         summary +=
             sourcePhase === "ended_without_material"
-                ? " Inspect available captures and leads in Sources."
+                ? " Inspect available captures and search results in Documents."
                 : " Inspect the retained material and its limits.";
     } else if (
         !terminal &&
         status === "idle" &&
         state.phase === "sources_prepared"
     ) {
-        summary =
-            "Sources preparation has ended. Inspect the retained material and its limits.";
+        summary = `${phaseName("sourcePreparation")} has ended. Inspect the retained material and its limits.`;
     }
     const stop = sourcesCurrentStop(state);
     if (stop) summary += ` Recorded stop: ${stop}`;
@@ -318,7 +317,7 @@ export function formatResearchSummary(state: ResearchState): string {
         state.nextCapability === "investigation_unavailable" ||
         (!terminal && state.phase === "sources_prepared")
     )
-        summary += " Question-led Investigation is not available yet.";
+        summary += ` Question-led ${phaseName("investigation")} is not available yet.`;
     if (!terminal) {
         if (state.actions.start.applicable)
             summary +=

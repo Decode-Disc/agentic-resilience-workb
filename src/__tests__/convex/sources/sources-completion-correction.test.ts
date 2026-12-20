@@ -75,7 +75,7 @@ test("a completion using another definition's schema receives field feedback bef
             kind: "complete",
             needs: context.activeWork.needs.map((need: { id: string }) => ({
                 needId: need.id,
-                unfinished: ["Not examined"],
+                unperformed: ["Not examined"],
             })),
         },
     });
@@ -106,7 +106,7 @@ test.each([
         needs: Array.from({ length: rowCount }, () => ({
             needId: "x",
 
-            unfinished: [" "],
+            unperformed: [" "],
             gap: " ",
         })),
     };
@@ -157,7 +157,7 @@ test.each([
                         ? []
                         : activeWork.needs.map((n) => ({
                               needId: n.id,
-                              unfinished: ["Not yet examined"],
+                              unperformed: ["Not yet examined"],
                           })),
             };
         },
@@ -392,7 +392,7 @@ test("Sources native_tool completion allows >3 refused proposals within authorit
                                                 kind: "complete",
                                                 needs: needs.map((need) => ({
                                                     needId: need.id,
-                                                    unfinished: [
+                                                    unperformed: [
                                                         "Not yet examined",
                                                     ],
                                                 })),
@@ -462,7 +462,7 @@ test("invalid long need identifiers receive a bounded actionable summary", async
         needListRevision: 1,
         needs: Array.from({ length: 1 }, (_, i) => ({
             needId: `${i}:${"x".repeat(60000)}`,
-            unfinished: ["Not examined"],
+            unperformed: ["Not examined"],
             workRequestIds: [],
         })),
     };
@@ -514,7 +514,7 @@ test("native completion refuses feedback that only fits before its tool wrapper"
                     needListRevision: 1,
                     needs: Array.from({ length: count }, () => ({
                         needId: "",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [],
                     })),
                 }),
@@ -560,7 +560,7 @@ test("native completion refuses feedback that only fits before its tool wrapper"
     ).toThrow("operation_result_capacity");
     const needs = Array.from({ length: count }, () => ({
         needId: "",
-        unfinished: [],
+        unperformed: [],
     }));
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,

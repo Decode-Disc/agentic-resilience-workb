@@ -382,18 +382,18 @@ describe("refusal catalogs", () => {
         expect(
             isAdmittedRefusalCode(sourcesDefinition, "discovery_unavailable"),
         ).toBe(true);
-        expect(sourcesRefusals.has("source_candidate_limit")).toBe(false);
+        expect(sourcesRefusals.has("source_search_result_limit")).toBe(false);
         expect(
-            documentaryRefusals.entry("source_candidate_limit"),
+            documentaryRefusals.entry("source_search_result_limit"),
         ).toMatchObject({
             defaultKind: "refused",
             nature: "permanent",
         });
         expect(
-            documentaryRefusals.diagnostic("source_candidate_limit"),
-        ).toContain("candidate limit");
+            documentaryRefusals.diagnostic("source_search_result_limit"),
+        ).toContain("search-result limit");
         for (const code of [
-            "source_candidate_limit",
+            "source_search_result_limit",
             "no_prepared_capture",
             "material_continuation_unavailable",
         ] as const) {

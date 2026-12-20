@@ -128,10 +128,10 @@ test("composer specimen saves and edits the analyst's question instead of insert
 }) => {
     await page.goto("/?component=Composer&program=empty");
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     const question = page.getByRole("textbox", {
-        name: "New research question",
+        name: "New framed question",
         exact: true,
     });
     await expect(question).toBeFocused();
@@ -151,7 +151,7 @@ test("composer specimen saves and edits the analyst's question instead of insert
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
     const edit = page.getByRole("textbox", {
-        name: "Edit research question",
+        name: "Edit framed question",
         exact: true,
     });
     await expect(edit).toHaveValue("Who sets the coordination rules?");

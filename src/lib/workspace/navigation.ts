@@ -135,7 +135,7 @@ export type SourcesLocation = Pick<
     (typeof sourcesLocationKeys)[number]
 >;
 
-/** Extracts the Sources location from a parsed workspace search. */
+/** Extracts the Source preparation location from a parsed workspace search. */
 export function sourcesLocation(search: WorkspaceSearch): SourcesLocation {
     const location: SourcesLocation = {};
     for (const key of sourcesLocationKeys) {

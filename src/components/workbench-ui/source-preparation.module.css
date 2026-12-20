@@ -56,7 +56,7 @@
     box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent);
     @apply flex flex-col gap-[6px];
 }
-.limitation[data-unfinished] {
+.limitation[data-unperformed] {
     @apply bg-transparent bg-none;
     box-shadow: none;
     border: 1.5px dashed color-mix(in oklab, var(--foreground) 22%, transparent);

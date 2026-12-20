@@ -80,7 +80,7 @@ test.each([
             [
                 scope,
                 uncertainty,
-                "Research questions:",
+                "Framed questions:",
                 kind === "unresolved_event"
                     ? `Only for the service withdrawal or the renewal: ${question.text}`
                     : question.text,

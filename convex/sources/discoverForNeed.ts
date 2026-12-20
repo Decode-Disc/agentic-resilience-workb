@@ -17,17 +17,17 @@ import { executionFailureCode } from "@convex/execution/errors";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
 import { exaDiscoveryDisposition } from "@convex/integrations/exa";
-import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
+import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
-import { sourcesReplayCandidates } from "@convex/qualificationSourceReplay";
+import { sourcesReplaySearchResults } from "@convex/qualificationSourceReplay";
 import { SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS } from "@convex/resourcePolicy";
-import { simulatedSourceCandidate } from "@convex/sourcesSimulation";
+import { simulatedSourceSearchResult } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
 
 type Reservation = FunctionReturnType<typeof internal.sourcesMission.reserve>;
 
-/** Settles each observed search before adopting candidates for the active need. */
+/** Settles each observed search before adopting search results for the active need. */
 export async function discoverForNeed(
     ctx: ActionCtx,
     args: FunctionArgs<typeof internal.sourcesMission.reserve>,
@@ -67,7 +67,7 @@ export async function discoverForNeed(
         capacity?.discoveryLimit ?? 0,
     );
     if (!searchLimit)
-        return documentaryRefusals.refused("source_candidate_limit");
+        return documentaryRefusals.refused("source_search_result_limit");
     const claimed = frozen
         ? null
         : await ctx.runMutation(internal.providerCalls.recordAttempt, {
@@ -89,9 +89,9 @@ export async function discoverForNeed(
     try {
         const found = !searchExa
             ? {
-                  candidates: replay
-                      ? sourcesReplayCandidates(replay)
-                      : [simulatedSourceCandidate(preparation.runId)],
+                  searchResults: replay
+                      ? sourcesReplaySearchResults(replay)
+                      : [simulatedSourceSearchResult(preparation.runId)],
                   rejected: 0,
                   costDollars: 0,
                   searchTime: 0,
@@ -117,13 +117,13 @@ export async function discoverForNeed(
                     searchTime: found.searchTime,
                     accepted: 0,
                     rejected: found.rejected,
-                    returned: found.candidates.length,
+                    returned: found.searchResults.length,
                     validationComplete: false,
                 },
             });
         await ctx.runQuery(internal.sourcesMission.assertActive, args);
-        const validated = await validateExaCandidates(
-            found.candidates.slice(0, searchLimit),
+        const validated = await validateExaSearchResults(
+            found.searchResults.slice(0, searchLimit),
             async (hostname) =>
                 frozen
                     ? ["93.184.216.34"]
@@ -137,7 +137,7 @@ export async function discoverForNeed(
         );
         const rejected = found.rejected + validated.rejected;
         const disposition = exaDiscoveryDisposition(
-            validated.candidates.length,
+            validated.searchResults.length,
             rejected,
         );
         if (disposition === "failed") {
@@ -164,7 +164,7 @@ export async function discoverForNeed(
                 runId: preparation.runId,
             });
         const persisted = await ctx.runMutation(
-            internal.sourceDiscovery.persistCandidates,
+            internal.sourceDiscovery.persistSearchResults,
             {
                 runId: preparation.runId,
                 corpusRevisionId: preparation.corpusRevisionId,
@@ -172,17 +172,17 @@ export async function discoverForNeed(
                 executionGeneration: preparation.executionGeneration,
                 operationKey: attempt.operationKey,
                 operationEpoch: args.epoch,
-                candidates: validated.candidates.map((c) => ({
-                    ...c,
+                searchResults: validated.searchResults.map((searchResult) => ({
+                    ...searchResult,
                     origin: "exa" as const,
-                    category: "research_lead",
+                    category: "search_result",
                 })),
                 providerCompletion: claimed
                     ? {
                           providerCallId: claimed.providerCallId,
                           status: disposition,
                           latencyMs: Date.now() - startedAt,
-                          accepted: validated.candidates.length,
+                          accepted: validated.searchResults.length,
                           rejected,
                           searchTime: found.searchTime,
                           reportedCost: found.costDollars,

@@ -209,8 +209,8 @@ test("Sources normalization refusal preserves qualification_observation_unavaila
                 inputHash: "fixture-control",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
-                    control: { findings: {}, objections: [] },
+                    contractVersion: 3,
+                    control: { findings: {}, restrictions: [] },
                 },
             },
             executionMode: "showcase",

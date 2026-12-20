@@ -8,7 +8,7 @@ import { validate } from "convex-helpers/validators";
 import type { SourceReviewReads } from "./sourceReviewReads";
 import { controlledDocumentaryUses } from "./documentaryUsePolicy";
 import {
-    type DocumentaryControlV2,
+    type DocumentaryControlV3,
     type DocumentaryUse,
     documentaryExplanation,
     documentaryRestrictionValidator,
@@ -57,7 +57,7 @@ export const earlierDecisionValidator = v.object({
     useBasis: earlierUseBasisValidator,
     reason: v.union(v.string(), v.null()),
     reportedUse: v.optional(permittedUse),
-    objections: v.array(
+    restrictions: v.array(
         v.object({
             needIds: v.array(v.union(v.string(), v.null())),
             maximumUse: documentaryRestrictionValidator,
@@ -98,7 +98,7 @@ type Contribution = {
 type CurrentContribution = Contribution & {
     permittedUse: DocumentaryUse;
     needs: Record<string, DocumentaryUse>;
-    restrictions: readonly Restriction[];
+    checkRestrictions: readonly Restriction[];
 };
 type CurrentQualification = {
     taskId: Id<"aiTaskResults">;
@@ -114,7 +114,7 @@ type Snapshot = {
         Doc<"aiTaskResults">["output"],
         { kind: "documentary_qualification" }
     >;
-    control: DocumentaryControlV2 | null;
+    control: DocumentaryControlV3 | null;
     recordedUses: ReadonlyMap<string, DocumentaryUse>;
     observation: Doc<"agentExecutionEvents">;
     sequence: number;
@@ -299,7 +299,7 @@ async function checkReasonsFor(
                 ? retainedDocumentaryControl(control.output)
                 : null;
         const needId = restriction.needId ?? null;
-        const objection = retained?.objections.find((item) =>
+        const retainedRestriction = retained?.restrictions.find((item) =>
             item.targets.some(
                 (target) =>
                     target.contributionId === contribution.id &&
@@ -309,8 +309,8 @@ async function checkReasonsFor(
         checks.push({
             needId,
             reason: documentaryExplanation(
-                objection
-                    ? objection.diagnostic
+                retainedRestriction
+                    ? retainedRestriction.diagnostic
                     : retained?.findings[contribution.id]?.diagnostic,
             ),
             decisionId: restriction.controlTaskId,
@@ -349,7 +349,7 @@ async function resolveRevisionHistoryInner(
                     ctx,
                     reads,
                     run._id,
-                    contribution.restrictions,
+                    contribution.checkRestrictions,
                     contribution,
                 ),
             );
@@ -674,24 +674,25 @@ async function resolveRevisionHistoryInner(
                     earlierRestrictions.map((event) => event.restriction),
                     entry,
                 );
-                const objections =
-                    basis.control?.objections
-                        .filter((objection) =>
-                            objection.targets.some(
+                const restrictions =
+                    basis.control?.restrictions
+                        .filter((restriction) =>
+                            restriction.targets.some(
                                 (target) => target.contributionId === entry.id,
                             ),
                         )
-                        .map((objection) => ({
-                            needIds: objection.targets
+                        .map((restriction) => ({
+                            needIds: restriction.targets
                                 .filter(
                                     (target) =>
                                         target.contributionId === entry.id,
                                 )
                                 .map((target) => target.needId),
-                            maximumUse: objection.maximumUse,
+                            maximumUse: restriction.maximumUse,
                             diagnostic:
-                                documentaryExplanation(objection.diagnostic) ??
-                                null,
+                                documentaryExplanation(
+                                    restriction.diagnostic,
+                                ) ?? null,
                         })) ?? [];
                 decisions.set(entry.id, {
                     id: entry.id,
@@ -714,7 +715,7 @@ async function resolveRevisionHistoryInner(
                         ? { reportedUse: reported }
                         : {}),
                     reason: documentaryExplanation(finding?.diagnostic) ?? null,
-                    objections,
+                    restrictions,
                     ...checkReasonFields(checks),
                     ...(useBasis === "unavailable"
                         ? {}

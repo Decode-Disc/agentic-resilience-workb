@@ -53,7 +53,7 @@ import {
     exaPublicationDate,
     readExaContentsResult,
 } from "@convex/integrations/exa";
-import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
+import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
@@ -294,7 +294,7 @@ type DocumentTarget = ReadingTarget & {
 
 type DocumentBatchTarget = {
     entry: "exa_batch";
-    candidates: ReadonlyArray<{
+    searchResults: ReadonlyArray<{
         canonicalUrl: string;
         publishedDate?: DateEvidence;
     }>;
@@ -725,22 +725,22 @@ function exaDocumentReading(
 }
 
 /** Both discovery and batch retrieval validate public destinations within the caller's remaining time. */
-export async function validateDocumentarySearchCandidates<
-    Candidate extends { canonicalUrl: string },
+export async function validateDocumentarySearchResults<
+    SearchResult extends { canonicalUrl: string },
 >(
-    candidates: readonly Candidate[],
+    searchResults: readonly SearchResult[],
     deadlineAt: number,
-): Promise<ReadingOutcome<Candidate[]>> {
+): Promise<ReadingOutcome<SearchResult[]>> {
     const remaining = deadlineAt - Date.now();
     if (remaining <= 0) return commonRefusals.unavailable("execution_deadline");
-    const validated = await validateExaCandidates(
-        candidates,
+    const validated = await validateExaSearchResults(
+        searchResults,
         resolvePublicDocumentAddresses,
         AbortSignal.timeout(
             Math.min(remaining, SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS),
         ),
     );
-    return { kind: "observed", value: validated.candidates };
+    return { kind: "observed", value: validated.searchResults };
 }
 
 async function readExaBatch(
@@ -750,8 +750,8 @@ async function readExaBatch(
     const client = configuredExaContentsClient();
     if (!client) return commonRefusals.unavailable("missing_configuration");
     await authority.check();
-    const validated = await validateDocumentarySearchCandidates(
-        target.candidates,
+    const validated = await validateDocumentarySearchResults(
+        target.searchResults,
         authority.deadlineAt,
     );
     if (validated.kind === "unavailable") return validated;

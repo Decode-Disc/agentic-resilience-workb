@@ -50,13 +50,13 @@ for (const width of [1440, 390])
             });
             await program
                 .getByRole("button", {
-                    name: "Add research question",
+                    name: "Add framed question",
                     exact: true,
                 })
                 .click();
             await page
                 .getByRole("textbox", {
-                    name: "New research question",
+                    name: "New framed question",
                     exact: true,
                 })
                 .fill(

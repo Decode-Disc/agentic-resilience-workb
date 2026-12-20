@@ -33,7 +33,7 @@ test.each([
         ],
     },
     { reasons: [null] },
-])("scoped objections preserve independent reasons or explicit absence through handoff ($reasons)", async ({
+])("scoped restrictions preserve independent reasons or explicit absence through handoff ($reasons)", async ({
     reasons,
 }) => {
     expect(await lookup("openrouter.ai")).toEqual([
@@ -112,7 +112,7 @@ test.each([
                                     },
                                 },
                             },
-                            objections: reasons.map((diagnostic) => ({
+                            restrictions: reasons.map((diagnostic) => ({
                                 targets: [
                                     {
                                         contributionId: id,
@@ -144,9 +144,9 @@ test.each([
         receipt.valueJson,
     );
     expect(value).toMatchObject({
-        controlVersion: 2,
+        controlVersion: 3,
         reference: expect.any(String),
-        objectionCount: reasons.length,
+        restrictionCount: reasons.length,
         needOrder: ["common-context", outcomes],
         effectiveContributions: [
             {
@@ -180,8 +180,8 @@ test.each([
         event: "contributions_qualified",
         taskId: value.taskId,
         control: {
-            ...retained.control,
-            objections: reasons.map((diagnostic) =>
+            findings: retained.control.findings,
+            restrictions: reasons.map((diagnostic) =>
                 expect.objectContaining({ diagnostic }),
             ),
         },
@@ -196,7 +196,7 @@ test.each([
     expect(workspaceReading?.contributions).toEqual([
         expect.objectContaining({
             diagnostic: "Faithful to the publisher description.",
-            objections: reasons.map((diagnosticPreview) =>
+            restrictions: reasons.map((diagnosticPreview) =>
                 expect.objectContaining({ diagnosticPreview }),
             ),
             needs: {
@@ -234,7 +234,7 @@ test.each([
             needOrder: ["common-context", outcomes],
             contributions: [
                 {
-                    objections: reasons.map((diagnosticPreview) => ({
+                    restrictions: reasons.map((diagnosticPreview) => ({
                         needIndexes: [1],
                         maximumUse: "blocked",
                         diagnosticPreview,
@@ -259,10 +259,10 @@ test.each([
             response: {
                 kind: "complete",
                 needs: [
-                    { needId: "common-context", unfinished: [] },
+                    { needId: "common-context", unperformed: [] },
                     {
                         needId: outcomes,
-                        unfinished: [
+                        unperformed: [
                             "Independent outcomes research is still needed.",
                         ],
                     },
@@ -292,7 +292,7 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "attributed_argument_only",
-                            objections: [],
+                            restrictions: [],
                         },
                     ],
                 },
@@ -307,8 +307,10 @@ test.each([
                     contributions: [
                         {
                             permittedUse: "blocked",
-                            objections: reasons.map((diagnosticPreview) =>
-                                expect.objectContaining({ diagnosticPreview }),
+                            restrictions: reasons.map((diagnosticPreview) =>
+                                expect.objectContaining({
+                                    diagnosticPreview,
+                                }),
                             ),
                         },
                     ],

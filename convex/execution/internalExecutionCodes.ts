@@ -102,7 +102,7 @@ export const INTERNAL_EXECUTION_CODES = {
     instruction_correlation_invalid:
         "Internal sourceMessageId correlation check in persistOperationRequest.",
     instruction_receipt_unavailable:
-        "Internal analyst instruction receipt missing.",
+        "Internal forwarded-request receipt missing.",
     invalid_completion:
         "Internal completion payload validation failure before publication.",
     invalid_delivery_target:
@@ -311,9 +311,9 @@ export const INTERNAL_EXECUTION_CODES = {
         "Analyst approval availability guard when Sources continuation capacity is exhausted.",
     sources_configuration_unavailable:
         "Internal Sources workflow configuration missing at launch.",
-    sources_context_invalid: "Internal Sources mission context invariant.",
+    sources_context_invalid: "Internal Source preparation context invariant.",
     sources_mission_incomplete:
-        "Internal Sources mission completion readiness invariant.",
+        "Internal Source preparation completion readiness invariant.",
     sources_need_capacity: "Internal Sources need list capacity bound.",
     sources_replay_not_authorized:
         "Internal qualification source-replay authorization guard.",

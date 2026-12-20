@@ -712,7 +712,7 @@ test.each([
         expectedGeneration: 1,
     });
     assert(search.kind === "success", JSON.stringify(search));
-    const reference = JSON.parse(search.valueJson).candidates[0].reference;
+    const reference = JSON.parse(search.valueJson).searchResults[0].reference;
     const readId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
         expectedGeneration: 1,
@@ -835,11 +835,11 @@ async function setupChronologyDocuments(enableResponseControl = false) {
         expectedGeneration: 1,
     });
     assert(search.kind === "success");
-    const candidates: { url: string; reference: string }[] = JSON.parse(
+    const searchResults: { url: string; reference: string }[] = JSON.parse(
         search.valueJson,
-    ).candidates;
+    ).searchResults;
     const acquireAndOpen = async (url: string, label: string) => {
-        const candidate = candidates.find((c) => c.url === url);
+        const candidate = searchResults.find((c) => c.url === url);
         assert(candidate);
         const acquireId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -933,7 +933,7 @@ async function setupChronologyDocuments(enableResponseControl = false) {
     };
     return {
         f,
-        candidates,
+        searchResults,
         acquireAndOpen,
         savePublic,
         setOpenRouter(handler: (body: unknown, url: string) => Response) {
@@ -966,18 +966,18 @@ test("rereading an already-read document post-save and re-saving adjust_framing 
     await verifyFramingPublication(f, null);
 }, 30000);
 
-test("an unread newer lead refuses once on framing, and reading it post-save publishes without citing it", async () => {
-    const { f, candidates, acquireAndOpen, savePublic, setOpenRouter } =
+test("an unread newer search result refuses once on framing, and reading it post-save publishes without citing it", async () => {
+    const { f, searchResults, acquireAndOpen, savePublic, setOpenRouter } =
         await setupChronologyDocuments();
     const releaseRef = await acquireAndOpen(
         "https://example.org/release",
         "release",
     );
     await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
-    const commentaryCandidate = candidates.find(
+    const commentarySearchResult = searchResults.find(
         (c) => c.url === "https://example.org/commentary",
     );
-    assert(commentaryCandidate);
+    assert(commentarySearchResult);
     let generation = 0;
     setOpenRouter((body) => {
         generation++;
@@ -986,7 +986,7 @@ test("an unread newer lead refuses once on framing, and reading it post-save pub
         if (generation === 2) {
             expect(JSON.stringify(body)).not.toContain("fingerprint");
             return nativeToolReply("acquire_document", {
-                reference: commentaryCandidate.reference,
+                reference: commentarySearchResult.reference,
             });
         }
         if (generation === 3)

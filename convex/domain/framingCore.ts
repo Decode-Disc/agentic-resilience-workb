@@ -99,7 +99,7 @@ async function framingCapacityIssue(
     if (capacity !== null && content.questions.length > capacity)
         return {
             path: "content.questions",
-            expected: `At most ${capacity} research question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
+            expected: `At most ${capacity} framed question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
         };
 }
 
@@ -759,7 +759,7 @@ export async function persistWorkbenchFraming(
     if (
         basis &&
         (basis?.kind === "unresolved_event" || basis?.kind === "public") &&
-        definition.advisoryMethods?.unread_competing_leads
+        definition.advisoryMethods?.unread_competing_search_results
     ) {
         try {
             const limits = framingAdvisoryReadLimits(
@@ -769,7 +769,7 @@ export async function persistWorkbenchFraming(
                 limits,
             ).every((limit) => limit > 0)
                 ? await ctx.runQuery(
-                      internal.framingAdvisories.competingLeadAdvisory,
+                      internal.framingAdvisories.competingSearchResultAdvisory,
                       { requestId: request._id, basis },
                       { transactionLimits: limits },
                   )

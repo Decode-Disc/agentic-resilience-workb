@@ -13,7 +13,7 @@ import { paidWorkDisabledErrorData } from "./domain/providerAvailability";
 import { PublicSourceUrlError } from "./domain/publicSourceUrl";
 import { exaDiscoveryDisposition } from "./integrations/exa";
 
-import { validateExaCandidates } from "./integrations/exaCandidateValidation";
+import { validateExaSearchResults } from "./integrations/exaSearchResultValidation";
 import { configuredExaSdkDiscovery } from "./integrations/exaSdkSearch";
 
 class ExaLogicalTimeoutError extends Error {
@@ -59,7 +59,7 @@ export const discoverForRun = internalAction({
         );
         for (const [index, planQuery] of context.queries.entries()) {
             const capacity = await ctx.runQuery(
-                internal.sourceDiscovery.getCandidateCapacity,
+                internal.sourceDiscovery.getSearchResultCapacity,
                 {
                     runId: args.runId,
                     executionGeneration: context.executionGeneration,
@@ -113,7 +113,7 @@ export const discoverForRun = internalAction({
                         EXA_DISCOVERY_TIMEOUT_MS,
                     );
                     const capacityBeforeInspection = await ctx.runQuery(
-                        internal.sourceDiscovery.getCandidateCapacity,
+                        internal.sourceDiscovery.getSearchResultCapacity,
                         {
                             runId: args.runId,
                             executionGeneration: context.executionGeneration,
@@ -121,15 +121,15 @@ export const discoverForRun = internalAction({
                     );
                     const validated =
                         capacityBeforeInspection.remaining === 0
-                            ? { candidates: [], rejected: 0 }
-                            : await validateExaCandidates(
-                                  batch.candidates
+                            ? { searchResults: [], rejected: 0 }
+                            : await validateExaSearchResults(
+                                  batch.searchResults
                                       .slice(
                                           0,
                                           capacityBeforeInspection.remaining,
                                       )
-                                      .map((candidate) => ({
-                                          ...candidate,
+                                      .map((searchResult) => ({
+                                          ...searchResult,
                                           origin: "exa" as const,
                                           category: planQuery.category,
                                           discoveryQueryIndex: index,
@@ -144,7 +144,7 @@ export const discoverForRun = internalAction({
                               );
                     const rejected = batch.rejected + validated.rejected;
                     const disposition = exaDiscoveryDisposition(
-                        validated.candidates.length,
+                        validated.searchResults.length,
                         rejected,
                     );
                     if (disposition === "failed") {
@@ -175,18 +175,18 @@ export const discoverForRun = internalAction({
                         break;
                     }
                     await ctx.runMutation(
-                        internal.sourceDiscovery.persistCandidates,
+                        internal.sourceDiscovery.persistSearchResults,
                         {
                             runId: args.runId,
                             corpusRevisionId: context.corpusRevisionId,
                             executionGeneration: context.executionGeneration,
                             operationKey,
-                            candidates: validated.candidates,
+                            searchResults: validated.searchResults,
                             providerCompletion: {
                                 providerCallId: lease.providerCallId,
                                 status: disposition,
                                 latencyMs: Date.now() - startedAt,
-                                accepted: validated.candidates.length,
+                                accepted: validated.searchResults.length,
                                 rejected,
                                 searchTime: batch.searchTime,
                                 reportedCost: batch.costDollars,
@@ -234,7 +234,7 @@ export const discoverForRun = internalAction({
                 }
             }
         }
-        return ctx.runQuery(internal.sourceDiscovery.countCandidates, {
+        return ctx.runQuery(internal.sourceDiscovery.countSearchResults, {
             runId: args.runId,
             executionGeneration: context.executionGeneration,
         });

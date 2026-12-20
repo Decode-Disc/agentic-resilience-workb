@@ -96,7 +96,7 @@ test("closed instruction treatment reaches Workbench and its review without reop
             needs: data.needs.map((need) => ({
                 needId: need.id,
                 workRequestIds: [],
-                unfinished: ["Documentary work remains."],
+                unperformed: ["Documentary work remains."],
             })),
         });
         await ctx.db.patch(source.runId, {
@@ -343,7 +343,7 @@ test.each([
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: ["Independent work remains."],
+                        unperformed: ["Independent work remains."],
                     },
                 ],
             },

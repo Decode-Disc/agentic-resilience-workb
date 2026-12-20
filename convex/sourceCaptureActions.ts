@@ -54,7 +54,7 @@ import {
     nodeActionGenerationDeadline,
 } from "@convex/resourcePolicy";
 import {
-    simulatedSourceCandidate,
+    simulatedSourceSearchResult,
     simulatedSourceText,
 } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -142,7 +142,7 @@ export async function capturePreparedSource(
             simulation &&
             !replay &&
             source.canonicalUrl !==
-                simulatedSourceCandidate(capture.runId).canonicalUrl
+                simulatedSourceSearchResult(capture.runId).canonicalUrl
         )
             throw sourcePreparationError("acquisition_target_invalid");
         const preparation = await ctx.runQuery(
@@ -526,14 +526,15 @@ export const acquireDocument = internalAction({
                 .runMutation(internal.sourceCaptures.reserveFramingUpload, args)
                 .catch((error: unknown) => {
                     if (
-                        executionFailureCode(error) === "source_candidate_limit"
+                        executionFailureCode(error) ===
+                        "source_search_result_limit"
                     )
                         return null;
                     throw error;
                 });
             if (!reservation)
                 return documentaryRefusals.unavailable(
-                    "source_candidate_limit",
+                    "source_search_result_limit",
                 );
             const { capture, source, shouldExecute } = reservation;
             if (!shouldExecute) {
@@ -747,7 +748,10 @@ export async function readFramingDocument(
     deadlineAt: number,
 ) {
     const url = reference.url;
-    const entry = framingReadingEntry(reference, authority.selectedCandidate);
+    const entry = framingReadingEntry(
+        reference,
+        authority.selectedSearchResult,
+    );
     const frozen = authority.replay;
     const doc = frozen?.documents.find((item) => item.url === url);
     const publication = doc?.publishedAt

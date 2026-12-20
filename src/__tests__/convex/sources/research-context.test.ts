@@ -70,7 +70,7 @@ async function brief(secondText: string) {
 test("the documentary brief renders a structured condition once", async () => {
     const { researchAngle } = await brief("Could insurers bypass review?");
     assert(researchAngle);
-    expect(researchAngle).toContain("Research questions:");
+    expect(researchAngle).toContain("Framed questions:");
     expect(researchAngle).toContain("Who controls coordination?");
     expect(researchAngle).toContain(
         `If ${hypothesis}, Could insurers bypass review?`,

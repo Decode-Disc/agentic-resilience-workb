@@ -97,7 +97,7 @@ const overview: Overview = {
             information: "Where the platform sits in the claims workflow",
             questionIds: ["q1"],
             outcome: "in_progress",
-            unfinished: [],
+            unperformed: [],
             documents: 1,
             sourceIds: [sourceId],
             contributions: 2,
@@ -108,7 +108,7 @@ const overview: Overview = {
             information: "Company context: segments and periods",
             questionIds: [],
             outcome: "in_progress",
-            unfinished: [],
+            unperformed: [],
             documents: 0,
             sourceIds: [],
             contributions: 0,
@@ -116,7 +116,7 @@ const overview: Overview = {
         },
     ],
     collect: {
-        candidates: 2,
+        searchResults: 2,
         searches: 1,
         acquisitions: 0,
     },
@@ -209,7 +209,7 @@ const reading: Reading = {
             passageOrders: [3],
             permittedUse: "blocked",
             needs: { workflow: "blocked" },
-            objections: [],
+            restrictions: [],
             reportedUse: "attributed_argument_only",
             conclusion: "documentary_conflict",
             diagnostic: "The call defines scope differently.",
@@ -305,7 +305,7 @@ test("Sources opens on the document matrix without a preparation step", () => {
     expect(document.body.textContent).not.toMatch(rawValues);
 });
 
-test("the Progress Sources result accounts for every candidate and names conflicts and leads for what they are", () => {
+test("the Progress Sources result accounts for every search result and names conflicts and search results for what they are", () => {
     convexReactHarness.query(api.sourcesWorkspace.listSources).returns(
         rows.map((row) => ({
             ...row,
@@ -327,7 +327,7 @@ test("the Progress Sources result accounts for every candidate and names conflic
                     needIds: ["common-context"],
                     query: "workflow terms",
                     focus: "independent",
-                    outcome: "unfinished",
+                    outcome: "unperformed",
                     reasonCode: "operation_outcome_unknown",
                 },
             ],
@@ -351,7 +351,7 @@ test("the Progress Sources result accounts for every candidate and names conflic
                 },
             ],
         },
-        collect: { ...overview.collect, candidates: 9, acquisitions: 5 },
+        collect: { ...overview.collect, searchResults: 9, acquisitions: 5 },
         reading: {
             captured: 5,
             full: 3,
@@ -560,7 +560,7 @@ test("the reader shows effective use apart from the reported one and hands a fol
 test("the citation note distinguishes a blocked question from an allowed contextual use", () => {
     const [original] = reading.contributions;
     assert(original);
-    const objection =
+    const restriction =
         "This passage does not establish who controls coordination.";
     convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
         ...reading,
@@ -575,11 +575,11 @@ test("the citation note distinguishes a blocked question from an allowed context
                     context: "attributed_argument_only",
                     workflow: "blocked",
                 },
-                objections: [
+                restrictions: [
                     {
                         needIds: ["workflow"],
                         maximumUse: "blocked",
-                        diagnosticPreview: objection,
+                        diagnosticPreview: restriction,
                         diagnosticComplete: true,
                     },
                 ],
@@ -593,7 +593,7 @@ test("the citation note distinguishes a blocked question from an allowed context
         })[0] as HTMLElement,
     );
     expect(document.body.textContent).toMatch(/Q1[^·]*inspection only/i);
-    expect(document.body.textContent).toContain(objection);
+    expect(document.body.textContent).toContain(restriction);
     expect(document.body.textContent).toMatch(/attributed argument only/i);
     expect(document.body.textContent).not.toMatch(rawValues);
 });
@@ -653,7 +653,7 @@ test.each([
     "n/a",
     "null",
     "supported",
-    "objection",
+    "restriction",
     "issuer_product_claim_no_outcome",
     "",
     "   ",
@@ -952,8 +952,8 @@ test("the Progress Sources result states the current stop once and keeps a diffe
             "The Source researcher stopped because its model response could not be used.",
         needs: overview.needs.map((need) => ({
             ...need,
-            outcome: "unfinished",
-            unfinished: ["The time window ended."],
+            outcome: "unperformed",
+            unperformed: ["The time window ended."],
         })),
     });
     render(
@@ -1034,7 +1034,7 @@ const normalPrior = (overrides: Partial<Earlier> = {}): Earlier => ({
     needs: { workflow: "context_only" },
     useBasis: "effective",
     reason: "The passage records a claim from CCC and gives no independent customer measurements.",
-    objections: [],
+    restrictions: [],
     comparison: "changed_from",
     ...overrides,
 });
@@ -1136,13 +1136,13 @@ test("the collapsed prior decision opens with its effective use and attributed r
     expect(document.body.textContent).not.toMatch(rawValues);
 });
 
-test("an amended statement shows its earlier wording, scoped objection and revision together", () => {
+test("an amended statement shows its earlier wording, scoped restriction and revision together", () => {
     const prior = normalPrior({
         comparison: "amended_from",
         statement: "CCC makes final claim decisions independently of insurers.",
         reason: null,
         permittedUse: "context_only",
-        objections: [
+        restrictions: [
             {
                 needIds: ["workflow"],
                 maximumUse: "context_only",
@@ -1339,7 +1339,7 @@ test("the disclosure withholds raw identifiers and placeholder explanations", ()
         comparison: "amended_from",
         statement: "target-42",
         reason: "source_qualification: ECONNRESET",
-        objections: [
+        restrictions: [
             {
                 needIds: ["workflow"],
                 maximumUse: "context_only",

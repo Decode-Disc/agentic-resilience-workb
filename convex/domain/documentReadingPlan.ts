@@ -8,7 +8,7 @@ import {
     SOURCES_MAX_EVIDENCE_REFERENCES,
 } from "@convex/resourcePolicy";
 
-export type ReadingEntry = "sec_filing" | "exa_candidate" | "analyst_page";
+export type ReadingEntry = "sec_filing" | "exa_search_result" | "analyst_page";
 
 export type ReadingTarget = {
     url: string;
@@ -49,7 +49,7 @@ type ReadingLedgerIdentity = {
 
 const origins = {
     sec_filing: "sec",
-    exa_candidate: "exa",
+    exa_search_result: "exa",
     analyst_page: "analyst_url",
 } as const;
 
@@ -59,20 +59,20 @@ export function originForReadingEntry(entry: ReadingEntry) {
 
 export function framingReadingEntry(
     reference: { confirmedSec?: ReadingTarget["sec"] },
-    selectedCandidate: boolean,
+    selectedSearchResult: boolean,
 ): ReadingEntry {
     return reference.confirmedSec
         ? "sec_filing"
-        : selectedCandidate
-          ? "exa_candidate"
+        : selectedSearchResult
+          ? "exa_search_result"
           : "analyst_page";
 }
 
 export function readingEntryForOrigin(origin: (typeof origins)[ReadingEntry]) {
     return origin === origins.sec_filing
         ? "sec_filing"
-        : origin === origins.exa_candidate
-          ? "exa_candidate"
+        : origin === origins.exa_search_result
+          ? "exa_search_result"
           : "analyst_page";
 }
 
@@ -88,7 +88,7 @@ export function readingPlan(
                 "index_download_on_miss",
                 "sec_filing_read",
             ];
-        case "exa_candidate":
+        case "exa_search_result":
             return ["exa_contents"];
         case "exa_batch":
             return ["exa_contents_batch"];

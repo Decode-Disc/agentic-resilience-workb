@@ -172,7 +172,7 @@ export const MAX_SOURCE_EMBEDDING_INPUT_BYTES = Math.floor(
 );
 export const MAX_SOURCE_EMBEDDING_ATTEMPTS = 128;
 export const MAX_CONCURRENT_SOURCE_EMBEDDING_CALLS = 2;
-export const MAX_SOURCE_SEARCH_CANDIDATES = 20_000;
+export const MAX_SOURCE_SEARCH_RESULTS = 20_000;
 export const MAX_SOURCE_SEARCH_BLOCKS = 100_000;
 
 // Replay storage capacity and writer renewal are independent of generation deadlines.
@@ -201,7 +201,7 @@ export const EXECUTION_WINDOW_MS = 15 * 60 * 1000;
 export const HISTORY_PAGE_SIZE = 20;
 /** Recent operation rows per conversation/mission preview; overflow remains inspectable in history. */
 export const WORKBENCH_OPERATION_PREVIEW_SIZE = 32;
-/** Completed operations one Workbench turn may record; reaching it blocks the turn as out of context capacity. */
+/** Completed operations one Research partner Reply may record; reaching it blocks the turn as out of context capacity. */
 export const MAX_WORKBENCH_TURN_OPERATIONS = 128;
 export const MAX_OBSERVABLE_OUTPUT_BYTES = 512 * 1024;
 export const MAX_WORKING_NOTES_BYTES = 16 * 1024;
@@ -493,7 +493,7 @@ export const MAX_POLICY_RULES = 16;
 
 export const MAX_POLICY_REASON_CODES = 16;
 
-/** Persisted Sources envelopes retain their granted counts; these are admission/representation ceilings. */
+/** Persisted Source preparation envelopes retain their granted counts; these are admission/representation ceilings. */
 export const SOURCES_ENVELOPE_MAX_COUNT = 160;
 export const SOURCES_ENVELOPE_MAX_ACQUISITIONS = 60;
 export const SOURCES_WORK_ENTRY_CAPACITY = 160;

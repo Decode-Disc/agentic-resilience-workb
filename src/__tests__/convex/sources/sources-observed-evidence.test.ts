@@ -204,7 +204,7 @@ test("a qualification selects an observed passage and retains its exact quotatio
                         needs: { "common-context": "context_only" },
                     }),
                 }),
-                objections: [],
+                restrictions: [],
             },
         }),
     );
@@ -682,7 +682,7 @@ test("Sources completes from semantic need outcomes while the domain supplies th
         expectedGeneration: 4,
         response: {
             kind: "complete",
-            needs: [{ needId: "common-context", unfinished: [] }],
+            needs: [{ needId: "common-context", unperformed: [] }],
         },
     });
     expect(result.kind).toBe("completed");
@@ -879,7 +879,7 @@ test.each([
                 {
                     needId: "common-context",
                     gap: "The examined passage does not establish the requested economics.",
-                    unfinished: [],
+                    unperformed: [],
                     readRequestIds,
                 },
             ],
@@ -998,7 +998,7 @@ test.each([
                 {
                     needId: "common-context",
                     gap,
-                    unfinished: [],
+                    unperformed: [],
                     readRequestIds: [requestId],
                 },
             ],

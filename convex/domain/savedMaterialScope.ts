@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 export const SAVED_MATERIAL_DEFINITION_ID = "saved_material_inspection_v1";
-export const SCOPED_DOCUMENTARY_INSPECTION_VERSION = 7;
-export const SOURCES_TOOL_GUIDANCE_VERSION = 16;
+export const SCOPED_DOCUMENTARY_INSPECTION_VERSION = 8;
+export const SOURCES_TOOL_GUIDANCE_VERSION = 17;
 export const savedMaterialScopeValidator = v.object({
     kind: v.literal("saved_material_inspection_v1"),
     corpusRevisionId: v.id("corpusRevisions"),

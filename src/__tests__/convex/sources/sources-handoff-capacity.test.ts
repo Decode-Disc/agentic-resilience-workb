@@ -165,7 +165,7 @@ test.each([
                     inputHash: `control-${i}`,
                     examination: {
                         state: "examined",
-                        contractVersion: 2,
+                        contractVersion: 3,
                         control: {
                             findings: Object.fromEntries(
                                 contributions.map((c) => [
@@ -184,7 +184,7 @@ test.each([
                                     },
                                 ]),
                             ),
-                            objections: [],
+                            restrictions: [],
                         },
                     },
                 },
@@ -321,7 +321,7 @@ test.each([
             needListRevision: 1,
             needs: needs.map((n) => ({
                 needId: n.id,
-                unfinished: [],
+                unperformed: [],
                 workRequestIds: [reading._id],
             })),
         });

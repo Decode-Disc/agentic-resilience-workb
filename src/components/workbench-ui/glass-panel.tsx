@@ -6,15 +6,15 @@ export function GlassPanel({
     className,
     ...props
 }: ComponentProps<"div"> & {
-    emphasis?: "ordinary" | "focal" | "waiting" | "unfinished";
+    emphasis?: "ordinary" | "focal" | "waiting" | "unperformed";
 }) {
     return (
         <div
             {...props}
             className={cn(
                 styles.panel,
-                emphasis === "unfinished"
-                    ? "wb-dashed wb-panel-unfinished"
+                emphasis === "unperformed"
+                    ? "wb-dashed wb-panel-unperformed"
                     : "wb-glass",
                 emphasis === "focal" && "wb-focal wb-panel-focal",
                 emphasis === "waiting" && "wb-waits",

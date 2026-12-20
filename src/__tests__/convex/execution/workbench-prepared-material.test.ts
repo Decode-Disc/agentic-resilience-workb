@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 const fullGap = `${"The filing describes integration mechanisms. ".repeat(8)}Customer-level switching dependency is not established by the examined material.`;
-const unfinished =
+const unperformed =
     "The customer comparison could not be completed; no finding of absence follows.";
 
 async function preparedConversation(control = false) {
@@ -39,7 +39,7 @@ async function preparedConversation(control = false) {
                     {
                         needId: "common-context",
                         gap: fullGap,
-                        unfinished: [unfinished],
+                        unperformed: [unperformed],
                         readRequestIds: [f.readRequestId],
                     },
                 ],
@@ -122,7 +122,7 @@ async function preparedConversation(control = false) {
     return { ...f, turn };
 }
 
-test("Workbench can read a full prepared need and unfinished reasons beyond the context preview", async () => {
+test("Workbench can read a full prepared need and unperformed-work reasons beyond the context preview", async () => {
     const f = await preparedConversation();
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.turn.missionId,
@@ -160,7 +160,7 @@ test("Workbench can read a full prepared need and unfinished reasons beyond the 
     expect(JSON.parse(outcome.valueJson)).toMatchObject({
         preparationId: f.preparationId,
         need: { id: "common-context" },
-        outcome: { gap: fullGap, unfinished: [unfinished] },
+        outcome: { gap: fullGap, unperformed: [unperformed] },
         nextCapability: "investigation_unavailable",
     });
 });
@@ -194,8 +194,8 @@ test.each([
                 inputHash: base.inputHash,
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
-                    control: { findings: {}, objections: [] },
+                    contractVersion: 3,
+                    control: { findings: {}, restrictions: [] },
                 },
             },
         });
@@ -361,7 +361,7 @@ test("response review receives the exact prepared limitation already consulted b
     const check = turn?.responseControl?.checks[0];
     assert(check);
     expect(check.factsJson).toContain(fullGap);
-    expect(check.factsJson).toContain(unfinished);
+    expect(check.factsJson).toContain(unperformed);
 });
 
 test("a changed documentary limitation invalidates Workbench facts even when its preview is identical", async () => {

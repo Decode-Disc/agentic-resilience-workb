@@ -39,7 +39,7 @@ import { stashWorkbenchDraft } from "@/lib/workspace/workbench-draft";
 
 type SourcesSearch = SourcesLocation;
 
-/** Sources content before the mission records preparation, or for dossiers prepared by the retired corpus review. Follows the shared Sources mission state. */
+/** Source preparation content before preparation is recorded, or for dossiers prepared by the retired corpus review. Follows the shared Sources mission state. */
 function sourcesFallbackCopy(
     run: NonNullable<FunctionReturnType<typeof api.researchRuns.getMine>>,
 ) {

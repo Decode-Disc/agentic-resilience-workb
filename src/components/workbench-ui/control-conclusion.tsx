@@ -31,7 +31,7 @@ const conclusions = {
     },
 } as const;
 export interface ControlConclusionProps {
-    kind: keyof typeof conclusions | "unfinished";
+    kind: keyof typeof conclusions | "unperformed";
     children: ReactNode;
     detail: string;
 }
@@ -40,7 +40,7 @@ export function ControlConclusion({
     children,
     detail,
 }: ControlConclusionProps) {
-    if (kind === "unfinished")
+    if (kind === "unperformed")
         return (
             <div className={cn("wb-dashed", styles.hatch, styles.pendingCard)}>
                 <div className={styles.pendingHeader}>
@@ -66,7 +66,7 @@ export function ControlConclusion({
                     <span className={styles.pendingActions}>
                         <Badge tone="dashed">
                             <WorkbenchIcon
-                                name="unfinished-check"
+                                name="unperformed-check"
                                 size={12}
                                 strokeWidth={2}
                             />

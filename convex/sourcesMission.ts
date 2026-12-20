@@ -49,9 +49,9 @@ import {
 import {
     authorizedDiscovery,
     captureExaminationValidator,
-    type DocumentaryControlV2,
+    type DocumentaryControlV3,
     documentaryContributionValidator,
-    documentaryControlV2Validator,
+    documentaryControlV3Validator,
     documentaryNeedValidator,
     documentaryStatusValidator,
     documentarySubmissionValue,
@@ -361,36 +361,40 @@ export const reserve = internalMutation({
                   )
                 : null;
         if (capacity?.remaining === 0)
-            throw executionError("source_candidate_limit");
+            throw executionError("source_search_result_limit");
         let sourceId =
             acquisition?.source?._id ??
             ("sourceId" in input ? input.sourceId : undefined);
         const observed = acquisition?.observed;
         if (!sourceId && observed) {
             const { url, providerReference } = observed;
-            await ctx.runMutation(internal.sourceDiscovery.persistCandidates, {
-                runId: run._id,
-                corpusRevisionId: preparation.corpusRevisionId,
-                executionGeneration: args.expectedGeneration,
-                operationKey: `observed:${request._id}`,
-                candidates: [
-                    {
-                        canonicalUrl: url,
-                        title: url,
-                        origin: "exa",
-                        category: "observed_destination",
-                        providerReference,
-                    },
-                ],
-            });
-            const candidate = await ctx.db
+            await ctx.runMutation(
+                internal.sourceDiscovery.persistSearchResults,
+                {
+                    runId: run._id,
+                    corpusRevisionId: preparation.corpusRevisionId,
+                    executionGeneration: args.expectedGeneration,
+                    operationKey: `observed:${request._id}`,
+                    searchResults: [
+                        {
+                            canonicalUrl: url,
+                            title: url,
+                            origin: "exa",
+                            category: "observed_destination",
+                            providerReference,
+                        },
+                    ],
+                },
+            );
+            const searchResult = await ctx.db
                 .query("sources")
                 .withIndex("by_run_and_url", (q) =>
                     q.eq("runId", run._id).eq("canonicalUrl", url),
                 )
                 .unique();
-            if (!candidate) throw executionError("source_candidate_limit");
-            sourceId = candidate._id;
+            if (!searchResult)
+                throw executionError("source_search_result_limit");
+            sourceId = searchResult._id;
         }
         if (
             sourceId &&
@@ -616,7 +620,7 @@ export const reserve = internalMutation({
                     ...(input.kind === "submit_documentary_qualification" ||
                     input.kind === "request_documentary_check"
                         ? {
-                              controlVersion: 2,
+                              controlVersion: 3,
                               restrictions:
                                   input.kind === "request_documentary_check"
                                       ? (input.targets ?? [])
@@ -679,7 +683,7 @@ export const assertActive = internalQuery({
                 data.phase === "initial" ? "initial_discovery" : "dossier",
             );
             if (!capacity.remaining)
-                throw executionError("source_candidate_limit");
+                throw executionError("source_search_result_limit");
             return { discoveryLimit: Math.min(4, capacity.remaining) };
         }
         return null;
@@ -694,7 +698,7 @@ async function documentaryControlReceipt(
         | DocumentaryCheckSubject,
     taskId: Id<"aiTaskResults">,
     reference: Id<"agentExecutionEvents">,
-    control: DocumentaryControlV2,
+    control: DocumentaryControlV3,
 ): Promise<import("convex/values").Infer<typeof documentarySubmissionValue>> {
     const current = await ctx.db.get(preparationId);
     if (!current?.sourcesMission)
@@ -744,9 +748,9 @@ async function documentaryControlReceipt(
     ].sort();
     const receipt = {
         taskId,
-        controlVersion: 2 as const,
+        controlVersion: 3 as const,
         reference,
-        objectionCount: control.objections.length,
+        restrictionCount: control.restrictions.length,
         needOrder,
         effectiveContributions: contributions.map(
             ({ id, version, permittedUse, needs }) => ({
@@ -787,7 +791,7 @@ export const retainControl = internalMutation({
         ...workArgs,
         inputHash: v.string(),
         contributions: v.array(documentaryContributionValidator),
-        control: documentaryControlV2Validator,
+        control: documentaryControlV3Validator,
         recoveryAdoption: v.optional(v.literal(true)),
         providerCallId: v.optional(v.id("providerCalls")),
     },
@@ -875,7 +879,7 @@ export const retainControl = internalMutation({
             ...(simulation
                 ? { fixtureId: "sources-simulation", fixtureVersion: "1" }
                 : {}),
-            schemaVersion: "documentary-control-v2",
+            schemaVersion: "documentary-control-v3",
             adapterVersion: "one-shot-v1",
             inputHash: args.inputHash,
             ...(call ? { providerCallId: call._id } : {}),
@@ -888,7 +892,7 @@ export const retainControl = internalMutation({
             inputHash: args.inputHash,
             examination: {
                 state: "examined" as const,
-                contractVersion: 2 as const,
+                contractVersion: 3 as const,
                 control: args.control,
             },
         };
@@ -1216,7 +1220,9 @@ export const recoverScheduledControl = internalMutation({
                       kind: "unavailable" as const,
                       code: invocation.blockCode,
                   }
-                : sourcesRefusals.unavailable("documentary_control_unfinished");
+                : sourcesRefusals.unavailable(
+                      "documentary_control_unperformed",
+                  );
         if (invocation.status !== "returned") return null;
         const run = await ctx.db.get(runId);
         if (
@@ -1245,7 +1251,7 @@ export const recoverScheduledControl = internalMutation({
             !validate(
                 v.object({
                     status: v.literal("succeeded"),
-                    result: documentaryControlV2Validator,
+                    result: documentaryControlV3Validator,
                 }),
                 observed,
             ) ||
@@ -1583,7 +1589,7 @@ export const finish = internalMutation({
                     needListRevision: current.data.needListRevision,
                     needs: current.data.needs.map((need) => ({
                         needId: need.id,
-                        unfinished: [settlementNote],
+                        unperformed: [settlementNote],
                         workRequestIds: current.data.work
                             .filter((w) => w.needIds.includes(need.id))
                             .map((w) => w.requestId),
@@ -1651,12 +1657,18 @@ async function activeCaptureQualification(
         taskId,
         version,
         controlTaskId,
-        objectionCount = 0,
+        restrictionCount = 0,
         contributions,
         examination,
     } = qualification;
     return {
-        identity: { taskId, version, captureId, controlTaskId, objectionCount },
+        identity: {
+            taskId,
+            version,
+            captureId,
+            controlTaskId,
+            restrictionCount,
+        },
         contributions,
         historical: examination && {
             state: "not_examined" as const,
@@ -1707,7 +1719,7 @@ async function captureExamination(
             useOrder: [...documentaryUseOrder],
             reference: event?._id,
             contributions: qualification.contributions.map(
-                ({ id, version, permittedUse, needs, objections }) => ({
+                ({ id, version, permittedUse, needs, restrictions }) => ({
                     id,
                     version,
                     permittedUse,
@@ -1717,18 +1729,20 @@ async function captureExamination(
                             ? null
                             : documentaryUseOrder.indexOf(use);
                     }),
-                    objections: objections.map(({ needIds, ...objection }) => ({
-                        ...objection,
-                        needIndexes: needIds.map((need) => {
-                            if (need === null) return null;
-                            const index = needIndexes.get(need);
-                            if (index === undefined)
-                                throw executionError(
-                                    "documentary_control_invalid",
-                                );
-                            return index;
+                    restrictions: restrictions.map(
+                        ({ needIds, ...restriction }) => ({
+                            ...restriction,
+                            needIndexes: needIds.map((need) => {
+                                if (need === null) return null;
+                                const index = needIndexes.get(need);
+                                if (index === undefined)
+                                    throw executionError(
+                                        "documentary_control_invalid",
+                                    );
+                                return index;
+                            }),
                         }),
-                    })),
+                    ),
                 }),
             ),
         },
@@ -1800,12 +1814,6 @@ export const materialStatus = internalQuery({
         const preview = (text: string, length: number) =>
             Array.from(text).slice(0, length).join("");
         const capture = allowed.capture;
-        const qualification = await activeCaptureQualification(
-            ctx,
-            run._id,
-            capture._id,
-            preparation,
-        );
         return {
             capture: {
                 _id: capture._id,
@@ -1830,29 +1838,12 @@ export const materialStatus = internalQuery({
                       })),
                   }
                 : {}),
-            examination: qualification
-                ? (qualification.historical ?? {
-                      state: "examined",
-                      qualification: {
-                          ...qualification.identity,
-                          contributions: qualification.contributions.map(
-                              ({
-                                  id,
-                                  version,
-                                  permittedUse,
-                                  needs,
-                                  objections,
-                              }) => ({
-                                  id,
-                                  version,
-                                  permittedUse,
-                                  needs,
-                                  objections,
-                              }),
-                          ),
-                      },
-                  })
-                : { state: "not_examined" },
+            examination: await captureExamination(
+                ctx,
+                run._id,
+                capture._id,
+                preparation,
+            ),
             qualification: null,
         };
     },

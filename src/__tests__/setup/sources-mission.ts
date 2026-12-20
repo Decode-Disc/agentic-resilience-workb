@@ -378,7 +378,7 @@ export async function startSourcesOperation(
     return claimed;
 }
 
-/** Writes the test Sources envelope and window into the deployment settings singleton of `t`. */
+/** Writes the test Source preparation envelope and window into the deployment settings singleton of `t`. */
 export async function activateSourcesMission(
     t: Parameters<typeof setDeploymentSettings>[0],
     envelope = sourcesTestEnvelope,

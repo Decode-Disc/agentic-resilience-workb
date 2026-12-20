@@ -174,7 +174,7 @@ test.each([
                         version: 1,
                     },
                 ],
-                unfinished: expect.arrayContaining([expect.any(String)]),
+                unperformed: expect.arrayContaining([expect.any(String)]),
             }),
         ],
     });
@@ -187,7 +187,7 @@ test.each([
         needs: [
             expect.objectContaining({
                 id: "common-context",
-                outcome: "unfinished",
+                outcome: "unperformed",
                 documents: 1,
                 contributions: 1,
                 sourceIds: [f.sourceId],
@@ -554,7 +554,7 @@ test("needs read on hold while the time-limit decision is pending", async () => 
     }
 });
 
-test("needs read unfinished, not on hold, once the dossier can no longer resume", async () => {
+test("needs read unperformed, not on hold, once the dossier can no longer resume", async () => {
     const f = await seedExpiredPreparation();
     await reachTimeLimit(f);
     await f.t.run((ctx) =>
@@ -568,10 +568,10 @@ test("needs read unfinished, not on hold, once the dossier can no longer resume"
     });
     assert(overview);
     expect(overview.needs.length).toBeGreaterThan(0);
-    for (const need of overview.needs) expect(need.outcome).toBe("unfinished");
+    for (const need of overview.needs) expect(need.outcome).toBe("unperformed");
 });
 
-test("the handover after a decision explains its cause on each unfinished need", async () => {
+test("the handover after a decision explains its cause on each unperformed need", async () => {
     const f = await seedExpiredPreparation();
     await reachTimeLimit(f);
     const { sourcesDecisionRequestId: requestId } = await client(f).query(
@@ -593,7 +593,7 @@ test("the handover after a decision explains its cause on each unfinished need",
     });
     assert(overview);
     for (const need of overview.needs) {
-        expect(need.unfinished).toEqual([sourcesSettlementNote("decision")]);
+        expect(need.unperformed).toEqual([sourcesSettlementNote("decision")]);
     }
 });
 
@@ -623,7 +623,7 @@ test("an automatic handover without remaining capacity says the allowance was us
     });
     assert(overview);
     for (const need of overview.needs) {
-        expect(need.unfinished).toEqual([
+        expect(need.unperformed).toEqual([
             sourcesSettlementNote("allowance_exhausted"),
         ]);
     }
@@ -805,7 +805,7 @@ test("Always use what's prepared hands over at the next time limit and records i
     });
     assert(overview);
     for (const need of overview.needs) {
-        expect(need.unfinished).toEqual([sourcesSettlementNote("decision")]);
+        expect(need.unperformed).toEqual([sourcesSettlementNote("decision")]);
     }
 });
 
@@ -1026,7 +1026,7 @@ test("an Always continue grant never loops when nothing is left to continue with
     });
     assert(overview);
     for (const need of overview.needs) {
-        expect(need.unfinished).toEqual([
+        expect(need.unperformed).toEqual([
             sourcesSettlementNote("allowance_exhausted"),
         ]);
     }

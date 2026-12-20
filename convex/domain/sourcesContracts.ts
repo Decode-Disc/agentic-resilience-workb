@@ -96,7 +96,7 @@ const documentaryDispositionLabels = new Set<string>([
     ...documentaryFindingValidator.fields.permittedUse.members.map(
         (item) => item.value,
     ),
-    "objection",
+    "restriction",
 ]);
 
 /** Interpret whole-field placeholders for readers while preserving the recorded examination for audit. */
@@ -125,9 +125,9 @@ const documentaryScopedFindingValidator = v.object({
         documentaryFindingValidator.fields.permittedUse,
     ),
 });
-export const documentaryControlV2Validator = v.object({
+export const documentaryControlV3Validator = v.object({
     findings: v.record(v.string(), documentaryScopedFindingValidator),
-    objections: v.array(
+    restrictions: v.array(
         v.object({
             targets: v.array(
                 v.object({
@@ -140,15 +140,15 @@ export const documentaryControlV2Validator = v.object({
         }),
     ),
 });
-export type DocumentaryControlV2 = Infer<typeof documentaryControlV2Validator>;
+export type DocumentaryControlV3 = Infer<typeof documentaryControlV3Validator>;
 export type DocumentaryUse = Infer<
     typeof documentaryFindingValidator.fields.permittedUse
 >;
 export const documentaryExaminationValidator = v.union(
     v.object({
         state: v.literal("examined"),
-        contractVersion: v.literal(2),
-        control: documentaryControlV2Validator,
+        contractVersion: v.literal(3),
+        control: documentaryControlV3Validator,
     }),
     v.object({
         state: v.literal("not_examined"),
@@ -199,7 +199,7 @@ export function retainedDocumentaryControl(
 const needOutcomeValidator = v.object({
     needId: v.string(),
     gap: v.optional(v.string()),
-    unfinished: v.array(v.string()),
+    unperformed: v.array(v.string()),
     workRequestIds: v.array(v.id("agentOperationRequests")),
 });
 export const preparedDocumentValidator = v.object({
@@ -243,7 +243,7 @@ const documentaryAssessmentValidator = v.object({
 });
 const coverageSearchOutcome = v.object({
     requestId: v.id("agentOperationRequests"),
-    outcome: v.union(v.literal("performed"), v.literal("unfinished")),
+    outcome: v.union(v.literal("performed"), v.literal("unperformed")),
     reasonCode: v.optional(v.string()),
 });
 export const sourcesCoverage = v.object({
@@ -293,7 +293,7 @@ export const preparedMaterialInspectionValidator = v.object({
     restrictions: v.array(restrictedContributionValidator),
     nextCapability: v.literal("investigation_unavailable"),
 });
-export const documentaryObjectionPreviewValidator = v.object({
+export const documentaryRestrictionPreviewValidator = v.object({
     needIds: v.array(v.union(v.string(), v.null())),
     maximumUse: documentaryRestrictionValidator,
     diagnosticPreview: v.union(v.string(), v.null()),
@@ -315,7 +315,7 @@ const controlledSourcesProjectionValidator = v.object({
     controlTaskId: v.id("aiTaskResults"),
     limitations: v.array(v.string()),
     examination: v.optional(documentaryExaminationValidator.members[1]),
-    objectionCount: v.optional(v.number()),
+    restrictionCount: v.optional(v.number()),
     contributionCount: v.number(),
     contributions: v.array(
         v.object({
@@ -345,10 +345,10 @@ const controlledSourcesProjectionValidator = v.object({
                 }),
                 v.null(),
             ),
-            objections: v.optional(
-                v.array(documentaryObjectionPreviewValidator),
+            restrictions: v.optional(
+                v.array(documentaryRestrictionPreviewValidator),
             ),
-            restrictions: v.array(restrictedContributionValidator),
+            checkRestrictions: v.array(restrictedContributionValidator),
         }),
     ),
 });
@@ -361,7 +361,6 @@ const captureQualificationIdentity = {
     version: v.number(),
     captureId: v.id("sourceCaptures"),
     controlTaskId: v.id("aiTaskResults"),
-    objectionCount: v.number(),
 };
 const captureContributionIdentity = {
     id: v.string(),
@@ -380,6 +379,7 @@ export const captureExaminationValidator = v.union(
         state: v.literal("examined"),
         qualification: v.object({
             ...captureQualificationIdentity,
+            restrictionCount: v.number(),
             needOrder: v.array(v.string()),
             useOrder: v.array(documentaryFindingValidator.fields.permittedUse),
             reference: v.optional(v.id("agentExecutionEvents")),
@@ -387,8 +387,8 @@ export const captureExaminationValidator = v.union(
                 v.object({
                     ...captureContributionIdentity,
                     usesByNeed: v.array(v.union(v.number(), v.null())),
-                    objections: v.array(
-                        documentaryObjectionPreviewValidator
+                    restrictions: v.array(
+                        documentaryRestrictionPreviewValidator
                             .omit("needIds")
                             .extend({
                                 needIndexes: v.array(
@@ -401,31 +401,7 @@ export const captureExaminationValidator = v.union(
         }),
     }),
 );
-const originalCaptureExamination = v.object({
-    state: v.literal("examined"),
-    qualification: v.object({
-        ...captureQualificationIdentity,
-        contributions: v.array(
-            v.object({
-                ...captureContributionIdentity,
-                needs: v.record(
-                    v.string(),
-                    documentaryFindingValidator.fields.permittedUse,
-                ),
-                objections: v.array(documentaryObjectionPreviewValidator),
-            }),
-        ),
-    }),
-});
-const originalCaptureExaminationValidator = v.union(
-    unexaminedCapture,
-    originalCaptureExamination,
-);
-/** Previously issued readings remain valid evidence references. */
-export const retainedCaptureExaminationValidator = v.union(
-    ...captureExaminationValidator.members,
-    originalCaptureExamination,
-);
+export const retainedCaptureExaminationValidator = captureExaminationValidator;
 export const preparedNeedInspectionValidator = v.object({
     preparationId: preparedMaterialInspectionValidator.fields.preparationId,
     needListRevision: v.number(),
@@ -487,7 +463,7 @@ const retainedDocumentaryStatusValidator = v.object({
 });
 export const documentaryStatusValidator = v.object({
     ...retainedDocumentaryStatusValidator.fields,
-    examination: v.optional(originalCaptureExaminationValidator),
+    examination: v.optional(captureExaminationValidator),
 });
 export const sourcesPreparationValidator = v.object({
     restrictedContributions: v.array(restrictedContributionValidator),
@@ -630,7 +606,7 @@ export const sourcesCompletionProposalValidator = v.object({
         v.object({
             needId: needOutcomeValidator.fields.needId,
             gap: needOutcomeValidator.fields.gap,
-            unfinished: needOutcomeValidator.fields.unfinished,
+            unperformed: needOutcomeValidator.fields.unperformed,
             readRequestIds: v.optional(v.array(v.id("agentOperationRequests"))),
         }),
     ),
@@ -677,9 +653,9 @@ export type DocumentaryContribution = Infer<
 
 export const documentarySubmissionValue = v.object({
     taskId: v.id("aiTaskResults"),
-    controlVersion: v.literal(2),
+    controlVersion: v.literal(3),
     reference: v.id("agentExecutionEvents"),
-    objectionCount: v.number(),
+    restrictionCount: v.number(),
     needOrder: v.array(v.string()),
     effectiveContributions: v.array(
         v.object({

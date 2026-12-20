@@ -391,7 +391,7 @@ export function adminModelStatus(model: CatalogModel): {
             label: "Needs update",
             tone: "review",
             explanation:
-                "The Workbench's tools changed after this model was checked. Updating re-measures it for the new tools, offline, with no model call or cost. Nothing can use it until it is updated.",
+                "The agent tools changed after this model was checked. Updating re-measures it for the new tools, offline, with no model call or cost. Nothing can use it until it is updated.",
         };
     if (!model.enabled)
         return {

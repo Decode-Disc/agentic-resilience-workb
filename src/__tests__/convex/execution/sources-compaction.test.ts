@@ -12,7 +12,7 @@ afterEach(() => {
 
 test("retained Sources compaction retains adopted reading handles in the subsequent model request", async () => {
     vi.useFakeTimers();
-    const unfinishedReason =
+    const unperformedReason =
         "Scripted compaction check; source preparation remains incomplete.";
     const f = await seedCapturedSources({
         modelResponse(input) {
@@ -23,7 +23,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
                 kind: "complete",
                 needs: domain.activeWork.needs.map((need) => ({
                     needId: need.id,
-                    unfinished: [unfinishedReason],
+                    unperformed: [unperformedReason],
                 })),
             };
         },
@@ -97,7 +97,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
         kind: "complete",
         needs: expect.arrayContaining([
             expect.objectContaining({
-                unfinished: [unfinishedReason],
+                unperformed: [unperformedReason],
             }),
         ]),
     });
@@ -105,7 +105,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(
         preparation?.sourcesMission?.result?.needs.map(
-            ({ needId, unfinished }) => ({ needId, unfinished }),
+            ({ needId, unperformed }) => ({ needId, unperformed }),
         ),
     ).toEqual(proposal.needs);
     expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({

@@ -144,7 +144,7 @@ export function ConversationThreadDock({
     );
 }
 
-/** Follows growing replies until the reader scrolls away; an explicit control returns to the latest turn. */
+/** Follows growing replies until the reader scrolls away; an explicit control returns to the latest reply. */
 export function ConversationThreadLog({
     className,
     children,

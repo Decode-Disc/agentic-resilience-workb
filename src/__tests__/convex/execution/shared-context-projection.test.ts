@@ -44,7 +44,7 @@ test("required Workbench state preserves a rejected statement with its effective
                 inputHash: "fixture",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             retained: {
@@ -54,7 +54,7 @@ test("required Workbench state preserves a rejected statement with its effective
                                 needs: { "common-context": "documentary" },
                             },
                         },
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },
@@ -198,7 +198,9 @@ test("Sources candidate projection omits persistence metadata while retaining se
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const candidate = JSON.parse(context.inputJson).activeWork.candidates.find(
+    const candidate = JSON.parse(
+        context.inputJson,
+    ).activeWork.searchResults.find(
         (c: { sourceId: string }) => c.sourceId === f.sourceId,
     );
     expect(candidate).toBeDefined();
@@ -236,7 +238,7 @@ test("native completion requirements come from the registered contract in requir
         ),
     );
     expect(JSON.stringify(schema)).toContain("readRequestIds");
-    expect(JSON.stringify(schema)).toContain("unfinished");
+    expect(JSON.stringify(schema)).toContain("unperformed");
     expect(JSON.stringify(schema)).not.toContain("workRequestIds");
     expect(JSON.stringify(schema)).not.toContain("needListRevision");
 });
@@ -289,7 +291,7 @@ test("required state preserves complete controlled statements and adverse findin
                 inputHash: "fixture",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             qualified: {
@@ -299,7 +301,7 @@ test("required state preserves complete controlled statements and adverse findin
                                 needs: { "common-context": "blocked" },
                             },
                         },
-                        objections: [
+                        restrictions: [
                             {
                                 targets: [
                                     {
@@ -368,7 +370,7 @@ test("required state preserves complete controlled statements and adverse findin
         permittedUse: "blocked",
         finding: { diagnostic: "The period is not established." },
     });
-    expect(observations[0].contributions[0].objections).toEqual([
+    expect(observations[0].contributions[0].restrictions).toEqual([
         {
             needIds: ["common-context"],
             maximumUse: "blocked",
@@ -436,7 +438,7 @@ test("large admitted native state stays immutable and readable without exceeding
                     inputHash: `large-${index}`,
                     examination: {
                         state: "examined",
-                        contractVersion: 2,
+                        contractVersion: 3,
                         control: {
                             findings: Object.fromEntries(
                                 contributions.map((contribution) => [
@@ -456,7 +458,7 @@ test("large admitted native state stays immutable and readable without exceeding
                                     },
                                 ]),
                             ),
-                            objections: [],
+                            restrictions: [],
                         },
                     },
                 },

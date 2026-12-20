@@ -3,7 +3,7 @@ import { internalQuery, type QueryCtx } from "@convex/_generated/server";
 import { localBrowserFixturesEnabled } from "@convex/domain/browserFixtureAccess";
 import type {
     DocumentaryContribution,
-    DocumentaryControlV2,
+    DocumentaryControlV3,
 } from "@convex/domain/sourcesContracts";
 import {
     readWorkbenchQualification,
@@ -56,7 +56,7 @@ export { simulatedSourceText } from "./qualificationInitialFixtures";
 /** Fixed advisory response; never evidence of model quality or a real company's facts. */
 export function simulatedDocumentaryControl(
     contributions: readonly Pick<DocumentaryContribution, "id" | "needIds">[],
-): DocumentaryControlV2 {
+): DocumentaryControlV3 {
     return {
         findings: Object.fromEntries(
             contributions.map((c) => [
@@ -72,7 +72,7 @@ export function simulatedDocumentaryControl(
                 },
             ]),
         ),
-        objections: [],
+        restrictions: [],
     };
 }
 
@@ -87,8 +87,8 @@ export async function sourcesQualificationEnabled(
     );
 }
 
-/** Frozen search response shared with candidate admission; no network lookup or provider receipt. */
-export function simulatedSourceCandidate(runId: Id<"researchRuns">) {
+/** Frozen search response shared with search-result admission; no network lookup or provider receipt. */
+export function simulatedSourceSearchResult(runId: Id<"researchRuns">) {
     return {
         canonicalUrl: `https://example.com/simulation/${runId}`,
         title: "Simulation only: documentary workflow",

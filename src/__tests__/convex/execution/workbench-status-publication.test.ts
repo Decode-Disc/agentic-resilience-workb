@@ -27,7 +27,7 @@ test.each([
         "paused",
         "source_review",
         "**Current status:** Research has not started. Nothing has been approved.",
-        "Research is waiting for source review. Review the proposed sources to continue.",
+        "Research is waiting for document review. Review the proposed documents to continue.",
         true,
     ],
     [
@@ -51,7 +51,7 @@ test.each([
         "idle",
         undefined,
         "**What remains unfinished**\n\n- No research has been initiated yet; the 10-K has not been examined for relevant passages.\n- No documents have been processed, indexed, or cited in the current research state.",
-        "Sources preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
+        "Source preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
         true,
     ],
     [
@@ -59,7 +59,7 @@ test.each([
         "idle",
         undefined,
         "**Usable documentary material:** None is currently available. The research program has not been started, and no sources have been collected or inspected.\n\nThe next action for the analyst is to click Start research.",
-        "Sources preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
+        "Source preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
         true,
     ],
     [

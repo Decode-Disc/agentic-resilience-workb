@@ -178,7 +178,7 @@ export function researchProgramReadiness(
 
 /** Why a new question cannot be added; shared by the disabled control and a refused save. */
 export function questionCapacityCopy(capacity: number) {
-    return `This workspace can prepare documents for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
+    return `This workspace can prepare documents for up to ${plural(capacity, "framed question")}. Edit a question to change focus.`;
 }
 
 /** Why a question cannot be added or suggested while another question's wording is open for editing. */
@@ -199,10 +199,10 @@ export function researchStartRefusalCopy(
     )
         return undefined;
     if (code === "framing_invalid")
-        return "Add a research scope and at least one research question to start.";
+        return "Add a research scope and at least one framed question to start.";
     if (code === "sources_need_capacity")
         return capacity && capacity.excess > 0
-            ? `Remove ${plural(capacity.excess, "question")} to start. Source preparation can take on ${plural(capacity.capacity, "research question")} in this workspace. Your research program is saved.`
+            ? `Remove ${plural(capacity.excess, "question")} to start. Source preparation can take on ${plural(capacity.capacity, "framed question")} in this workspace. Your research program is saved.`
             : "This program has more questions than source preparation can take on in this workspace. Remove a question to start. Your research program is saved.";
     if (code === "sources_configuration_unavailable")
         return "Source preparation is not available in this workspace yet, so research cannot start. Your research program is saved.";

@@ -20,7 +20,7 @@ import type { sourceDecisionValidator } from "./validators";
  */
 export function framingSourceCategory(
     origin: string,
-    provenance: "analyst" | "exa_candidate",
+    provenance: "analyst" | "exa_search_result",
 ) {
     return provenance === "analyst" && origin === "sec"
         ? ("analyst_supplied" as const)

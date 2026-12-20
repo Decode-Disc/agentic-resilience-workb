@@ -483,7 +483,7 @@ export async function buildMissionContext(
                 : null,
         activeWork: {
             ...domainContext.context.activeWork,
-            unfinishedObligations: mission.obligations,
+            outstandingObligations: mission.obligations,
             noProgressTurns: mission.noProgressTurns,
         },
         triggeringRequestsAndResults,

@@ -66,9 +66,9 @@ export function invalidDeploymentSettingsReason(
             envelope.controls,
         ];
         if (counts.some((count) => !validCount(count)))
-            return "every Sources envelope count including acquisitions must be an integer between 1 and 160";
+            return "every Source preparation envelope count including acquisitions must be an integer between 1 and 160";
         if (envelope.acquisitions > SOURCES_ENVELOPE_MAX_ACQUISITIONS)
-            return "Sources envelope acquisitions must be at most 60";
+            return "Source preparation envelope acquisitions must be at most 60";
     }
     if (settings.sourcesPreparationWindowMinutes !== undefined) {
         const window = settings.sourcesPreparationWindowMinutes;
@@ -77,7 +77,7 @@ export function invalidDeploymentSettingsReason(
             window < 1 ||
             !Number.isSafeInteger(window * 60_000)
         )
-            return "the Sources preparation window must be a positive integer number of minutes";
+            return "the Source preparation window must be a positive integer number of minutes";
     }
     return undefined;
 }

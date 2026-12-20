@@ -38,7 +38,7 @@
         var(--surface-glass) 55%
     );
 }
-.wb-panel-unfinished {
+.wb-panel-unperformed {
     background: repeating-linear-gradient(
         135deg,
         transparent 0 10px,

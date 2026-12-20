@@ -95,7 +95,7 @@ test("the Sources handoff and the served state state the distinct document and c
                     inputHash: `totals-control-${index}`,
                     examination: {
                         state: "examined",
-                        contractVersion: 2,
+                        contractVersion: 3,
                         control: {
                             findings: Object.fromEntries(
                                 contributions.map((c) => [
@@ -114,7 +114,7 @@ test("the Sources handoff and the served state state the distinct document and c
                                     },
                                 ]),
                             ),
-                            objections: [],
+                            restrictions: [],
                         },
                     },
                 },
@@ -153,7 +153,7 @@ test("the Sources handoff and the served state state the distinct document and c
                 kind: "complete",
                 needs: ["need-a", "need-b", "need-c"].map((needId) => ({
                     needId,
-                    unfinished: [],
+                    unperformed: [],
                     readRequestIds: [f.readRequestId],
                 })),
             },

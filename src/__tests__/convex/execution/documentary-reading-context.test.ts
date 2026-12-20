@@ -197,7 +197,9 @@ test("Sources candidate context keeps the framing filing date without exposing t
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    expect(JSON.parse(context.inputJson).activeWork.candidates).toContainEqual(
+    expect(
+        JSON.parse(context.inputJson).activeWork.searchResults,
+    ).toContainEqual(
         expect.objectContaining({
             sourceId: f.sourceId,
             title: "Annual filing",
@@ -544,7 +546,9 @@ test("Sources leaves a historical framing candidate's undocumented SEC date unve
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    expect(JSON.parse(context.inputJson).activeWork.candidates).toContainEqual(
+    expect(
+        JSON.parse(context.inputJson).activeWork.searchResults,
+    ).toContainEqual(
         expect.objectContaining({
             sourceId: f.sourceId,
             dateKind: null,

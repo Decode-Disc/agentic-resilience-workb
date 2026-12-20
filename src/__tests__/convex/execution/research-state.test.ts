@@ -571,8 +571,8 @@ test("large retained handoff stays on detail paths rather than expanding compact
 });
 
 test.each([
-    ["complete", 1, "Sources preparation is complete."],
-    ["blocked", 0, "Sources preparation ended without usable material."],
+    ["complete", 1, "Source preparation is complete."],
+    ["blocked", 0, "Source preparation ended without usable material."],
 ] as const)("a %s documentary handoff remains distinct from research completion", async (outcome, retainedDocumentCount, summary) => {
     const f = await seedResearchStateScenario({
         outcome,
@@ -642,7 +642,7 @@ test("captured-only material keeps its qualification and membership distinct in 
         ]),
     );
     expect(overview).toMatchObject({
-        collect: { candidates: 9 },
+        collect: { searchResults: 9 },
         reading: { captured: 5 },
         organize: {
             retained: 4,
@@ -854,7 +854,7 @@ test("not-retained unavailable and in-progress captures do not become never-capt
         .withIdentity({ subject: f.userId })
         .query(api.sourcesWorkspace.overview, { runId: f.runId });
     expect(overview).toMatchObject({
-        collect: { candidates: 11 },
+        collect: { searchResults: 11 },
         reading: { captured: 5, notCaptured: 4, unavailable: 1, capturing: 1 },
         organize: {
             retained: 4,
@@ -1011,9 +1011,7 @@ test("dossier reads distinguish a settled partial handoff from pending settlemen
     const overview = await owner.query(api.sourcesWorkspace.overview, {
         runId: f.runId,
     });
-    expect(overview?.researchSummary).not.toContain(
-        "Sources preparation ended",
-    );
+    expect(overview?.researchSummary).not.toContain("Source preparation ended");
 });
 
 test("a settled inquiry with no retained documents reports no usable material", async () => {
@@ -1029,7 +1027,7 @@ test("a settled inquiry with no retained documents reports no usable material", 
     const context = await facts(f);
     expect(context.research).toMatchObject({
         summary: expect.stringContaining(
-            "Sources preparation ended without usable material.",
+            "Source preparation ended without usable material.",
         ),
     });
 });
@@ -1287,7 +1285,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 inputHash: "ctrl-1",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             "c-doc": {
@@ -1318,7 +1316,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                                 needs: { "common-context": "blocked" },
                             },
                         },
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },
@@ -1414,7 +1412,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 inputHash: "ctrl-obs",
                 examination: {
                     state: "examined",
-                    contractVersion: 2,
+                    contractVersion: 3,
                     control: {
                         findings: {
                             "c-obs": {
@@ -1424,7 +1422,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
                                 needs: { "common-context": "documentary" },
                             },
                         },
-                        objections: [],
+                        restrictions: [],
                     },
                 },
             },

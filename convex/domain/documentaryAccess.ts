@@ -226,7 +226,7 @@ export async function resolveSourcesAcquisition(
     if (!canonicalUrl) throw executionError("source_reference_not_observed");
     const isSec = source
         ? source.origin === "sec"
-        : readingEntry(canonicalUrl, company.cik, "exa_candidate") ===
+        : readingEntry(canonicalUrl, company.cik, "exa_search_result") ===
           "sec_filing";
     const normalizerVersion = `${isSec ? SEC_NORMALIZER_VERSION : EXA_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
     const requestInputHash = acquisitionIdentity(
@@ -497,10 +497,10 @@ export function confirmedFramingFiling(canonicalUrl: string, cik: string) {
 export function readingEntry(
     url: string,
     cik: string,
-    provenance: "exa_candidate" | "analyst",
+    provenance: "exa_search_result" | "analyst",
 ): ReadingEntry {
     if (confirmedFramingFiling(url, cik)) return "sec_filing";
-    return provenance === "analyst" ? "analyst_page" : "exa_candidate";
+    return provenance === "analyst" ? "analyst_page" : "exa_search_result";
 }
 
 /** Resolves identity for an existing row without changing its retrieval channel. */
@@ -528,8 +528,8 @@ export function storedReadingTarget(
     };
 }
 
-/** Resolve only a lead actually returned by the selected, adopted discovery. */
-export async function observedFramingCandidate(
+/** Resolve only a search result actually returned by the selected, adopted discovery. */
+export async function observedFramingSearchResult(
     ctx: QueryCtx,
     searchId: Id<"agentOperationRequests">,
     index: number,
@@ -549,17 +549,23 @@ export async function observedFramingCandidate(
         result.searchId !== search._id
     )
         throw executionError("source_reference_not_observed");
-    if (!Number.isSafeInteger(index) || index < 0 || !result.candidates[index])
-        throw executionError("source_candidate_invalid");
-    const candidate = result.candidates[index];
+    if (
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        !result.searchResults[index]
+    )
+        throw executionError("source_search_result_invalid");
+    const searchResult = result.searchResults[index];
     const publishedDate =
-        ("publishedDate" in candidate ? candidate.publishedDate : undefined) ??
+        ("publishedDate" in searchResult
+            ? searchResult.publishedDate
+            : undefined) ??
         ("searchDateEvidence" in search.outcome
             ? search.outcome.searchDateEvidence?.find(
-                  (item) => item.url === candidate.url,
+                  (item) => item.url === searchResult.url,
               )?.date
             : undefined);
-    return { ...candidate, publishedDate };
+    return { ...searchResult, publishedDate };
 }
 
 type CompleteTurnInstructions = NonNullable<
@@ -855,10 +861,10 @@ export async function resolveFramingAcquisition(
     let messageId: Id<"agentMessageDeliveries"> | undefined;
     let refresh: Doc<"sources"> | null = null;
     let refreshFrom: Id<"sourceCaptures"> | undefined;
-    let candidate:
-        | Awaited<ReturnType<typeof observedFramingCandidate>>
+    let searchResult:
+        | Awaited<ReturnType<typeof observedFramingSearchResult>>
         | undefined;
-    if (parsed?.issuer === "operation" && parsed.item === "candidate") {
+    if (parsed?.issuer === "operation" && parsed.item === "searchResult") {
         const searchId = ctx.db.normalizeId(
             "agentOperationRequests",
             parsed.operationId,
@@ -867,7 +873,7 @@ export async function resolveFramingAcquisition(
         if (search?.input.kind !== "search_public_context")
             throw executionError("source_reference_not_observed");
         messageId = search.input.messageId;
-        candidate = await observedFramingCandidate(
+        searchResult = await observedFramingSearchResult(
             ctx,
             search._id,
             parsed.index,
@@ -878,7 +884,7 @@ export async function resolveFramingAcquisition(
                 messageId,
             },
         );
-        canonicalUrl = canonicalFramingUrl(candidate.url);
+        canonicalUrl = canonicalFramingUrl(searchResult.url);
     } else if (parsed?.issuer === "capture_refresh") {
         const cause = parsed.conversationCause;
         const captureId = ctx.db.normalizeId(
@@ -917,14 +923,16 @@ export async function resolveFramingAcquisition(
         !canonicalUrl ||
         !message ||
         explicitResearchCommand(message.text) ||
-        (!candidate &&
+        (!searchResult &&
             !refresh &&
             !messageSuppliesFramingUrl(message.text, canonicalUrl))
     )
         throw executionError("source_reference_not_observed");
 
     const provenance =
-        candidate || refresh?.origin === "exa" ? "exa_candidate" : "analyst";
+        searchResult || refresh?.origin === "exa"
+            ? "exa_search_result"
+            : "analyst";
     const entry = readingEntry(canonicalUrl, company.cik, provenance);
     const confirmedSec =
         entry === "sec_filing"
@@ -961,18 +969,18 @@ export async function resolveFramingAcquisition(
         } as const,
         reference: {
             url: canonicalUrl,
-            publishedDate: candidate?.publishedDate,
+            publishedDate: searchResult?.publishedDate,
             publishedAt:
-                candidate?.publishedAt == null
+                searchResult?.publishedAt == null
                     ? undefined
-                    : Date.parse(candidate.publishedAt),
+                    : Date.parse(searchResult.publishedAt),
             confirmedSec,
         },
         title:
-            candidate?.title ??
+            searchResult?.title ??
             refresh?.title ??
             new URL(canonicalUrl).hostname,
-        selectedCandidate: origin === "exa",
+        selectedSearchResult: origin === "exa",
         origin,
         category: framingSourceCategory(origin, provenance),
         retrievalVersion,

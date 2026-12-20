@@ -49,7 +49,7 @@ test("the framing dock receives pointer input beside conversation work in a shor
     await edit.click();
     await expect(
         page.getByRole("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
             exact: true,
         }),
     ).toBeFocused();
@@ -172,7 +172,7 @@ test("on a short screen the questions scroll as one area under the wheel, with n
         );
     expect(await scrollers()).toBe(1);
     const row = await program
-        .getByRole("list", { name: "Research questions", exact: true })
+        .getByRole("list", { name: "Framed questions", exact: true })
         .getByRole("button")
         .nth(1)
         .boundingBox();

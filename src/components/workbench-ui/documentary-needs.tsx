@@ -17,7 +17,7 @@ export type NeedOutcome =
     | "on_hold"
     | "prepared"
     | "gap"
-    | "unfinished";
+    | "unperformed";
 
 export interface DocumentaryNeed {
     id: string;
@@ -58,14 +58,14 @@ const outcomes: Record<NeedOutcome, { label: string; legend: string }> = {
     },
     prepared: { label: "Prepared", legend: "Prepared material" },
     gap: { label: "Gap", legend: "Searched, nothing usable" },
-    unfinished: { label: "Unperformed", legend: "Work not carried out" },
+    unperformed: { label: "Unperformed", legend: "Work not carried out" },
 };
 const outcomeOrder: readonly NeedOutcome[] = [
     "in_progress",
     "on_hold",
     "prepared",
     "gap",
-    "unfinished",
+    "unperformed",
 ];
 
 function countLabel(count: number, noun: string) {
@@ -191,7 +191,7 @@ function NeedOutcomeSummary({
             <Badge tone="accent">In progress</Badge>
         ) : need.outcome === "on_hold" ? (
             <Badge tone="dashed">On hold</Badge>
-        ) : need.outcome === "unfinished" ? (
+        ) : need.outcome === "unperformed" ? (
             <Badge tone="dashed">Unperformed</Badge>
         ) : null;
     const showCounts =

@@ -1,5 +1,5 @@
 import type { api } from "@convex/_generated/api";
-import { agentName } from "@convex/domain/agentIdentities";
+import { agentName, phaseName } from "@convex/domain/agentIdentities";
 import { documentaryExplanation } from "@convex/domain/sourcesContracts";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
@@ -51,7 +51,7 @@ export type {
     SourcesStateTone,
 } from "@/lib/presentation/sources-phase-state";
 
-/** Analyst copy for the Sources phase Convex derives; every surface translates the same phase. */
+/** Analyst copy for the Source preparation phase Convex derives; every surface translates the same phase. */
 const phaseCopy: Record<
     SourcesPhase,
     {
@@ -173,14 +173,14 @@ export function dossierStages(phase: SourcesPhase): DossierStage[] {
             state: unavailable.get(key) ? "unavailable" : "upcoming",
         }) satisfies DossierStage;
     return [
-        { key: "framing", label: "Framing", state: "done" },
+        { key: "framing", label: phaseName("framing"), state: "done" },
         {
             key: "sources",
-            label: "Source preparation",
+            label: phaseName("sourcePreparation"),
             state: sourcesHandedOff(phase) ? "done" : "current",
         },
-        later("investigation", "Investigation"),
-        later("synthesis", "Synthesis"),
+        later("investigation", phaseName("investigation")),
+        later("synthesis", phaseName("synthesis")),
     ];
 }
 
@@ -605,10 +605,10 @@ function questionLabels(overview: Overview | null | undefined) {
 
 const familyOrder = Object.keys(familyLabels) as SourcesRow["family"][];
 
-/** Why one need ended as it did, joined from its gap and unfinished notes. */
+/** Why one need ended as it did, joined from its gap and unperformed notes. */
 function needReason(need: Overview["needs"][number]) {
     return (
-        [need.gap, ...need.unfinished].filter(Boolean).join(" ") || undefined
+        [need.gap, ...need.unperformed].filter(Boolean).join(" ") || undefined
     );
 }
 
@@ -617,7 +617,7 @@ function controlCounts(tally: Overview["contributions"]) {
         supported: tally.supported,
         conflict: tally.conflict,
         notEstablished: tally.notEstablished,
-        unfinished: tally.unchecked,
+        unperformed: tally.unchecked,
     };
 }
 
@@ -638,7 +638,7 @@ export function sourcesPreparationView(
         "documentary needs",
     ]);
     const gaps = count("gap");
-    const unfinished = count("unfinished");
+    const unperformed = count("unperformed");
     // One stop explanation for the stage: the mission's current recorded stop, else the reason shared by the handoff notes.
     const reasons = overview.needs
         .map((need) => needReason(need))
@@ -658,8 +658,8 @@ export function sourcesPreparationView(
                   gaps
                       ? `${plural(gaps, ["need", "needs"])} found no usable public document.`
                       : undefined,
-                  unfinished
-                      ? `${plural(unfinished, ["need", "needs"])} ${unfinished === 1 ? "has" : "have"} unperformed work.`
+                  unperformed
+                      ? `${plural(unperformed, ["need", "needs"])} ${unperformed === 1 ? "has" : "have"} unperformed work.`
                       : undefined,
               ]
                   .filter(Boolean)
@@ -721,7 +721,7 @@ export function sourcesPreparationView(
               }
             : {}),
         collect: {
-            candidates: overview.collect.candidates,
+            searchResults: overview.collect.searchResults,
             families: familyOrder
                 .filter((family) => families.has(family))
                 .map((family) => ({
@@ -797,8 +797,8 @@ export function sourcesPreparationView(
                 ...(overview.organize.notRetainedWithoutAvailableCapture
                     ? [
                           {
-                              id: "lead",
-                              role: "lead" as const,
+                              id: "notCaptured",
+                              role: "notCaptured" as const,
                               text: `${plural(overview.organize.notRetainedWithoutAvailableCapture, ["search result", "search results"])} without an available capture`,
                           },
                       ]
@@ -840,7 +840,7 @@ export function sourcesPreparationView(
                         : question.text,
             };
         }),
-        // Later dossier failures stay visible; a pause or the Sources stop is already stated by the stage.
+        // Later dossier failures stay visible; a pause or the Source preparation stop is already stated by the stage.
         researchNotice: ["failed", "cancelled"].includes(
             overview.research.status,
         )
@@ -1058,13 +1058,13 @@ export function sourcesReaderDocument(
                 ...checkReasonCopy(prior.checkReasons, "Earlier check reason"),
             );
         }
-        const objection = prior.objections.find((item) =>
+        const restriction = prior.restrictions.find((item) =>
             wording(item.diagnostic),
         );
-        const objectionText = objection
-            ? wording(objection.diagnostic)
+        const restrictionText = restriction
+            ? wording(restriction.diagnostic)
             : undefined;
-        const objectionNeed = objection?.needIds.find((id) => id !== null);
+        const restrictionNeed = restriction?.needIds.find((id) => id !== null);
         const statement = wording(prior.statement);
         const revised = wording(current.statement);
         // A citation link needs the passage's own capture and a current, visible
@@ -1112,8 +1112,8 @@ export function sourcesReaderDocument(
                 ? {
                       earlierWording:
                           statement ?? "Earlier wording unavailable.",
-                      earlierObjection: objectionText
-                          ? `${objectionNeed ? needScope(objectionNeed) : "the passage"}: ${objectionText}`
+                      earlierRestriction: restrictionText
+                          ? `${restrictionNeed ? needScope(restrictionNeed) : "the passage"}: ${restrictionText}`
                           : "Restriction details unavailable.",
                       revisedWording: revised ?? "Revised wording unavailable.",
                   }
@@ -1151,30 +1151,30 @@ export function sourcesReaderDocument(
                     ),
                 ),
             ].sort();
-            const objectionText = (
-                objection: (typeof contribution.objections)[number],
+            const restrictionText = (
+                restriction: (typeof contribution.restrictions)[number],
             ) => {
                 const preview = documentaryCommentary(
-                    documentaryExplanation(objection.diagnosticPreview),
+                    documentaryExplanation(restriction.diagnosticPreview),
                 );
                 if (!preview) return "Restriction details unavailable.";
-                return objection.diagnosticComplete ? preview : `${preview}…`;
+                return restriction.diagnosticComplete ? preview : `${preview}…`;
             };
             const scopedNotes = contribution.needIds.flatMap((id) => {
                 const use = contribution.needs[id];
-                const objections = contribution.objections.filter(
+                const restrictions = contribution.restrictions.filter(
                     (o) => o.needIds.includes(id) && !o.needIds.includes(null),
                 );
                 if (
                     !use ||
-                    (use === contribution.permittedUse && !objections.length)
+                    (use === contribution.permittedUse && !restrictions.length)
                 )
                     return [];
                 const scope = needScope(id);
                 return [
                     [
                         `${scope}: ${useLabels[use]}`,
-                        ...objections.map(objectionText),
+                        ...restrictions.map(restrictionText),
                     ].join(". "),
                 ];
             });
@@ -1212,9 +1212,9 @@ export function sourcesReaderDocument(
                         ? "Some contribution wording is unavailable. Inspect the cited passage."
                         : undefined,
                     narrowed,
-                    ...contribution.objections
+                    ...contribution.restrictions
                         .filter((o) => o.needIds.includes(null))
-                        .map(objectionText),
+                        .map(restrictionText),
                     ...scopedNotes,
                     contribution.restricted
                         ? "A later control narrowed this use."

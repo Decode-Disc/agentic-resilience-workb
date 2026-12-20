@@ -27,7 +27,7 @@ test("discovers public source metadata through the production search transport",
             contract: "live_source_discovery",
             observedAt: new Date().toISOString(),
             latencyMs: Date.now() - startedAt,
-            candidates: result.results.length,
+            searchResults: result.results.length,
             outcome: "succeeded",
         }),
     );

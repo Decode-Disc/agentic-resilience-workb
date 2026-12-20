@@ -2,22 +2,22 @@
 
 import { validatePublicSourceUrl } from "@convex/domain/publicSourceUrl";
 
-export async function validateExaCandidates<
-    Candidate extends { canonicalUrl: string },
+export async function validateExaSearchResults<
+    SearchResult extends { canonicalUrl: string },
 >(
-    candidates: ReadonlyArray<Candidate>,
+    searchResults: ReadonlyArray<SearchResult>,
     resolveAddresses: (hostname: string) => Promise<ReadonlyArray<string>>,
     signal?: AbortSignal,
-): Promise<{ candidates: Array<Candidate>; rejected: number }> {
+): Promise<{ searchResults: Array<SearchResult>; rejected: number }> {
     signal?.throwIfAborted();
     const validation = Promise.allSettled(
-        candidates.map(async (candidate) => {
+        searchResults.map(async (searchResult) => {
             const validated = await validatePublicSourceUrl(
-                candidate.canonicalUrl,
+                searchResult.canonicalUrl,
                 resolveAddresses,
             );
             return {
-                ...candidate,
+                ...searchResult,
                 canonicalUrl: validated.canonicalUrl,
             };
         }),
@@ -34,7 +34,7 @@ export async function validateExaCandidates<
               ])
             : validation);
         return {
-            candidates: results.flatMap((result) =>
+            searchResults: results.flatMap((result) =>
                 result.status === "fulfilled" ? [result.value] : [],
             ),
             rejected: results.filter(({ status }) => status === "rejected")

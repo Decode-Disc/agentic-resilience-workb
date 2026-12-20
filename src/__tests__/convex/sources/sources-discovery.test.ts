@@ -335,7 +335,7 @@ test.each([
         },
     ],
     [{ url: "https://127.0.0.1/private", title: "Malformed result" }],
-])("entirely rejected discovery is unfinished work rather than a completed documentary gap: %j", async (...results) => {
+])("entirely rejected discovery is unperformed work rather than a completed documentary gap: %j", async (...results) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubGlobal(
         "fetch",
@@ -379,13 +379,13 @@ test.each([
                     {
                         needId: "common-context",
                         workRequestIds: [requestId],
-                        unfinished: [],
+                        unperformed: [],
                         gap: "Nothing found.",
                     },
                 ],
             }),
         ),
-    ).rejects.toThrow("sources_work_unfinished");
+    ).rejects.toThrow("sources_work_unperformed");
     const calls = await f.t.run((ctx) =>
         ctx.db
             .query("providerCalls")
@@ -492,7 +492,7 @@ test("full candidate capacity refuses discovery before provider work and does no
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Candidate ${i}`,
                 origin: "exa",
-                category: "research_lead",
+                category: "search_result",
                 createdAt: 1,
             });
     });
@@ -515,7 +515,7 @@ test("full candidate capacity refuses discovery before provider work and does no
     });
     expect(outcome).toMatchObject({
         kind: "refused",
-        code: "source_candidate_limit",
+        code: "source_search_result_limit",
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(

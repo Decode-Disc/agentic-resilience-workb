@@ -97,22 +97,22 @@ export function PreparationStageRow({
     );
 }
 
-/** A disclosed documentary limitation; unfinished work keeps a dashed frame. */
+/** A disclosed documentary limitation; unperformed work keeps a dashed frame. */
 export function DisclosedLimitation({
     cause,
     scope,
-    unfinished = false,
+    unperformed = false,
     children,
 }: {
     cause: ReactNode;
     scope: ReactNode;
-    unfinished?: boolean;
+    unperformed?: boolean;
     children: ReactNode;
 }) {
     return (
         <li
             className={styles.limitation}
-            data-unfinished={unfinished || undefined}>
+            data-unperformed={unperformed || undefined}>
             <span className={styles.limitationHead}>
                 {cause}
                 <span className="wb-meta">{scope}</span>

@@ -1294,7 +1294,7 @@ export const wakeStructuredExecution = internalMutation({
                 plan.errorCode &&
                 isAdmittedRefusalCode(definition, plan.errorCode)
                     ? plan.errorCode
-                    : "documentary_control_unfinished";
+                    : "documentary_control_unperformed";
             const issues = call.diagnostic?.reason
                 ? [
                       {

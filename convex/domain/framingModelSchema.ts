@@ -79,7 +79,7 @@ guideToolParameters(initial, {
     "content.questions[].shortLabel":
         "Brief label naming the question in the analyst's program view.",
     "content.questions[].rationale":
-        "What the answer would distinguish for the economic question. Keep company and event claims out of it.",
+        "What the answer would distinguish for this framed question. Keep company and event claims out of it.",
     "eventBasis|2.label":
         "Short name of the event the cited references identify.",
     "eventBasis|3.candidates[].id":

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T08:43:50.262Z",
+  "generatedAt": "2026-12-19T22:14:14.535Z",
   "title": "Design System: Agentic Resilience Workbench",
   "extensions": {
     "colorMeta": {
@@ -1727,7 +1727,7 @@
       },
       {
         "name": "The Surface Hierarchy Rule",
-        "body": "Keep reading regions opaque inside selective glass panels, separate rows with hairlines, and reserve dashed outer edges (`OutcomeCard`) and dashed glyphs for unfinished execution or explicit uncertainty (`AppraisalBlock` decisive unknown).",
+        "body": "Keep reading regions opaque inside selective glass panels, separate rows with hairlines, and reserve dashed outer edges (`OutcomeCard`) and dashed glyphs for unperformed execution or explicit uncertainty (`AppraisalBlock` decisive unknown).",
         "section": "elevation"
       }
     ],

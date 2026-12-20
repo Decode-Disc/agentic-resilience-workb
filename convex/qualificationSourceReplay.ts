@@ -62,7 +62,7 @@ export const read = internalQuery({
 });
 
 /** Discovery and persistence share the exact metadata projection of the frozen corpus. */
-export function sourcesReplayCandidates(
+export function sourcesReplaySearchResults(
     replay: z.infer<typeof sourcesReplaySchema>,
 ) {
     return replay.documents.map((doc) => {

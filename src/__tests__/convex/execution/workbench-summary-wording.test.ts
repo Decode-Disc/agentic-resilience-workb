@@ -99,7 +99,7 @@ test("post-preparation guidance preserves current state without an unstarted-res
             phase: "sources_prepared",
             controlAvailable: false,
             summary:
-                "Sources preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
+                "Source preparation has ended. Inspect the retained material and its limits. Question-led Investigation is not available yet.",
         });
         expect(getAgentDefinition("workbench_v1").instructions).not.toContain(
             "Research has not started.",
@@ -294,7 +294,7 @@ test("the real native compaction request receives Workbench provenance and appro
         body.includes("context summarization assistant"),
     );
     assert(summary);
-    expect(summary).toContain("author of each claim");
+    expect(summary).toContain("author of each statement");
     expect(summary).toContain("does not establish documentary support");
     expect(summary).toContain("superseded instructions");
     expect(summary).toContain(

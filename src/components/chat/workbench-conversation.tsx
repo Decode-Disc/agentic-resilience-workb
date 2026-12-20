@@ -1279,7 +1279,7 @@ export function ConversationContext({
     scope: ReactNode;
     scopeAction?: ReactNode;
     onChangeScope?: () => void;
-    /** Short labels of the research questions, in program order; an id makes the label open that question. */
+    /** Short labels of the framed questions, in program order; an id makes the label open that question. */
     questions: readonly { id?: string; label: string }[];
     /** The program's state as the analyst reads it, such as proposed before launch or accepted after. */
     programState?: string;
@@ -1449,15 +1449,15 @@ export function ConversationContext({
                             <ContextScope>{scope}</ContextScope>
                         </section>
                         <Collapsible
-                            render={<section aria-label="Research questions" />}
+                            render={<section aria-label="Framed questions" />}
                             className="chat-context-questions">
                             <header className="chat-context-section-heading">
-                                <h2>Research questions</h2>
+                                <h2>Framed questions</h2>
                                 <CollapsibleTrigger
                                     render={
                                         <Button variant="ghost" size="xs" />
                                     }
-                                    aria-label="Show research questions">
+                                    aria-label="Show framed questions">
                                     {questions.length}{" "}
                                     {questions.length === 1
                                         ? "question"

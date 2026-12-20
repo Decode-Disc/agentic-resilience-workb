@@ -673,7 +673,7 @@ test("a real documentary examination retains exact evidence through the Sources 
             expectedGeneration: 4,
             response: {
                 kind: "complete",
-                needs: [{ needId: "common-context", unfinished: [] }],
+                needs: [{ needId: "common-context", unperformed: [] }],
             },
         },
     );
@@ -1070,7 +1070,7 @@ test("a reused historical control cannot bypass the contribution-kind permission
     ).toEqual([taskId]);
 });
 
-test("an unfinished real documentary examination reaches Sources with precise bounded feedback", async () => {
+test("an unperformed real documentary examination reaches Sources with precise bounded feedback", async () => {
     const f = await fixture();
     let calls = 0;
     vi.stubGlobal("fetch", async () => {
@@ -1153,7 +1153,7 @@ test("an unfinished real documentary examination reaches Sources with precise bo
     expect(begun.inputJson).toContain("schema_invalid");
 });
 
-test("the native Sources continuation actually receives the unfinished examination feedback", async () => {
+test("the native Sources continuation actually receives the unperformed examination feedback", async () => {
     const f = await fixture();
     let nativeRequests = 0;
     vi.stubGlobal(
@@ -1173,7 +1173,7 @@ test("the native Sources continuation actually receives the unfinished examinati
                     needs: [
                         {
                             needId: "common-context",
-                            unfinished: [
+                            unperformed: [
                                 "The documentary examination remains technically unfinished.",
                             ],
                         },
@@ -1219,7 +1219,7 @@ test("the native Sources continuation actually receives the unfinished examinati
         outcome: "blocked",
         needs: [
             expect.objectContaining({
-                unfinished: [
+                unperformed: [
                     "The documentary examination remains technically unfinished.",
                 ],
             }),

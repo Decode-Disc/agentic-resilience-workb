@@ -3,7 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import type {
     DocumentaryContribution,
-    DocumentaryControlV2,
+    DocumentaryControlV3,
     documentarySubmissionValue,
     qualificationSubmissionInput,
 } from "@convex/domain/sourcesContracts";
@@ -145,7 +145,7 @@ export function mockControlReply(
                         message: {
                             role: "assistant",
                             content: JSON.stringify({
-                                objections: [],
+                                restrictions: [],
                                 findings: Object.fromEntries(
                                     input.contributions.map(
                                         (c: {
@@ -231,10 +231,11 @@ export function fixtureExaminationReply(
     init: RequestInit | undefined,
     makeControl: (
         contributions: DocumentaryContribution[],
-    ) => DocumentaryControlV2,
+    ) => DocumentaryControlV3,
 ) {
     const wire = JSON.parse(String(init?.body));
     const input = JSON.parse(wire.messages.at(-1).content);
+    const control = makeControl(input.contributions);
     return providerFixtureResponse({
         id: "offline-examination",
         model: "z-ai/glm-5.3-flash",
@@ -243,7 +244,10 @@ export function fixtureExaminationReply(
                 index: 0,
                 message: {
                     role: "assistant",
-                    content: JSON.stringify(makeControl(input.contributions)),
+                    content: JSON.stringify({
+                        findings: control.findings,
+                        restrictions: control.restrictions,
+                    }),
                 },
                 finish_reason: "stop",
             },
@@ -265,7 +269,7 @@ export async function submitDocumentaryRevision(
     },
     makeControl: (
         contributions: DocumentaryContribution[],
-    ) => DocumentaryControlV2,
+    ) => DocumentaryControlV3,
 ) {
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,

@@ -1489,7 +1489,7 @@ export function useStartConversationPreview(
                 ...getMessages(state),
                 createPreviewMessage({
                     from: "user",
-                    text: `${action.id ? "Updated" : "Added"} research question: ${text}`,
+                    text: `${action.id ? "Updated" : "Added"} framed question: ${text}`,
                 }),
             ],
             questions: action.id

@@ -6,7 +6,7 @@ import {
     framingReadingAuthority,
     observeFramingDocumentaryProvider,
     readDocument,
-    validateDocumentarySearchCandidates,
+    validateDocumentarySearchResults,
 } from "@convex/documentReading";
 import { readingEntry } from "@convex/domain/documentaryAccess";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
@@ -178,36 +178,43 @@ function publicReadPageOutcome(
 
 function publicSearchOutcome(
     searchId: Request["requestId"],
-    candidates: (Infer<
+    foundSearchResults: (Infer<
         typeof import("@convex/domain/workbenchContracts").publicSearchResultValidator
-    >["candidates"][number] & { publishedDate?: DateEvidence })[],
+    >["searchResults"][number] & { publishedDate?: DateEvidence })[],
     _definitionVersion: number,
     replayCorpusHash?: string,
 ) {
-    const leads = candidates.map(({ publishedDate, ...candidate }) => ({
-        ...candidate,
-        publishedAt: candidate.publishedAt ?? null,
-        ...(publishedDate
-            ? { publishedDate: modelDateEvidence(publishedDate) }
-            : {}),
-    }));
+    const searchResults = foundSearchResults.map(
+        ({ publishedDate, ...searchResult }) => ({
+            ...searchResult,
+            publishedAt: searchResult.publishedAt ?? null,
+            ...(publishedDate
+                ? { publishedDate: modelDateEvidence(publishedDate) }
+                : {}),
+        }),
+    );
     return {
         kind: "success" as const,
         valueJson: JSON.stringify({
             searchId,
-            candidates: leads.map((lead, index) => ({
-                ...lead,
+            searchResults: searchResults.map((searchResult, index) => ({
+                ...searchResult,
                 reference: documentaryReference({
                     issuer: "operation",
                     operationId: searchId,
-                    item: "candidate",
+                    item: "searchResult",
                     index,
                 }),
             })),
             ...(replayCorpusHash ? { replayCorpusHash } : {}),
         }),
-        progressKeys: leads.map((lead) =>
-            sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
+        progressKeys: searchResults.map((searchResult) =>
+            sha256Hex(
+                stableStringify({
+                    kind: "public_search_result",
+                    ...searchResult,
+                }),
+            ),
         ),
     };
 }
@@ -294,7 +301,7 @@ export const execute = internalAction({
                         authority.replay ? "frozen" : "sec",
                         framingReadingEntry(
                             reference,
-                            authority.selectedCandidate,
+                            authority.selectedSearchResult,
                         ),
                     );
                     const retainedDates =
@@ -475,7 +482,7 @@ export const execute = internalAction({
                             observeDispatch,
                         );
                         return {
-                            value: result.candidates,
+                            value: result.searchResults,
                             cost: result.costDollars,
                         };
                     } catch (error) {
@@ -502,25 +509,25 @@ export const execute = internalAction({
                     internal.workbenchPublicContext.forExecution,
                     args,
                 );
-                const validated = await validateDocumentarySearchCandidates(
+                const validated = await validateDocumentarySearchResults(
                     found.value.slice(0, limit),
                     deadlineAt,
                 );
                 if (validated.kind === "unavailable") return validated;
                 return publicSearchOutcome(
                     args.requestId,
-                    validated.value.map((candidate) => ({
-                        url: candidate.canonicalUrl,
-                        title: candidate.title,
-                        publisher: new URL(candidate.canonicalUrl).hostname,
-                        ...(candidate.publishedDate && {
-                            publishedDate: candidate.publishedDate,
+                    validated.value.map((searchResult) => ({
+                        url: searchResult.canonicalUrl,
+                        title: searchResult.title,
+                        publisher: new URL(searchResult.canonicalUrl).hostname,
+                        ...(searchResult.publishedDate && {
+                            publishedDate: searchResult.publishedDate,
                         }),
-                        ...(candidate.publishedAt === undefined
+                        ...(searchResult.publishedAt === undefined
                             ? {}
                             : {
                                   publishedAt: new Date(
-                                      candidate.publishedAt,
+                                      searchResult.publishedAt,
                                   ).toISOString(),
                               }),
                     })),
@@ -535,7 +542,10 @@ export const execute = internalAction({
                     authority,
                     deadlineAt,
                 ),
-                { entry: "exa_batch", candidates: found.value.slice(0, limit) },
+                {
+                    entry: "exa_batch",
+                    searchResults: found.value.slice(0, limit),
+                },
             );
             if (contents.kind === "unavailable")
                 return workbenchRefusals.has(contents.code)
@@ -568,7 +578,7 @@ export const execute = internalAction({
                                     readingEntry(
                                         url,
                                         authority.companyCik,
-                                        "exa_candidate",
+                                        "exa_search_result",
                                     ),
                                 ),
                             ),

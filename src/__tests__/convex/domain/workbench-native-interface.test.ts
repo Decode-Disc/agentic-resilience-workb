@@ -317,7 +317,7 @@ test("correction-turn context leaks no unoffered operation names from source pre
                     {
                         needId: "common-context",
                         gap: "Customer-level switching dependency is not established by the examined material.",
-                        unfinished: [
+                        unperformed: [
                             "The customer comparison could not be completed; no finding of absence follows.",
                         ],
                         readRequestIds: [f.readRequestId],

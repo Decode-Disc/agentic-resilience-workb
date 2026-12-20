@@ -140,7 +140,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
 
 import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
 
-test("a coherence objection restricts affected contributions without erasing independently controlled context", () => {
+test("a coherence restriction limits affected contributions without erasing independently controlled context", () => {
     const contribution = {
         id: "context",
         version: 1,
@@ -154,7 +154,7 @@ test("a coherence objection restricts affected contributions without erasing ind
     };
     expect(
         controlledDocumentaryUse(contribution, {
-            objections: [
+            restrictions: [
                 {
                     targets: [
                         { contributionId: "other-contribution", needId: null },
@@ -237,7 +237,7 @@ test("a need cannot be completed by a successful search that neither supplies ma
                 needs: [
                     {
                         needId: "common-context",
-                        unfinished: [],
+                        unperformed: [],
                         workRequestIds: [requestId],
                     },
                 ],
@@ -251,7 +251,7 @@ test("a need cannot be completed by a successful search that neither supplies ma
             needs: [
                 {
                     needId: "common-context",
-                    unfinished: [],
+                    unperformed: [],
                     gap: "No result within this completed search.",
                     workRequestIds: [requestId],
                 },
@@ -274,7 +274,7 @@ test("a later adverse check restricts an exact contribution version while indepe
         evidence: [],
     };
     const control = {
-        objections: [],
+        restrictions: [],
         findings: {
             claim: {
                 conclusion: "supported" as const,
@@ -506,7 +506,7 @@ test("Sources receives the confirmed company and fixed framing even without init
         scope: "Enterprise workflows",
         fixed: true,
     });
-    expect(context.activeWork.candidates).toEqual([]);
+    expect(context.activeWork.searchResults).toEqual([]);
 });
 
 test("admission reserves the space for attributed coverage readings at handoff", async () => {

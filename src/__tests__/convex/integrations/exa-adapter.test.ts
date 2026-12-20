@@ -1,5 +1,5 @@
 import { createExaDiscoveryAdapter } from "@convex/integrations/exa";
-import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
+import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { expect, test, vi } from "vitest";
 
 test("requests metadata-only Exa results", async () => {
@@ -19,7 +19,7 @@ test("requests metadata-only Exa results", async () => {
     const adapter = createExaDiscoveryAdapter({ search });
 
     await expect(adapter.search("CCC workflow control", 4)).resolves.toEqual({
-        candidates: [
+        searchResults: [
             {
                 canonicalUrl: "https://example.com/analysis",
                 title: "Independent analysis",
@@ -82,7 +82,7 @@ test("keeps valid results when another Exa URL is invalid", async () => {
     });
 
     await expect(adapter.search("mixed provider result", 2)).resolves.toEqual({
-        candidates: [
+        searchResults: [
             {
                 canonicalUrl: "https://example.com/valid",
                 title: "Valid result",
@@ -99,7 +99,7 @@ test("keeps valid results when another Exa URL is invalid", async () => {
 
 test("rejects provider URLs resolving to a private network", async () => {
     await expect(
-        validateExaCandidates(
+        validateExaSearchResults(
             [
                 {
                     canonicalUrl: "https://private.example/report",
@@ -109,13 +109,13 @@ test("rejects provider URLs resolving to a private network", async () => {
             ],
             async () => ["10.0.0.1"],
         ),
-    ).resolves.toEqual({ candidates: [], rejected: 1 });
+    ).resolves.toEqual({ searchResults: [], rejected: 1 });
 });
 
 test.each([
     "2026-02-30",
     "2026-01-01T00:00:00",
-])("an invalid search date leaves the lead undated: %s", async (publishedDate) => {
+])("an invalid search date leaves the search result undated: %s", async (publishedDate) => {
     const adapter = createExaDiscoveryAdapter({
         search: async () => ({
             results: [
@@ -128,8 +128,8 @@ test.each([
             ],
         }),
     });
-    const { candidates } = await adapter.search("Article", 1);
-    expect(candidates).toHaveLength(1);
-    expect(candidates[0]?.publishedAt).toBeUndefined();
-    expect(candidates[0]?.publishedDate).toBeUndefined();
+    const { searchResults } = await adapter.search("Article", 1);
+    expect(searchResults).toHaveLength(1);
+    expect(searchResults[0]?.publishedAt).toBeUndefined();
+    expect(searchResults[0]?.publishedDate).toBeUndefined();
 });

@@ -149,7 +149,7 @@ test.each([
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
-            unfinished: ["No additional material prepared in this fixture."],
+            unperformed: ["No additional material prepared in this fixture."],
         })),
     };
     vi.stubGlobal(
@@ -279,7 +279,7 @@ test("a reopened dossier without remaining capacity goes straight to the handove
     assert(overview);
     expect(overview.needs.length).toBeGreaterThan(0);
     for (const need of overview.needs) {
-        expect(need.unfinished).toEqual([
+        expect(need.unperformed).toEqual([
             "The Source researcher stopped here because the dossier's searches, retrievals or checks were used up.",
         ]);
     }

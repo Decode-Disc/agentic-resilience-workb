@@ -410,7 +410,7 @@ export async function reachSourcesTimeLimitHandler(
     if (run.sourcePreparationId) {
         if (run.executionStatus !== "running") return null;
         const mission = await readSourcesMission(ctx, run);
-        if (!mission) throw new Error("Sources mission required");
+        if (!mission) throw new Error("Source preparation required");
         if (mission.workflowId)
             await workflow.cancel(ctx, mission.workflowId as WorkflowId);
         const expired = Date.now() - 1;

@@ -27,7 +27,7 @@ import {
     isSourcesSettlementPause,
 } from "./transitions";
 
-/** The document library belongs to the dossier’s own Sources preparation. */
+/** The document library belongs to the dossier’s own Source preparation. */
 export function hasSourcesLibrary(
     run: Doc<"researchRuns">,
     preparation: Doc<"sourceSelectionProposalRebuilds"> | null,

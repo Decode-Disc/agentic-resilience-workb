@@ -67,7 +67,7 @@ async function cutOffCall(
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
-            unfinished: ["Preparation remains unfinished."],
+            unperformed: ["Preparation remains unfinished."],
         })),
     });
     let entered!: () => void;

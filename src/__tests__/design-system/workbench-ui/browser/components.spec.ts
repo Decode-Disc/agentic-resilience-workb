@@ -231,7 +231,7 @@ test("START optional corrections update the proposed research program", async ({
     await page.goto("/?layout=start&screen=framing&theme=light");
     await editFirstQuestion(page);
     await page
-        .getByRole("textbox", { name: "Edit research question", exact: true })
+        .getByRole("textbox", { name: "Edit framed question", exact: true })
         .fill("Who can change the routing rules?");
     await page
         .getByRole("button", { name: "Save question", exact: true })
@@ -381,7 +381,7 @@ test("START useful context changes the scope and research program with mobile ke
     );
     await expect(
         summary
-            .getByRole("list", { name: "Research questions", exact: true })
+            .getByRole("list", { name: "Framed questions", exact: true })
             .getByRole("listitem"),
     ).toHaveCount(3);
     await expect(summary).not.toContainText(

@@ -627,7 +627,7 @@ export default defineSchema({
             "updatedAt",
         ])
         .index("by_status_and_updated_at", ["status", "updatedAt"]),
-    // Corpus revision boundary for a run's source set; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
+    // Corpus revision boundary for a run's source set; read by active Source preparation and Phase 5 Evidence Matrix direct reads.
     corpusRevisions: defineTable({
         runId: v.id("researchRuns"),
         revision: v.number(),
@@ -676,7 +676,7 @@ export default defineSchema({
         "corpusRevisionId",
         "version",
     ]),
-    // Active Sources mission preparation table despite legacy name.
+    // Active Source preparation table despite legacy name.
     sourceSelectionProposalRebuilds: defineTable({
         resourcePolicy: v.optional(v.string()),
         structuredOutputPolicy: v.optional(structuredOutputPolicyValidator),
@@ -829,7 +829,7 @@ export default defineSchema({
             "rank",
             "sourceId",
         ]),
-    // Append-only analyst source decisions per corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix accepted-decision checks.
+    // Append-only analyst source decisions per corpus revision; read by active Source preparation and Phase 5 Evidence Matrix accepted-decision checks.
     sourceDecisions: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -848,7 +848,7 @@ export default defineSchema({
             "occurredAt",
         ])
         .index("by_run_and_decision_key", ["runId", "decisionKey"]),
-    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
+    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Source preparation and Phase 5 Evidence Matrix direct reads.
     sourceReviewItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),

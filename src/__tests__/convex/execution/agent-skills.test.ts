@@ -193,7 +193,7 @@ test("a pinned advisory resolves its method and result contract through its pinn
     const binding = definition.skills;
     assert(binding);
     const pkg = skillPackage(binding).pkg;
-    const path = definition.advisoryMethods?.unread_competing_leads;
+    const path = definition.advisoryMethods?.unread_competing_search_results;
     assert(path);
     const method = skillResource(
         binding,
@@ -203,7 +203,10 @@ test("a pinned advisory resolves its method and result contract through its pinn
         kind: "success" as const,
         valueJson: '{"revision":2}',
         advisories: [
-            { code: "unread_competing_leads", factsJson: '{"leads":[]}' },
+            {
+                code: "unread_competing_search_results",
+                factsJson: '{"searchResults":[]}',
+            },
         ],
     };
     const rendered = modelOperationOutcome(
@@ -212,7 +215,11 @@ test("a pinned advisory resolves its method and result contract through its pinn
         stored,
     );
     expect(JSON.parse(rendered).advisories).toEqual([
-        { code: "unread_competing_leads", facts: { leads: [] }, method },
+        {
+            code: "unread_competing_search_results",
+            facts: { searchResults: [] },
+            method,
+        },
     ]);
     addNewerPackage(pkg, "later-qualification-package");
     expect(
@@ -251,7 +258,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "consult-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
             },
         },
     );
@@ -269,9 +276,9 @@ test("native read runs through scheduled settlement and retains its exact packag
     assert(request?.outcome?.kind === "success", JSON.stringify(request));
     const value = JSON.parse(request.outcome.valueJson);
     expect(value).toMatchObject({
-        packageId: "research-methods-v14",
-        path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
-        text: expect.stringContaining("# Framing an economic inquiry"),
+        packageId: "research-methods-v16",
+        path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
+        text: expect.stringContaining("# Framing a research request"),
     });
     expect(value.resourceHash).toMatch(/^[a-f0-9]{64}$/);
     const replay = await dispatchFixtureOperation(f.t, {
@@ -311,7 +318,7 @@ test("native read runs through scheduled settlement and retains its exact packag
     const binding = getAgentDefinition("workbench_v1").skills;
     assert(binding);
     const native = createReadTool(
-        "/agent-skills/research-methods-v14/workbench-framing/",
+        "/agent-skills/research-methods-v16/workbench-framing/",
         {
             operations: {
                 access: async (path) => {
@@ -340,7 +347,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         "/etc/passwd",
         "../source-preparation/SKILL.md",
         "../../../../etc/passwd",
-        "/agent-skills/research-methods-v14/source-preparation/SKILL.md",
+        "/agent-skills/research-methods-v16/source-preparation/SKILL.md",
     ]) {
         const deniedId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -369,7 +376,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "invalid-native-offset",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
                 offset: 0,
             },
         },
@@ -425,7 +432,7 @@ test("native provider requests retain consulted method and annex text", async ()
             requests.push(String(init.body));
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
                 });
             if (requests.length === 2)
                 return nativeToolReply("read", {
@@ -439,12 +446,12 @@ test("native provider requests retain consulted method and annex text", async ()
                 const tools = JSON.parse(String(init.body)).messages.filter(
                     (message: { role: string }) => message.role === "tool",
                 );
-                const candidate = toolResultValue<{
-                    candidates: { reference: string }[];
-                }>(tools.at(-1).content).value.candidates[0];
-                assert(candidate);
+                const searchResult = toolResultValue<{
+                    searchResults: { reference: string }[];
+                }>(tools.at(-1).content).value.searchResults[0];
+                assert(searchResult);
                 return nativeToolReply("acquire_document", {
-                    reference: candidate.reference,
+                    reference: searchResult.reference,
                 });
             }
             if (requests.length === 5) {
@@ -507,7 +514,7 @@ test("native provider requests retain consulted method and annex text", async ()
     expect(observed.document.publishedAt).toBeNull();
     expect(requests[0]).toContain("<name>workbench-framing</name>");
     expect(requests[0]).not.toContain("# Worked framing cases");
-    expect(requests[1]).toContain("# Framing an economic inquiry");
+    expect(requests[1]).toContain("# Framing a research request");
     expect(requests[2]).toContain("# Worked framing cases");
     expect(requests[2]).not.toContain(
         "# Preparing useful documentary material",
@@ -517,7 +524,7 @@ test("native provider requests retain consulted method and annex text", async ()
 
 test("native framing method and receipt remain pinned to the current Workbench definition", async () => {
     const version = currentVersions.workbench_v1;
-    const packageId = "research-methods-v14";
+    const packageId = "research-methods-v16";
     const candidate = true;
     const activity = "Investigate authorization in industrial ordering.";
     const f = await seedWorkbench(
@@ -586,7 +593,7 @@ test("native framing method and receipt remain pinned to the current Workbench d
     };
     expect(tools(1)[0].value).toMatchObject({
         packageId,
-        text: expect.stringContaining("# Framing an economic inquiry"),
+        text: expect.stringContaining("# Framing a research request"),
     });
     const annex = tools(2).at(-1).value;
     expect(annex.packageId).toBe(packageId);
@@ -633,7 +640,7 @@ test("Sources native reads preserve documentary state and reject stale scheduled
             cause: "source-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v14/source-preparation/SKILL.md",
+                path: "/agent-skills/research-methods-v16/source-preparation/SKILL.md",
             },
         },
     );
@@ -673,10 +680,10 @@ test("Sources native reads preserve documentary state and reject stale scheduled
     const binding = getAgentDefinition("sources_v1").skills;
     assert(binding);
     const path =
-        "/agent-skills/research-methods-v14/source-preparation/examples/worked-cases.md";
+        "/agent-skills/research-methods-v16/source-preparation/examples/worked-cases.md";
     const resolved = skillResource(binding, path);
     const native = createReadTool(
-        "/agent-skills/research-methods-v14/source-preparation/",
+        "/agent-skills/research-methods-v16/source-preparation/",
         {
             operations: {
                 access: async (path) => {
@@ -787,13 +794,13 @@ test("Sources provider input receives its native method and annex through the mi
             if (!JSON.parse(wire).tools?.length) {
                 compactionRequests.push(wire);
                 return nativeTextReply(
-                    "Retain source-preparation, its original immutable research-methods-v14 package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.",
+                    "Retain source-preparation, its original immutable research-methods-v16 package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.",
                 );
             }
             requests.push(wire);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v14/source-preparation/SKILL.md",
+                    path: "/agent-skills/research-methods-v16/source-preparation/SKILL.md",
                 });
             if (requests.length === 2)
                 return nativeToolReply("read", {
@@ -816,7 +823,7 @@ test("Sources provider input receives its native method and annex through the mi
                     kind: "complete",
                     needs: needs.map((need) => ({
                         needId: need.id,
-                        unfinished: [
+                        unperformed: [
                             "Documentary checks remain unfinished in this deterministic fixture.",
                         ],
                     })),
@@ -877,14 +884,14 @@ test("Sources provider input receives its native method and annex through the mi
     assert(originalAnnex?.outcome?.kind === "success");
     const originalPackage = packages.packages[0];
     assert(originalPackage);
-    addNewerPackage(originalPackage, "research-methods-v14-newer");
+    addNewerPackage(originalPackage, "research-methods-v16-newer");
     expect(
         skillResource(
             {
-                packageId: "research-methods-v14-newer",
+                packageId: "research-methods-v16-newer",
                 skillName: "source-preparation",
             },
-            "/agent-skills/research-methods-v14-newer/source-preparation/examples/worked-cases.md",
+            "/agent-skills/research-methods-v16-newer/source-preparation/examples/worked-cases.md",
         ).resource.content,
     ).toContain("NEWER PACKAGE CONTENT");
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
@@ -901,7 +908,7 @@ test("Sources provider input receives its native method and annex through the mi
     expect(requests[3]).toContain("# Worked source preparation cases");
     expect(requests[3]).not.toContain("NEWER PACKAGE CONTENT");
     expect(requests[1]).toContain("<name>source-preparation</name>");
-    expect(requests[2]).not.toContain("# Framing an economic inquiry");
+    expect(requests[2]).not.toContain("# Framing a research request");
     const rereadTools = JSON.parse(requests[3] ?? "{}").messages.filter(
         (message: { role: string }) => message.role === "tool",
     );
@@ -957,7 +964,7 @@ test("Workbench skill admission closes when framing is fixed", async () => {
             cause: "post-start-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
             },
         },
     );
@@ -1020,7 +1027,7 @@ test("Workbench skill admission uses the active correction identity without read
             cause: "correction-skill-read",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
             },
         },
     );
@@ -1070,17 +1077,17 @@ test.each([
             return nativeToolReply("read", {
                 path:
                     calls === 1
-                        ? "/agent-skills/research-methods-v14/workbench-framing/SKILL.md"
+                        ? "/agent-skills/research-methods-v16/workbench-framing/SKILL.md"
                         : "SKILL.md",
                 ...(page === "EOF page"
                     ? {
                           offset:
                               skillResource(
                                   {
-                                      packageId: "research-methods-v14",
+                                      packageId: "research-methods-v16",
                                       skillName: "workbench-framing",
                                   },
-                                  "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
+                                  "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
                               ).resource.content.split("\n").length - 1,
                           limit: calls + 1,
                       }

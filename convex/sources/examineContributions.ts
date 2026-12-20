@@ -201,7 +201,7 @@ export async function examineContributions(
                 : undefined;
         if (outcome.reasonCode === "invalid_output")
             return sourcesRefusals.unavailable(
-                "documentary_control_unfinished",
+                "documentary_control_unperformed",
                 refusalIssues,
             );
         return sourcesRefusals.has(outcome.reasonCode) ||
@@ -213,12 +213,12 @@ export async function examineContributions(
                   ...refusalIssues,
               }
             : sourcesRefusals.unavailable(
-                  "documentary_control_unfinished",
+                  "documentary_control_unperformed",
                   refusalIssues,
               );
     }
     if (outcome.result.status !== "succeeded")
-        return sourcesRefusals.unavailable("documentary_control_unfinished");
+        return sourcesRefusals.unavailable("documentary_control_unperformed");
     const result = await ctx.runMutation(
         internal.sourcesMission.retainControl,
         {

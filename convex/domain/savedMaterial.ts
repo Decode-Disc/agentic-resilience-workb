@@ -120,7 +120,7 @@ export async function retainedDocumentRoot(
         root.input.kind === "read_public_context" &&
         root.input.target.kind === "supplied"
             ? "analyst"
-            : "exa_candidate";
+            : "exa_search_result";
     const entry = readingEntry(canonicalUrl, cik, provenance);
     const origin: Doc<"sources">["origin"] =
         access.source?.origin ?? originForReadingEntry(entry);
@@ -567,7 +567,7 @@ async function documentaryCaptureSelection(
 /** An issued reference is usable only after its exact operation result has been adopted. */
 async function observedDocumentaryReference(ctx: QueryCtx, token: string) {
     const ref = parseDocumentaryReference(token);
-    if (ref?.issuer !== "operation" || ref.item === "candidate") return null;
+    if (ref?.issuer !== "operation" || ref.item === "searchResult") return null;
     const id = ctx.db.normalizeId("agentOperationRequests", ref.operationId);
     const issuer = id ? await ctx.db.get(id) : null;
     if (
@@ -1150,7 +1150,7 @@ function failedOutcome(
             "capture_unavailable",
             "retained_text_invalid",
             "retained_text_incomplete",
-            "source_candidate_limit",
+            "source_search_result_limit",
             "capture_corrupt",
             "capture_identity_conflict",
             "no_prepared_capture",

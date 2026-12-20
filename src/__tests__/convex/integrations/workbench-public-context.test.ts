@@ -31,7 +31,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
-test("public discovery returns dated leads without reading and deduplicates factual progress", async () => {
+test("public discovery returns dated search results without reading and deduplicates factual progress", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const contentsRequests: unknown[] = [];
     const results = [
@@ -69,7 +69,7 @@ test("public discovery returns dated leads without reading and deduplicates fact
     assert(first.kind === "success", JSON.stringify(first));
     expect(JSON.parse(first.valueJson)).toEqual({
         searchId: f.requestId,
-        candidates: [
+        searchResults: [
             {
                 url: "https://example.com/april",
                 title: "April announcement",
@@ -166,7 +166,7 @@ test.each([
                   kind: "success",
                   valueJson: JSON.stringify({
                       searchId: f.requestId,
-                      candidates: [],
+                      searchResults: [],
                   }),
                   progressKeys: [],
               }
@@ -264,7 +264,7 @@ test.each([
     assert(result.kind === "success", JSON.stringify(result));
     expect(JSON.parse(result.valueJson)).toMatchObject({
         searchId: f.requestId,
-        candidates: [
+        searchResults: [
             {
                 url: "https://example.org/context",
                 title: "Workflow announcement",
@@ -458,9 +458,9 @@ test("an expired writer cannot send public discovery after claiming the operatio
     expect(await providerReceipts(next)).toEqual([]);
 });
 
-test("public discovery journals the unknown date and lead progress identity", async () => {
+test("public discovery journals the unknown date and search-result progress identity", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    const lead = {
+    const searchResult = {
         url: "https://example.org/news",
         title: "Product news",
         publisher: "example.org",
@@ -470,7 +470,13 @@ test("public discovery journals the unknown date and lead progress identity", as
         "fetch",
         vi.fn(async () =>
             Response.json({
-                results: [{ id: "news", url: lead.url, title: lead.title }],
+                results: [
+                    {
+                        id: "news",
+                        url: searchResult.url,
+                        title: searchResult.title,
+                    },
+                ],
             }),
         ),
     );
@@ -483,10 +489,14 @@ test("public discovery journals the unknown date and lead progress identity", as
     );
     const outcome = await dispatchLookup(f);
     assert(outcome.kind === "success", JSON.stringify(outcome));
-    const candidates = JSON.parse(outcome.valueJson).candidates;
-    expect(candidates).toEqual([{ ...lead, reference: expect.any(String) }]);
+    const searchResults = JSON.parse(outcome.valueJson).searchResults;
+    expect(searchResults).toEqual([
+        { ...searchResult, reference: expect.any(String) },
+    ]);
     const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
     expect(mission?.progressKeys).toContain(
-        sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
+        sha256Hex(
+            stableStringify({ kind: "public_search_result", ...searchResult }),
+        ),
     );
 });

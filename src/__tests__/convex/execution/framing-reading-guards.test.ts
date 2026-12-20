@@ -39,7 +39,7 @@ async function observedCandidate() {
         ...f,
         candidate,
         fetch,
-        reference: JSON.parse(search.valueJson).candidates[0].reference,
+        reference: JSON.parse(search.valueJson).searchResults[0].reference,
     };
 }
 

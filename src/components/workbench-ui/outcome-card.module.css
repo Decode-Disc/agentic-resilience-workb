@@ -19,13 +19,13 @@
 .outcome[data-outcome="no-retained"] {
     --outcome-color: var(--outcome-no-retained);
 }
-.outcome[data-outcome="unfinished"] {
-    --outcome-color: var(--outcome-unfinished);
+.outcome[data-outcome="unperformed"] {
+    --outcome-color: var(--outcome-unperformed);
 }
 .outcome[data-outcome="interruption"] {
     --outcome-color: var(--outcome-interruption);
 }
-.outcome[data-outcome="unfinished"],
+.outcome[data-outcome="unperformed"],
 .outcome[data-outcome="interruption"] {
     border-color: color-mix(in oklab, var(--outcome-color) 65%, transparent);
 }
@@ -33,7 +33,7 @@
     @apply text-(color:--outcome-color);
     background: color-mix(in oklab, var(--outcome-color) 14%, var(--card));
 }
-.outcome[data-outcome="unfinished"] .well,
+.outcome[data-outcome="unperformed"] .well,
 .outcome[data-outcome="interruption"] .well {
     border: 1.5px dashed currentColor;
 }

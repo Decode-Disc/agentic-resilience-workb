@@ -1,6 +1,6 @@
 # Documentary distinctions
 
-A search candidate is a lead. A retained reading establishes what was visible in that representation. A qualified contribution states the permitted use of an exact passage; it does not establish the truth of every assertion in the document.
+A search result is a document that has not been read. A retained reading establishes what was visible in that representation. A qualified contribution states the permitted use of an exact passage; it does not establish the truth of every assertion in the document.
 
 Keep document publication, filing and reported event dates distinct. Use explicit origins, preserve conflicts and say when dates are unknown. A recent publication can describe an older event. Retrieval time cannot date an event. Recency does not establish relevance to the analyst's question.
 

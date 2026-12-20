@@ -17,7 +17,7 @@ test("website resolver performs one bounded metadata-only Exa lookup", async () 
         },
         {
             exaSearch: async (query) =>
-                (await adapter.search(query)).candidates,
+                (await adapter.search(query)).searchResults,
             classifyIr: classifyIrAsWebsite,
         },
     );

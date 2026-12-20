@@ -61,8 +61,8 @@ export interface ReaderPriorDecision {
     reasons: readonly string[];
     /** Earlier wording when the statement was amended. */
     earlierWording?: string;
-    /** Scoped objection raised against that earlier wording. */
-    earlierObjection?: string;
+    /** Scoped restriction raised against that earlier wording. */
+    earlierRestriction?: string;
     /** Current wording shown beside the earlier one after an amendment. */
     revisedWording?: string;
     /** A currently cited, visible passage of the matching capture; absent otherwise. */
@@ -859,7 +859,7 @@ function ReaderDocument({
                                                 name={
                                                     link.captured
                                                         ? "check"
-                                                        : "unfinished-check"
+                                                        : "unperformed-check"
                                                 }
                                                 size={14}
                                                 strokeWidth={
@@ -990,10 +990,10 @@ function PriorDecisionDisclosure({
                             {decision.earlierWording}
                         </span>
                     )}
-                    {decision.earlierObjection && (
+                    {decision.earlierRestriction && (
                         <span className={styles.priorText}>
                             <strong>Earlier restriction</strong> ·{" "}
-                            {decision.earlierObjection}
+                            {decision.earlierRestriction}
                         </span>
                     )}
                     {decision.revisedWording && (

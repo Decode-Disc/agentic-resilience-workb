@@ -774,7 +774,7 @@ function FramingExample({
                                 !state.launched
                                     ? () =>
                                           void conversation.submit(
-                                              "Suggest additional research questions for this program.",
+                                              "Suggest additional framed questions for this program.",
                                           )
                                     : undefined
                             }
@@ -1027,7 +1027,7 @@ function ResearchExample({
                             : done
                               ? "check"
                               : interrupted
-                                ? "unfinished"
+                                ? "unperformed"
                                 : "clock"
                     }
                     tone={

@@ -294,7 +294,7 @@ async function resolveWebsiteForCompany(
                 investorRelationsUrl: undefined,
             },
             {
-                exaSearch: async () => batch.candidates,
+                exaSearch: async () => batch.searchResults,
                 classifyIr: () => undefined,
             },
         );
@@ -307,13 +307,13 @@ async function resolveWebsiteForCompany(
                 attempt: 1,
                 latencyMs: Date.now() - startedAt,
                 usage: {
-                    accepted: batch.candidates.length,
+                    accepted: batch.searchResults.length,
                     rejected: batch.rejected,
                     searchTime: batch.searchTime,
                 },
                 reportedCost: batch.costDollars,
                 errorCode:
-                    batch.candidates.length === 0 && batch.rejected > 0
+                    batch.searchResults.length === 0 && batch.rejected > 0
                         ? "invalid_provider_response"
                         : "website_not_resolved",
             });
@@ -328,7 +328,7 @@ async function resolveWebsiteForCompany(
                 providerCallId: lease.providerCallId,
                 status: batch.rejected > 0 ? "partial" : "succeeded",
                 latencyMs: Date.now() - startedAt,
-                accepted: batch.candidates.length,
+                accepted: batch.searchResults.length,
                 rejected: batch.rejected,
                 searchTime: batch.searchTime,
                 reportedCost: batch.costDollars,

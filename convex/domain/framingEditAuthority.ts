@@ -172,8 +172,8 @@ export async function researchStartBlock(
 }
 
 /**
- * Research questions the envelope a Start would pin can prepare, while framing is open. Null otherwise or while documentary
- * preparation is unavailable: research runs only through the Sources mission, with no corpus-approval fallback.
+ * Framed questions the envelope a Start would pin can prepare, while framing is open. Null otherwise or while documentary
+ * preparation is unavailable: research runs only through Source preparation, with no corpus-approval fallback.
  */
 export async function researchQuestionCapacity(
     ctx: QueryCtx,

@@ -308,7 +308,7 @@ for (const width of [1440, 390]) {
         ).toHaveCount(0);
         await expect(
             page.getByRole("button", {
-                name: /^(Start research|Edit question|Add research question)$/,
+                name: /^(Start research|Edit question|Add framed question)$/,
             }),
         ).toHaveCount(0);
         await openFirstQuestion(program);

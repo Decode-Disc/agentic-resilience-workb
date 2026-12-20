@@ -11,7 +11,7 @@ for (const { width, theme } of [
     { width: 1440, theme: "light" },
     { width: 390, theme: "dark" },
 ]) {
-    test(`scope clarification stays separate from research questions ${width}`, async ({
+    test(`scope clarification stays separate from framed questions ${width}`, async ({
         page,
     }) => {
         await page.setViewportSize({
@@ -22,7 +22,7 @@ for (const { width, theme } of [
         await reviewResearchProgram(page);
         await expect(
             page.getByRole("button", {
-                name: "Add research question",
+                name: "Add framed question",
                 exact: true,
             }),
         ).toBeVisible();
@@ -49,7 +49,7 @@ for (const { width, theme } of [
             page
                 .getByRole("region", { name: "Clarify research context" })
                 .getByRole("list", {
-                    name: "Research questions",
+                    name: "Framed questions",
                     exact: true,
                 }),
         ).toHaveCount(0);
@@ -67,7 +67,7 @@ for (const { width, theme } of [
         const questions = page
             .getByRole("region", { name: "Research framing" })
             .getByRole("list", {
-                name: "Research questions",
+                name: "Framed questions",
                 exact: true,
             });
         await expect(questions).toBeVisible();
@@ -124,7 +124,7 @@ test("the open context card stays beside the program while entering a question",
     await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
-            name: "Edit research question",
+            name: "Edit framed question",
             exact: true,
         }),
     ).toBeFocused();
@@ -134,11 +134,11 @@ test("the open context card stays beside the program while entering a question",
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await reviewResearchProgram(page);
     await page
-        .getByRole("button", { name: "Add research question", exact: true })
+        .getByRole("button", { name: "Add framed question", exact: true })
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "New research question",
+            name: "New framed question",
             exact: true,
         }),
     ).toBeFocused();
