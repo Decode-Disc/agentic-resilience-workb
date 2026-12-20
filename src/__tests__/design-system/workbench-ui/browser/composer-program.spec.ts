@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
@@ -46,7 +48,10 @@ for (const width of [1440, 390])
             ).toBeVisible();
             await input.scrollIntoViewIfNeeded();
             await page.screenshot({
-                path: `/tmp/composer-program-empty-${theme}-${width}.png`,
+                path: join(
+                    tmpdir(),
+                    `composer-program-empty-${theme}-${width}.png`,
+                ),
             });
             await program
                 .getByRole("button", {
@@ -79,7 +84,10 @@ for (const width of [1440, 390])
             ).toBeVisible();
             await input.scrollIntoViewIfNeeded();
             await page.screenshot({
-                path: `/tmp/composer-program-ready-${theme}-${width}.png`,
+                path: join(
+                    tmpdir(),
+                    `composer-program-ready-${theme}-${width}.png`,
+                ),
             });
             await input.fill("Focus on who sets the rules of the workflow.");
             await expect(question).toBeVisible();
@@ -113,7 +121,10 @@ for (const width of [1440, 390])
                 "Focus on who sets the rules of the workflow.",
             );
             await page.screenshot({
-                path: `/tmp/composer-program-focused-${theme}-${width}.png`,
+                path: join(
+                    tmpdir(),
+                    `composer-program-focused-${theme}-${width}.png`,
+                ),
             });
             expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);

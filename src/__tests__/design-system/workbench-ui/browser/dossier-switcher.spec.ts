@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -35,7 +37,7 @@ for (const width of [1440, 390])
             await page.keyboard.press("Escape");
             await expect(trigger).toBeFocused();
             await page.screenshot({
-                path: `/tmp/dossier-switcher-${width}-${theme}.png`,
+                path: join(tmpdir(), `dossier-switcher-${width}-${theme}.png`),
             });
             expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, type Locator, test } from "@playwright/test";
 
@@ -131,7 +133,7 @@ for (const width of [1440, 1024, 768, 390, 320]) {
         await page.keyboard.press("End");
         await expect.poll(endDistance).toBeLessThan(2);
         await page.screenshot({
-            path: `/tmp/activity-reader-after-${width}.png`,
+            path: join(tmpdir(), `activity-reader-after-${width}.png`),
         });
         const bounds = await reader.boundingBox();
         if (!bounds)

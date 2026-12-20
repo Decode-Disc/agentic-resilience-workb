@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
@@ -60,7 +62,7 @@ for (const width of [1440, 390]) {
             );
             await expect(draft).toBeInViewport();
             await page.screenshot({
-                path: `/tmp/workspace-layout-after-${width}.png`,
+                path: join(tmpdir(), `workspace-layout-after-${width}.png`),
             });
             const inspect = () =>
                 runConvexJson<

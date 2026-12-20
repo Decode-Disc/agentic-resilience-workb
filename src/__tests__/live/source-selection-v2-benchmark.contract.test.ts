@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 // @vitest-environment node
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -26,7 +27,8 @@ test("acquires a bounded metadata-only source-selection benchmark corpus", async
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const outputDirectory = join(
-        "/tmp/agentic-resilience-source-selection-v2-benchmark",
+        tmpdir(),
+        "agentic-resilience-source-selection-v2-benchmark",
         timestamp,
     );
     await mkdir(outputDirectory, { recursive: true });

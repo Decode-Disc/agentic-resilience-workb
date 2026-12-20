@@ -198,9 +198,7 @@ test.each([
 const roots: string[] = [];
 
 function isolatePreflightCache() {
-    const cache = mkdtempSync(
-        join(process.cwd(), "node_modules", "qualification-test-cache-"),
-    );
+    const cache = mkdtempSync(join(tmpdir(), "qualification-test-cache-"));
     roots.push(cache);
     vi.stubEnv("XDG_CACHE_HOME", cache);
 }

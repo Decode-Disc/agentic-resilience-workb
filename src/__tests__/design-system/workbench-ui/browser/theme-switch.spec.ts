@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
@@ -17,7 +19,7 @@ for (const width of [1440, 390]) {
             });
             await draft.fill("Keep the focus on coordination.");
             await page.screenshot({
-                path: `/tmp/theme-before-${theme}-${width}.png`,
+                path: join(tmpdir(), `theme-before-${theme}-${width}.png`),
             });
             const documents: string[] = [];
             page.on("request", (request) => {
@@ -59,7 +61,7 @@ for (const width of [1440, 390]) {
             );
             await page.mouse.move(0, 0);
             await page.screenshot({
-                path: `/tmp/theme-after-${next}-${width}.png`,
+                path: join(tmpdir(), `theme-after-${next}-${width}.png`),
             });
             await toggle.press("Enter");
             await expect(page).toHaveURL(new RegExp(`theme=${theme}`));

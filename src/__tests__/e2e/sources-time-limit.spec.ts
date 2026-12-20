@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import type { internal } from "@convex/_generated/api";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
@@ -7,7 +9,8 @@ import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
 
 const scratch =
-    process.env.SOURCES_TIME_LIMIT_SCREENSHOTS ?? "/tmp/sources-time-limit";
+    process.env.SOURCES_TIME_LIMIT_SCREENSHOTS ??
+    join(tmpdir(), "sources-time-limit");
 const raw =
     /approval_|sources_time_limit|execution_time_limit|stale_execution|_research\b/;
 

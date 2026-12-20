@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -79,7 +81,10 @@ for (const viewport of [
             );
         }
         await page.screenshot({
-            path: `/tmp/workbench-model-controls/after-admin-models-${viewport.name}.png`,
+            path: join(
+                tmpdir(),
+                `workbench-model-controls/after-admin-models-${viewport.name}.png`,
+            ),
         });
         await page.getByRole("tab", { name: /^Agent models/ }).click();
         await expect(
@@ -92,7 +97,10 @@ for (const viewport of [
             page.getByText("Not connected yet", { exact: true }),
         ).toHaveCount(2);
         await page.screenshot({
-            path: `/tmp/workbench-model-controls/after-admin-agents-${viewport.name}.png`,
+            path: join(
+                tmpdir(),
+                `workbench-model-controls/after-admin-agents-${viewport.name}.png`,
+            ),
         });
         await page.reload();
         await expectAdmissionClosed(page);

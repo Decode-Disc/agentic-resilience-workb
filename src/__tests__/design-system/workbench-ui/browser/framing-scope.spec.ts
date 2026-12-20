@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 import {
     addResearchQuestion,
@@ -27,7 +29,7 @@ for (const { width, theme } of [
             }),
         ).toBeVisible();
         await page.screenshot({
-            path: `/tmp/framing-scope-after-${width}.png`,
+            path: join(tmpdir(), `framing-scope-after-${width}.png`),
         });
         const plan = page.getByRole("region", { name: "Research framing" });
         await expect(

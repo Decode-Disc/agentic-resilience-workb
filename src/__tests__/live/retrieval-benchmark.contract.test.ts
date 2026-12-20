@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 // @vitest-environment node
 
 import { execFile } from "node:child_process";
@@ -81,7 +82,8 @@ test(
         const exa = createExaContentsClient(apiKey);
         const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
         const outputDirectory = join(
-            "/tmp/agentic-resilience-retrieval-benchmark",
+            tmpdir(),
+            "agentic-resilience-retrieval-benchmark",
             timestamp,
         );
         const rawDirectory = join(outputDirectory, "raw");

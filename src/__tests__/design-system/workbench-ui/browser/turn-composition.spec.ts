@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
@@ -83,7 +85,7 @@ for (const width of [1440, 390])
                 )
                 .toBeGreaterThan(0);
             await page.screenshot({
-                path: `/tmp/work-log-after-${theme}-${width}.png`,
+                path: join(tmpdir(), `work-log-after-${theme}-${width}.png`),
             });
             await group.click();
             await expect(group).toHaveAttribute("aria-expanded", "false");
@@ -96,7 +98,7 @@ for (const width of [1440, 390])
             await answerTable.scrollIntoViewIfNeeded();
             await expect(answerTable).toBeInViewport({ ratio: 1 });
             await page.screenshot({
-                path: `/tmp/work-log-folded-${theme}-${width}.png`,
+                path: join(tmpdir(), `work-log-folded-${theme}-${width}.png`),
             });
             await group.click();
             const operation = page.getByRole("button", {

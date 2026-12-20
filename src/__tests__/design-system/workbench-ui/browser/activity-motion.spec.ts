@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, type Locator, test } from "@playwright/test";
 
@@ -20,7 +22,9 @@ for (const width of [1440, 390]) {
         await status.scrollIntoViewIfNeeded();
         await expect(status).toHaveText("Working");
         await expect.poll(() => runningLoops(status)).toBeGreaterThan(0);
-        await page.screenshot({ path: `/tmp/working-shimmer-${width}.png` });
+        await page.screenshot({
+            path: join(tmpdir(), `working-shimmer-${width}.png`),
+        });
 
         const selectState = async (name: string) => {
             await page
@@ -67,7 +71,9 @@ for (const width of [1440, 390]) {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await expect(status).toHaveText("Working");
         await expect.poll(() => runningLoops(status)).toBe(0);
-        await page.screenshot({ path: `/tmp/activity-motion-${width}.png` });
+        await page.screenshot({
+            path: join(tmpdir(), `activity-motion-${width}.png`),
+        });
         expect(errors).toEqual([]);
     });
 }

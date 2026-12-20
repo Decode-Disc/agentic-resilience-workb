@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
@@ -61,7 +63,10 @@ for (const viewport of [
             ),
         ).toBe(true);
         await page.screenshot({
-            path: `/tmp/workbench-composer-revision/models-${viewport.name}.png`,
+            path: join(
+                tmpdir(),
+                `workbench-composer-revision/models-${viewport.name}.png`,
+            ),
             animations: "disabled",
         });
         await page.getByRole("menuitem", { name: /^Effort / }).click();
@@ -72,7 +77,10 @@ for (const viewport of [
             page.getByRole("menuitemradio", { name: "Medium", exact: true }),
         ).toHaveCount(0);
         await page.screenshot({
-            path: `/tmp/workbench-composer-revision/effort-${viewport.name}.png`,
+            path: join(
+                tmpdir(),
+                `workbench-composer-revision/effort-${viewport.name}.png`,
+            ),
             animations: "disabled",
         });
         const high = page.getByRole("menuitemradio", {
@@ -153,7 +161,10 @@ for (const viewport of [
             page.getByRole("listbox", { name: "Commands" }),
         ).toBeVisible();
         await page.screenshot({
-            path: `/tmp/workbench-composer-revision/after-composer-commands-${viewport.name}.png`,
+            path: join(
+                tmpdir(),
+                `workbench-composer-revision/after-composer-commands-${viewport.name}.png`,
+            ),
             animations: "disabled",
         });
         await input.press("Escape");
@@ -170,14 +181,20 @@ for (const viewport of [
         ).toHaveCount(0);
         await input.fill("");
         await page.screenshot({
-            path: `/tmp/workbench-composer-revision/after-composer-${viewport.name}-light.png`,
+            path: join(
+                tmpdir(),
+                `workbench-composer-revision/after-composer-${viewport.name}-light.png`,
+            ),
             animations: "disabled",
         });
         await page.evaluate(() =>
             document.documentElement.classList.add("dark"),
         );
         await page.screenshot({
-            path: `/tmp/workbench-composer-revision/after-composer-${viewport.name}-dark.png`,
+            path: join(
+                tmpdir(),
+                `workbench-composer-revision/after-composer-${viewport.name}-dark.png`,
+            ),
             animations: "disabled",
         });
         expect(

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -58,7 +60,10 @@ for (const theme of ["dark", "light"] as const) {
                 mission.locator(".chat-mission-duration"),
             ).not.toHaveText(initialDuration ?? "");
             await page.screenshot({
-                path: `/tmp/agent-missions-${theme}-${width}-working.png`,
+                path: join(
+                    tmpdir(),
+                    `agent-missions-${theme}-${width}-working.png`,
+                ),
             });
             const tools = page.getByRole("button", {
                 name: "Preview tools",
@@ -111,7 +116,10 @@ for (const theme of ["dark", "light"] as const) {
                 }),
             ).toBeVisible();
             await page.screenshot({
-                path: `/tmp/agent-missions-${theme}-${width}-replying.png`,
+                path: join(
+                    tmpdir(),
+                    `agent-missions-${theme}-${width}-replying.png`,
+                ),
             });
             if (width === 390) {
                 await page
@@ -142,7 +150,10 @@ for (const theme of ["dark", "light"] as const) {
             ).toBeVisible();
             if (width === 390) {
                 await page.screenshot({
-                    path: `/tmp/agent-missions-${theme}-${width}-progress-completed.png`,
+                    path: join(
+                        tmpdir(),
+                        `agent-missions-${theme}-${width}-progress-completed.png`,
+                    ),
                 });
                 await page
                     .getByRole("button", { name: "Ask AI", exact: true })
@@ -182,7 +193,10 @@ for (const theme of ["dark", "light"] as const) {
             );
             expect(messages.at(-1)).toContain("Material ready for examination");
             await page.screenshot({
-                path: `/tmp/agent-missions-${theme}-${width}-completed.png`,
+                path: join(
+                    tmpdir(),
+                    `agent-missions-${theme}-${width}-completed.png`,
+                ),
             });
             await inspect.focus();
             await page.keyboard.press("Enter");
