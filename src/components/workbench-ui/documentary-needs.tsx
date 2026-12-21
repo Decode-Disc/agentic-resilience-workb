@@ -28,6 +28,8 @@ export interface DocumentaryNeed {
     outcome: NeedOutcome;
     documents?: number;
     contributions?: number;
+    /** Prepared material exists, but the Source researcher stated what it does not establish. */
+    statedGap?: boolean;
     /** A restriction or control result attached to the prepared material. */
     flag?: ReactNode;
     /** Why the need ended this way, in the analyst's terms. */
@@ -50,14 +52,22 @@ export interface NeedQuestion {
     question: string;
 }
 
-const outcomes: Record<NeedOutcome, { label: string; legend: string }> = {
+/** `count` reads after a number in the question line when the label alone does not ("1 with nothing usable"). */
+const outcomes: Record<
+    NeedOutcome,
+    { label: string; legend: string; count?: string }
+> = {
     in_progress: { label: "In progress", legend: "Work under way" },
     on_hold: {
         label: "On hold",
         legend: "Work stopped until research resumes",
     },
     prepared: { label: "Prepared", legend: "Prepared material" },
-    gap: { label: "Gap", legend: "Searched, nothing usable" },
+    gap: {
+        label: "Nothing usable",
+        legend: "Searched, nothing usable",
+        count: "with nothing usable",
+    },
     unperformed: { label: "Unperformed", legend: "Work not carried out" },
 };
 const outcomeOrder: readonly NeedOutcome[] = [
@@ -80,7 +90,9 @@ function needCount(relied: readonly DocumentaryNeed[]) {
                 (need) => need.outcome === outcome,
             ).length;
             return count
-                ? [`${count} ${outcomes[outcome].label.toLowerCase()}`]
+                ? [
+                      `${count} ${outcomes[outcome].count ?? outcomes[outcome].label.toLowerCase()}`,
+                  ]
                 : [];
         }),
     ].join(" · ");
@@ -110,7 +122,13 @@ function MarkTip({
         need.contributions !== undefined &&
             countLabel(need.contributions, "contribution"),
     ].filter(Boolean);
-    const outcome = [outcomes[need.outcome].legend, ...counts].join(" · ");
+    const outcome = [
+        outcomes[need.outcome].legend,
+        need.statedGap ? "gap stated" : undefined,
+        ...counts,
+    ]
+        .filter(Boolean)
+        .join(" · ");
     return (
         <HelpTip
             trigger={
@@ -185,7 +203,8 @@ function NeedOutcomeSummary({
     need: DocumentaryNeed;
     onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
-    if (need.outcome === "gap") return <Badge tone="review">Gap</Badge>;
+    if (need.outcome === "gap")
+        return <Badge tone="review">Nothing usable</Badge>;
     const badge =
         need.outcome === "in_progress" ? (
             <Badge tone="accent">In progress</Badge>
@@ -193,6 +212,9 @@ function NeedOutcomeSummary({
             <Badge tone="dashed">On hold</Badge>
         ) : need.outcome === "unperformed" ? (
             <Badge tone="dashed">Unperformed</Badge>
+        ) : need.statedGap ? (
+            // The not-established tone: dashed stays reserved for unperformed work.
+            <Badge tone="unknown">Gap</Badge>
         ) : null;
     const showCounts =
         !badge || Boolean(need.documents) || Boolean(need.contributions);

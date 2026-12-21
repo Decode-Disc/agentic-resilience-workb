@@ -10,7 +10,10 @@ import {
     beginFixtureInvocation,
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -95,6 +98,7 @@ test("closed instruction treatment reaches Workbench and its review without reop
             needListRevision: data.needListRevision,
             needs: data.needs.map((need) => ({
                 needId: need.id,
+                gap: unexaminedGapDeclaration(),
                 workRequestIds: [],
                 unperformed: ["Documentary work remains."],
             })),
@@ -343,6 +347,7 @@ test.each([
                 needs: [
                     {
                         needId: "common-context",
+                        gap: unexaminedGapDeclaration(),
                         unperformed: ["Independent work remains."],
                     },
                 ],

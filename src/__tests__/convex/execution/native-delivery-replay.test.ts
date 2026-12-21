@@ -29,7 +29,10 @@ import {
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
@@ -1179,6 +1182,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [
                         "Search allowance for saved material was exhausted (6/6).",
                     ],

@@ -171,8 +171,13 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     if (latest.input.kind === "submit_documentary_qualification")
         return {
             kind: "complete",
-            needs: activeWork.needs.map((need) => ({
-                needId: need.id,
+            needs: activeWork.needs.map((entry) => ({
+                needId: entry.id,
+                // All simulated work targeted the first need; the others were never examined.
+                gap:
+                    entry.id === needId
+                        ? { kind: "none_identified" as const }
+                        : { kind: "not_examined" as const },
                 unperformed: [
                     "Simulation only; real documentary needs remain unqualified.",
                 ],

@@ -10,6 +10,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
 
@@ -380,7 +381,7 @@ test.each([
                         needId: "common-context",
                         workRequestIds: [requestId],
                         unperformed: [],
-                        gap: "Nothing found.",
+                        gap: gapDeclaration("Nothing found."),
                     },
                 ],
             }),

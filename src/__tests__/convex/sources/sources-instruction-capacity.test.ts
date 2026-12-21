@@ -16,10 +16,12 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     prepareSourcesResult,
     recordDocumentaryRead,
     seedCapturedSources,
     startSourcesOperation,
+    unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
@@ -331,6 +333,7 @@ test.each([
             needListRevision: preparation.sourcesMission.needListRevision,
             needs: originalNeeds.map((needId) => ({
                 needId,
+                gap: gapDeclaration(),
                 unperformed: [],
                 workRequestIds: requestIds,
             })),
@@ -586,6 +589,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
         kind: "complete" as const,
         needs: data.needs.map((n) => ({
             needId: n.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: ["Documentary examination remains unfinished."],
         })),
     };
@@ -697,6 +701,7 @@ test.each([
                 needs: [
                     {
                         needId: "common-context",
+                        gap: unexaminedGapDeclaration(),
                         unperformed: ["Examination remains unavailable."],
                     },
                 ],

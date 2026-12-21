@@ -191,7 +191,11 @@ export function settledSourcesPhase(
         return undefined;
     if (!result.documents.length || result.outcome === "blocked")
         return "ended_without_material";
-    return result.outcome === "partial" ? "completed_with_limits" : "completed";
+    // A stated documentary gap limits the handoff like unperformed work; only the latter makes the material partial.
+    return result.outcome === "partial" ||
+        result.needs.some((need) => need.gap?.kind === "stated")
+        ? "completed_with_limits"
+        : "completed";
 }
 
 /** The single reading of Sources progress for the workspace and Workbench. A settled preparation keeps its outcome when later work starts or fails; a limit never reads as interruption once material is handed off. */
@@ -630,15 +634,19 @@ export function summarizeSourcesPreparation(
         needsPreviewComplete: data.needs.length <= 8,
         needs: data.needs.slice(0, 8).map((need) => {
             const result = data.result?.needs.find((n) => n.needId === need.id);
+            const statedGap =
+                result?.gap?.kind === "stated"
+                    ? result.gap.statement
+                    : undefined;
             return {
                 id: need.id,
                 version: need.version,
                 informationPreview: preview(need.information, 128),
                 contributionCount: result?.contributions.length ?? 0,
                 unperformedCount: result?.unperformed.length ?? 0,
-                gapPreview: preview(result?.gap, 160),
+                gapPreview: preview(statedGap, 160),
                 gapPreviewComplete:
-                    !result?.gap || Array.from(result.gap).length <= 160,
+                    !statedGap || Array.from(statedGap).length <= 160,
                 detailOperation: CONSULT_PREPARED_MATERIAL,
             };
         }),
@@ -740,11 +748,12 @@ export async function readSourcesCoverage(
         assessments:
             author?.type === "agent"
                 ? (data.result?.needs ?? []).flatMap((need) =>
-                      need.gap && need.coverageReadings?.length
+                      need.gap?.kind === "stated" &&
+                      need.coverageReadings?.length
                           ? [
                                 {
                                     needId: need.needId,
-                                    statement: need.gap,
+                                    statement: need.gap.statement,
                                     author,
                                     readings: need.coverageReadings,
                                 },
@@ -1209,6 +1218,7 @@ export async function assertSourcesCompletionCapacity(
 ) {
     const needOutcomes = data.needs.map((need) => ({
         needId: need.id,
+        gap: { kind: "none_identified" as const },
         unperformed: [],
         workRequestIds: data.work
             .filter((work) => work.needIds.includes(need.id))
@@ -1416,10 +1426,16 @@ export function sourcesCompletionAccounting(
                 "Nonempty explanations of work not completed; omit blank entries.",
                 "sources_need_invalid",
             );
-        if (outcome.gap !== undefined && !outcome.gap.trim())
+        if (outcome.gap?.kind === "stated" && !outcome.gap.statement.trim())
+            add(
+                `${path}.gap.statement`,
+                "A nonempty examined documentary gap statement, or declare none_identified.",
+                "sources_need_invalid",
+            );
+        if (!outcome.unperformed.length && outcome.gap === undefined)
             add(
                 `${path}.gap`,
-                "A nonempty examined documentary gap, or omit gap.",
+                "Declare this need's documentary gap: a stated gap, or none_identified.",
                 "sources_need_invalid",
             );
         if (
@@ -1596,9 +1612,10 @@ export async function prepareSourcesMaterial(
         outcome: (typeof response.needs)[number],
         code: ExecutionErrorCode,
         expected: string,
+        field?: string,
     ) =>
         issues.push({
-            path: `needs[${response.needs.indexOf(outcome)}]`,
+            path: `needs[${response.needs.indexOf(outcome)}]${field ? `.${field}` : ""}`,
             expected,
             code,
         });
@@ -1691,7 +1708,7 @@ export async function prepareSourcesMaterial(
                     );
             }
             if (
-                outcome.gap &&
+                outcome.gap?.kind === "stated" &&
                 assessmentAuthor?.type === "agent" &&
                 request?.input.kind === "read_in_context"
             ) {
@@ -1770,20 +1787,35 @@ export async function prepareSourcesMaterial(
             );
         if (
             !coveredNeeds.has(outcome.needId) &&
-            !outcome.gap &&
+            outcome.gap?.kind !== "stated" &&
             !outcome.unperformed.length
         )
             invalid(
                 outcome,
                 "sources_need_unresolved",
-                "Provide usable controlled material, a supported examined gap, or an explicit unperformed-work explanation.",
+                "Provide usable controlled material, a stated examined gap, or an explicit unperformed-work explanation; not_examined is valid only with that explanation.",
             );
         if (readings.length) coverageReadings.set(outcome.needId, readings);
-        if (outcome.gap && !examinedNeed)
+        if (outcome.gap?.kind === "stated" && !examinedNeed)
             invalid(
                 outcome,
                 "documentary_gap_not_examined",
-                "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to the examined material; otherwise record unperformed work.",
+                "State the gap only from examined material: a successful nonblank discovery/search or an adopted contextual reading. Otherwise record unperformed work.",
+            );
+        const examined = examinedNeed || coveredNeeds.has(outcome.needId);
+        if (outcome.gap?.kind === "none_identified" && !examined)
+            invalid(
+                outcome,
+                "documentary_gap_not_examined",
+                "Declare none_identified only after this need was examined, through a successful nonblank search, an adopted contextual reading, or usable controlled material. Otherwise declare not_examined and explain the unperformed work.",
+                "gap",
+            );
+        if (outcome.gap?.kind === "not_examined" && examined)
+            invalid(
+                outcome,
+                "documentary_need_examined",
+                "Declare not_examined only when no search or reading examined this need. This need has examination or controlled material: state the documentary gap or declare none_identified.",
+                "gap",
             );
         if (!outcome.workRequestIds.length && !outcome.unperformed.length)
             invalid(

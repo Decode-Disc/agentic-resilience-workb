@@ -6,6 +6,7 @@ import { installModel } from "@/__tests__/setup/model-configuration";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     recordDocumentaryRead,
     seedCapturedSources,
     startSourcesOperation,
@@ -304,6 +305,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
             needListRevision: 1,
             needs: needIds.map((needId) => ({
                 needId,
+                gap: gapDeclaration(),
                 unperformed: [],
                 workRequestIds: [firstId],
             })),

@@ -13,8 +13,10 @@ import {
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     recordDocumentaryRead,
     seedCapturedSources,
+    unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
@@ -245,6 +247,7 @@ async function recoveredSubmission(
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds: [failed.requestId, replacement.requestId],
                 },
@@ -272,7 +275,7 @@ test.each([
         ],
     });
     expect(material.needs[0]?.contributions).toHaveLength(1);
-    expect(material.needs[0]).not.toHaveProperty("gap");
+    expect(material.needs[0]?.gap).toEqual({ kind: "none_identified" });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
             ?.result,
@@ -335,6 +338,7 @@ test.each([
                 f.completion.needs = [
                     {
                         needId: "common-context",
+                        gap: gapDeclaration(),
                         unperformed: [],
                         workRequestIds: [f.failedId],
                     },
@@ -428,7 +432,9 @@ test.each([
                 needs: f.completion.needs.map((need) => ({
                     ...need,
                     ...(code === "documentary_gap_not_examined"
-                        ? { gap: "No evidence was found." }
+                        ? {
+                              gap: gapDeclaration("No evidence was found."),
+                          }
                         : {}),
                 })),
             }),
@@ -531,6 +537,7 @@ test("capacity planning preserves independent qualification when earlier contrib
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds:
                         preparation.sourcesMission?.work.map(
@@ -712,6 +719,7 @@ test.each([
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds: [
                         qualification.requestId,
@@ -900,7 +908,7 @@ test("controlled material is handed off partially with exact contribution versio
 
             needs: material.needs.map(({ needId, gap, unperformed }) => ({
                 needId,
-                gap,
+                gap: gap ?? gapDeclaration(),
                 unperformed,
             })),
         },
@@ -956,6 +964,7 @@ test("missing control configuration retains unperformed work and creates no qual
                 needs: [
                     {
                         needId: "common-context",
+                        gap: unexaminedGapDeclaration(),
                         unperformed: [],
                         workRequestIds: [requestId, other.requestId],
                     },

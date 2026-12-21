@@ -7,6 +7,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     rejectFixtureSource,
     seedCapturedSources,
     startSourcesOperation,
@@ -337,6 +338,42 @@ test("the Sources workspace keeps reading, contribution, control and membership 
     ]);
 });
 
+test("an issuer-only coordination gap on a prepared need reaches the workspace as its stated limitation", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await qualifyWithConflict(
+        f,
+        ["supported"],
+        "context_only",
+    );
+    const statement =
+        "Only the issuer's own statements are available for this coordination need.";
+    const material = await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(statement),
+                    unperformed: [],
+                    workRequestIds: [requestId, f.readRequestId],
+                },
+            ],
+        }),
+    );
+    expect(material.outcome).toBe("complete");
+    expect(material.needs[0]).toMatchObject({
+        gap: { kind: "stated", statement },
+        contributions: [expect.anything()],
+    });
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    expect(
+        overview?.needs.find((need) => need.id === "common-context"),
+    ).toMatchObject({ outcome: "prepared", gap: statement });
+});
+
 test("a stored contradictory finding keeps its reported permission inspectable and its effective use blocked", async () => {
     const f = await seedCapturedSources();
     await qualifyWithConflict(f);
@@ -581,6 +618,7 @@ test("retention preserves per-contribution conflict and non-establishment limits
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds: [requestId],
                 },
@@ -739,6 +777,7 @@ test("retained context counts follow the frozen capture when a newer capture is 
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds: [requestId],
                 },
@@ -836,6 +875,7 @@ test("a corpus-scoped index keeps an already qualified excerpt readable and reta
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds: [requestId],
                 },

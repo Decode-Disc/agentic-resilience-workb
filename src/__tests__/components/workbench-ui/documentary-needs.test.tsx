@@ -65,3 +65,47 @@ test("a long need and its documents each open from an explicit control", () => {
     );
     expect(onOpenSource).toHaveBeenCalledWith("register", "workflow");
 });
+
+test("a prepared need with a stated gap reads as Gap while a search with nothing usable reads as Nothing usable", () => {
+    const question = { id: "q1", label: "Q1", question: "Position" };
+    const need = {
+        id: "insurer",
+        label: "How far insurers depend on platform-run steps",
+        questions: ["q1"],
+        outcome: "prepared" as const,
+        documents: 3,
+    };
+    const { unmount } = render(
+        <DocumentaryNeeds
+            questions={[question]}
+            needs={[
+                { ...need, statedGap: true },
+                { ...need, id: "empty", outcome: "gap" as const, documents: 0 },
+            ]}
+        />,
+    );
+    expect(screen.getAllByText("Gap").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Nothing usable").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Q1: Position" }));
+    expect(
+        screen.getByText(
+            "2 documentary needs · 1 prepared · 1 with nothing usable",
+        ),
+    ).toBeTruthy();
+    expect(
+        screen.getAllByRole("button", {
+            name: "Serves Q1: Prepared material · gap stated · 3 documents",
+        }).length,
+    ).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(
+        /statedGap|none_identified|unperformed/,
+    );
+    unmount();
+    render(<DocumentaryNeeds questions={[question]} needs={[need]} />);
+    expect(screen.queryByText("Gap")).toBeNull();
+    expect(
+        screen.getAllByRole("button", {
+            name: "Serves Q1: Prepared material · 3 documents",
+        }).length,
+    ).toBeGreaterThan(0);
+});

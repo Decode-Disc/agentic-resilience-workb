@@ -9,6 +9,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -321,6 +322,7 @@ test.each([
             needListRevision: 1,
             needs: needs.map((n) => ({
                 needId: n.id,
+                gap: gapDeclaration(),
                 unperformed: [],
                 workRequestIds: [reading._id],
             })),

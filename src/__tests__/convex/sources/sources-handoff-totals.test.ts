@@ -5,6 +5,7 @@ import { assert, expect, test } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
     cloneFixtureCapture,
+    gapDeclaration,
     readSourcesHandoff,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -153,6 +154,7 @@ test("the Sources handoff and the served state state the distinct document and c
                 kind: "complete",
                 needs: ["need-a", "need-b", "need-c"].map((needId) => ({
                     needId,
+                    gap: gapDeclaration(),
                     unperformed: [],
                     readRequestIds: [f.readRequestId],
                 })),

@@ -605,11 +605,36 @@ function questionLabels(overview: Overview | null | undefined) {
 
 const familyOrder = Object.keys(familyLabels) as SourcesRow["family"][];
 
-/** Why one need ended as it did, joined from its gap and unperformed notes. */
-function needReason(need: Overview["needs"][number]) {
-    return (
-        [need.gap, ...need.unperformed].filter(Boolean).join(" ") || undefined
-    );
+/** Prepared material can still state what it does not establish; that is a limit, never a stop. */
+function hasStatedGap(need: Overview["needs"][number]) {
+    return need.outcome === "prepared" && Boolean(need.gap?.trim());
+}
+
+/** Unperformed notes recorded for one need; a stated gap is not a reason the work stopped. */
+function unperformedReason(need: Overview["needs"][number]) {
+    return need.unperformed.filter(Boolean).join(" ") || undefined;
+}
+
+/** One need's own notes: its stated gap always, and unperformed notes not already stated for the stage. */
+function needDetail(
+    need: Overview["needs"][number],
+    stated: {
+        stop?: string;
+        sharedReason?: string;
+        atHandoff: boolean;
+    },
+) {
+    const gap = need.gap?.trim() || undefined;
+    const unperformed = unperformedReason(need);
+    const own =
+        unperformed &&
+        unperformed !== stated.stop &&
+        unperformed !== stated.sharedReason
+            ? stated.atHandoff
+                ? `Recorded at handoff: ${unperformed}`
+                : unperformed
+            : undefined;
+    return [gap, own].filter(Boolean).join(" ") || undefined;
 }
 
 function controlCounts(tally: Overview["contributions"]) {
@@ -638,10 +663,11 @@ export function sourcesPreparationView(
         "documentary needs",
     ]);
     const gaps = count("gap");
+    const statedGaps = overview.needs.filter(hasStatedGap).length;
     const unperformed = count("unperformed");
     // One stop explanation for the stage: the mission's current recorded stop, else the reason shared by the handoff notes.
     const reasons = overview.needs
-        .map((need) => needReason(need))
+        .map((need) => unperformedReason(need))
         .filter((reason): reason is string => Boolean(reason));
     const sharedReason = reasons.find(
         (reason) => reasons.filter((entry) => entry === reason).length > 1,
@@ -657,6 +683,9 @@ export function sourcesPreparationView(
                   `${plural(overview.organize.retained, ["document", "documents"])} retained across ${needs}.`,
                   gaps
                       ? `${plural(gaps, ["need", "needs"])} found no usable public document.`
+                      : undefined,
+                  statedGaps
+                      ? `${plural(statedGaps, ["prepared need", "prepared needs"])} ${statedGaps === 1 ? "records" : "record"} a gap.`
                       : undefined,
                   unperformed
                       ? `${plural(unperformed, ["need", "needs"])} ${unperformed === 1 ? "has" : "have"} unperformed work.`
@@ -846,14 +875,20 @@ export function sourcesPreparationView(
         )
             ? `Dossier status: ${overview.researchSummary}`
             : undefined,
-        needs: overview.needs.map(
-            (need): DocumentaryNeed => ({
+        needs: overview.needs.map((need): DocumentaryNeed => {
+            const detail = needDetail(need, {
+                stop,
+                sharedReason,
+                atHandoff: Boolean(overview.materialOutcome),
+            });
+            return {
                 id: need.id,
                 label: need.information,
                 questions: need.questionIds,
                 outcome: need.outcome,
                 documents: need.documents,
                 contributions: need.contributions,
+                ...(hasStatedGap(need) ? { statedGap: true } : {}),
                 ...(need.conflicts
                     ? {
                           flag: (
@@ -867,15 +902,7 @@ export function sourcesPreparationView(
                           ),
                       }
                     : {}),
-                ...(needReason(need) &&
-                needReason(need) !== stop &&
-                needReason(need) !== sharedReason
-                    ? {
-                          detail: overview.materialOutcome
-                              ? `Recorded at handoff: ${needReason(need)}`
-                              : needReason(need),
-                      }
-                    : {}),
+                ...(detail ? { detail } : {}),
                 sources: need.sourceIds.flatMap((sourceId) => {
                     const row = rowsById.get(sourceId);
                     return row
@@ -894,8 +921,8 @@ export function sourcesPreparationView(
                           ]
                         : [];
                 }),
-            }),
-        ),
+            };
+        }),
     };
 }
 

@@ -9,7 +9,10 @@ import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -125,6 +128,7 @@ test.each([
                               needs: [
                                   {
                                       needId: "common-context",
+                                      gap: unexaminedGapDeclaration(),
 
                                       unperformed: [
                                           "No controlled material yet.",

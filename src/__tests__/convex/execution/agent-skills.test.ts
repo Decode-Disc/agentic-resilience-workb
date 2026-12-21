@@ -735,7 +735,7 @@ test("Sources native reads preserve documentary state and reject stale scheduled
 });
 
 test("Sources provider input receives its native method and annex through the mission loop", async () => {
-    const { seedCapturedSources } = await import(
+    const { seedCapturedSources, unexaminedGapDeclaration } = await import(
         "@/__tests__/setup/sources-mission"
     );
     const { installModel } = await import(
@@ -823,6 +823,7 @@ test("Sources provider input receives its native method and annex through the mi
                     kind: "complete",
                     needs: needs.map((need) => ({
                         needId: need.id,
+                        gap: unexaminedGapDeclaration(),
                         unperformed: [
                             "Documentary checks remain unfinished in this deterministic fixture.",
                         ],

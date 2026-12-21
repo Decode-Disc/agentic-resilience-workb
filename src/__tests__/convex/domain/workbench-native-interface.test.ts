@@ -23,7 +23,10 @@ import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 import {
     saveUsableFramingProgram,
     seedWorkbench,
@@ -316,7 +319,9 @@ test("correction-turn context leaks no unoffered operation names from source pre
                 needs: [
                     {
                         needId: "common-context",
-                        gap: "Customer-level switching dependency is not established by the examined material.",
+                        gap: gapDeclaration(
+                            "Customer-level switching dependency is not established by the examined material.",
+                        ),
                         unperformed: [
                             "The customer comparison could not be completed; no finding of absence follows.",
                         ],

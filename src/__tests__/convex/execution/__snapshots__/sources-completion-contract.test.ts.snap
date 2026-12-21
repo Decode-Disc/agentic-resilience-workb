@@ -1,0 +1,116 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the Source researcher completion schema sent to the model is pinned 1`] = `
+{
+  "description": "Submit the mission's final structured completion proposal once all required work is finished. Call this tool alone (never combined with other tool calls or repeated in the same turn).",
+  "executionMode": "sequential",
+  "name": "submit_completion",
+  "outputLimits": {
+    "maxBytes": 65615,
+  },
+  "parameters": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "complete",
+        "type": "string",
+      },
+      "needs": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "gap": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "stated",
+                      "type": "string",
+                    },
+                    "statement": {
+                      "description": "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a lead you did not read: unread leads are unperformed work.",
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "kind",
+                    "statement",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Only after this need was examined, when the examined material leaves no documentary gap you can identify.",
+                  "properties": {
+                    "kind": {
+                      "const": "none_identified",
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Only when no search or reading examined this need; record why in unperformed.",
+                  "properties": {
+                    "kind": {
+                      "const": "not_examined",
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+              ],
+              "description": "Required declaration for this need: a stated gap or none_identified after examination, or not_examined when no search or reading examined it.",
+            },
+            "needId": {
+              "description": "Identity of an existing documentary need, copied from the supplied state.",
+              "type": "string",
+            },
+            "readRequestIds": {
+              "description": "Requests of search_available_material or read_in_context that actually examined this need and help substantiate a stated gap; never discovery, acquisition or control requests.",
+              "items": {
+                "description": "Id<agentOperationRequests>: copy an observed identifier of this type; identifiers from other tables are invalid.",
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "unperformed": {
+              "description": "Work for this need that was not carried out, one item each with its reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or exhausted allowance, context or time. Includes discovered leads useful to this need left unread for such a reason and any analyst-supplied lead you could not check. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "needId",
+            "gap",
+            "unperformed",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+      "workingNotes": {
+        "description": "Optional notes retained for this mission's later invocations and shown back as not established facts. Never shown to the analyst; never record documentary gaps or unperformed work here.",
+        "type": "string",
+      },
+    },
+    "required": [
+      "kind",
+      "needs",
+    ],
+    "type": "object",
+  },
+  "replay": "safe",
+}
+`;

@@ -174,19 +174,25 @@ export const sourcesRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Unperformed, failed, or unknown work must be explained explicitly in unperformed; unperformed work cannot be reported as a documentary gap.",
+            "Unperformed, failed, or unknown work must be explained explicitly in unperformed; unperformed work cannot be declared as a stated documentary gap.",
     },
     sources_need_unresolved: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Each need must provide usable controlled material, a supported examined gap, or an explicit unperformed-work explanation.",
+            "Each need must provide usable controlled material, a stated examined gap, or an explicit unperformed-work explanation.",
     },
     documentary_gap_not_examined: {
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to examined material or record unperformed work.",
+            "Declare a stated gap or none_identified only when a successful nonblank discovery/search or an adopted contextual reading examined this need, or controlled material covers it. Otherwise declare not_examined and record the unperformed work.",
+    },
+    documentary_need_examined: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "This need was examined by work or controlled material, so not_examined does not describe it. State the documentary gap or declare none_identified from that examination.",
     },
     sources_need_invalid: {
         defaultKind: "refused",

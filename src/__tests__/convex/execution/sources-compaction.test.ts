@@ -2,7 +2,10 @@ import { internal } from "@convex/_generated/api";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -23,6 +26,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
                 kind: "complete",
                 needs: domain.activeWork.needs.map((need) => ({
                     needId: need.id,
+                    gap: unexaminedGapDeclaration(),
                     unperformed: [unperformedReason],
                 })),
             };
@@ -105,7 +109,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(
         preparation?.sourcesMission?.result?.needs.map(
-            ({ needId, unperformed }) => ({ needId, unperformed }),
+            ({ needId, unperformed, gap }) => ({ needId, unperformed, gap }),
         ),
     ).toEqual(proposal.needs);
     expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({

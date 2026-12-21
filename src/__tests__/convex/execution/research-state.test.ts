@@ -18,6 +18,7 @@ import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedResearchStateScenario } from "@/__tests__/setup/research-state";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import { gapDeclaration } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const scenario = (blockCode: string | undefined = "invalid_output") =>
@@ -555,8 +556,10 @@ test("large retained handoff stays on detail paths rather than expanding compact
                     needs: [
                         {
                             ...need,
-                            gap: "Retained detailed gap. ".repeat(
-                                Math.floor(MAX_OPERATION_RESULT_BYTES / 24),
+                            gap: gapDeclaration(
+                                "Retained detailed gap. ".repeat(
+                                    Math.floor(MAX_OPERATION_RESULT_BYTES / 24),
+                                ),
                             ),
                         },
                     ],
@@ -593,6 +596,43 @@ test.each([
         retainedDocumentCount,
     );
     expect(projected.summary).not.toContain("Research is complete.");
+});
+
+test("a complete handoff with a stated gap settles with limits without reading as partial material", async () => {
+    const f = await seedResearchStateScenario({
+        outcome: "complete",
+        retainedDocumentCount: 1,
+        capturedDocumentCount: 1,
+    });
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const result = preparation?.sourcesMission?.result;
+        assert(preparation?.sourcesMission && result);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                result: {
+                    ...result,
+                    needs: result.needs.map((need) => ({
+                        ...need,
+                        gap: gapDeclaration(
+                            "Only the issuer describes these steps.",
+                        ),
+                    })),
+                },
+            },
+        });
+    });
+    const context = await facts(f);
+    expect(context.research).toMatchObject({
+        sources: { outcome: "complete", phase: "completed_with_limits" },
+        summary: expect.stringContaining(
+            "Source preparation is complete with stated documentary gaps.",
+        ),
+    });
+    expect((context.research as { summary: string }).summary).not.toContain(
+        "partial material",
+    );
 });
 
 test("captured-only material keeps its qualification and membership distinct in both consumers", async () => {

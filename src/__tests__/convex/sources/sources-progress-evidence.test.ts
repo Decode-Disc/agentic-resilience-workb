@@ -7,6 +7,7 @@ import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
 
@@ -177,6 +178,7 @@ test.each([
             needs: [
                 {
                     needId: "common-context",
+                    gap: gapDeclaration(),
                     unperformed: [],
                     workRequestIds,
                 },

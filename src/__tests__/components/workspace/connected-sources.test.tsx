@@ -12,6 +12,14 @@ import type { ComponentProps } from "react";
 import { assert, beforeEach, expect, test, vi } from "vitest";
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
 import {
+    otherId,
+    overview,
+    run,
+    runId,
+    sourceId,
+    tally,
+} from "@/__tests__/setup/sources-workspace-fixtures";
+import {
     ConnectedSources,
     ProgressSourcesResult,
 } from "@/components/workspace/sources/connected-sources";
@@ -23,124 +31,12 @@ vi.mock(
             .convexReactHarness.module,
 );
 
-const runId = "run-sources" as Id<"researchRuns">;
-const sourceId = "source-annual" as Id<"sources">;
-const otherId = "source-blog" as Id<"sources">;
-type Overview = NonNullable<
-    FunctionReturnType<typeof api.sourcesWorkspace.overview>
->;
 type Row = NonNullable<
     FunctionReturnType<typeof api.sourcesWorkspace.listSources>
 >[number];
 type Reading = NonNullable<
     FunctionReturnType<typeof api.sourcesWorkspace.getSource>
 >;
-
-const tally = {
-    total: 2,
-    kinds: {
-        asserted_fact: 1,
-        attributed_argument: 1,
-        forecast: 0,
-        context: 0,
-    },
-    supported: 1,
-    conflict: 1,
-    notEstablished: 0,
-    unchecked: 0,
-    restricted: 0,
-    effectiveUses: {
-        documentary: 1,
-        attributed_argument_only: 0,
-        context_only: 0,
-        blocked: 1,
-    },
-    inspectionOnly: 1,
-};
-const unavailableAction: Overview["research"]["actions"]["resume"] = {
-    actor: "analyst_or_authorized_workbench",
-    applicable: false,
-    reason: "unavailable",
-};
-const overview: Overview = {
-    research: {
-        phase: "discovering_sources",
-        status: "running",
-        executionGeneration: 4,
-        started: true,
-        controlAvailable: true,
-        pauseReason: null,
-        pauseRequested: false,
-        approvals: { pending: [], grants: [] },
-        actions: {
-            start: { ...unavailableAction, actor: "analyst_only" },
-            pause: { ...unavailableAction, applicable: true, reason: null },
-            resume: unavailableAction,
-            continuePreparation: unavailableAction,
-            usePrepared: unavailableAction,
-        },
-        sources: null,
-        nextCapability: null,
-    },
-    researchSummary: "Research is running.",
-    currentStop: null,
-    preparationId: "prep-1" as Overview["preparationId"],
-    preparationStatus: "started",
-    missionStatus: "running",
-    materialOutcome: null,
-    questions: [
-        { id: "q1", text: "Who controls coordination?", shortLabel: "Control" },
-    ],
-    needs: [
-        {
-            id: "workflow",
-            information: "Where the platform sits in the claims workflow",
-            questionIds: ["q1"],
-            outcome: "in_progress",
-            unperformed: [],
-            documents: 1,
-            sourceIds: [sourceId],
-            contributions: 2,
-            conflicts: 1,
-        },
-        {
-            id: "context",
-            information: "Company context: segments and periods",
-            questionIds: [],
-            outcome: "in_progress",
-            unperformed: [],
-            documents: 0,
-            sourceIds: [],
-            contributions: 0,
-            conflicts: 0,
-        },
-    ],
-    collect: {
-        searchResults: 2,
-        searches: 1,
-        acquisitions: 0,
-    },
-    reading: {
-        captured: 1,
-        full: 1,
-        partial: 0,
-        unknown: 0,
-        unavailable: 0,
-        capturing: 1,
-        notCaptured: 0,
-    },
-    contributions: tally,
-    retainedContributions: tally,
-    organize: {
-        retained: 0,
-        contextOnly: 0,
-        notRetained: 0,
-        notRetainedCaptured: 0,
-        notRetainedWithoutAvailableCapture: 0,
-        excluded: 0,
-        restricted: 0,
-    },
-};
 const rows: Row[] = [
     {
         preparationId: overview.preparationId,
@@ -225,29 +121,6 @@ const reading: Reading = {
         },
     ],
     historyStatus: "available",
-};
-
-const run: ComponentProps<typeof ConnectedSources>["run"] = {
-    runId,
-    startMode: "framed",
-    sourcesProtocol: "sources_mission_v1",
-    company: null,
-    lifecycleState: "discovering_sources",
-    executionStatus: "running",
-    pauseReason: undefined,
-    coveragePreset: "balanced",
-    framingScope: null,
-    researchAngle: undefined,
-    activeCorpusRevisionId: undefined,
-    completionOutcome: undefined,
-    updatedAt: 1,
-    providerFailures: [],
-    corpusRevisionStatus: undefined,
-    canStartNewCorpusRevision: false,
-    executionGeneration: 4,
-    sourcesPhase: "collecting",
-    sourcesDecisionRequestId: null,
-    sourcesSettlementAvailable: false,
 };
 
 function renderSources(

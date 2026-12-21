@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     campaignManifestSchema,
     emptyCampaignLimits,
@@ -50,7 +50,10 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
+import {
+    sourcesTestEnvelope,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -822,6 +825,7 @@ test.each([
                         needs: state.activeWork.needs.map(
                             (need: { id: string }) => ({
                                 needId: need.id,
+                                gap: unexaminedGapDeclaration(),
                                 unperformed: [
                                     "Offline fixture ends before documentary collection.",
                                 ],

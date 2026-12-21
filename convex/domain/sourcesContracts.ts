@@ -196,9 +196,23 @@ export function retainedDocumentaryControl(
         ? output.examination.control
         : null;
 }
+/**
+ * A need's documentary gap declaration: a stated limitation scoped to the examined material, an
+ * explicit finding that none is identifiable after examination, or an explicit statement that no
+ * search or reading examined the need. It describes the need, never a technical failure or an
+ * unread lead.
+ */
+const documentaryGapDeclarationValidator = v.union(
+    v.object({
+        kind: v.literal("stated"),
+        statement: v.string(),
+    }),
+    v.object({ kind: v.literal("none_identified") }),
+    v.object({ kind: v.literal("not_examined") }),
+);
 const needOutcomeValidator = v.object({
     needId: v.string(),
-    gap: v.optional(v.string()),
+    gap: v.optional(documentaryGapDeclarationValidator),
     unperformed: v.array(v.string()),
     workRequestIds: v.array(v.id("agentOperationRequests")),
 });
@@ -605,7 +619,7 @@ export const sourcesCompletionProposalValidator = v.object({
     needs: v.array(
         v.object({
             needId: needOutcomeValidator.fields.needId,
-            gap: needOutcomeValidator.fields.gap,
+            gap: documentaryGapDeclarationValidator,
             unperformed: needOutcomeValidator.fields.unperformed,
             readRequestIds: v.optional(v.array(v.id("agentOperationRequests"))),
         }),

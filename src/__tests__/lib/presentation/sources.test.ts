@@ -3,12 +3,18 @@ import type { Id } from "@convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import { expect, test } from "vitest";
 import {
+    overview,
+    overviewNeed,
+    run,
+} from "@/__tests__/setup/sources-workspace-fixtures";
+import {
     filterSourcesRows,
     type SourcesRow,
     sortSourcesRows,
     sourcesFilterValues,
     sourcesMatrixRow,
     sourcesPhasePresentation,
+    sourcesPreparationView,
 } from "@/lib/presentation/sources";
 import { sourcesLocation, workspaceSearch } from "@/lib/workspace/navigation";
 
@@ -262,4 +268,129 @@ test("links to the former Progress view open Overview, keeping their History ali
             section: "sources",
         },
     );
+});
+
+const handedOffRun = { ...run, sourcesPhase: "completed" as const };
+
+test("the preparation summary counts prepared needs that state a gap", () => {
+    const single = sourcesPreparationView(
+        {
+            ...overview,
+            materialOutcome: "complete",
+            needs: [
+                overviewNeed({
+                    id: "insurer",
+                    gap: "Only the issuer's own statements.",
+                }),
+            ],
+        },
+        handedOffRun,
+        [],
+    );
+    expect(single.summary).toContain("1 prepared need records a gap.");
+
+    const several = sourcesPreparationView(
+        {
+            ...overview,
+            materialOutcome: "complete",
+            needs: [
+                overviewNeed({
+                    id: "insurer",
+                    gap: "Only the issuer's own statements.",
+                }),
+                overviewNeed({
+                    id: "producer",
+                    gap: "No independent producer was found.",
+                }),
+                overviewNeed({ id: "plain" }),
+                overviewNeed({ id: "empty", outcome: "gap" }),
+                overviewNeed({
+                    id: "patent",
+                    outcome: "unperformed",
+                    unperformed: ["The patent register was unreachable."],
+                }),
+            ],
+        },
+        handedOffRun,
+        [],
+    );
+    const summary = several.summary ?? "";
+    expect(summary).toContain("2 prepared needs record a gap.");
+    expect(summary.indexOf("found no usable public document")).toBeLessThan(
+        summary.indexOf("record a gap"),
+    );
+    expect(summary.indexOf("record a gap")).toBeLessThan(
+        summary.indexOf("unperformed work"),
+    );
+
+    const none = sourcesPreparationView(
+        {
+            ...overview,
+            materialOutcome: "complete",
+            needs: [overviewNeed({ id: "plain" })],
+        },
+        handedOffRun,
+        [],
+    );
+    expect(none.summary).not.toContain("a gap");
+});
+
+test("a shared gap statement is never the stop reason, while a shared unperformed note is", () => {
+    const sharedGap = "Only the issuer's own statements describe these steps.";
+    const sharedNote = "The patent register was unreachable.";
+    const view = sourcesPreparationView(
+        {
+            ...overview,
+            materialOutcome: "complete",
+            needs: [
+                overviewNeed({ id: "a", gap: sharedGap }),
+                overviewNeed({ id: "b", gap: sharedGap }),
+                overviewNeed({
+                    id: "c",
+                    outcome: "unperformed",
+                    unperformed: [sharedNote],
+                }),
+                overviewNeed({
+                    id: "d",
+                    outcome: "unperformed",
+                    unperformed: [sharedNote],
+                }),
+            ],
+        },
+        handedOffRun,
+        [],
+    );
+    expect(view.stop).toBe(sharedNote);
+    expect(view.handoffNote).toBeUndefined();
+    // The gap stays readable as the need's own detail, without a handoff prefix.
+    expect(view.needs.find((need) => need.id === "a")?.detail).toBe(sharedGap);
+});
+
+test("only prepared material with a stated gap carries a stated-gap mark", () => {
+    const view = sourcesPreparationView(
+        {
+            ...overview,
+            materialOutcome: "complete",
+            needs: [
+                overviewNeed({
+                    id: "prepared",
+                    gap: "Only the issuer's own statements.",
+                }),
+                overviewNeed({ id: "blank", gap: "  " }),
+                overviewNeed({ id: "plain" }),
+                overviewNeed({
+                    id: "gap",
+                    outcome: "gap",
+                    gap: "Nothing public was found.",
+                }),
+            ],
+        },
+        handedOffRun,
+        [],
+    );
+    const byId = new Map(view.needs.map((need) => [need.id, need]));
+    expect(byId.get("prepared")?.statedGap).toBe(true);
+    expect(byId.get("blank")?.statedGap).toBeUndefined();
+    expect(byId.get("plain")?.statedGap).toBeUndefined();
+    expect(byId.get("gap")?.statedGap).toBeUndefined();
 });

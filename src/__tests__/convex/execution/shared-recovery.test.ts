@@ -9,7 +9,10 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -31,7 +34,13 @@ async function refusedProposal(
     const response = {
         kind: "complete" as const,
 
-        needs: [{ needId: "nonexistent", unperformed: [text] }],
+        needs: [
+            {
+                needId: "nonexistent",
+                gap: unexaminedGapDeclaration(),
+                unperformed: [text],
+            },
+        ],
     };
     const result = await f.t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
@@ -256,6 +265,7 @@ test("Sources correction identifies the affected need with its exact domain iden
             needs: data.needs.map((need) => ({
                 needId: need.id,
 
+                gap: unexaminedGapDeclaration(),
                 unperformed: [],
             })),
         },
@@ -325,6 +335,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
                     needs: [
                         {
                             needId: "invented",
+                            gap: unexaminedGapDeclaration(),
                             unperformed: ["REFUSED-PROPOSAL-TO-RECOVER"],
                         },
                     ],
@@ -336,6 +347,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
                 needs: state.activeWork.needs.map((need) => ({
                     needId: need.id,
 
+                    gap: unexaminedGapDeclaration(),
                     unperformed: [
                         "No controlled contributions were prepared in this simulated recovery.",
                     ],

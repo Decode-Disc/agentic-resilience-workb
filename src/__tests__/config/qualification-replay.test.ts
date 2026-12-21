@@ -390,7 +390,102 @@ test("classifies passed, failed, tool_call, refused and probe samples and sends 
     expect(calls[4]?.body).toEqual(expectedProbe);
 });
 
-test.each([
+test("edits a tool's parameter schema through its exact JSON text and sends the parsed schema", async () => {
+    const fixture = makeFixture();
+    writeSpec(
+        fixture,
+        baseSpec(fixture, {
+            samples: 1,
+            variants: [
+                { id: "original", edits: [] },
+                {
+                    id: "required-field",
+                    edits: [
+                        {
+                            toolParameters: "request_approval",
+                            replace: '"properties":{}',
+                            with: '"properties":{"reason":{"type":"string"}},"required":["reason"]',
+                        },
+                    ],
+                },
+            ],
+        }),
+    );
+    const { calls, fetchFn } = queueFetch([
+        textResponse("Ready."),
+        toolResponse("request_approval"),
+    ]);
+    await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+
+    const expected = structuredClone(fixture.retained);
+    const tool = (expected.tools as Array<{ function: object }>)[0];
+    if (!tool) throw new Error("fixture tool missing");
+    Object.assign(tool.function, {
+        parameters: {
+            type: "object",
+            properties: { reason: { type: "string" } },
+            required: ["reason"],
+        },
+    });
+    expect(calls[0]?.body).toEqual(fixture.retained);
+    expect(calls[1]?.body).toEqual(expected);
+});
+
+type RefusalCase = {
+    name: string;
+    description?: string;
+    spec: (fixture: Fixture) => Record<string, unknown>;
+    match: RegExp;
+    cause?: ErrorConstructor;
+};
+
+const refusalCases: RefusalCase[] = [
+    {
+        name: "parameter edit producing invalid JSON",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                toolParameters: "request_approval",
+                                replace: '"properties":{}',
+                                with: '"properties":{',
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /parameters.*JSON object/i,
+        cause: SyntaxError,
+    },
+    {
+        name: "parameter edit producing a non-object JSON value",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                toolParameters: "request_approval",
+                                replace: '{"type":"object","properties":{}}',
+                                with: "[]",
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /parameters.*JSON object/i,
+    },
     {
         name: "missing original variant",
         spec: (fixture: Fixture) =>
@@ -438,22 +533,30 @@ test.each([
             }),
         match: /exactly once|absent|not found/i,
     },
-])("refuses before dispatch with zero fetch calls: $name", async ({
+];
+
+test.each(
+    refusalCases,
+)("refuses before dispatch with zero fetch calls: $name", async ({
     description,
     spec,
     match,
+    cause,
 }) => {
     const fixture = makeFixture(description);
     writeSpec(fixture, spec(fixture));
     const { calls, fetchFn } = queueFetch([textResponse("must not run")]);
-    await expect(
-        runReplay(fixture.specPath, {
-            fetch: fetchFn,
-            lookupModel: goodLookup,
-            apiKey: "test-key",
-            log: () => {},
-        }),
-    ).rejects.toThrow(match);
+    const run = runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+    await expect(run).rejects.toThrow(match);
+    if (cause)
+        await expect(run).rejects.toMatchObject({
+            cause: expect.any(cause),
+        });
     expect(calls).toHaveLength(0);
 });
 

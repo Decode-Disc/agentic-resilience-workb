@@ -475,7 +475,9 @@ export const overview = query({
                       : outcome.contributions.length
                         ? ("prepared" as const)
                         : ("gap" as const),
-                ...(outcome?.gap ? { gap: outcome.gap } : {}),
+                ...(outcome?.gap?.kind === "stated"
+                    ? { gap: outcome.gap.statement }
+                    : {}),
                 unperformed: outcome?.unperformed ?? [],
                 documents: outcome
                     ? new Set(

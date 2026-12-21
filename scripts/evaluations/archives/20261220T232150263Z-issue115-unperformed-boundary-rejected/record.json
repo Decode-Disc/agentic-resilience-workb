@@ -1,0 +1,147 @@
+{
+    "schemaVersion": 1,
+    "id": "20261220T232150263Z-issue115-unperformed-boundary-rejected",
+    "createdAt": "2026-12-20T23:21:50.263Z",
+    "git": {
+        "head": "62a34f5c2fffbc98a2a77aa0cbf96936fae3ae2c",
+        "dirty": true
+    },
+    "sources": [
+        {
+            "origin": "/home/abdwhb/projects/decoding-discontinuity/worktrees/agentic-resilience-workbench-proto/humble-stork/agentic-resilience-workbench-proto/scripts/evaluations/qualification/replay.ts",
+            "archivePath": "repository/scripts/evaluations/qualification/replay.ts"
+        },
+        {
+            "origin": "/home/abdwhb/.cache/workbench-evaluations/glossary-vocabulary-20261219/launch-live-c/lots/lot-1/replays/issue115-unperformed-boundary",
+            "archivePath": "external/replay"
+        }
+    ],
+    "files": [
+        {
+            "path": "external/replay/original/0.sse",
+            "bytes": 178872,
+            "sha256": "daae58c9c1c296cb4fe6e54708409dbeac841580cf59525557a3f4d02d9afeb3"
+        },
+        {
+            "path": "external/replay/original/1.sse",
+            "bytes": 191176,
+            "sha256": "30a823d0a0581c0ee6ec9ab4b7a6a04a9343be92dc56262b07713709ea76af86"
+        },
+        {
+            "path": "external/replay/original/2.sse",
+            "bytes": 278266,
+            "sha256": "e2a19444487a10639954315ca01625ed9074bf24f5c84f5e1d8283c4f81229a4"
+        },
+        {
+            "path": "external/replay/original/3.sse",
+            "bytes": 207707,
+            "sha256": "6afc89342e0ecce90ef9c9d5c3f8e8c81d7fe8c7604b5119de67b8694145e7bc"
+        },
+        {
+            "path": "external/replay/original/4.sse",
+            "bytes": 264146,
+            "sha256": "8fbb425bc7babe198639b1c35d8116e21bd1298809293b1811f3532670d5931a"
+        },
+        {
+            "path": "external/replay/original/5.sse",
+            "bytes": 137747,
+            "sha256": "73f2a252ca9c8e5c80697715a2f91cd5096ef650d96668e267a748454b0e5691"
+        },
+        {
+            "path": "external/replay/original/6.sse",
+            "bytes": 96844,
+            "sha256": "84be04ccfa94849ba0837c1f6b6dfbc3ecb23767db77bf3751ae937b04a18ea2"
+        },
+        {
+            "path": "external/replay/original/7.sse",
+            "bytes": 163863,
+            "sha256": "510b230be520eaf1dd9b085733d433243284cb263895c0405c9f97c396adc1d8"
+        },
+        {
+            "path": "external/replay/original/8.sse",
+            "bytes": 221687,
+            "sha256": "fc427ad5b6d0be2eca403a90da1ed9e6a7c549bc375477484e8a1d284584f426"
+        },
+        {
+            "path": "external/replay/original/9.sse",
+            "bytes": 127710,
+            "sha256": "25a01f98b9a1a315294129d6048e380651e7399d649fb7331f4e7fa2c0a128a6"
+        },
+        {
+            "path": "external/replay/progress.jsonl",
+            "bytes": 13068,
+            "sha256": "65ea2fb99735d5e23dac938e4948c723ae03709575f7f934dd38db70dfaa7955"
+        },
+        {
+            "path": "external/replay/protocol.json",
+            "bytes": 394,
+            "sha256": "c8cf02e72183180dd44708c550ad8907e9d8dc73b5029be9e1f3de3afb21cda9"
+        },
+        {
+            "path": "external/replay/required-unperformed/0.sse",
+            "bytes": 290011,
+            "sha256": "900de5d0a428313fea0cc70a29845f9989109c963da9da8c3f5526cec3ebd3fb"
+        },
+        {
+            "path": "external/replay/required-unperformed/1.sse",
+            "bytes": 157505,
+            "sha256": "28ff2de4ae2f69a6bb587b3b47d29df02dcbf726be370f23f38d8e681ea07f83"
+        },
+        {
+            "path": "external/replay/required-unperformed/2.sse",
+            "bytes": 145412,
+            "sha256": "00819d148de57cc2d6ee3cd031c40e45cbc5658f48f38ef36f68609c7acac17c"
+        },
+        {
+            "path": "external/replay/required-unperformed/3.sse",
+            "bytes": 121254,
+            "sha256": "1bfee4d7062bcdc30454e34d0897dd6c5b4ac8c150499e7dc5e2e284f7403831"
+        },
+        {
+            "path": "external/replay/required-unperformed/4.sse",
+            "bytes": 130583,
+            "sha256": "c97b05b5e6fcece8285520ae020c7dcea445bc2cd0067b2edeaee130a2f081c2"
+        },
+        {
+            "path": "external/replay/required-unperformed/5.sse",
+            "bytes": 153472,
+            "sha256": "c6013f4d866f1cef7113d24309f5b1e077ad1185eb6b1e61b462589e8b42a056"
+        },
+        {
+            "path": "external/replay/required-unperformed/6.sse",
+            "bytes": 192382,
+            "sha256": "6037dbd5518a94a89832a8d189bf576910681fcae1e63b32afba4ae64ef2e535"
+        },
+        {
+            "path": "external/replay/required-unperformed/7.sse",
+            "bytes": 101652,
+            "sha256": "e00b8a7362a50281383b69324aeb7e904ae47fb845380e4f2b9e086e71e2f6a5"
+        },
+        {
+            "path": "external/replay/required-unperformed/8.sse",
+            "bytes": 86579,
+            "sha256": "d1c321399fec728c44cb914f0168fcd0743daa9ff77df5ef1ee16c7d5d6541c3"
+        },
+        {
+            "path": "external/replay/required-unperformed/9.sse",
+            "bytes": 122732,
+            "sha256": "64adc2d153cccf2da563aac4a972ec78c641ca695c32b3db4bcf321d0f0bdd0e"
+        },
+        {
+            "path": "external/replay/result.json",
+            "bytes": 6548,
+            "sha256": "261c89883983c4b07b3da0fc1072340a05c194755f701f1905d818bceb592eb3"
+        },
+        {
+            "path": "repository/scripts/evaluations/qualification/replay.ts",
+            "bytes": 28380,
+            "sha256": "9edc8de824744fb7940970a2720dc5ac945fdb4410ec04636daf49040cc4615a"
+        }
+    ],
+    "archive": {
+        "path": "/home/abdwhb/.local/share/agentic-resilience-workbench/evaluation-archives/20261220T232150263Z-issue115-unperformed-boundary-rejected.tar.gz",
+        "bytes": 156077,
+        "sha256": "66810c8b9671838ad0f985c8edc57e0bf54b23d822874f87620150f5bd8d4251"
+    },
+    "verification": "restored_and_verified"
+}

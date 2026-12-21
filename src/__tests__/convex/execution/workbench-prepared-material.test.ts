@@ -7,7 +7,10 @@ import {
     claimFixturePiLease,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -38,7 +41,7 @@ async function preparedConversation(control = false) {
                 needs: [
                     {
                         needId: "common-context",
-                        gap: fullGap,
+                        gap: gapDeclaration(fullGap),
                         unperformed: [unperformed],
                         readRequestIds: [f.readRequestId],
                     },
@@ -160,7 +163,10 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
     expect(JSON.parse(outcome.valueJson)).toMatchObject({
         preparationId: f.preparationId,
         need: { id: "common-context" },
-        outcome: { gap: fullGap, unperformed: [unperformed] },
+        outcome: {
+            gap: gapDeclaration(fullGap),
+            unperformed: [unperformed],
+        },
         nextCapability: "investigation_unavailable",
     });
 });
@@ -388,7 +394,9 @@ test("a changed documentary limitation invalidates Workbench facts even when its
                     ...result,
                     needs: result.needs.map((need) => ({
                         ...need,
-                        gap: `${fullGap} A newly identified limitation affects the proposed use.`,
+                        gap: gapDeclaration(
+                            `${fullGap} A newly identified limitation affects the proposed use.`,
+                        ),
                     })),
                 },
             },
@@ -442,7 +450,7 @@ test.each([
                         ...result,
                         needs: result.needs.map((need) => ({
                             ...need,
-                            gap: "x".repeat(65_536),
+                            gap: gapDeclaration("x".repeat(65_536)),
                         })),
                     },
                 },
@@ -485,7 +493,7 @@ test.each([
                         ...result,
                         needs: result.needs.map((need) => ({
                             ...need,
-                            gap: "A changed result.",
+                            gap: gapDeclaration("A changed result."),
                         })),
                     },
                 },
