@@ -2,12 +2,14 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { withWebsiteTimeout } from "@convex/companyResolution";
 import { WEBSITE_RESOLVER_VERSION } from "@convex/integrations/websiteResolver";
+import { COMPANY_WEBSITE_CACHE_TTL_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import { simulateWikidata } from "@/__tests__/setup/wikidata";
 
 const { exaSearch } = vi.hoisted(() => ({ exaSearch: vi.fn() }));
 
@@ -59,21 +61,6 @@ async function createSession(t: ReturnType<typeof convexTest>) {
         ctx.db.insert("users", { isAnonymous: true }),
     );
     return t.withIdentity({ subject: `${userId}|website-enrichment` });
-}
-
-/** Answers the Wikidata lookup offline; an unrouted request is a test error. */
-function simulateWikidata(
-    responseFor: (url: string) => Response | undefined = () => undefined,
-) {
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL | Request) => {
-            const url = String(input);
-            if (!url.startsWith("https://www.wikidata.org/"))
-                throw new Error(`Unexpected network request in test: ${url}`);
-            return responseFor(url) ?? new Response("", { status: 404 });
-        }),
-    );
 }
 
 function mockSecCompanyIndex() {
@@ -418,6 +405,69 @@ test("persists the Wikidata main site and its provider call instead of searching
         websiteUrl: "https://www.cccis.com/",
         websiteUrlSource: "wikidata",
     });
+});
+
+test("does not replay a stale cached website after a failed Wikidata attempt", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "main",
+                url: "https://www.nvidia.com/",
+                title: "NVIDIA",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 1,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const userId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const session = t.withIdentity({ subject: `${userId}|website-enrichment` });
+    await t.run(async (ctx) => {
+        await ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "NVIDIA Corporation",
+            ticker: "NVDA",
+            exchange: "NASDAQ",
+            websiteUrl: "https://nvidia.cn/",
+            websiteUrlSource: "exa",
+            websiteResolvedAt: Date.now(),
+            canonicalizedAt: 1,
+        });
+        await ctx.db.insert("providerCalls", {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey: `company:1818201:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${Math.floor(Date.now() / COMPANY_WEBSITE_CACHE_TTL_MS)}`,
+            status: "failed",
+            attempt: 1,
+            errorCode: "missing",
+            createdAt: Date.now(),
+        });
+    });
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.nvidia.com/",
+            websiteUrlSource: "exa",
+        },
+    });
+    expect(exaSearch).toHaveBeenCalledOnce();
 });
 
 test("resolves a Wikidata website when Exa is not configured", async () => {

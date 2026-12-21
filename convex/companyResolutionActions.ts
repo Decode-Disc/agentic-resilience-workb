@@ -287,13 +287,17 @@ async function resolveWikidataWebsiteForCompany(
             internal.companyResolution.getWebsiteCacheByCik,
             { cik: company.cik },
         );
-        return replayedCache
-            ? {
-                  url: replayedCache.websiteUrl,
-                  source: (replayedCache.websiteUrlSource ??
-                      "wikidata") as WebsiteSource,
-              }
-            : null;
+        // A stale entry must not short-circuit the corrected search.
+        if (
+            !replayedCache ||
+            replayedCache.websiteResolverVersion !== WEBSITE_RESOLVER_VERSION
+        )
+            return null;
+        return {
+            url: replayedCache.websiteUrl,
+            source: (replayedCache.websiteUrlSource ??
+                "wikidata") as WebsiteSource,
+        };
     }
     const startedAt = Date.now();
     try {
@@ -414,7 +418,8 @@ async function resolveWebsiteForCompany(
             internal.companyResolution.getWebsiteCacheByCik,
             { cik: company.cik },
         );
-        return replayedCache
+        return replayedCache?.websiteResolverVersion ===
+            WEBSITE_RESOLVER_VERSION
             ? {
                   url: replayedCache.websiteUrl,
                   source: (replayedCache.websiteUrlSource ??
