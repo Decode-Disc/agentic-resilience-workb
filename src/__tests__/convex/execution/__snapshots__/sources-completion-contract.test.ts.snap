@@ -30,7 +30,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                       "type": "string",
                     },
                     "statement": {
-                      "description": "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a lead you did not read: unread leads are unperformed work.",
+                      "description": "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
                       "type": "string",
                     },
                   },
@@ -84,7 +84,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
               "type": "array",
             },
             "unperformed": {
-              "description": "Work for this need that was not carried out, one item each with its reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or exhausted allowance, context or time. Includes discovered leads useful to this need left unread for such a reason and any analyst-supplied lead you could not check. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst supplied, or asked for by link or by name, that was not opened; when no operation recorded a reason, say only that it was not opened. Never include any other search result you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
               "items": {
                 "type": "string",
               },

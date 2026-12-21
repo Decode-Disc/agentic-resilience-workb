@@ -1,8 +1,10 @@
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import {
     completeSources,
     reconstructQualification,
 } from "@convex/domain/sources";
+import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -18,6 +20,18 @@ afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
 });
+
+/** The large observed-link payload shared by the capacity scenarios. */
+function largeObservedDestinations() {
+    return extractObservedDestinations(
+        Array.from(
+            { length: 64 },
+            (_, i) =>
+                `<a href="https://example.com/${i}/${"a".repeat(1990)}">Guide</a>`,
+        ).join("\n"),
+        "https://example.com",
+    );
+}
 
 test.each([
     { needCount: 6, distinct: false, large: false },
@@ -58,14 +72,7 @@ test.each([
             ...passageValue
         } = f.passage;
         if (large) {
-            captureValue.observedDestinations = extractObservedDestinations(
-                Array.from(
-                    { length: 64 },
-                    (_, i) =>
-                        `<a href="https://example.com/${i}/${"a".repeat(1990)}">Guide</a>`,
-                ).join("\n"),
-                "https://example.com",
-            );
+            captureValue.observedDestinations = largeObservedDestinations();
             await ctx.db.patch(f.captureId, {
                 observedDestinations: captureValue.observedDestinations,
             });
@@ -421,4 +428,81 @@ test.each([
             }),
         ).toMatchObject({ kind: "success" });
     }
+}, 90_000);
+
+test("the Research partner context stays ready and lists only unopened documents beside 48 large committed captures", async () => {
+    const f = await seedCapturedSources();
+    const unopened = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const source = await ctx.db.get(f.sourceId);
+        const capture = await ctx.db.get(f.captureId);
+        assert(preparation?.sourcesMission && source && capture);
+        const {
+            _id: _sourceId,
+            _creationTime: _sourceTime,
+            ...sourceValue
+        } = source;
+        const {
+            _id: _captureId,
+            _creationTime: _captureTime,
+            ...captureValue
+        } = capture;
+        const observedDestinations = largeObservedDestinations();
+        await ctx.db.patch(f.captureId, { observedDestinations });
+        const captureIds = [f.captureId];
+        for (let i = 1; i < 48; i++) {
+            const sourceId = await ctx.db.insert("sources", {
+                ...sourceValue,
+                canonicalUrl: `https://example.com/large-${i}`,
+            });
+            captureIds.push(
+                await ctx.db.insert("sourceCaptures", {
+                    ...captureValue,
+                    sourceId,
+                    captureKey: `large-${i}`,
+                    observedDestinations,
+                }),
+            );
+        }
+        const unopened: Id<"sources">[] = [];
+        for (let i = 0; i < 4; i++)
+            unopened.push(
+                await ctx.db.insert("sources", {
+                    ...sourceValue,
+                    canonicalUrl: `https://example.com/unopened-${i}`,
+                }),
+            );
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: { ...preparation.sourcesMission, captureIds },
+        });
+        return unopened;
+    });
+    await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(
+                        "The examined search left no controlled contribution.",
+                    ),
+                    unperformed: [],
+                    workRequestIds: [f.readRequestId],
+                },
+            ],
+        }),
+    );
+    const facts = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        return readWorkbenchFacts(ctx, run);
+    });
+    assert(facts.kind === "ready");
+    const unread = (
+        facts.context.documentaryPreparation as
+            | { unreadSearchResults: { sourceId: string }[] }
+            | undefined
+    )?.unreadSearchResults;
+    expect(unread?.map((entry) => entry.sourceId)).toEqual(unopened);
 }, 90_000);

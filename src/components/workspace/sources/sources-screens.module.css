@@ -134,6 +134,42 @@
 .preparationNote {
     @apply m-[0];
 }
+/* Documents found but never read: a bounded list that never stretches the stage panel. */
+.unreadList {
+    @apply m-[0] flex list-none flex-col gap-[2px] pt-[2px] pb-[6px] pl-[20px];
+    max-height: 15rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.unreadCount {
+    @apply shrink-0 text-muted-foreground tabular-nums;
+}
+.unreadItem {
+    @apply min-w-[0];
+}
+.unreadLink {
+    @apply flex flex-wrap items-baseline gap-x-[8px] gap-y-[2px] radius-8 py-[6px] pr-[6px] text-[13.5px] leading-[20px] no-underline;
+}
+.unreadLink:hover {
+    @apply bg-foreground/4;
+}
+.unreadLink:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply -outline-offset-[2px];
+}
+.unreadTitle {
+    @apply min-w-[0] font-medium;
+    overflow-wrap: anywhere;
+}
+.unreadDate {
+    @apply shrink-0 text-[12.5px] text-muted-foreground tabular-nums;
+}
+.unreadIcon {
+    @apply inline-flex shrink-0 self-center text-muted-foreground;
+}
+.unreadAction {
+    @apply ml-[20px] mb-[8px] h-auto p-[0] text-[13px] font-medium;
+}
 /* The handed-off outcome in one statement directly under the stage title. */
 .stageSummary {
     @apply -mt-[10px] flex flex-col gap-[4px] max-w-[68ch];

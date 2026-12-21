@@ -123,6 +123,44 @@ const reading: Reading = {
     historyStatus: "available",
 };
 
+const unreadSearchResults: (typeof overview)["unreadSearchResults"] = [
+    {
+        sourceId,
+        title: "Form 10-K · FY2025",
+        url: "https://www.sec.gov/annual",
+        publishedAt: Date.UTC(2026, 8, 11),
+    },
+    {
+        sourceId: otherId,
+        title: "Industry blog post",
+        url: "https://blog.example.com/post",
+    },
+    {
+        // Same month as the 10-K, a different day: a month-and-year label could not tell them apart.
+        sourceId: "source-third" as Id<"sources">,
+        title: "Form 8-K · current report",
+        url: "https://www.sec.gov/current",
+        publishedAt: Date.UTC(2026, 8, 24),
+    },
+];
+
+function renderPreparation(
+    props: Partial<ComponentProps<typeof ProgressSourcesResult>> = {},
+) {
+    const onOpenSource = vi.fn();
+    const onOpenUnreadDocuments = vi.fn();
+    render(
+        <ProgressSourcesResult
+            runId={runId}
+            run={{ ...run, sourcesPhase: "completed" }}
+            onOpenSource={onOpenSource}
+            onOpenUnreadDocuments={onOpenUnreadDocuments}
+            {...props}
+        />,
+    );
+    return { onOpenSource, onOpenUnreadDocuments };
+}
+
 function renderSources(
     props: Partial<ComponentProps<typeof ConnectedSources>> = {},
 ) {
@@ -320,6 +358,87 @@ test("the Progress Sources result accounts for every search result and names con
     expect(screen.queryByText("Excluded")).toBeNull();
     expect(screen.queryByText(/Planned discovery|full reading/i)).toBeNull();
     expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("the Progress Sources result lists the documents found but not read", () => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        materialOutcome: "partial",
+        reading: { ...overview.reading, notCaptured: 9 },
+        unreadSearchResults,
+    });
+    const { onOpenUnreadDocuments } = renderPreparation();
+    const trigger = screen.getByRole("button", { name: /Found, not read.*3/ });
+    expect(trigger.tagName).toBe("BUTTON");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    // A native button opens on Enter or Space; jsdom applies no key default, so the test dispatches
+    // the key and then the activation a browser would produce for it.
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const list = screen.getByRole("list", {
+        name: "Documents found but not read",
+    });
+    const annual = within(list).getByRole("link", {
+        name: /Form 10-K · FY2025.*Sep 11, 2026.*opens in a new tab/,
+    });
+    expect(annual.getAttribute("href")).toBe("https://www.sec.gov/annual");
+    expect(annual.getAttribute("target")).toBe("_blank");
+    // Read as a UTC calendar date: a local formatter west of UTC would say Sep 23 here.
+    expect(
+        within(list).getByRole("link", {
+            name: /Form 8-K · current report.*Sep 24, 2026.*opens in a new tab/,
+        }),
+    ).toBeTruthy();
+    const blog = within(list).getByRole("link", {
+        name: /Industry blog post.*opens in a new tab/,
+    });
+    // A missing date renders nothing rather than a placeholder.
+    expect(blog.textContent?.replace("(opens in a new tab)", "").trim()).toBe(
+        "Industry blog post",
+    );
+    expect(within(list).queryByText(/no date|unknown|n\/a/i)).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Open documents not captured" }),
+    );
+    expect(onOpenUnreadDocuments).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toMatch(
+        /not_captured|unreadSearchResults/,
+    );
+});
+
+test("the found-not-read line is absent when nothing was left unread", () => {
+    renderPreparation();
+    expect(
+        screen.queryByRole("button", { name: /Found, not read/ }),
+    ).toBeNull();
+});
+
+test("the found-not-read count follows the listed documents, not the not-captured reading total", () => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        reading: { ...overview.reading, notCaptured: 42 },
+        unreadSearchResults: unreadSearchResults.slice(0, 1),
+    });
+    renderPreparation();
+    expect(
+        screen.getByRole("button", { name: /Found, not read.*1/ }),
+    ).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /Found, not read.*42/ }),
+    ).toBeNull();
+});
+
+test("the found-not-read action is omitted when the route supplies no library callback", () => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        unreadSearchResults,
+    });
+    renderPreparation({ onOpenUnreadDocuments: undefined });
+    fireEvent.click(screen.getByRole("button", { name: /Found, not read.*3/ }));
+    expect(
+        screen.queryByRole("button", { name: "Open documents not captured" }),
+    ).toBeNull();
 });
 
 test("the matrix keeps reading, documentary contributions and selection separate", () => {

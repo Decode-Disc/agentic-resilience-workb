@@ -73,6 +73,7 @@ import {
 } from "./savedMaterialAgentOperations";
 import { documentaryReference } from "./savedMaterialOperations";
 import { SOURCES_TOOL_GUIDANCE_VERSION } from "./savedMaterialScope";
+import { captureAvailability } from "./sourceCaptureState";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
@@ -83,8 +84,11 @@ import { SourceReviewReads } from "./sourceReviewReads";
 import {
     coveragePresetGuidance,
     DISCOVERY_FOCUS_GUIDANCE,
+    foundForNeedIds,
+    latestCommittedCapturesBySource,
     prepareSourcesMaterial,
     projectSourcesPreparationProgress,
+    readAdmittedCaptures,
     readEngagedSourcesWork,
     requireSourcesPreparation,
     sourcesCompletionAccounting,
@@ -247,7 +251,7 @@ const sourcesAuthorityInstructions = [
     "Select a contribution to correct by its observed identity. The harness binds qualification and contribution versions from this invocation's observed state. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap.",
     `Use ${CONSULT_MISSION_STATE} for retained history. Required state and current documentary requests are in activeWork. Complete with one semantic outcome for every need, preserving unperformed work explicitly. The system supplies the admitted need-list revision and mandatory work accounting.`,
     `Your gap and unperformed-work explanations are documentary assessments, not verified execution facts. Use activeWork.allowance and recorded operation outcomes for technical limits. The searches allowance applies to ${DISCOVER_SOURCES_FOR_NEED}, not saved-material reading. Distinguish an operation's success from the effective permitted uses of its contributions; inspection-only material cannot support another proposition.`,
-    "Read a discovered lead useful to a need while allowance, context and time remain, and check every analyst-supplied lead even if it may prove a false lead.",
+    "activeWork.searchResults states for each document the needs whose search first found it (foundForNeedIds, empty when no search of this preparation found it) and whether it was opened (capture). Use these facts instead of inferring them from counts. Open the search results useful to a need while the recorded allowance permits, and check every document the analyst supplied or asked for, even if it may prove unhelpful. The system lists the search results left unread for the analyst; do not report or justify them.",
 ];
 const modelQualificationInput = qualificationSubmissionInput
     .omit("expectedTaskId")
@@ -360,13 +364,13 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].gap":
             "Required declaration for this need: a stated gap or none_identified after examination, or not_examined when no search or reading examined it.",
         "needs[].gap|0.statement":
-            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a lead you did not read: unread leads are unperformed work.",
+            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
         "needs[].gap|1":
             "Only after this need was examined, when the examined material leaves no documentary gap you can identify.",
         "needs[].gap|2":
             "Only when no search or reading examined this need; record why in unperformed.",
         "needs[].unperformed":
-            "Work for this need that was not carried out, one item each with its reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or exhausted allowance, context or time. Includes discovered leads useful to this need left unread for such a reason and any analyst-supplied lead you could not check. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst supplied, or asked for by link or by name, that was not opened; when no operation recorded a reason, say only that it was not opened. Never include any other search result you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
         "needs[].readRequestIds": `Requests of ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} that actually examined this need and help substantiate a stated gap; never discovery, acquisition or control requests.`,
         workingNotes: `${WORKING_NOTES_GUIDANCE} Never shown to the analyst; never record documentary gaps or unperformed work here.`,
     },
@@ -701,6 +705,10 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                 referencesComplete: readingReferences.readingReferencesComplete,
             },
         });
+        // The progress projection has already loaded every admitted capture through `reads`.
+        const latestCommitted = latestCommittedCapturesBySource(
+            await readAdmittedCaptures(reads, run._id, state.data.captureIds),
+        );
         return {
             kind: "ready",
             context: {
@@ -779,19 +787,41 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                     ...readingReferences,
                     restrictedContributions: state.data.restrictedContributions,
                     allowance: sourcesResourceStatus(state.data),
-                    searchResults: searchResults.map((searchResult) => ({
-                        sourceId: searchResult._id,
-                        ...modelSourceDocumentMetadata(
-                            documentMetadata(searchResult),
-                        ),
-                        canonicalUrl: searchResult.canonicalUrl,
-                        family: searchResult.origin,
-                        category: searchResult.category,
-                        acquisitionReference: documentaryReference({
-                            issuer: "source",
-                            sourceId: searchResult._id,
+                    searchResults: await Promise.all(
+                        searchResults.map(async (searchResult) => {
+                            const committed = latestCommitted.get(
+                                searchResult._id,
+                            );
+                            return {
+                                sourceId: searchResult._id,
+                                ...modelSourceDocumentMetadata(
+                                    documentMetadata(searchResult),
+                                ),
+                                canonicalUrl: searchResult.canonicalUrl,
+                                family: searchResult.origin,
+                                category: searchResult.category,
+                                acquisitionReference: documentaryReference({
+                                    issuer: "source",
+                                    sourceId: searchResult._id,
+                                }),
+                                foundForNeedIds: foundForNeedIds(
+                                    state.data.work,
+                                    searchResult,
+                                ),
+                                capture: captureAvailability(
+                                    committed
+                                        ? {
+                                              committed,
+                                              capturing: false,
+                                              unavailable: false,
+                                          }
+                                        : await reads.captureState(
+                                              searchResult._id,
+                                          ),
+                                ),
+                            };
                         }),
-                    })),
+                    ),
                 },
             },
         };

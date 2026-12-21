@@ -9,6 +9,11 @@ import {
     unionDateEvidence,
 } from "@convex/domain/documentDates";
 import { stableStringify } from "@convex/domain/sourcePassages";
+import {
+    documentMetadata,
+    modelSourceDocumentMetadata,
+    modelSourceDocumentMetadataValidator,
+} from "@convex/domain/sourceRetrievalPolicy";
 import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import {
     readSourcesReplay,
@@ -19,7 +24,7 @@ import {
     simulatedSourceSearchResult,
     sourcesSimulationEnabled,
 } from "@convex/sourcesSimulation";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import {
     mergeRunCompanyMetadata,
@@ -47,6 +52,13 @@ const searchResultValidator = v.object({
     discoveryQueryIndex: v.optional(v.number()),
 });
 
+const persistedSearchDocumentValidator = v.object({
+    sourceId: v.id("sources"),
+    status: v.union(v.literal("new"), v.literal("already_known")),
+    url: v.string(),
+    ...modelSourceDocumentMetadataValidator.fields,
+});
+
 export const persistSearchResults = internalMutation({
     args: {
         runId: v.id("researchRuns"),
@@ -55,6 +67,8 @@ export const persistSearchResults = internalMutation({
         executionGeneration: v.number(),
         operationKey: v.string(),
         operationEpoch: v.optional(v.number()),
+        /** The operation request whose search first added these documents, when a request owns the call. */
+        foundByRequestId: v.optional(v.id("agentOperationRequests")),
         searchResults: v.array(searchResultValidator),
         providerCompletion: v.optional(
             v.object({
@@ -70,7 +84,12 @@ export const persistSearchResults = internalMutation({
             }),
         ),
     },
-    returns: v.object({ inserted: v.number(), total: v.number() }),
+    returns: v.object({
+        inserted: v.number(),
+        total: v.number(),
+        notAdded: v.number(),
+        documents: v.array(persistedSearchDocumentValidator),
+    }),
     handler: async (ctx, args) => {
         const run = await ctx.db.get(args.runId);
         const revision = await ctx.db.get(args.corpusRevisionId);
@@ -85,6 +104,15 @@ export const persistSearchResults = internalMutation({
             revision.status !== "draft"
         ) {
             throw new Error("Research execution is no longer active");
+        }
+        if (args.foundByRequestId) {
+            const request = await ctx.db.get(args.foundByRequestId);
+            if (
+                !request ||
+                request.runId !== run._id ||
+                !args.operationKey.split(":").includes(args.foundByRequestId)
+            )
+                throw sourcePreparationError("discovery_result_invalid");
         }
 
         const preparationState = args.preparationId
@@ -187,6 +215,10 @@ export const persistSearchResults = internalMutation({
         );
         const remaining = capacity.remaining;
         let inserted = 0;
+        let notAdded = 0;
+        const notAddedUrls = new Set<string>();
+        const listedUrls = new Set<string>();
+        const documents: Infer<typeof persistedSearchDocumentValidator>[] = [];
         const now = Date.now();
         for (const {
             publishedAt: _publishedAt,
@@ -203,19 +235,40 @@ export const persistSearchResults = internalMutation({
                 .unique();
             const dateEvidence = publishedDate ? [publishedDate] : [];
             if (existing) {
-                if (dateEvidence.length) {
-                    const merged = unionDateEvidence(
-                        existing.dateEvidence,
-                        dateEvidence,
-                    );
-                    if (merged.length !== existing.dateEvidence.length)
-                        await ctx.db.patch(existing._id, {
-                            dateEvidence: merged,
-                        });
+                const mergedDateEvidence = dateEvidence.length
+                    ? unionDateEvidence(existing.dateEvidence, dateEvidence)
+                    : existing.dateEvidence;
+                if (mergedDateEvidence.length !== existing.dateEvidence.length)
+                    await ctx.db.patch(existing._id, {
+                        dateEvidence: mergedDateEvidence,
+                    });
+                if (!listedUrls.has(existing.canonicalUrl)) {
+                    listedUrls.add(existing.canonicalUrl);
+                    documents.push({
+                        sourceId: existing._id,
+                        status:
+                            args.foundByRequestId &&
+                            existing.foundByRequestId === args.foundByRequestId
+                                ? "new"
+                                : "already_known",
+                        url: existing.canonicalUrl,
+                        ...modelSourceDocumentMetadata(
+                            documentMetadata({
+                                ...existing,
+                                dateEvidence: mergedDateEvidence,
+                            }),
+                        ),
+                    });
                 }
                 continue;
             }
-            if (inserted >= remaining) continue;
+            if (inserted >= remaining) {
+                if (!notAddedUrls.has(searchResult.canonicalUrl)) {
+                    notAddedUrls.add(searchResult.canonicalUrl);
+                    notAdded += 1;
+                }
+                continue;
+            }
             const origin =
                 company &&
                 readingEntry(
@@ -233,6 +286,9 @@ export const persistSearchResults = internalMutation({
                 runId: run._id,
                 ...searchResult,
                 origin,
+                ...(args.foundByRequestId
+                    ? { foundByRequestId: args.foundByRequestId }
+                    : {}),
                 secAccessionNumber:
                     sec?.accession ?? searchResult.secAccessionNumber,
                 secPrimaryDocument:
@@ -258,6 +314,21 @@ export const persistSearchResults = internalMutation({
                 decisionOccurredAt: now,
             });
             inserted += 1;
+            if (!listedUrls.has(searchResult.canonicalUrl)) {
+                listedUrls.add(searchResult.canonicalUrl);
+                documents.push({
+                    sourceId,
+                    status: "new",
+                    url: searchResult.canonicalUrl,
+                    ...modelSourceDocumentMetadata(
+                        documentMetadata({
+                            title: searchResult.title,
+                            secForm: searchResult.secForm,
+                            dateEvidence,
+                        }),
+                    ),
+                });
+            }
         }
         const total = capacity.total + inserted;
         await ctx.db.patch(run._id, {
@@ -308,7 +379,7 @@ export const persistSearchResults = internalMutation({
                 completedAt: now,
             });
         }
-        return { inserted, total };
+        return { inserted, total, notAdded, documents };
     },
 });
 

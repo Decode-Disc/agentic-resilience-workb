@@ -22,6 +22,7 @@ import {
     SUBMIT_DOCUMENTARY_QUALIFICATION,
 } from "@convex/execution/operationNames";
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
+import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
@@ -51,7 +52,10 @@ import {
     MAX_RESEARCH_PLAN_QUESTIONS,
 } from "./researchPlan";
 import type { ResearchState } from "./researchStateContracts";
-import { captureAvailability } from "./sourceCaptureState";
+import {
+    captureAvailability,
+    type SourceCaptureAvailability,
+} from "./sourceCaptureState";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
     assertPreparationExecutionFence,
@@ -59,7 +63,13 @@ import {
     readPreparationBudget,
     readPreparationLimits,
 } from "./sourcePreparationAuthority";
+import {
+    documentMetadata,
+    modelSourceDocumentMetadata,
+    sourcePublishedAt,
+} from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
+import { hasAnalystSourceProvenance } from "./sourceSelectionPolicy";
 import {
     type authorizedDiscovery,
     type DocumentaryContribution,
@@ -2032,6 +2042,177 @@ export function projectSourceDocumentState(input: {
     };
 }
 
+/** The latest qualification's decision, or the dossier decision row an unqualified document still has. */
+async function preparationSourceDecision(
+    reads: SourceReviewReads,
+    corpusRevisionId: Id<"corpusRevisions">,
+    sourceId: Id<"sources">,
+    qualification?: ControlledSourceQualification | null,
+) {
+    return (
+        qualification?.sourceDecision ??
+        (await reads.decision(corpusRevisionId, sourceId))
+    );
+}
+
+/** One dossier document as both readers need it: capture availability, analyst provenance and handoff membership. */
+export async function projectDossierSource(
+    reads: SourceReviewReads,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+    source: Doc<"sources">,
+    controlled: readonly ControlledSourceQualification[],
+    latest: ReadonlyMap<Id<"sources">, ControlledSourceQualification>,
+) {
+    const capture = await reads.captureState(source._id);
+    const publishedAt = sourcePublishedAt(source);
+    const decision = await preparationSourceDecision(
+        reads,
+        preparation.corpusRevisionId,
+        source._id,
+        latest.get(source._id),
+    );
+    return {
+        sourceId: source._id,
+        title: source.title,
+        url: source.canonicalUrl,
+        ...(publishedAt !== undefined ? { publishedAt } : {}),
+        analystSupplied: hasAnalystSourceProvenance(source),
+        reading: captureAvailability(capture),
+        // Every controlled qualification contributes: the projection keeps those matching the current capture.
+        ...projectSourceDocumentState({
+            preparationId: preparation._id,
+            sourceId: source._id,
+            capture: capture.committed
+                ? {
+                      captureId: capture.committed._id,
+                      contentHash: capture.committed.contentHash ?? null,
+                  }
+                : null,
+            result: preparation.sourcesMission?.result,
+            decision,
+            qualifications: controlled,
+        }),
+    };
+}
+
+/** A handed-off search result that was left out, never captured, and not supplied by the analyst. */
+function isUnreadSearchResult(row: {
+    membership: SourceDocumentState["membership"];
+    reading: SourceCaptureAvailability;
+    analystSupplied: boolean;
+}) {
+    return (
+        row.membership === "not_retained" &&
+        row.reading === "not_captured" &&
+        !row.analystSupplied
+    );
+}
+
+/** Selects the dossier rows found but not read, in dossier order; computed on read and never stored. */
+export function unreadSearchResultRows<
+    Row extends Parameters<typeof isUnreadSearchResult>[0],
+>(rows: readonly Row[]): Row[] {
+    return rows.filter(isUnreadSearchResult);
+}
+
+/** The needs the preparation work item that first added a document was seeking; empty without a recorded origin. */
+export function foundForNeedIds(
+    work: SourcesPreparation["work"],
+    source: Pick<Doc<"sources">, "foundByRequestId">,
+) {
+    if (!source.foundByRequestId) return [];
+    return (
+        work.find((item) => item.requestId === source.foundByRequestId)
+            ?.needIds ?? []
+    );
+}
+
+/** The preparation's admitted captures, loaded through the shared review cache and owned by its run. */
+export async function readAdmittedCaptures(
+    reads: SourceReviewReads,
+    runId: Id<"researchRuns">,
+    captureIds: readonly Id<"sourceCaptures">[],
+) {
+    return Promise.all(
+        captureIds.map(async (captureId) => {
+            const capture = await reads.capture(captureId);
+            if (!capture || capture.runId !== runId)
+                throw executionError("capture_unavailable");
+            return capture;
+        }),
+    );
+}
+
+/** The latest committed capture per source; later update, creation time then id wins. */
+export function latestCommittedCapturesBySource(
+    captures: readonly Doc<"sourceCaptures">[],
+) {
+    const latest = new Map<Id<"sources">, Doc<"sourceCaptures">>();
+    for (const capture of captures) {
+        if (capture.status !== "committed") continue;
+        const previous = latest.get(capture.sourceId);
+        if (
+            !previous ||
+            capture.updatedAt > previous.updatedAt ||
+            (capture.updatedAt === previous.updatedAt &&
+                (capture._creationTime > previous._creationTime ||
+                    (capture._creationTime === previous._creationTime &&
+                        capture._id > previous._id)))
+        )
+            latest.set(capture.sourceId, capture);
+    }
+    return latest;
+}
+
+/** Reads a handed-off dossier's unread search results through the shared review cache; empty before handoff. */
+export async function readUnreadSearchResults(
+    reads: SourceReviewReads,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+    controlled: readonly ControlledSourceQualification[],
+) {
+    const data = preparation.sourcesMission;
+    if (!data?.result) return [];
+    const latest = latestSourceQualifications(controlled);
+    const sources = await reads.sources();
+    if (sources.length > sourceDossierCandidateLimit(preparation._id))
+        throw executionError("context_capacity");
+    const latestCommitted = latestCommittedCapturesBySource(
+        await readAdmittedCaptures(reads, preparation.runId, data.captureIds),
+    );
+    const retained = new Set(
+        data.result.documents.map((document) => document.sourceId),
+    );
+    // These documents can never be unread; skipping them avoids reading their captures again.
+    const remaining = sources.filter(
+        (source) =>
+            !latestCommitted.has(source._id) &&
+            !retained.has(source._id) &&
+            !hasAnalystSourceProvenance(source),
+    );
+    const rows = await Promise.all(
+        remaining.map((source) =>
+            projectDossierSource(
+                reads,
+                preparation,
+                source,
+                controlled,
+                latest,
+            ),
+        ),
+    );
+    const bySource = new Map(remaining.map((source) => [source._id, source]));
+    return unreadSearchResultRows(rows).map(({ sourceId }) => {
+        const source = bySource.get(sourceId);
+        if (!source) throw executionError("source_not_owned");
+        return {
+            sourceId,
+            ...modelSourceDocumentMetadata(documentMetadata(source)),
+            url: source.canonicalUrl,
+            foundForNeedIds: foundForNeedIds(data.work, source),
+        };
+    });
+}
+
 /** Compact ongoing preparation progress derived from current capture, qualification and reading owners without hydrating passages. */
 export async function projectSourcesPreparationProgress(
     ctx: QueryCtx,
@@ -2058,34 +2239,16 @@ export async function projectSourcesPreparationProgress(
         (await controlledSourcesContributions(ctx, preparation, reads));
 
     const admittedCaptureIds = new Set(data.captureIds);
-    const admittedCaptures = await Promise.all(
-        data.captureIds.map(async (captureId) => {
-            const capture = await reads.capture(captureId);
-            if (!capture || capture.runId !== preparation.runId)
-                throw executionError("capture_unavailable");
-            return capture;
-        }),
+    const admittedCaptures = await readAdmittedCaptures(
+        reads,
+        preparation.runId,
+        data.captureIds,
     );
-
-    const latestCommittedBySource = new Map<
-        Id<"sources">,
-        Doc<"sourceCaptures">
-    >();
-    const sourceIds = new Set<Id<"sources">>();
-    for (const capture of admittedCaptures) {
-        sourceIds.add(capture.sourceId);
-        if (capture.status !== "committed") continue;
-        const previous = latestCommittedBySource.get(capture.sourceId);
-        if (
-            !previous ||
-            capture.updatedAt > previous.updatedAt ||
-            (capture.updatedAt === previous.updatedAt &&
-                (capture._creationTime > previous._creationTime ||
-                    (capture._creationTime === previous._creationTime &&
-                        capture._id > previous._id)))
-        )
-            latestCommittedBySource.set(capture.sourceId, capture);
-    }
+    const latestCommittedBySource =
+        latestCommittedCapturesBySource(admittedCaptures);
+    const sourceIds = new Set<Id<"sources">>(
+        admittedCaptures.map((capture) => capture.sourceId),
+    );
     for (const work of data.work)
         if (work.sourceId) sourceIds.add(work.sourceId);
     for (const qualification of controlled)

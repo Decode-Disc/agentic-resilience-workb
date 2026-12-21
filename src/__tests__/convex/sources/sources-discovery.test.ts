@@ -1,6 +1,8 @@
 import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { completeSources } from "@convex/domain/sources";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { execute } from "@convex/sourcesMissionActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -151,6 +153,7 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
 async function requestSearch(
     f: Awaited<ReturnType<typeof seedCapturedSources>>,
     query: string,
+    needId = "common-context",
 ) {
     return f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
@@ -158,7 +161,7 @@ async function requestSearch(
         cause: query,
         input: {
             kind: "discover_sources_for_need",
-            needId: "common-context",
+            needId,
             query,
         },
     });
@@ -471,6 +474,177 @@ test("a confirmed discovery reply after cancellation settles facts without adopt
                 .collect(),
         ),
     ).toHaveLength(1);
+});
+
+test("two searches for different needs keep each document's first need and state its capture availability", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                needs: [
+                    ...preparation.sourcesMission.needs,
+                    {
+                        id: "need-b",
+                        version: 1,
+                        information: "Second documentary need",
+                        questionIds: [],
+                        commonContext: false,
+                    },
+                ],
+            },
+        });
+    });
+    vi.stubGlobal(
+        "fetch",
+        vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    results: [
+                        {
+                            id: "first",
+                            url: "https://example.com/first",
+                            title: "First result",
+                        },
+                        {
+                            id: "shared",
+                            url: "https://example.com/shared",
+                            title: "Shared result",
+                        },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({
+                    results: [
+                        {
+                            id: "shared",
+                            url: "https://example.com/shared",
+                            title: "Shared again",
+                        },
+                        {
+                            id: "second",
+                            url: "https://example.com/second",
+                            title: "Second result",
+                        },
+                    ],
+                }),
+            ),
+    );
+    const firstRequestId = await requestSearch(f, "First need query");
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: firstRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const secondRequestId = await requestSearch(
+        f,
+        "Second need query",
+        "need-b",
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: secondRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+
+    const secondRequest = await f.t.run((ctx) => ctx.db.get(secondRequestId));
+    assert(secondRequest?.outcome?.kind === "success");
+    expect(JSON.parse(secondRequest.outcome.valueJson)).toMatchObject({
+        documents: [
+            {
+                url: "https://example.com/shared",
+                title: "Shared result",
+                status: "already_known",
+                acquisitionReference: expect.any(String),
+            },
+            {
+                url: "https://example.com/second",
+                status: "new",
+            },
+        ],
+    });
+
+    const readContext = () =>
+        f.t.run(async (ctx) => {
+            const mission = await ctx.db.get(f.missionId);
+            const run = await ctx.db.get(f.runId);
+            assert(mission && run);
+            const context = await getAgentDefinition("sources_v1").context(
+                ctx,
+                mission,
+                run,
+            );
+            assert(context.kind === "ready");
+            return context.context.activeWork as {
+                searchResults: {
+                    sourceId: string;
+                    canonicalUrl: string;
+                    foundForNeedIds: string[];
+                    capture: string;
+                }[];
+            };
+        });
+    const before = await readContext();
+    expect(
+        before.searchResults.find(
+            (result) => result.canonicalUrl === "https://example.com/first",
+        ),
+    ).toMatchObject({
+        foundForNeedIds: ["common-context"],
+        capture: "not_captured",
+    });
+    expect(
+        before.searchResults.find(
+            (result) => result.canonicalUrl === "https://example.com/shared",
+        ),
+    ).toMatchObject({ foundForNeedIds: ["common-context"] });
+    expect(
+        before.searchResults.find(
+            (result) => result.canonicalUrl === "https://example.com/second",
+        ),
+    ).toMatchObject({ foundForNeedIds: ["need-b"] });
+
+    const firstSourceId = before.searchResults.find(
+        (result) => result.canonicalUrl === "https://example.com/first",
+    )?.sourceId;
+    assert(firstSourceId);
+    await f.t.run(async (ctx) => {
+        const storageId = await ctx.storage.store(
+            new Blob(["Captured discovered document"], { type: "text/plain" }),
+        );
+        await ctx.db.insert("sourceCaptures", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: firstSourceId as Id<"sources">,
+            preparationId: f.preparationId,
+            executionGeneration: 4,
+            captureKey: "discovered-capture",
+            requestInputHash: "discovered-input",
+            status: "committed",
+            requestedUrl: "https://example.com/first",
+            storageId,
+            contentHash: "discovered-content",
+            byteCount: 29,
+            mediaType: "text/plain",
+            normalizerVersion: "test-v1",
+            readingCompleteness: "complete",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+        });
+    });
+    const after = await readContext();
+    expect(
+        after.searchResults.find(
+            (result) => result.canonicalUrl === "https://example.com/first",
+        ),
+    ).toMatchObject({ capture: "full" });
 });
 
 test("full candidate capacity refuses discovery before provider work and does not establish a search", async () => {

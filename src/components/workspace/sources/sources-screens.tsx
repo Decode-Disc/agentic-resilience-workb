@@ -1,6 +1,7 @@
 import {
     ArrowDown01Icon,
     Cancel01Icon,
+    LinkSquare02Icon,
     Search01Icon,
 } from "@hugeicons/core-free-icons";
 import {
@@ -159,6 +160,13 @@ export interface SourcesPreparationView {
     };
     questions: readonly NeedQuestion[];
     needs: readonly DocumentaryNeed[];
+    /** Documents discovery found but left unread at handoff; the date is absent when unknown. */
+    unreadDocuments: readonly {
+        sourceId: string;
+        title: string;
+        url: string;
+        date?: string;
+    }[];
     researchNotice?: string;
 }
 
@@ -191,6 +199,7 @@ const check = <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />;
 export function SourcesPreparationResult({
     view,
     onOpenSource,
+    onOpenUnreadDocuments,
     runOpen,
     onRunOpenChange,
     runTriggerRef,
@@ -198,6 +207,8 @@ export function SourcesPreparationResult({
     view: SourcesPreparationView;
     /** Opens one of a need's documents in the reader. */
     onOpenSource?: (sourceId: string, needId: string) => void;
+    /** Opens the document library on the documents that were not captured. */
+    onOpenUnreadDocuments?: () => void;
     runOpen?: boolean;
     onRunOpenChange?: (open: boolean) => void;
     runTriggerRef?: Ref<HTMLButtonElement>;
@@ -221,6 +232,10 @@ export function SourcesPreparationResult({
                 needs={view.needs}
                 onOpenSource={onOpenSource}
             />
+            <FoundNotRead
+                documents={view.unreadDocuments}
+                onOpenLibrary={onOpenUnreadDocuments}
+            />
             <PreparationRun
                 view={view}
                 open={runOpen ?? localRunOpen}
@@ -234,6 +249,107 @@ export function SourcesPreparationResult({
                 </p>
             )}
         </>
+    );
+}
+
+/** One quiet disclosure line, shared by the preparation details and the documents left unread. */
+function QuietDisclosure({
+    open,
+    onOpenChange,
+    triggerRef,
+    label,
+    detail,
+    children,
+}: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    triggerRef?: Ref<HTMLButtonElement>;
+    label: string;
+    detail?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <Collapsible
+            open={open}
+            onOpenChange={onOpenChange}
+            className={styles.process}>
+            <CollapsibleTrigger
+                ref={triggerRef}
+                render={
+                    <Button variant="unstyled" className={styles.processLine} />
+                }>
+                <span className={styles.processChevron} aria-hidden="true">
+                    <WorkbenchIcon name="chevron" size={12} strokeWidth={2} />
+                </span>
+                <span className={styles.processLabel}>{label}</span>
+                {detail}
+            </CollapsibleTrigger>
+            <CollapsibleContent>{children}</CollapsibleContent>
+        </Collapsible>
+    );
+}
+
+/** Documents found by discovery but never read, each opening its original; secondary to the needs. */
+function FoundNotRead({
+    documents,
+    onOpenLibrary,
+}: {
+    documents: SourcesPreparationView["unreadDocuments"];
+    onOpenLibrary?: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    if (documents.length === 0) return null;
+    return (
+        <QuietDisclosure
+            open={open}
+            onOpenChange={setOpen}
+            label="Found, not read"
+            detail={
+                <span className={styles.unreadCount}>
+                    <span aria-hidden="true">· </span>
+                    {documents.length}
+                </span>
+            }>
+            <ul
+                className={styles.unreadList}
+                aria-label="Documents found but not read">
+                {documents.map((document) => (
+                    <li key={document.sourceId} className={styles.unreadItem}>
+                        <a
+                            href={document.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={styles.unreadLink}>
+                            <span className={styles.unreadTitle}>
+                                {document.title}
+                            </span>
+                            {document.date && (
+                                <span className={styles.unreadDate}>
+                                    {document.date}
+                                </span>
+                            )}
+                            <span
+                                className={styles.unreadIcon}
+                                aria-hidden="true">
+                                <Icon iconNode={LinkSquare02Icon} size={14} />
+                            </span>
+                            <span className="sr-only">
+                                (opens in a new tab)
+                            </span>
+                        </a>
+                    </li>
+                ))}
+            </ul>
+            {onOpenLibrary && (
+                <Button
+                    variant="link"
+                    size="sm"
+                    className={styles.unreadAction}
+                    onClick={onOpenLibrary}>
+                    Open documents not captured
+                </Button>
+            )}
+        </QuietDisclosure>
     );
 }
 
@@ -253,66 +369,57 @@ function PreparationRun({
 }) {
     const { collect, reading, organize } = view;
     return (
-        <Collapsible
+        <QuietDisclosure
             open={open}
             onOpenChange={onOpenChange}
-            className={styles.process}>
-            <CollapsibleTrigger
-                ref={triggerRef}
-                render={
-                    <Button variant="unstyled" className={styles.processLine} />
-                }>
-                <span className={styles.processChevron} aria-hidden="true">
-                    <WorkbenchIcon name="chevron" size={12} strokeWidth={2} />
-                </span>
-                <span className={styles.processLabel}>How preparation ran</span>
+            triggerRef={triggerRef}
+            label="How preparation ran"
+            detail={
                 <span className={styles.flow}>
                     {collect.searchResults} collected → {reading.captured}{" "}
                     captured → {organize.selected} retained
                 </span>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-                {view.coverage && (
-                    <div className="space-y-2 py-3 text-sm">
-                        <p>
-                            <strong>{view.coverage.label}</strong> ·{" "}
-                            {view.coverage.description}
-                        </p>
-                        {view.coverage.searches.length > 0 && (
-                            <ul
-                                aria-label="Coverage searches"
-                                className="max-h-36 space-y-1 overflow-y-auto">
-                                {view.coverage.searches.map((search) => (
-                                    <li key={search.id}>
-                                        {search.focus} · {search.status}
-                                    </li>
+            }>
+            {view.coverage && (
+                <div className="space-y-2 py-3 text-sm">
+                    <p>
+                        <strong>{view.coverage.label}</strong> ·{" "}
+                        {view.coverage.description}
+                    </p>
+                    {view.coverage.searches.length > 0 && (
+                        <ul
+                            aria-label="Coverage searches"
+                            className="max-h-36 space-y-1 overflow-y-auto">
+                            {view.coverage.searches.map((search) => (
+                                <li key={search.id}>
+                                    {search.focus} · {search.status}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {view.coverage.assessments.map((assessment) => (
+                        <div key={assessment.needId}>
+                            <p>{assessment.statement}</p>
+                            {onOpenSource &&
+                                assessment.sources.map((source) => (
+                                    <Button
+                                        key={source.sourceId}
+                                        variant="link"
+                                        onClick={() =>
+                                            onOpenSource(
+                                                source.sourceId,
+                                                assessment.needId,
+                                            )
+                                        }>
+                                        {source.label}
+                                    </Button>
                                 ))}
-                            </ul>
-                        )}
-                        {view.coverage.assessments.map((assessment) => (
-                            <div key={assessment.needId}>
-                                <p>{assessment.statement}</p>
-                                {onOpenSource &&
-                                    assessment.sources.map((source) => (
-                                        <Button
-                                            key={source.sourceId}
-                                            variant="link"
-                                            onClick={() =>
-                                                onOpenSource(
-                                                    source.sourceId,
-                                                    assessment.needId,
-                                                )
-                                            }>
-                                            {source.label}
-                                        </Button>
-                                    ))}
-                            </div>
-                        ))}
-                    </div>
-                )}
-                <PreparationStages view={view} />
-            </CollapsibleContent>
-        </Collapsible>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <PreparationStages view={view} />
+        </QuietDisclosure>
     );
 }
 

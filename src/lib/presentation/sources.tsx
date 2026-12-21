@@ -286,6 +286,18 @@ function dateLabel(value?: number) {
           }).format(value);
 }
 
+/** A full date for one search result; the stored timestamp is a UTC calendar date, so it is read in UTC. */
+function unreadDateLabel(value?: number) {
+    return value === undefined
+        ? undefined
+        : new Intl.DateTimeFormat("en", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              timeZone: "UTC",
+          }).format(value);
+}
+
 function rowMeta(row: SourcesRow) {
     return [
         row.host,
@@ -875,6 +887,14 @@ export function sourcesPreparationView(
         )
             ? `Dossier status: ${overview.researchSummary}`
             : undefined,
+        unreadDocuments: overview.unreadSearchResults.map((result) => ({
+            sourceId: result.sourceId,
+            title: result.title,
+            url: result.url,
+            ...(result.publishedAt !== undefined
+                ? { date: unreadDateLabel(result.publishedAt) }
+                : {}),
+        })),
         needs: overview.needs.map((need): DocumentaryNeed => {
             const detail = needDetail(need, {
                 stop,

@@ -25,6 +25,7 @@ import {
     coveragePresetGuidance,
     projectSourceDocumentState,
     readSourcesCoverage,
+    readUnreadSearchResults,
     summarizeSourcesPreparation,
 } from "./sources";
 import {
@@ -92,6 +93,10 @@ export async function readWorkbenchFacts(
         reads,
         controlled,
     });
+    const unreadSearchResults =
+        reads && preparation?.sourcesMission
+            ? await readUnreadSearchResults(reads, preparation, controlled)
+            : [];
     const eventBasis = framing?.eventBasis;
     const eventReferences =
         eventBasis?.kind === "public"
@@ -211,6 +216,7 @@ export async function readWorkbenchFacts(
                           preparation,
                           reads,
                       ),
+                      unreadSearchResults,
                       controlledContributions: controlled,
                   },
               }

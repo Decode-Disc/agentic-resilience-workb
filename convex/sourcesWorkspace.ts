@@ -28,7 +28,6 @@ import {
 } from "@convex/domain/sourceRevisionHistory";
 import {
     classifySourceCandidate,
-    hasAnalystSourceProvenance,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
     sourceFamilyValidator,
@@ -36,11 +35,13 @@ import {
 import {
     controlledSourcesContributions,
     latestSourceQualifications,
+    projectDossierSource,
     projectSourceDocumentState,
     readSourcesCoverage,
     readSourcesMission,
     sourcesPreparationPhase,
     tallyDocumentaryContributions,
+    unreadSearchResultRows,
 } from "@convex/domain/sources";
 import {
     documentaryContributionTallyValidator as contributionTallyValidator,
@@ -135,6 +136,15 @@ const overviewValidator = v.object({
         /** Search results that were never captured: open search results, not judged irrelevant. */
         notCaptured: v.number(),
     }),
+    /** Documents found by discovery and left unread by the handoff, in dossier order. */
+    unreadSearchResults: v.array(
+        v.object({
+            sourceId: v.id("sources"),
+            title: v.string(),
+            url: v.string(),
+            publishedAt: v.optional(v.number()),
+        }),
+    ),
     /** Every control performed, including documents later not retained. */
     contributions: contributionTallyValidator,
     /** Controls on the documents retained in the handed-off material. */
@@ -312,7 +322,7 @@ async function sourceRows(
     ctx: QueryCtx,
     context: NonNullable<Awaited<ReturnType<typeof missionContext>>>,
 ) {
-    const { run, preparation, data, reads, controlled } = context;
+    const { run, preparation, reads, controlled } = context;
     const limit = sourceDossierCandidateLimit(run.sourcePreparationId);
     const records = await ctx.db
         .query("sources")
@@ -327,14 +337,6 @@ async function sourceRows(
     const qualifications = latestSourceQualifications(controlled);
     return Promise.all(
         records.map(async (source) => {
-            const capture = await reads.captureState(source._id);
-            const qualification = qualifications.get(source._id);
-            const decision =
-                qualification?.sourceDecision ??
-                (await reads.decision(
-                    preparation.corpusRevisionId,
-                    source._id,
-                ));
             const publishedAt = sourcePublishedAt(source);
             const classified = classifySourceCandidate(
                 {
@@ -355,32 +357,19 @@ async function sourceRows(
             );
 
             return {
-                sourceId: source._id,
-                title: source.title,
-                url: source.canonicalUrl,
+                ...(await projectDossierSource(
+                    reads,
+                    preparation,
+                    source,
+                    controlled,
+                    qualifications,
+                )),
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                analystSupplied: hasAnalystSourceProvenance(source),
-                ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,
                 documentKind: classified.documentKind,
                 authorityTier: classified.authorityTier,
-                reading: captureAvailability(capture),
-                ...projectSourceDocumentState({
-                    preparationId: preparation._id,
-                    sourceId: source._id,
-                    capture: capture.committed
-                        ? {
-                              captureId: capture.committed._id,
-                              contentHash:
-                                  capture.committed.contentHash ?? null,
-                          }
-                        : null,
-                    result: data.result,
-                    decision,
-                    qualifications: controlled,
-                }),
             };
         }),
     );
@@ -536,6 +525,14 @@ export const overview = query({
                 capturing: count((row) => row.reading === "capturing"),
                 notCaptured: count((row) => row.reading === "not_captured"),
             },
+            unreadSearchResults: unreadSearchResultRows(rows).map((row) => ({
+                sourceId: row.sourceId,
+                title: row.title,
+                url: row.url,
+                ...(row.publishedAt !== undefined
+                    ? { publishedAt: row.publishedAt }
+                    : {}),
+            })),
             contributions: tallyDocumentaryContributions(contributions),
             retainedContributions: retainedStates.reduce(
                 (into, state) => addTally(into, state.contributions),

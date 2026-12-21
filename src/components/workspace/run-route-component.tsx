@@ -171,6 +171,16 @@ export function RunRouteComponent({
                                 },
                             })
                         }
+                        onOpenUnreadDocuments={() =>
+                            void navigate({
+                                to: "/workspace/$runId",
+                                params: { runId },
+                                search: {
+                                    section: "sources",
+                                    reading: "unread",
+                                },
+                            })
+                        }
                     />
                 }
             />

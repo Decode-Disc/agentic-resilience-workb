@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { completeSources } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -6,6 +7,7 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
+    cloneFixtureCapture,
     dispatchSourcesOperation,
     gapDeclaration,
     rejectFixtureSource,
@@ -336,6 +338,82 @@ test("the Sources workspace keeps reading, contribution, control and membership 
             diagnosticComplete: true,
         },
     ]);
+});
+
+test("a library row keeps the qualification of its current capture when a newer one belongs to another capture", async () => {
+    const f = await seedCapturedSources();
+    await qualifyWithConflict(f);
+    const qualified = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        const qualificationId = preparation.sourcesMission.qualifications[0];
+        assert(qualificationId);
+        const qualification = await ctx.db.get(qualificationId);
+        assert(qualification?.output.kind === "documentary_qualification");
+        const control = await ctx.db.get(qualification.output.controlTaskId);
+        assert(control?.output.kind === "documentary_control");
+        const capture = await ctx.db.get(f.captureId);
+        assert(capture);
+        // A later capture for the same source that never became the current committed one.
+        const secondCaptureId = await ctx.db.insert("sourceCaptures", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            executionGeneration: capture.executionGeneration,
+            captureKey: "second-capture-unqualified",
+            requestInputHash: "second-capture-input",
+            status: "unavailable",
+            requestedUrl: capture.requestedUrl,
+            contentHash: "second-capture-content-hash",
+            normalizerVersion: capture.normalizerVersion,
+            createdAt: capture.createdAt + 1,
+            updatedAt: capture.updatedAt + 1,
+        });
+        const {
+            _id: _controlId,
+            _creationTime: _controlTime,
+            ...controlValue
+        } = control;
+        const secondControlId = await ctx.db.insert("aiTaskResults", {
+            ...controlValue,
+            inputHash: "second-control-input",
+            output: { ...control.output, inputHash: "second-control-input" },
+        });
+        const {
+            _id: _qualificationId,
+            _creationTime: _qualificationTime,
+            ...qualificationValue
+        } = qualification;
+        const secondQualificationId = await ctx.db.insert("aiTaskResults", {
+            ...qualificationValue,
+            inputHash: "second-qualification-input",
+            output: {
+                ...qualification.output,
+                captureId: secondCaptureId,
+                contentHash: "second-capture-content-hash",
+                version: qualification.output.version + 1,
+                controlTaskId: secondControlId,
+            },
+        });
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                qualifications: [qualificationId, secondQualificationId],
+            },
+        });
+        return { qualificationId, secondQualificationId };
+    });
+    expect(qualified.secondQualificationId).not.toBe(qualified.qualificationId);
+    const rows = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.listSources, { runId: f.runId });
+    expect(rows?.find((row) => row.sourceId === f.sourceId)).toMatchObject({
+        qualification: {
+            status: "recorded",
+            taskId: qualified.qualificationId,
+        },
+        contributions: { total: 1 },
+    });
 });
 
 test("an issuer-only coordination gap on a prepared need reaches the workspace as its stated limitation", async () => {
@@ -923,6 +1001,142 @@ test("Sources counts an unselected capture with unknown completeness as availabl
             notRetainedWithoutAvailableCapture: 0,
         },
     });
+});
+
+test("the overview lists documents found but never read, separately from every not-captured document", async () => {
+    const f = await seedCapturedSources();
+    const owner = f.t.withIdentity({ subject: f.userId });
+    const seeded = await f.t.run(async (ctx) => {
+        const addSource = (
+            canonicalUrl: string,
+            title: string,
+            extra: Partial<Doc<"sources">> = {},
+        ) =>
+            ctx.db.insert("sources", {
+                dateEvidence: [],
+                runId: f.runId,
+                canonicalUrl,
+                title,
+                origin: "exa",
+                category: "official_product",
+                createdAt: 2,
+                ...extra,
+            });
+        const addCapture = (
+            sourceId: Id<"sources">,
+            status: "reserved" | "unavailable",
+            key: string,
+        ) =>
+            ctx.db.insert("sourceCaptures", {
+                runId: f.runId,
+                corpusRevisionId: f.corpusRevisionId,
+                sourceId,
+                executionGeneration: 3,
+                captureKey: key,
+                requestInputHash: `${key}-input`,
+                status,
+                requestedUrl: `https://example.com/${key}`,
+                normalizerVersion: "test-v1",
+                createdAt: 1,
+                updatedAt: 1,
+            });
+        const unreadId = await addSource(
+            "https://example.com/aa-unread",
+            "Unread annual report",
+            {
+                secForm: "10-K",
+                dateEvidence: [
+                    {
+                        kind: "filing",
+                        value: "2026-05-07",
+                        precision: "day",
+                        origin: {
+                            kind: "sec_field",
+                            label: "filingDate",
+                            raw: "2026-05-07",
+                        },
+                    },
+                ],
+            },
+        );
+        const excludedId = await addSource(
+            "https://example.com/bb-excluded",
+            "Excluded document",
+        );
+        const analystId = await addSource(
+            "https://example.com/cc-analyst",
+            "Analyst reference",
+            { origin: "analyst_url", category: "analyst_supplied" },
+        );
+        const unavailableId = await addSource(
+            "https://example.com/dd-unavailable",
+            "Unavailable document",
+        );
+        await addCapture(unavailableId, "unavailable", "unavailable-document");
+        const capturingId = await addSource(
+            "https://example.com/ee-capturing",
+            "Capturing document",
+        );
+        await addCapture(capturingId, "reserved", "capturing-document");
+        const captured = await cloneFixtureCapture(
+            ctx,
+            f,
+            "captured-not-retained",
+        );
+        return {
+            unreadId,
+            excludedId,
+            analystId,
+            unavailableId,
+            capturingId,
+            capturedId: captured.sourceId,
+        };
+    });
+    // The analyst excluded this un-captured document; it has no qualification, only a decision row.
+    await rejectFixtureSource(
+        { ...f, sourceId: seeded.excludedId },
+        "exclude-unread",
+    );
+
+    const before = await owner.query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(before);
+    expect(before.unreadSearchResults).toEqual([]);
+
+    await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(
+                        "The examined search left no controlled contribution.",
+                    ),
+                    unperformed: [],
+                    workRequestIds: [f.readRequestId],
+                },
+            ],
+        }),
+    );
+
+    const overview = await owner.query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(overview);
+    // The completion never mentions the un-captured documents, yet the handoff stays complete.
+    expect(overview.materialOutcome).toBe("complete");
+    expect(overview.unreadSearchResults).toEqual([
+        {
+            sourceId: seeded.unreadId,
+            title: "Unread annual report",
+            url: "https://example.com/aa-unread",
+            publishedAt: Date.UTC(2026, 4, 7),
+        },
+    ]);
+    // notCaptured counts every never-captured document: the unread, analyst-supplied and excluded ones.
+    expect(overview.reading.notCaptured).toBe(3);
 });
 
 test("source rows expose the reconciled timestamp without SEC fetch or capture provenance", async () => {

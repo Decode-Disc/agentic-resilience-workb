@@ -5,6 +5,7 @@ import { internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryProviderFailureCode } from "@convex/documentReading";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     type ObserveProviderDispatch,
@@ -17,8 +18,8 @@ import { executionFailureCode } from "@convex/execution/errors";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
 import { exaDiscoveryDisposition } from "@convex/integrations/exa";
-import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
+import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { sourcesReplaySearchResults } from "@convex/qualificationSourceReplay";
 import { SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS } from "@convex/resourcePolicy";
 import { simulatedSourceSearchResult } from "@convex/sourcesSimulation";
@@ -172,6 +173,7 @@ export async function discoverForNeed(
                 executionGeneration: preparation.executionGeneration,
                 operationKey: attempt.operationKey,
                 operationEpoch: args.epoch,
+                foundByRequestId: args.requestId,
                 searchResults: validated.searchResults.map((searchResult) => ({
                     ...searchResult,
                     origin: "exa" as const,
@@ -196,6 +198,13 @@ export async function discoverForNeed(
                 needId: input.needId,
                 query,
                 ...persisted,
+                documents: persisted.documents.map((document) => ({
+                    ...document,
+                    acquisitionReference: documentaryReference({
+                        issuer: "source",
+                        sourceId: document.sourceId,
+                    }),
+                })),
             },
             {
                 progressKeys: [sha256Hex(`search:${input.needId}:${query}`)],
