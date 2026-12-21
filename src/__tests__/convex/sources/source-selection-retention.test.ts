@@ -293,6 +293,51 @@ test("treats an investor relations subdomain as company-authored for the saved w
     expect(classified.authorityTier).toBe("company_primary");
 });
 
+test("treats a regional official website listed by Wikidata as company-authored", () => {
+    const classified = classifySourceCandidate(
+        {
+            sourceId: "regional-results",
+            canonicalUrl:
+                "https://www.nvidia.cn/financial-info/quarterly-results/",
+            title: "Quarterly results",
+            origin: "exa",
+            category: "investor_results",
+            createdAt: 1,
+        },
+        {
+            cik: "0001045810",
+            legalName: "NVIDIA Corporation",
+            ticker: "NVDA",
+            websiteUrl: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
+        },
+    );
+
+    expect(classified.authorityTier).toBe("company_primary");
+});
+
+test("does not treat another national domain as company-authored", () => {
+    const classified = classifySourceCandidate(
+        {
+            sourceId: "unrelated-regional",
+            canonicalUrl: "https://www.example.cn/docs/product",
+            title: "Product documentation",
+            origin: "exa",
+            category: "official_product",
+            createdAt: 1,
+        },
+        {
+            cik: "0001045810",
+            legalName: "NVIDIA Corporation",
+            ticker: "NVDA",
+            websiteUrl: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
+        },
+    );
+
+    expect(classified.authorityTier).toBe("unverified");
+});
+
 test.each([
     {
         cik: "0000796343",
