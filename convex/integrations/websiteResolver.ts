@@ -187,11 +187,12 @@ export function pickBestExaCompanyResult(
     if (domains.size > 1) {
         return undefined;
     }
-    return [...best].sort(
+    const [winner] = [...best].sort(
         (left, right) =>
             pathDepth(left.candidate.url) - pathDepth(right.candidate.url) ||
             left.candidate.url.localeCompare(right.candidate.url),
-    )[0].candidate;
+    );
+    return winner?.candidate;
 }
 
 /**

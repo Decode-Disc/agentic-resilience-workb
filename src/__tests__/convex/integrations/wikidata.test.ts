@@ -135,8 +135,9 @@ describe("lookupWikidataWebsite", () => {
             kind: "resolved",
             url: "https://www.nvidia.com/",
         });
-        expect(fetch.mock.calls[0][0]).toContain(
-            "haswbstatement%3AP5531%3D0001045810",
+        expect(fetch).toHaveBeenCalledWith(
+            expect.stringContaining("haswbstatement%3AP5531%3D0001045810"),
+            expect.anything(),
         );
     });
 

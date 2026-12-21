@@ -143,6 +143,12 @@ export function parseWikidataOfficialWebsites(
     return websites;
 }
 
+function exactlyOne<T>(items: ReadonlyArray<T>): T | undefined {
+    if (items.length !== 1) return undefined;
+    const [only] = items;
+    return only;
+}
+
 function isPersistableWebsiteUrl(value: string): boolean {
     try {
         const url = new URL(value);
@@ -171,19 +177,20 @@ export function selectWikidataOfficialWebsite(
     ];
     if (unique.length === 0) return { kind: "missing" };
     const preferred = unique.filter((website) => website.rank === "preferred");
-    if (preferred.length > 0) {
-        return preferred.length === 1
-            ? { kind: "resolved", url: preferred[0].url }
-            : { kind: "ambiguous" };
-    }
+    const preferredWebsite = exactlyOne(preferred);
+    if (preferredWebsite)
+        return { kind: "resolved", url: preferredWebsite.url };
+    if (preferred.length > 1) return { kind: "ambiguous" };
     const normal = unique.filter((website) => website.rank === "normal");
-    if (normal.length === 1) return { kind: "resolved", url: normal[0].url };
+    const onlyNormal = exactlyOne(normal);
+    if (onlyNormal) return { kind: "resolved", url: onlyNormal.url };
     if (normal.length === 0) return { kind: "missing" };
     const unqualified = normal.filter(
         (website) => website.languageOfWork === undefined,
     );
-    return unqualified.length === 1
-        ? { kind: "resolved", url: unqualified[0].url }
+    const onlyUnqualified = exactlyOne(unqualified);
+    return onlyUnqualified
+        ? { kind: "resolved", url: onlyUnqualified.url }
         : { kind: "ambiguous" };
 }
 
@@ -282,9 +289,11 @@ export async function lookupWikidataWebsite(
     const entityIds = parseWikidataCikSearch(search.value);
     if (entityIds.length === 0) return { kind: "missing" };
     if (entityIds.length > 1) return { kind: "ambiguous" };
+    const [entityId] = entityIds;
+    if (!entityId) return { kind: "missing" };
     const claims = await readJson(
         deps,
-        wikidataOfficialWebsiteClaimsUrl(entityIds[0]),
+        wikidataOfficialWebsiteClaimsUrl(entityId),
     );
     if (claims.kind === "failed") return claims;
     return selectWikidataOfficialWebsite(

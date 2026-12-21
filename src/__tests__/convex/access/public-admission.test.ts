@@ -10,6 +10,7 @@ import { ConvexError, type ValidatorJSON } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import { simulateWikidata } from "@/__tests__/setup/wikidata";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 
 // Component configuration holds no functions and only loads inside Convex.
@@ -601,6 +602,7 @@ afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
 });
 
 test("every public function refuses callers without access unless it is a listed exception", async () => {
@@ -960,6 +962,7 @@ test("campaign ownership requires a claimed invitation", async () => {
 test("a misclaimed visitor preflight defers filings and schedules no refresh", async () => {
     vi.stubEnv("SEC_USER_AGENT", "Admission Test research@example.com");
     vi.stubEnv("EXA_API_KEY", "");
+    simulateWikidata();
     const requested: string[] = [];
     simulatePublisher((url) => {
         requested.push(url);
@@ -998,6 +1001,21 @@ test("a misclaimed visitor preflight defers filings and schedules no refresh", a
             ctx.db.system.query("_scheduled_functions").collect(),
         ),
     ).toEqual([]);
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((query) => query.eq(query.field("service"), "wikidata"))
+                .collect(),
+        ),
+    ).toEqual([
+        expect.objectContaining({
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "failed",
+            errorCode: "missing",
+        }),
+    ]);
 });
 
 test("an active visitor with a revoked invitation has no admission", async () => {
