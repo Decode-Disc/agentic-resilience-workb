@@ -232,7 +232,7 @@
 }
 
 .mark {
-    @apply inline-block align-middle size-[12px] rounded-[50%];
+    @apply inline-block shrink-0 align-middle size-[12px] rounded-[50%];
     transition: scale 0.22s var(--wb-ease-arrive);
 }
 .mark[data-outcome="prepared"] {

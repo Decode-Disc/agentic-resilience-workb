@@ -909,6 +909,13 @@ function ResearchExample({
                                 }),
                             )
                         }
+                        onOpenUnreadDocuments={() =>
+                            window.dispatchEvent(
+                                new CustomEvent("workbench-example-action", {
+                                    detail: "Illustrative · opens Documents filtered on Not captured",
+                                }),
+                            )
+                        }
                     />
                 ) : undefined
             }

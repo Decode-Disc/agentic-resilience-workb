@@ -5,12 +5,16 @@ import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { withoutListTotals } from "@/__tests__/setup/context-list-totals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     beginFixtureInvocation,
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -95,6 +99,7 @@ test("closed instruction treatment reaches Workbench and its review without reop
             needListRevision: data.needListRevision,
             needs: data.needs.map((need) => ({
                 needId: need.id,
+                gap: unexaminedGapDeclaration(),
                 workRequestIds: [],
                 unperformed: ["Documentary work remains."],
             })),
@@ -196,8 +201,8 @@ test("closed instruction treatment reaches Workbench and its review without reop
     });
     assert(review?.requestJson);
     const facts = JSON.parse(review.requestJson).state.authoritative_facts;
-    expect(facts.documentaryPreparation).toEqual(
-        projected.context.documentaryPreparation,
+    expect(withoutListTotals(facts.documentaryPreparation)).toEqual(
+        withoutListTotals(projected.context.documentaryPreparation),
     );
     await f.t.mutation(internal.workbench.processInstructions, {
         runId: f.runId,
@@ -343,6 +348,7 @@ test.each([
                 needs: [
                     {
                         needId: "common-context",
+                        gap: unexaminedGapDeclaration(),
                         unperformed: ["Independent work remains."],
                     },
                 ],

@@ -18,6 +18,7 @@ import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedResearchStateScenario } from "@/__tests__/setup/research-state";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import { gapDeclaration } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const scenario = (blockCode: string | undefined = "invalid_output") =>
@@ -555,8 +556,10 @@ test("large retained handoff stays on detail paths rather than expanding compact
                     needs: [
                         {
                             ...need,
-                            gap: "Retained detailed gap. ".repeat(
-                                Math.floor(MAX_OPERATION_RESULT_BYTES / 24),
+                            gap: gapDeclaration(
+                                "Retained detailed gap. ".repeat(
+                                    Math.floor(MAX_OPERATION_RESULT_BYTES / 24),
+                                ),
                             ),
                         },
                     ],
@@ -593,6 +596,43 @@ test.each([
         retainedDocumentCount,
     );
     expect(projected.summary).not.toContain("Research is complete.");
+});
+
+test("a complete handoff with a stated gap settles with limits without reading as partial material", async () => {
+    const f = await seedResearchStateScenario({
+        outcome: "complete",
+        retainedDocumentCount: 1,
+        capturedDocumentCount: 1,
+    });
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const result = preparation?.sourcesMission?.result;
+        assert(preparation?.sourcesMission && result);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                result: {
+                    ...result,
+                    needs: result.needs.map((need) => ({
+                        ...need,
+                        gap: gapDeclaration(
+                            "Only the issuer describes these steps.",
+                        ),
+                    })),
+                },
+            },
+        });
+    });
+    const context = await facts(f);
+    expect(context.research).toMatchObject({
+        sources: { outcome: "complete", phase: "completed_with_limits" },
+        summary: expect.stringContaining(
+            "Source preparation is complete with stated documentary gaps.",
+        ),
+    });
+    expect((context.research as { summary: string }).summary).not.toContain(
+        "partial material",
+    );
 });
 
 test("captured-only material keeps its qualification and membership distinct in both consumers", async () => {
@@ -646,7 +686,6 @@ test("captured-only material keeps its qualification and membership distinct in 
         reading: { captured: 5 },
         organize: {
             retained: 4,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 4,
         },
     });
@@ -800,10 +839,12 @@ test("current Sources summary preserves an older handoff explanation as recorded
     expect(overview).toHaveProperty("researchSummary", research.summary);
     expect(research.summary).toContain("model response could not be used");
     // Every surface states the current stop with the same sentence.
-    expect(overview?.currentStop).toBe(
+    expect(overview?.stopReasons).toContain(
+        "Its model response could not be used.",
+    );
+    expect(research.summary).toContain(
         "The Source researcher stopped because its model response could not be used.",
     );
-    expect(research.summary).toContain(overview?.currentStop);
     expect(
         JSON.stringify(
             (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
@@ -858,7 +899,6 @@ test("not-retained unavailable and in-progress captures do not become never-capt
         reading: { captured: 5, notCaptured: 4, unavailable: 1, capturing: 1 },
         organize: {
             retained: 4,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 6,
         },
     });
@@ -1997,7 +2037,11 @@ test.each([
         ).toEqual(first);
         expect(probe.totals).toEqual(before);
         if (empty)
-            expect(first).toEqual({ references: [], referencesComplete: true });
+            expect(first).toEqual({
+                references: [],
+                referencesComplete: true,
+                referenceCount: 0,
+            });
     });
 });
 

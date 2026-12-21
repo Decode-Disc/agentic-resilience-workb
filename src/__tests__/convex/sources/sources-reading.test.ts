@@ -10,7 +10,10 @@ import { insertPendingManualSource } from "@convex/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -154,7 +157,7 @@ test("blank saved-material search is refused without reading or establishing a g
                 needs: [
                     {
                         needId: "common-context",
-                        gap: "Nothing found.",
+                        gap: gapDeclaration("Nothing found."),
                         unperformed: [],
                         workRequestIds: [requestId],
                     },
@@ -190,6 +193,59 @@ test("the conversational summary bounds need previews while retaining their tota
         needsPreviewComplete: false,
         needListRevision: 1,
     });
+});
+
+test("the conversational summary previews only a stated gap, never a none_identified declaration", async () => {
+    const f = await seedCapturedSources();
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation?.sourcesMission);
+    const data = preparation.sourcesMission;
+    const [first] = data.needs;
+    assert(first);
+    const needs = [
+        first,
+        { ...first, id: "second", information: "Second need" },
+    ];
+    const statement = "Only the issuer describes these steps.";
+    const summary = summarizeSourcesPreparation({
+        ...preparation,
+        sourcesMission: {
+            ...data,
+            needs,
+            result: {
+                version: 1,
+                needListRevision: data.needListRevision,
+                outcome: "complete",
+                documents: [],
+                needs: [
+                    {
+                        needId: first.id,
+                        gap: gapDeclaration(statement),
+                        unperformed: [],
+                        contributions: [],
+                        workRequestIds: [],
+                    },
+                    {
+                        needId: "second",
+                        gap: gapDeclaration(),
+                        unperformed: [],
+                        contributions: [],
+                        workRequestIds: [],
+                    },
+                ],
+                retentionAuthority: "system_mandate",
+                policyVersion: "sources_mission_v1",
+            },
+        },
+    });
+    assert(summary);
+    const byId = new Map(summary.needs.map((need) => [need.id, need]));
+    expect(byId.get(first.id)).toMatchObject({
+        gapPreview: statement,
+        gapPreviewComplete: true,
+    });
+    expect(byId.get("second")?.gapPreview).toBeNull();
+    expect(JSON.stringify(summary)).not.toContain("none_identified");
 });
 
 test("Workbench lists large retained captures within one transaction without hydrating every capture per source", async () => {

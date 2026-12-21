@@ -80,11 +80,14 @@ export function ProgressSourcesResult({
     runId,
     run,
     onOpenSource,
+    onOpenUnreadDocuments,
 }: {
     runId: Id<"researchRuns">;
     run: Run;
     /** Opens a need's document in the Sources reader. */
     onOpenSource: (sourceId: string, needId: string) => void;
+    /** Opens the document library on the documents that were not captured. */
+    onOpenUnreadDocuments?: () => void;
 }) {
     return (
         <LoadErrorBoundary
@@ -94,6 +97,7 @@ export function ProgressSourcesResult({
                 runId={runId}
                 run={run}
                 onOpenSource={onOpenSource}
+                onOpenUnreadDocuments={onOpenUnreadDocuments}
             />
         </LoadErrorBoundary>
     );
@@ -103,10 +107,12 @@ function ProgressSourcesResultQuery({
     runId,
     run,
     onOpenSource,
+    onOpenUnreadDocuments,
 }: {
     runId: Id<"researchRuns">;
     run: Run;
     onOpenSource: (sourceId: string, needId: string) => void;
+    onOpenUnreadDocuments?: () => void;
 }) {
     const overview = useQuery(api.sourcesWorkspace.overview, { runId });
     const rows = useQuery(
@@ -133,6 +139,7 @@ function ProgressSourcesResultQuery({
         <SourcesPreparationResult
             view={sourcesPreparationView(overview, run, rows)}
             onOpenSource={onOpenSource}
+            onOpenUnreadDocuments={onOpenUnreadDocuments}
         />
     );
 }
@@ -257,7 +264,7 @@ function SourcesContent({
                 sortSourcesRows(rows),
                 search.q ?? "",
                 filters,
-            ).map(sourcesMatrixRow)}
+            ).map((row) => sourcesMatrixRow(row, overview))}
             total={rows.length}
             currentId={search.source}
             query={search.q ?? ""}

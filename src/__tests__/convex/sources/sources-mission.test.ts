@@ -1,14 +1,19 @@
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { assertSourcesCompletionCapacity } from "@convex/domain/sources";
+import { sourcesCompletionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
+import { validate } from "convex-helpers/validators";
 import { expect, test } from "vitest";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 test("Sources is a research binding using canonical shared reading operations", () => {
     const sources = getAgentDefinition("sources_v1");
@@ -47,6 +52,36 @@ const envelope = {
     acquisitions: 10,
     controls: 20,
 };
+
+test("the completion proposal requires a gap declaration while the stored outcome keeps it optional", () => {
+    const proposal = getAgentDefinition("sources_v1").completionValidator;
+    const need = { needId: "common-context", unperformed: [] };
+    expect(validate(proposal, { kind: "complete", needs: [need] })).toBe(false);
+    expect(
+        validate(proposal, {
+            kind: "complete",
+            needs: [
+                {
+                    ...need,
+                    gap: { kind: "stated", statement: "Issuer only." },
+                },
+            ],
+        }),
+    ).toBe(true);
+    expect(
+        validate(proposal, {
+            kind: "complete",
+            needs: [{ ...need, gap: "Issuer only." }],
+        }),
+    ).toBe(false);
+    expect(
+        validate(sourcesCompletionValidator, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [{ ...need, workRequestIds: [] }],
+        }),
+    ).toBe(true);
+});
 
 test("system claims Sources idempotently with common needs and no analyst approval", async () => {
     const f = await seedSourcePreparation();
@@ -178,7 +213,7 @@ test("a coherence restriction limits affected contributions without erasing inde
 import { completeSources } from "@convex/domain/sources";
 import { assert } from "vitest";
 
-test("a need cannot be completed by a successful search that neither supplies material nor records a gap", async () => {
+test("a need cannot be completed by a successful search that neither supplies material nor states a gap", async () => {
     const f = await seedSourcePreparation();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, { sourcesProtocol: "sources_mission_v1" }),
@@ -237,6 +272,7 @@ test("a need cannot be completed by a successful search that neither supplies ma
                 needs: [
                     {
                         needId: "common-context",
+                        gap: gapDeclaration(),
                         unperformed: [],
                         workRequestIds: [requestId],
                     },
@@ -252,13 +288,93 @@ test("a need cannot be completed by a successful search that neither supplies ma
                 {
                     needId: "common-context",
                     unperformed: [],
-                    gap: "No result within this completed search.",
+                    gap: gapDeclaration(
+                        "No result within this completed search.",
+                    ),
                     workRequestIds: [requestId],
                 },
             ],
         }),
     );
     expect(examinedGap).toMatchObject({ outcome: "complete", documents: [] });
+});
+
+test("a fully treated need must declare its gap while unperformed work may omit it", async () => {
+    const f = await seedCapturedSources();
+    await expect(
+        f.t.run((ctx) =>
+            completeSources(ctx, f.preparationId, {
+                kind: "complete",
+                needListRevision: 1,
+                needs: [
+                    {
+                        needId: "common-context",
+                        unperformed: [],
+                        workRequestIds: [f.readRequestId],
+                    },
+                ],
+            }),
+        ),
+    ).rejects.toMatchObject({
+        data: {
+            code: "sources_need_invalid",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+    const material = await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    unperformed: ["The capture was not qualified."],
+                    workRequestIds: [f.readRequestId],
+                },
+            ],
+        }),
+    );
+    expect(material.needs[0]).toMatchObject({
+        unperformed: ["The capture was not qualified."],
+    });
+    expect(material.needs[0]).not.toHaveProperty("gap");
+});
+
+test("a stated gap with a blank statement is refused at the statement path", async () => {
+    const f = await seedCapturedSources();
+    await expect(
+        f.t.run((ctx) =>
+            completeSources(ctx, f.preparationId, {
+                kind: "complete",
+                needListRevision: 1,
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration("   "),
+                        unperformed: [],
+                        workRequestIds: [f.readRequestId],
+                    },
+                ],
+            }),
+        ),
+    ).rejects.toMatchObject({
+        data: {
+            code: "sources_need_invalid",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap.statement" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
 });
 
 test("a later adverse check restricts an exact contribution version while independent versions remain usable", () => {

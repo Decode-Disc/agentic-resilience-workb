@@ -1,6 +1,7 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
+import { readSourcesCoverage } from "@convex/domain/sources";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -13,7 +14,9 @@ import {
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     seedCapturedSources,
+    unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
@@ -682,7 +685,13 @@ test("Sources completes from semantic need outcomes while the domain supplies th
         expectedGeneration: 4,
         response: {
             kind: "complete",
-            needs: [{ needId: "common-context", unperformed: [] }],
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(),
+                    unperformed: [],
+                },
+            ],
         },
     });
     expect(result.kind).toBe("completed");
@@ -878,7 +887,9 @@ test.each([
             needs: [
                 {
                     needId: "common-context",
-                    gap: "The examined passage does not establish the requested economics.",
+                    gap: gapDeclaration(
+                        "The examined passage does not establish the requested economics.",
+                    ),
                     unperformed: [],
                     readRequestIds,
                 },
@@ -895,7 +906,11 @@ test.each([
             documents: [],
             needs: [
                 {
-                    gap: "The examined passage does not establish the requested economics.",
+                    gap: {
+                        kind: "stated",
+                        statement:
+                            "The examined passage does not establish the requested economics.",
+                    },
                     workRequestIds: [f.readRequestId],
                 },
             ],
@@ -987,8 +1002,24 @@ test.each([
                 });
         });
     }
-    const gap =
-        "The examined passage does not establish the requested economics.";
+    if (variant === "adopted")
+        // A coverage policy makes the stated gap's assessment observable.
+        await f.t.run(async (ctx) => {
+            const saved = await ctx.db.get(f.preparationId);
+            assert(saved?.sourcesMission);
+            await ctx.db.patch(f.preparationId, {
+                sourcesMission: {
+                    ...saved.sourcesMission,
+                    coveragePolicy: {
+                        version: "sources_coverage_v1",
+                        preset: "independent_scrutiny",
+                    },
+                },
+            });
+        });
+    const gap = gapDeclaration(
+        "The examined passage does not establish the requested economics.",
+    );
     const outcome = await f.t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
         expectedGeneration: 4,
@@ -1016,6 +1047,21 @@ test.each([
                 { needId: "common-context", gap, workRequestIds: [requestId] },
             ],
         });
+        const coverage = await f.t.run(async (ctx) => {
+            const saved = await ctx.db.get(f.preparationId);
+            assert(saved);
+            return readSourcesCoverage(ctx, saved);
+        });
+        expect(coverage?.assessments).toEqual([
+            expect.objectContaining({
+                needId: "common-context",
+                statement:
+                    "The examined passage does not establish the requested economics.",
+                readings: [
+                    expect.objectContaining({ passageOrder: f.passage.order }),
+                ],
+            }),
+        ]);
     } else {
         expect(outcome).toMatchObject({
             kind: "blocked",
@@ -1034,6 +1080,436 @@ test.each([
         qualifications: [],
     });
     expect(examiner).not.toHaveBeenCalled();
+});
+
+test("a fully treated need without a gap declaration is refused before any material is persisted", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "missing-gap-declaration",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "completion_submission",
+            call: {
+                callId: "missing-gap-declaration",
+                inputJson: JSON.stringify({
+                    kind: "complete",
+                    needs: [
+                        {
+                            needId: "common-context",
+                            unperformed: [],
+                            readRequestIds: [f.readRequestId],
+                        },
+                    ],
+                }),
+            },
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: {
+            code: "invalid_completion",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("a stated gap persists from the proposal and projects to the Sources workspace", async () => {
+    const f = await seedCapturedSources();
+    const statement =
+        "The examined search establishes only the publisher's own description.";
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "stated-gap",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+            response: {
+                kind: "complete",
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(statement),
+                        unperformed: [],
+                        readRequestIds: [f.readRequestId],
+                    },
+                ],
+            },
+        }),
+    ).toMatchObject({ kind: "completed" });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.result?.needs[0]?.gap).toEqual({
+        kind: "stated",
+        statement,
+    });
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    expect(
+        overview?.needs.find((need) => need.id === "common-context")?.gap,
+    ).toBe(statement);
+});
+
+test("a stated gap with a blank statement is refused at the statement path", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "blank-stated-gap",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration("   "),
+                    unperformed: [],
+                    readRequestIds: [f.readRequestId],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: {
+            code: "sources_need_invalid",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap.statement" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("a stated gap without examined material is refused", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "unexamined-stated-gap",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    // No reading cited: the stated gap has no examined basis.
+                    gap: gapDeclaration("Nothing was available."),
+                    unperformed: ["The retained read was not examined."],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: { code: "documentary_gap_not_examined" },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("none_identified persists on a need with contributions and has no workspace display", async () => {
+    const f = await qualifyObservedPassage();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "none-identified",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+            response: {
+                kind: "complete",
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(),
+                        unperformed: [],
+                    },
+                ],
+            },
+        }),
+    ).toMatchObject({ kind: "completed" });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.result?.needs[0]).toMatchObject({
+        gap: { kind: "none_identified" },
+        contributions: [expect.anything()],
+    });
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    expect(
+        overview?.needs.find((need) => need.id === "common-context"),
+    ).toMatchObject({ outcome: "prepared" });
+    expect(
+        overview?.needs.find((need) => need.id === "common-context"),
+    ).not.toHaveProperty("gap");
+});
+
+test("a need with unperformed work still accepts an explicit none_identified declaration", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "unperformed-with-declaration",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+            response: {
+                kind: "complete",
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(),
+                        unperformed: ["The saved material was not qualified."],
+                        readRequestIds: [f.readRequestId],
+                    },
+                ],
+            },
+        }),
+    ).toMatchObject({ kind: "completed" });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.result?.needs[0]).toMatchObject({
+        gap: { kind: "none_identified" },
+        unperformed: ["The saved material was not qualified."],
+    });
+});
+
+test("not_examined persists on an unexamined need with unperformed work and has no workspace display", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "not-examined",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const reason = "No search or reading examined this need.";
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+            response: {
+                kind: "complete",
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: unexaminedGapDeclaration(),
+                        unperformed: [reason],
+                    },
+                ],
+            },
+        }),
+    ).toMatchObject({ kind: "completed" });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.result?.needs[0]).toMatchObject({
+        gap: { kind: "not_examined" },
+        unperformed: [reason],
+    });
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    const need = overview?.needs.find((entry) => entry.id === "common-context");
+    expect(need).toMatchObject({
+        outcome: "unperformed",
+        unperformed: [reason],
+    });
+    expect(need).not.toHaveProperty("gap");
+});
+
+test("none_identified on an unexamined need is refused", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "unexamined-none-identified",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(),
+                    unperformed: ["The saved material was not qualified."],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: {
+            code: "documentary_gap_not_examined",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("not_examined on an examined need is refused", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "examined-not-examined",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: unexaminedGapDeclaration(),
+                    unperformed: ["The remaining lead was not read."],
+                    readRequestIds: [f.readRequestId],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: {
+            code: "documentary_need_examined",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0].gap" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("not_examined without unperformed work is refused", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "not-examined-without-unperformed",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: unexaminedGapDeclaration(),
+                    unperformed: [],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: {
+            code: "sources_need_unresolved",
+            issues: expect.arrayContaining([
+                expect.objectContaining({ path: "needs[0]" }),
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test("none_identified on an empty need without unperformed work is unresolved", async () => {
+    const f = await seedCapturedSources();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "empty-none-identified",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(),
+                    unperformed: [],
+                    readRequestIds: [f.readRequestId],
+                },
+            ],
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "blocked",
+        code: "completion_correction_required",
+        correction: { code: "sources_need_unresolved" },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
 });
 
 test("an unchanged observed contribution preserves version three and earlier qualification snapshots", async () => {

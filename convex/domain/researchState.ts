@@ -202,24 +202,71 @@ async function readState(
     };
 }
 
-/** The single analyst-facing sentence for the Source preparation stop; every surface reuses it rather than translating block codes again. */
-export function sourcesCurrentStop(state: ResearchState): string | null {
+/** One classification of the recorded Source preparation stop, shared by its summary sentence and analyst notice. */
+export type SourcesStopReason =
+    | "invalid_response"
+    | "repeated_failure"
+    | "time_limit"
+    | "resource_limit"
+    | "not_recorded"
+    | "technical_interruption";
+
+/** The single classification of the Source preparation stop; null when nothing stopped. */
+export function sourcesStopReason(
+    state: ResearchState,
+): SourcesStopReason | null {
     const stop = state.sources?.executionStop;
     if (!stop) return null;
-    const actor = `The ${agentName("sources")}`;
     const generation = generationInterruption(stop.blockCode ?? undefined);
-    return generation === "invalid_response"
-        ? `${actor} stopped because its model response could not be used.`
-        : generation === "repeated_failure"
-          ? `${actor} stopped after repeated attempts made no progress.`
-          : stop.blockCode === "execution_time_limit" ||
-              stop.blockCode === "execution_deadline"
-            ? `${actor} stopped because its time window ended.`
-            : stop.blockCode === "resource_limit"
-              ? `${actor} stopped at a technical limit. The recorded reason does not identify which resource was exhausted.`
-              : stop.blockCode === null
-                ? `The reason for the ${agentName("sources")}'s stop was not recorded.`
-                : `${actor} stopped before it could finish. Retained work remains available for inspection.`;
+    if (generation === "invalid_response") return "invalid_response";
+    if (generation === "repeated_failure") return "repeated_failure";
+    if (
+        stop.blockCode === "execution_time_limit" ||
+        stop.blockCode === "execution_deadline"
+    )
+        return "time_limit";
+    if (stop.blockCode === "resource_limit") return "resource_limit";
+    if (stop.blockCode === null) return "not_recorded";
+    return "technical_interruption";
+}
+
+/** Short analyst wording for a stop reason, without repeating the actor. */
+export function sourcesStopReasonText(reason: SourcesStopReason): string {
+    switch (reason) {
+        case "invalid_response":
+            return "Its model response could not be used.";
+        case "repeated_failure":
+            return "Repeated attempts made no progress.";
+        case "time_limit":
+            return "Its time window ended.";
+        case "resource_limit":
+            return "It reached a technical limit.";
+        case "not_recorded":
+            return "The reason was not recorded.";
+        case "technical_interruption":
+            return "A technical interruption stopped its work.";
+    }
+}
+
+/** The analyst-facing stop sentence appended to the research summary; the notice reuses the same classification without the actor. */
+function sourcesCurrentStop(state: ResearchState): string | null {
+    const reason = sourcesStopReason(state);
+    if (!reason) return null;
+    const actor = `The ${agentName("sources")}`;
+    switch (reason) {
+        case "invalid_response":
+            return `${actor} stopped because its model response could not be used.`;
+        case "repeated_failure":
+            return `${actor} stopped after repeated attempts made no progress.`;
+        case "time_limit":
+            return `${actor} stopped because its time window ended.`;
+        case "resource_limit":
+            return `${actor} stopped at a technical limit. The recorded reason does not identify which resource was exhausted.`;
+        case "not_recorded":
+            return `The reason for the ${agentName("sources")}'s stop was not recorded.`;
+        case "technical_interruption":
+            return `${actor} stopped before it could finish. Retained work remains available for inspection.`;
+    }
 }
 
 /** Readable consequence of an unmet Start prerequisite, so status guidance never implies a refused launch. */
@@ -293,9 +340,11 @@ export function formatResearchSummary(state: ResearchState): string {
         const outcome =
             sourcePhase === "ended_without_material"
                 ? `${phaseName("sourcePreparation")} ended without usable material.`
-                : sourcePhase === "completed_with_limits"
-                  ? `${phaseName("sourcePreparation")} ended with partial material.`
-                  : `${phaseName("sourcePreparation")} is complete.`;
+                : sourcePhase !== "completed_with_limits"
+                  ? `${phaseName("sourcePreparation")} is complete.`
+                  : state.sources.outcome === "partial"
+                    ? `${phaseName("sourcePreparation")} ended with partial material.`
+                    : `${phaseName("sourcePreparation")} is complete with stated documentary gaps.`;
         summary =
             terminal || status === "running" || status === "paused"
                 ? `${summary} ${outcome}`

@@ -9,7 +9,6 @@ import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { executionFailureCode } from "@convex/execution/errors";
 import { pinMissionModel } from "@convex/modelConfiguration";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { documentaryReply } from "@/__tests__/setup/model-stream";
 import { readWorkbenchPageWithBodies } from "@/__tests__/setup/retained-messages";
@@ -23,6 +22,7 @@ import {
     seedExpiredPreparation,
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -187,10 +187,11 @@ test.each([
         needs: [
             expect.objectContaining({
                 id: "common-context",
-                outcome: "unperformed",
+                outcome: "prepared",
                 documents: 1,
                 contributions: 1,
                 sourceIds: [f.sourceId],
+                unperformed: expect.arrayContaining([expect.any(String)]),
             }),
         ],
     });
@@ -595,6 +596,144 @@ test("the handover after a decision explains its cause on each unperformed need"
     for (const need of overview.needs) {
         expect(need.unperformed).toEqual([sourcesSettlementNote("decision")]);
     }
+});
+
+test("the handover after a decision keeps prepared contributions and leaves only material-less needs unperformed", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        documentaryReply(init),
+    );
+    const seeded = await seedCapturedSources();
+    await installModel(seeded.t, { model: "z-ai/glm-5.3-flash" }, "sources");
+    await seeded.t.run(async (ctx) => {
+        const mission = await ctx.db.get(seeded.missionId);
+        assert(mission);
+        await pinMissionModel(ctx, mission);
+        await ctx.db.patch(seeded.preparationId, {
+            executionPlanVersion: "source_actions_v4",
+        });
+    });
+    const qualificationRequestId = await seeded.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: seeded.missionId,
+            expectedGeneration: 4,
+            cause: "qualify-before-limit",
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId: seeded.sourceId,
+                captureId: seeded.captureId,
+                expectedTaskId: null,
+                changes: [
+                    {
+                        contribution: {
+                            needIds: ["common-context"],
+                            statement:
+                                "The source describes workflow software.",
+                            period: "undated",
+                            modality: "description",
+                            attribution: "Publisher",
+                            kind: "context",
+                            evidence: [
+                                {
+                                    readRequestId: seeded.readRequestId,
+                                    passageOrder: seeded.passage.order,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    );
+    expect(
+        await dispatchSourcesOperation(seeded.t, {
+            requestId: qualificationRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    // A second need with no contribution of its own, so the handover distinguishes both outcomes.
+    await seeded.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(seeded.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(seeded.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                needs: [
+                    ...preparation.sourcesMission.needs,
+                    {
+                        id: "question:second",
+                        version: 1,
+                        information: "A second documentary need",
+                        questionIds: [],
+                        commonContext: true,
+                    },
+                ],
+            },
+        });
+    });
+    const f = await seedExpiredPreparation(seeded);
+    await reachTimeLimit(f);
+    const { sourcesDecisionRequestId } = await client(f).query(
+        api.researchRuns.getMine,
+        { runId: f.runId },
+    );
+    assert(sourcesDecisionRequestId);
+    await client(f).mutation(api.execution.approvals.decide, {
+        requestId: sourcesDecisionRequestId,
+        choice: "alternative",
+    });
+    await f.t.mutation(internal.sourcesMission.finish, {
+        preparationId: f.preparationId,
+        missionId: f.missionId,
+        expectedGeneration: 5,
+    });
+    const overview = await client(f).query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(overview);
+    const note = sourcesSettlementNote("decision");
+    expect(
+        overview.needs.find((need) => need.id === "common-context"),
+    ).toMatchObject({
+        outcome: "prepared",
+        contributions: 1,
+        unperformed: [note],
+    });
+    expect(
+        overview.needs.find((need) => need.id === "question:second"),
+    ).toMatchObject({
+        outcome: "unperformed",
+        contributions: 0,
+        unperformed: [note],
+    });
+    expect(overview.stopReasons).toEqual([
+        "Its time window ended.",
+        "You chose to use what was prepared.",
+    ]);
+}, 30_000);
+
+test("a stop and a settlement that both mean the time window state it once", async () => {
+    const f = await seedExpiredPreparation();
+    await reachTimeLimit(f);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.missionId, { blockCode: "execution_deadline" }),
+    );
+    const generation = await f.t.run(
+        async (ctx) => (await ctx.db.get(f.runId))?.executionGeneration,
+    );
+    assert(generation !== undefined);
+    await f.t.mutation(internal.sourcesMission.finish, {
+        preparationId: f.preparationId,
+        missionId: f.missionId,
+        expectedGeneration: generation,
+    });
+    const overview = await client(f).query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(overview);
+    expect(overview.stopReasons).toEqual(["Its time window ended."]);
 });
 
 test("an automatic handover without remaining capacity says the allowance was used up", async () => {

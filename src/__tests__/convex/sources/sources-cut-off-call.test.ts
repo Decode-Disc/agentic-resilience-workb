@@ -11,6 +11,7 @@ import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
+    unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 import {
     client,
@@ -67,6 +68,7 @@ async function cutOffCall(
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: ["Preparation remains unfinished."],
         })),
     });

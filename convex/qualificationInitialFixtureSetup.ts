@@ -460,7 +460,10 @@ export const settle = internalMutation({
                           needs: preparation.sourcesMission.needs.map(
                               (need) => ({
                                   needId: need.id,
-                                  gap: initialDocumentaryMaterial.gap,
+                                  gap: {
+                                      kind: "stated" as const,
+                                      statement: initialDocumentaryMaterial.gap,
+                                  },
                                   unperformed: [
                                       initialDocumentaryMaterial.unperformed,
                                   ],

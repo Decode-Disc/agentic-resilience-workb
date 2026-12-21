@@ -483,6 +483,8 @@ export default defineSchema({
             v.literal("analyst_url"),
         ),
         category: v.string(),
+        /** The operation request that first added this document to the dossier. */
+        foundByRequestId: v.optional(v.id("agentOperationRequests")),
         dateEvidence: v.array(dateEvidenceValidator),
         providerReference: v.optional(v.string()),
         secForm: v.optional(v.string()),

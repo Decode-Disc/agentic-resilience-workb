@@ -28,7 +28,11 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import { dispatchSourcesOperation } from "@/__tests__/setup/sources-mission";
+import {
+    dispatchSourcesOperation,
+    gapDeclaration,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 test("Sources returns a durable wait before documentary I/O and retains its eventual result", async () => {
     expect(await lookup("openrouter.ai")).toEqual([
         { address: "93.184.216.34", family: 4 },
@@ -673,7 +677,13 @@ test("a real documentary examination retains exact evidence through the Sources 
             expectedGeneration: 4,
             response: {
                 kind: "complete",
-                needs: [{ needId: "common-context", unperformed: [] }],
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(),
+                        unperformed: [],
+                    },
+                ],
             },
         },
     );
@@ -1173,6 +1183,7 @@ test("the native Sources continuation actually receives the unperformed examinat
                     needs: [
                         {
                             needId: "common-context",
+                            gap: unexaminedGapDeclaration(),
                             unperformed: [
                                 "The documentary examination remains technically unfinished.",
                             ],

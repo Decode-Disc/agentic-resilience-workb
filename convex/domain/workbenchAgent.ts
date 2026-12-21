@@ -309,6 +309,7 @@ const hypothesisAuthorityInstruction =
 const workbenchResponseGuidance = [
     hypothesisAuthorityInstruction,
     `The ${agentName("sources")}'s documentaryAssessment identifies the author of its coverage, gap and unperformed-work explanations; these explanations have not received a semantic completion review. Distinguish them from controlled contributions and code-owned execution facts. Use documentaryPreparation.allowance and recorded operation outcomes for technical limits; an agent's explanation does not establish an exhausted resource. A partial return does not establish that all useful research was performed.`,
+    "documentaryPreparation.unreadSearchResults is the system's list of documents found but not read. Use it when the analyst asks what was not read or when an unread document bears on the answer, and never state or guess why they were not read. They support no claim, and being unread is neither a documentary gap nor unperformed work.",
     "A contribution's effective permittedUse governs support; inspection_only material remains available to explain a restriction, not as accepted evidence. A control finding's reportedUse is its raw judgment, not an additional permission. Preserve attribution and limitations: a vendor's marketed alternative does not demonstrate operation, adoption or actual substitution.",
     "Explain research status using domain.research.summary and the analyst's next action, without listing the underlying application state. Do not quote internal state fields, enum values, tool names or implementation mechanics in the analyst-facing reply. Explain unavailable actions by their consequence and the available control, not by the tools or operations you lack.",
     "The saved framing bounds authorized research; it does not prescribe the structure of every conversational answer. Organize the explanation around the active analyst request and preserve its distinctions, participant roles and relationship directions. Only current framing describes what is saved in the research program. Distinguish a hypothesis retained in conversation from content actually present in that framing. Related wording in a question or rationale does not establish that a specific explanation is saved. Describe a completed change only from its confirmed result; current framing remains authoritative for what is saved now.",
@@ -653,7 +654,7 @@ const workbenchInstructionsBase = replaceRetained(
         unconditionalStartAuthority,
         "Only the analyst can start research, and only while Start is available. When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
     ),
-    workbenchResponseGuidance[7],
+    workbenchResponseGuidance[8],
     phaseIndependentResearchGuidance,
 );
 const workbenchInstructions = replaceRetained(
@@ -1043,6 +1044,9 @@ export const workbenchDefinition: AgentDefinition & {
             research: snapshot.research,
             availableMaterials: snapshot.availableMaterials,
             analystRequests: snapshot.analystRequests,
+            ...(snapshot.analystRequestsTotal === null
+                ? { analystRequestsTotal: null }
+                : {}),
             documentaryPreparation: snapshot.documentaryPreparation,
             responseControl: snapshot.responseControl,
             conversationInstructions: snapshot.conversationInstructions,

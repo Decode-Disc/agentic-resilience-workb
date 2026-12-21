@@ -62,6 +62,12 @@
     border: 1.5px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
     @apply text-muted-foreground;
 }
+.limitation[data-unperformed] .limitationHead {
+    @apply text-foreground font-medium;
+}
+.limitation[data-unperformed] .limitationText {
+    @apply text-muted-foreground;
+}
 .limitationHead {
     @apply flex items-center gap-[8px];
 }

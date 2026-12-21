@@ -6,6 +6,7 @@ import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     prepareSourcesResult,
     recordDocumentaryRead,
     seedCapturedSources,
@@ -187,7 +188,13 @@ test("admission stops before control I/O while every previously admitted qualifi
         { invocationId: invocation.invocationId, expectedGeneration: 4 },
         {
             kind: "complete",
-            needs: [{ needId: "common-context", unperformed: [] }],
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration(),
+                    unperformed: [],
+                },
+            ],
         },
     );
     const completed = await f.t.run((ctx) =>

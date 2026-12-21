@@ -24,7 +24,11 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import { dispatchSourcesOperation } from "@/__tests__/setup/sources-mission";
+import {
+    dispatchSourcesOperation,
+    gapDeclaration,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 test.each([
     {
         reasons: [
@@ -259,9 +263,14 @@ test.each([
             response: {
                 kind: "complete",
                 needs: [
-                    { needId: "common-context", unperformed: [] },
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(),
+                        unperformed: [],
+                    },
                     {
                         needId: outcomes,
+                        gap: unexaminedGapDeclaration(),
                         unperformed: [
                             "Independent outcomes research is still needed.",
                         ],
@@ -339,7 +348,7 @@ test.each([
         saved?.sourcesMission?.result?.needs.find(
             (need) => need.needId === outcomes,
         )?.gap,
-    ).toBeUndefined();
+    ).toEqual(unexaminedGapDeclaration());
 });
 
 test.each([

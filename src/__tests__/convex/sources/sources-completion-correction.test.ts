@@ -4,7 +4,11 @@ import { internal } from "@convex/_generated/api";
 import type { SourcesPreparation } from "@convex/domain/sourcesContracts";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    gapDeclaration,
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -75,6 +79,7 @@ test("a completion using another definition's schema receives field feedback bef
             kind: "complete",
             needs: context.activeWork.needs.map((need: { id: string }) => ({
                 needId: need.id,
+                gap: unexaminedGapDeclaration(),
                 unperformed: ["Not examined"],
             })),
         },
@@ -103,11 +108,12 @@ test.each([
         kind: "complete" as const,
 
         workingNotes: "These notes must not enter working memory.",
+        // The shortest declared need: the required declaration leaves no room for longer
+        // invalid fields at 1000 rows within the response bound.
         needs: Array.from({ length: rowCount }, () => ({
-            needId: "x",
-
-            unperformed: [" "],
-            gap: " ",
+            needId: "",
+            unperformed: [],
+            gap: unexaminedGapDeclaration(),
         })),
     };
     expect(
@@ -157,6 +163,7 @@ test.each([
                         ? []
                         : activeWork.needs.map((n) => ({
                               needId: n.id,
+                              gap: unexaminedGapDeclaration(),
                               unperformed: ["Not yet examined"],
                           })),
             };
@@ -392,6 +399,7 @@ test("Sources native_tool completion allows >3 refused proposals within authorit
                                                 kind: "complete",
                                                 needs: needs.map((need) => ({
                                                     needId: need.id,
+                                                    gap: unexaminedGapDeclaration(),
                                                     unperformed: [
                                                         "Not yet examined",
                                                     ],
@@ -493,6 +501,16 @@ test("native completion refuses feedback that only fits before its tool wrapper"
         "@convex/execution/agentDefinition"
     );
     // A nondefault admitted envelope exercises feedback capacity independently of normal preparation size.
+    // One invalid need shape drives both the derived feedback and the submitted response:
+    // unknown identity, a blank unperformed entry and a blank stated gap yield four issue groups
+    // (identity, unperformed, gap.statement, gap not examined). Its 73 response bytes per need
+    // produce ~81 feedback bytes per need, so the rendered wrapper exceeds at a count whose
+    // proposal still fits the 65,536-byte response bound.
+    const invalidNeed = {
+        needId: "",
+        gap: gapDeclaration(" "),
+        unperformed: [" "],
+    };
     const feedbackFor = async (count: number) => {
         await f.t.run(async (ctx) => {
             const preparation = await ctx.db.get(f.preparationId);
@@ -513,8 +531,7 @@ test("native completion refuses feedback that only fits before its tool wrapper"
                     kind: "complete",
                     needListRevision: 1,
                     needs: Array.from({ length: count }, () => ({
-                        needId: "",
-                        unperformed: [],
+                        ...invalidNeed,
                         workRequestIds: [],
                     })),
                 }),
@@ -558,10 +575,7 @@ test("native completion refuses feedback that only fits before its tool wrapper"
     expect(() =>
         renderCompletionToolRefusal("completion_correction_required", feedback),
     ).toThrow("operation_result_capacity");
-    const needs = Array.from({ length: count }, () => ({
-        needId: "",
-        unperformed: [],
-    }));
+    const needs = Array.from({ length: count }, () => invalidNeed);
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,

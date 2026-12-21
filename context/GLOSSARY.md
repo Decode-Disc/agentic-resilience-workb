@@ -167,7 +167,7 @@ Information still missing after it was sought.
 _Avoid_: failure, missing data
 
 **Unperformed work**:
-Documentary work not carried out for technical or resource reasons; it never shows that evidence is insufficient.
+Documentary work not carried out for technical or resource reasons, or a document the **Analyst** supplied or asked for that was not opened; it never shows that evidence is insufficient.
 _Avoid_: unfinished work, gap
 
 **Handoff**:

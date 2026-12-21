@@ -6,6 +6,7 @@ import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentDefinitionIdValidator } from "./agentSchemas";
 import { commonRefusals } from "./commonRefusals";
+import { withContextListTotals } from "./contextListTotals";
 import { executionError } from "./errors";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,13 +79,16 @@ export async function readMissionState(
             input.definition.id,
             input.definition.version,
         ).consultationContext?.(base, maximumBytes) ?? base;
-    const work = isRecord(projection.activeWork)
-        ? projection.activeWork
+    // Totals are recomputed after the projection: a projection that keeps only
+    // selected top-level keys would otherwise drop the siblings of a list.
+    const decorated = withContextListTotals(projection);
+    const work = isRecord(decorated.activeWork)
+        ? decorated.activeWork
         : input.activeWork;
     return {
         kind: "ready",
         state: {
-            ...projection,
+            ...decorated,
             ...required,
             activeWork:
                 isRecord(work) && isRecord(input.activeWork)

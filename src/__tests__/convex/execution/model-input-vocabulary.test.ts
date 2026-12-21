@@ -1,14 +1,11 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
-import {
-    formatResearchSummary,
-    sourcesCurrentStop,
-} from "@convex/domain/researchState";
+import { formatResearchSummary } from "@convex/domain/researchState";
 import type { ResearchState } from "@convex/domain/researchStateContracts";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import { validationRefusals } from "@convex/domain/validationRefusals";
-import { workbenchRefusals } from "@convex/domain/workbenchRefusals";
 import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
+import { workbenchRefusals } from "@convex/domain/workbenchRefusals";
 import { registeredAgentDefinitions } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { skillPackage } from "@convex/execution/agentSkills";
@@ -301,10 +298,6 @@ function researchSummarySurfaces(): ScannedSurface[] {
         surfaces.push({
             surface: `research summary stop-${blockCode ?? "null"}`,
             text: formatResearchSummary(state),
-        });
-        surfaces.push({
-            surface: `research stop ${blockCode ?? "null"}`,
-            text: sourcesCurrentStop(state) ?? "",
         });
     }
     return surfaces;

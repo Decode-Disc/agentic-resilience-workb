@@ -240,12 +240,13 @@ test("using what's prepared settles a limited run without a grant at 1440px", as
     await confirmOutcome(card, "Use what's prepared");
     await expect(openDecision).toHaveCount(0, { timeout: 30000 });
     await fixture("settleSourcesFixture", runId, fixtureKey);
-    await expect(
-        page.getByText(
-            "The Source researcher stopped here because you chose to use what was prepared.",
-            { exact: false },
-        ),
-    ).toBeVisible({ timeout: 30000 });
+    const stopNotice = page
+        .getByRole("status")
+        .filter({ hasText: "The Source researcher stopped before finishing" });
+    await expect(stopNotice).toBeVisible({ timeout: 30000 });
+    await expect(stopNotice).toContainText(
+        "You chose to use what was prepared.",
+    );
     await expect(
         conversation.getByRole("button", { name: "Stop allowing" }),
     ).toHaveCount(0);

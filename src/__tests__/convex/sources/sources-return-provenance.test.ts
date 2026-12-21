@@ -7,6 +7,7 @@ import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { assert, expect, test } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
+    gapDeclaration,
     readSourcesHandoff,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -44,6 +45,7 @@ test("the handoff attributes a false resource explanation to Sources while retai
             needs: JSON.parse(invocation.inputJson).activeWork.needs.map(
                 (need: { id: string }) => ({
                     needId: need.id,
+                    gap: gapDeclaration(),
                     unperformed: [declaredReason],
                     readRequestIds: [f.readRequestId],
                 }),
@@ -159,6 +161,7 @@ test("a model completion cannot supply system assessment provenance", async () =
         needs: [
             {
                 needId: "common-context",
+                gap: gapDeclaration(),
                 unperformed: ["Unfinished examination."],
             },
         ],

@@ -14,6 +14,7 @@ import { ConvexError } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    gapDeclaration,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
@@ -279,7 +280,7 @@ test("Sources reports all detectable accounting defects in one bounded correctio
                     {
                         needId: "common-context",
                         unperformed: [" "],
-                        gap: " ",
+                        gap: gapDeclaration(" "),
                     },
                 ],
             },
@@ -296,11 +297,18 @@ test("Sources reports all detectable accounting defects in one bounded correctio
     });
     assert(result.kind === "correct");
     expect(result.feedback.issues.map((issue) => issue.path)).toEqual(
-        expect.arrayContaining(["needs[0].unperformed", "needs[0].gap"]),
+        expect.arrayContaining([
+            "needs[0].unperformed",
+            "needs[0].gap.statement",
+        ]),
     );
     expect(
-        result.feedback.issues.some((issue) =>
-            issue.expected.startsWith("Omit gap unless"),
+        result.feedback.issues.some(
+            (issue) =>
+                issue.path === "needs[0]" &&
+                issue.expected.startsWith(
+                    "State the gap only from examined material",
+                ),
         ),
     ).toBe(true);
 });
@@ -511,7 +519,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
                     needId: need.id,
                     workRequestIds: [],
                     unperformed: [],
-                    gap: " ",
+                    gap: gapDeclaration(" "),
                 })),
             }),
         );
@@ -527,7 +535,8 @@ test("all maximum-need accounting defects fit one correction without omitting af
         );
         for (let index = 0; index < needs.length; index++) {
             expect(paths.has(`needs[${index}].workRequestIds`)).toBe(true);
-            expect(paths.has(`needs[${index}].gap`)).toBe(true);
+            expect(paths.has(`needs[${index}].gap.statement`)).toBe(true);
+            expect(paths.has(`needs[${index}]`)).toBe(true);
         }
     }
 });

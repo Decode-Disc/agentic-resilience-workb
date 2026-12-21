@@ -18,8 +18,14 @@ import { readerContributions, readerPages } from "./fixture-data";
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
     summary:
-        "29 documents retained across 8 documentary needs. 1 need found no public document. 2 needs have unperformed work.",
-    stop: "The Source researcher stopped because its time window ended.",
+        "29 documents retained across 8 documentary needs. 1 need found no usable public document. 1 prepared need records a gap. 1 need has no material: its work was not carried out.",
+    notice: {
+        title: "The Source researcher stopped before finishing",
+        reasons: [
+            "Its time window ended.",
+            "You chose to use what was prepared.",
+        ],
+    },
     description:
         "A shared foundation plus searches aimed at Q1–Q4. Each document is collected once and reused by every question.",
     collect: {
@@ -69,6 +75,38 @@ export const preparationView: SourcesPreparationView = {
         ],
         handoff: "Handed to Investigation with restrictions attached",
     },
+    // Illustrative unread results; full dates read in UTC from the stored calendar date, as the live list shows them.
+    unreadDocuments: [
+        {
+            sourceId: "unread-10-k",
+            title: "Form 10-K · FY2025",
+            url: "https://www.sec.gov/",
+            date: "Sep 11, 2026",
+        },
+        {
+            sourceId: "unread-10-q",
+            title: "Form 10-Q · Q2 2026",
+            url: "https://www.sec.gov/",
+            date: "Dec 4, 2026",
+        },
+        {
+            sourceId: "unread-long",
+            title: "Annual report of the national association of mutual insurance companies on claims coordination platforms, volume two: governance and technology",
+            url: "https://example.com/insurer-association-annual-report",
+            date: "Jun 18, 2026",
+        },
+        {
+            sourceId: "unread-letter",
+            title: "Shareholder letter · 2025",
+            url: "https://example.com/shareholder-letter",
+        },
+        {
+            sourceId: "unread-deck",
+            title: "Investor day 2025 · platform appendix",
+            url: "https://example.com/investor-day-appendix",
+            date: "May 7, 2025",
+        },
+    ],
     questions: [
         {
             id: "q1",
@@ -141,6 +179,9 @@ export const preparationView: SourcesPreparationView = {
             outcome: "prepared",
             documents: 5,
             contributions: 9,
+            statedGap: true,
+            incomplete: true,
+            detail: "Only the company's own filings describe these steps; no insurer or independent source was found.",
         },
         {
             id: "access",
@@ -161,8 +202,9 @@ export const preparationView: SourcesPreparationView = {
             id: "deck",
             label: "Platform plans beyond the investor-day deck",
             questions: ["q3", "q4"],
-            outcome: "unperformed",
+            outcome: "prepared",
             documents: 1,
+            incomplete: true,
             detail: "Reading stopped at slide 40; absence beyond it is not established.",
         },
         {

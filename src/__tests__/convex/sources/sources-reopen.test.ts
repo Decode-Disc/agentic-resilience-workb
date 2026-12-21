@@ -1,18 +1,19 @@
 import { api, internal } from "@convex/_generated/api";
 import { executionFailureCode } from "@convex/execution/errors";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     nativePiFixtureRoute,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
+import { unexaminedGapDeclaration } from "@/__tests__/setup/sources-mission";
 import {
     client,
     seedExpiredPreparation,
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -149,6 +150,7 @@ test.each([
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: ["No additional material prepared in this fixture."],
         })),
     };

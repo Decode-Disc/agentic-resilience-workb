@@ -1,14 +1,17 @@
 import { api, internal } from "@convex/_generated/api";
 import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     nativePiFixtureRoute,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 import { client } from "@/__tests__/setup/sources-time-limit";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -39,6 +42,7 @@ async function seedFramedSources() {
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: ["Preparation remains unfinished."],
         })),
     };

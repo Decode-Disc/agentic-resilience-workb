@@ -148,16 +148,24 @@ export async function seedHistoricalResearchState(
         needListRevision: preparation.sourcesMission.needListRevision,
         outcome: options.outcome,
         documents,
-        needs: preparation.sourcesMission.needs.map((need) => ({
-            needId: need.id,
-            contributions: [],
-            unperformed: options.historicalTimeLimitNote
+        needs: preparation.sourcesMission.needs.map((need) => {
+            const unperformed = options.historicalTimeLimitNote
                 ? [
                       "The Source researcher stopped here because its time window ended.",
                   ]
-                : [],
-            workRequestIds: [],
-        })),
+                : [];
+            return {
+                needId: need.id,
+                contributions: [],
+                // Historical projection written directly, never revalidated. It records no contributions, so a
+                // settled need here is not a valid completion: `none_identified` only keeps the stored shape.
+                ...(unperformed.length
+                    ? {}
+                    : { gap: { kind: "none_identified" as const } }),
+                unperformed,
+                workRequestIds: [],
+            };
+        }),
         retentionAuthority: "system_mandate" as const,
         policyVersion: "sources_mission_v1" as const,
     };

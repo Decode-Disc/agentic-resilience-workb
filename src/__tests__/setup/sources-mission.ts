@@ -29,6 +29,21 @@ import {
     seedSourcePreparation,
 } from "./source-preparation";
 
+/**
+ * The declaration a Sources completion carries for one need: a stated limitation, or an explicit
+ * none identified when examined material leaves no documentary gap.
+ */
+export function gapDeclaration(statement?: string) {
+    return statement === undefined
+        ? ({ kind: "none_identified" } as const)
+        : { kind: "stated" as const, statement };
+}
+
+/** The declaration for a need no search or reading examined; its unperformed work explains why. */
+export function unexaminedGapDeclaration() {
+    return { kind: "not_examined" } as const;
+}
+
 /** Declares an already-adopted referenced read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
 export async function recordDocumentaryRead(
     ctx: MutationCtx,

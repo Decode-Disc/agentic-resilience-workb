@@ -14,6 +14,7 @@ import {
 } from "@/__tests__/setup/model-stream";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
+import { unexaminedGapDeclaration } from "@/__tests__/setup/sources-mission";
 import { client, decideTimeLimit } from "@/__tests__/setup/sources-time-limit";
 import { seedWorkflowOwnedSources } from "@/__tests__/setup/sources-workflow";
 
@@ -59,6 +60,7 @@ async function expiredControl(
             kind: "complete",
             needs: preparation.sourcesMission.needs.map((need) => ({
                 needId: need.id,
+                gap: unexaminedGapDeclaration(),
                 unperformed: ["Further research remains necessary."],
             })),
         });
@@ -306,6 +308,7 @@ async function agentControlCutOff(first: "expiry" | "cut-off") {
         kind: "complete",
         needs: preparation.sourcesMission.needs.map((need) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: ["Further research remains necessary."],
         })),
     });

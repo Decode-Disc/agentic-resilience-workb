@@ -16,10 +16,12 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     prepareSourcesResult,
     retainSourcesProposal,
     seedCapturedSources,
     startSourcesOperation,
+    unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -144,6 +146,7 @@ function completion(
 
         needs: data.needs.map((need) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: [explanation],
         })),
     };
@@ -579,6 +582,40 @@ test("analyst settlement waits for mission qualification and receives its existi
             expectedGeneration: 4,
         }),
     ).toBeNull();
+    expect((await f.t.run((ctx) => ctx.db.get(f.runId)))?.lifecycleState).toBe(
+        "sources_prepared",
+    );
+});
+
+test("system settlement still completes when every need carries unperformed work", async () => {
+    vi.useFakeTimers();
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(f.missionId, {
+            status: "blocked",
+            blockCode: "resource_limit",
+        });
+        await ctx.db.patch(f.preparationId, {
+            settlementRequestedAt: Date.now(),
+        });
+    });
+    expect(
+        await f.t.mutation(internal.sourcesMission.finish, {
+            preparationId: f.preparationId,
+            missionId: f.missionId,
+            expectedGeneration: 4,
+        }),
+    ).toBeNull();
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation?.sourcesMission?.result);
+    expect(preparation.sourcesMission.result.needs).toEqual([
+        expect.objectContaining({
+            needId: "common-context",
+            unperformed: [expect.stringMatching(/\S/)],
+        }),
+    ]);
+    for (const need of preparation.sourcesMission.result.needs)
+        expect(need).not.toHaveProperty("gap");
     expect((await f.t.run((ctx) => ctx.db.get(f.runId)))?.lifecycleState).toBe(
         "sources_prepared",
     );
@@ -1183,6 +1220,7 @@ test("current Sources preserves restricted material, complete history and accoun
                                                         needs: [
                                                             {
                                                                 needId: "common-context",
+                                                                gap: gapDeclaration(),
                                                                 unperformed: [],
                                                             },
                                                         ],
@@ -1246,6 +1284,7 @@ test("current Sources preserves restricted material, complete history and accoun
                                                     needs: [
                                                         {
                                                             needId: "common-context",
+                                                            gap: gapDeclaration(),
                                                             unperformed: [],
                                                         },
                                                     ],

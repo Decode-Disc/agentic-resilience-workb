@@ -12,6 +12,7 @@ import { acquireDocument } from "@convex/sourceCaptureActions";
 import { execute as executeSourcesOperationAction } from "@convex/sourcesMissionActions";
 import { getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
+import { withoutListTotals } from "@/__tests__/setup/context-list-totals";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
@@ -265,8 +266,10 @@ test("Sources and Workbench expose the same phase-bound discovery allowance", as
     );
     expect(operationNames).toContain(allowance.searches.operation);
     expect(operationNames).toContain(allowance.acquisitions.operation);
-    expect(workbench.context).toMatchObject({
-        documentaryPreparation: { allowance },
+    expect(
+        withoutListTotals(workbench.context.documentaryPreparation),
+    ).toMatchObject({
+        allowance: withoutListTotals(allowance),
     });
 });
 

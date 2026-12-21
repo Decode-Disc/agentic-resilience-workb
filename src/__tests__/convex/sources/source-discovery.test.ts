@@ -10,6 +10,7 @@ import {
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 const persistSearchResults = internal.sourceDiscovery.persistSearchResults;
@@ -28,18 +29,8 @@ function insertFilingFetch(t: TestConvex<typeof schema>, cik: string) {
     );
 }
 
-afterEach(() => {
-    if (originalExaApiKey === undefined) {
-        delete process.env.EXA_API_KEY;
-    } else {
-        process.env.EXA_API_KEY = originalExaApiKey;
-    }
-    vi.unstubAllEnvs();
-});
-
-test("persists unique search results with pending decisions", async () => {
-    const t = convexTest(schema, modules);
-    const { runId, corpusRevisionId } = await t.run(async (ctx) => {
+function seedDraftCorpus(t: TestConvex<typeof schema>) {
+    return t.run(async (ctx) => {
         const runId = await ctx.db.insert("researchRuns", {
             purpose: "research",
             lifecycleState: "discovering_sources",
@@ -58,6 +49,20 @@ test("persists unique search results with pending decisions", async () => {
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         return { runId, corpusRevisionId };
     });
+}
+
+afterEach(() => {
+    if (originalExaApiKey === undefined) {
+        delete process.env.EXA_API_KEY;
+    } else {
+        process.env.EXA_API_KEY = originalExaApiKey;
+    }
+    vi.unstubAllEnvs();
+});
+
+test("persists unique search results with pending decisions", async () => {
+    const t = convexTest(schema, modules);
+    const { runId, corpusRevisionId } = await seedDraftCorpus(t);
     const input = {
         runId,
         corpusRevisionId,
@@ -84,10 +89,26 @@ test("persists unique search results with pending decisions", async () => {
     await expect(t.mutation(persistSearchResults, input)).resolves.toEqual({
         inserted: 1,
         total: 1,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "new",
+                url: "https://example.com/analysis",
+                title: "Independent analysis",
+            }),
+        ],
     });
     await expect(t.mutation(persistSearchResults, input)).resolves.toEqual({
         inserted: 0,
         total: 1,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "already_known",
+                url: "https://example.com/analysis",
+                title: "Independent analysis",
+            }),
+        ],
     });
     await expect(
         t.run(async (ctx) => ctx.db.query("sourceDecisions").collect()),
@@ -106,6 +127,193 @@ test("persists unique search results with pending decisions", async () => {
             decisionRank: 0,
         }),
     ]);
+});
+
+test("returns the merged date evidence of a known document", async () => {
+    const t = convexTest(schema, modules);
+    const { runId, corpusRevisionId } = await seedDraftCorpus(t);
+    const publication = (value: string) => ({
+        kind: "publication" as const,
+        precision: "day" as const,
+        value,
+        origin: {
+            kind: "metadata" as const,
+            label: "Exa search publishedDate",
+            raw: value,
+        },
+    });
+    const input = (publishedDate: ReturnType<typeof publication>) => ({
+        runId,
+        corpusRevisionId,
+        executionGeneration: 1,
+        operationKey: "dated:known",
+        searchResults: [
+            {
+                canonicalUrl: "https://example.com/dated",
+                title: "Dated analysis",
+                origin: "exa" as const,
+                category: "independent_analysis",
+                publishedDate,
+            },
+        ],
+    });
+    const first = publication("2026-05-08");
+    const second = publication("2026-06-18");
+    await t.mutation(persistSearchResults, input(first));
+    const known = await t.mutation(persistSearchResults, input(second));
+    expect(known.documents[0]?.dates?.publication).toMatchObject({
+        status: "conflict",
+        evidence: [
+            expect.objectContaining({ value: first.value }),
+            expect.objectContaining({ value: second.value }),
+        ],
+    });
+});
+
+test("records the search that first added a document and keeps its origin on a later search", async () => {
+    const f = await seedCapturedSources();
+    const secondRequestId = await f.t.run(async (ctx) => {
+        const base = await ctx.db.get(f.readRequestId);
+        assert(base);
+        const { _id, _creationTime, ...fields } = base;
+        return ctx.db.insert("agentOperationRequests", {
+            ...fields,
+            logicalKey: "second-search",
+        });
+    });
+    const call = (
+        requestId: typeof f.readRequestId,
+        url: string,
+        title: string,
+    ) => ({
+        runId: f.runId,
+        corpusRevisionId: f.corpusRevisionId,
+        executionGeneration: 4,
+        operationKey: `sources:${requestId}:search`,
+        foundByRequestId: requestId,
+        searchResults: [
+            {
+                canonicalUrl: url,
+                title,
+                origin: "exa" as const,
+                category: "search_result",
+            },
+        ],
+    });
+
+    await expect(
+        f.t.mutation(
+            persistSearchResults,
+            call(f.readRequestId, "https://example.com/first", "First"),
+        ),
+    ).resolves.toMatchObject({
+        inserted: 1,
+        total: 2,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "new",
+                url: "https://example.com/first",
+            }),
+        ],
+    });
+    await expect(
+        f.t.mutation(
+            persistSearchResults,
+            call(secondRequestId, "https://example.com/first", "First again"),
+        ),
+    ).resolves.toMatchObject({
+        inserted: 0,
+        total: 2,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "already_known",
+                url: "https://example.com/first",
+                title: "First",
+            }),
+        ],
+    });
+    expect(
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", f.runId)
+                        .eq("canonicalUrl", "https://example.com/first"),
+                )
+                .unique(),
+        ),
+    ).toMatchObject({ foundByRequestId: f.readRequestId });
+    // A replayed search reports the same stored outcome as its first execution.
+    await expect(
+        f.t.mutation(
+            persistSearchResults,
+            call(f.readRequestId, "https://example.com/first", "First"),
+        ),
+    ).resolves.toMatchObject({
+        inserted: 0,
+        total: 2,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "new",
+                url: "https://example.com/first",
+            }),
+        ],
+    });
+});
+
+test("refuses an origin request from another run or another operation key without writing", async () => {
+    const f = await seedCapturedSources();
+    const other = await seedSourcePreparation(undefined, f.t);
+    const foreignRequestId = await f.t.run(async (ctx) => {
+        const base = await ctx.db.get(f.readRequestId);
+        assert(base);
+        const { _id, _creationTime, ...fields } = base;
+        return ctx.db.insert("agentOperationRequests", {
+            ...fields,
+            runId: other.runId,
+            logicalKey: "foreign-search",
+        });
+    });
+    const searchResults = [
+        {
+            canonicalUrl: "https://example.com/refused",
+            title: "Refused",
+            origin: "exa" as const,
+            category: "search_result",
+        },
+    ];
+    await expect(
+        f.t.mutation(persistSearchResults, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            executionGeneration: 4,
+            operationKey: `sources:${foreignRequestId}:search`,
+            foundByRequestId: foreignRequestId,
+            searchResults,
+        }),
+    ).rejects.toThrow("discovery_result_invalid");
+    await expect(
+        f.t.mutation(persistSearchResults, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            executionGeneration: 4,
+            operationKey: `sources:${other.sourceId}:search`,
+            foundByRequestId: f.readRequestId,
+            searchResults,
+        }),
+    ).rejects.toThrow("discovery_result_invalid");
+    await expect(
+        f.t.run((ctx) =>
+            ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) => q.eq("runId", f.runId))
+                .collect(),
+        ),
+    ).resolves.toHaveLength(1);
 });
 
 test("rejects analyst provenance in a discovery batch before writing sources", async () => {
@@ -322,7 +530,18 @@ test.each([
             operationKey: "retained-filing-provenance",
             searchResults: [searchResult],
         }),
-    ).resolves.toEqual({ inserted: 1, total: 2 });
+    ).resolves.toEqual({
+        inserted: 1,
+        total: 2,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "new",
+                url: searchResult.canonicalUrl,
+                title: "Annual filing",
+            }),
+        ],
+    });
     const source = await t.run(({ db }) =>
         db
             .query("sources")
@@ -407,7 +626,17 @@ test("atomically truncates new discovery search results to the remaining dossier
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 1, total: 48 });
+    ).resolves.toEqual({
+        inserted: 1,
+        total: 48,
+        notAdded: 0,
+        documents: [
+            expect.objectContaining({
+                status: "new",
+                url: "https://example.com/one",
+            }),
+        ],
+    });
     await expect(
         t.mutation(persistSearchResults, {
             runId,
@@ -429,7 +658,12 @@ test("atomically truncates new discovery search results to the remaining dossier
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 0, total: 48 });
+    ).resolves.toEqual({
+        inserted: 0,
+        total: 48,
+        notAdded: 2,
+        documents: [],
+    });
     await expect(
         t.run((ctx) => ctx.db.query("sources").collect()),
     ).resolves.toHaveLength(48);
@@ -465,7 +699,17 @@ test("atomically truncates new discovery search results to the remaining dossier
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 0, total: 48 });
+    ).resolves.toEqual({
+        inserted: 0,
+        total: 48,
+        notAdded: 1,
+        documents: [
+            expect.objectContaining({
+                status: "already_known",
+                url: "https://example.com/one",
+            }),
+        ],
+    });
     expect(
         await t.run((ctx) =>
             ctx.db

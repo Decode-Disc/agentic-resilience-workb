@@ -4,7 +4,8 @@ import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
 import {
     formatResearchSummary,
     readResearchState,
-    sourcesCurrentStop,
+    sourcesStopReason,
+    sourcesStopReasonText,
 } from "@convex/domain/researchState";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
 import {
@@ -28,7 +29,6 @@ import {
 } from "@convex/domain/sourceRevisionHistory";
 import {
     classifySourceCandidate,
-    hasAnalystSourceProvenance,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
     sourceFamilyValidator,
@@ -36,11 +36,15 @@ import {
 import {
     controlledSourcesContributions,
     latestSourceQualifications,
+    projectDossierSource,
     projectSourceDocumentState,
     readSourcesCoverage,
     readSourcesMission,
     sourcesPreparationPhase,
+    sourcesSettlementCause,
+    sourcesSettlementReason,
     tallyDocumentaryContributions,
+    unreadSearchResultRows,
 } from "@convex/domain/sources";
 import {
     documentaryContributionTallyValidator as contributionTallyValidator,
@@ -86,8 +90,10 @@ export const needOutcomeValidator = v.union(
 const overviewValidator = v.object({
     research: researchStateValidator,
     researchSummary: v.string(),
-    /** The Source preparation stop in analyst wording, shared with the research summary. */
-    currentStop: v.union(v.string(), v.null()),
+    /** Short analyst wording for the Source preparation stop, in order. */
+    stopReasons: v.array(v.string()),
+    /** System settlement notes already stated in `stopReasons`, never repeated under a need. */
+    settlementNotes: v.array(v.string()),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     preparationStatus,
     missionStatus: v.optional(missionStatusValidator),
@@ -135,6 +141,15 @@ const overviewValidator = v.object({
         /** Search results that were never captured: open search results, not judged irrelevant. */
         notCaptured: v.number(),
     }),
+    /** Documents found by discovery and left unread by the handoff, in dossier order. */
+    unreadSearchResults: v.array(
+        v.object({
+            sourceId: v.id("sources"),
+            title: v.string(),
+            url: v.string(),
+            publishedAt: v.optional(v.number()),
+        }),
+    ),
     /** Every control performed, including documents later not retained. */
     contributions: contributionTallyValidator,
     /** Controls on the documents retained in the handed-off material. */
@@ -143,8 +158,6 @@ const overviewValidator = v.object({
         retained: v.number(),
         contextOnly: v.number(),
         notRetained: v.number(),
-        /** A saved capture is available; qualification and usefulness remain separate facts. */
-        notRetainedCaptured: v.number(),
         /** No committed capture is currently available, including failed or ongoing acquisition. */
         notRetainedWithoutAvailableCapture: v.number(),
         excluded: v.number(),
@@ -312,7 +325,7 @@ async function sourceRows(
     ctx: QueryCtx,
     context: NonNullable<Awaited<ReturnType<typeof missionContext>>>,
 ) {
-    const { run, preparation, data, reads, controlled } = context;
+    const { run, preparation, reads, controlled } = context;
     const limit = sourceDossierCandidateLimit(run.sourcePreparationId);
     const records = await ctx.db
         .query("sources")
@@ -327,14 +340,6 @@ async function sourceRows(
     const qualifications = latestSourceQualifications(controlled);
     return Promise.all(
         records.map(async (source) => {
-            const capture = await reads.captureState(source._id);
-            const qualification = qualifications.get(source._id);
-            const decision =
-                qualification?.sourceDecision ??
-                (await reads.decision(
-                    preparation.corpusRevisionId,
-                    source._id,
-                ));
             const publishedAt = sourcePublishedAt(source);
             const classified = classifySourceCandidate(
                 {
@@ -355,32 +360,19 @@ async function sourceRows(
             );
 
             return {
-                sourceId: source._id,
-                title: source.title,
-                url: source.canonicalUrl,
+                ...(await projectDossierSource(
+                    reads,
+                    preparation,
+                    source,
+                    controlled,
+                    qualifications,
+                )),
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                analystSupplied: hasAnalystSourceProvenance(source),
-                ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,
                 documentKind: classified.documentKind,
                 authorityTier: classified.authorityTier,
-                reading: captureAvailability(capture),
-                ...projectSourceDocumentState({
-                    preparationId: preparation._id,
-                    sourceId: source._id,
-                    capture: capture.committed
-                        ? {
-                              captureId: capture.committed._id,
-                              contentHash:
-                                  capture.committed.contentHash ?? null,
-                          }
-                        : null,
-                    result: data.result,
-                    decision,
-                    qualifications: controlled,
-                }),
             };
         }),
     );
@@ -417,6 +409,27 @@ export const overview = query({
             (qualification) => qualification.contributions,
         );
         const result = data.result;
+        const stop = sourcesStopReason(research);
+        // The stored result keeps the note text, so the cause is recovered only by exact match on a system settlement.
+        const settlementNotes =
+            result?.documentaryAssessment?.author.type === "system"
+                ? [
+                      ...new Set(
+                          result.needs
+                              .flatMap((need) => need.unperformed)
+                              .filter((note) => Boolean(note.trim())),
+                      ),
+                  ]
+                : [];
+        const stopReasons = [
+            ...new Set([
+                ...(stop ? [sourcesStopReasonText(stop)] : []),
+                ...settlementNotes.map((note) => {
+                    const cause = sourcesSettlementCause(note);
+                    return cause ? sourcesSettlementReason(cause) : note;
+                }),
+            ]),
+        ];
         const coverage = await readSourcesCoverage(ctx, preparation, reads);
         const retainedStates = (result?.documents ?? [])
             .map((document) => {
@@ -470,12 +483,14 @@ export const overview = query({
                 questionIds: need.commonContext ? [] : need.questionIds,
                 outcome: !outcome
                     ? unsettledOutcome
-                    : outcome.unperformed.length
-                      ? ("unperformed" as const)
-                      : outcome.contributions.length
-                        ? ("prepared" as const)
+                    : outcome.contributions.length
+                      ? ("prepared" as const)
+                      : outcome.unperformed.length
+                        ? ("unperformed" as const)
                         : ("gap" as const),
-                ...(outcome?.gap ? { gap: outcome.gap } : {}),
+                ...(outcome?.gap?.kind === "stated"
+                    ? { gap: outcome.gap.statement }
+                    : {}),
                 unperformed: outcome?.unperformed ?? [],
                 documents: outcome
                     ? new Set(
@@ -506,7 +521,8 @@ export const overview = query({
         return {
             research,
             researchSummary: formatResearchSummary(research),
-            currentStop: sourcesCurrentStop(research),
+            stopReasons,
+            settlementNotes,
             preparationId: preparation._id,
             preparationStatus: preparation.status,
             ...(mission ? { missionStatus: mission.status } : {}),
@@ -534,6 +550,14 @@ export const overview = query({
                 capturing: count((row) => row.reading === "capturing"),
                 notCaptured: count((row) => row.reading === "not_captured"),
             },
+            unreadSearchResults: unreadSearchResultRows(rows).map((row) => ({
+                sourceId: row.sourceId,
+                title: row.title,
+                url: row.url,
+                ...(row.publishedAt !== undefined
+                    ? { publishedAt: row.publishedAt }
+                    : {}),
+            })),
             contributions: tallyDocumentaryContributions(contributions),
             retainedContributions: retainedStates.reduce(
                 (into, state) => addTally(into, state.contributions),
@@ -544,11 +568,6 @@ export const overview = query({
                 contextOnly: retainedStates.filter((state) => state.contextOnly)
                     .length,
                 notRetained: count((row) => row.membership === "not_retained"),
-                notRetainedCaptured: count(
-                    (row) =>
-                        row.membership === "not_retained" &&
-                        row.capture !== null,
-                ),
                 notRetainedWithoutAvailableCapture: count(
                     (row) =>
                         row.membership === "not_retained" &&

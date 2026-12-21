@@ -31,6 +31,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    gapDeclaration,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
@@ -735,7 +736,13 @@ test("Sources controls the capture cited before a newer capture was registered",
             expectedGeneration: 4,
             response: {
                 kind: "complete",
-                needs: [{ needId: "common-context", unperformed: [] }],
+                needs: [
+                    {
+                        needId: "common-context",
+                        gap: gapDeclaration(),
+                        unperformed: [],
+                    },
+                ],
             },
         },
     );

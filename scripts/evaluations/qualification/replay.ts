@@ -96,6 +96,13 @@ const editSchema = z.union([
             with: z.string(),
         })
         .strict(),
+    z
+        .object({
+            toolParameters: z.string().min(1),
+            replace: z.string().min(1),
+            with: z.string(),
+        })
+        .strict(),
     z.object({ appendUser: z.string().min(1) }).strict(),
 ]);
 
@@ -187,6 +194,25 @@ function replaceExactlyOnce(
     return text.replace(replace, withText);
 }
 
+function toolFunction(
+    body: Record<string, unknown>,
+    name: string,
+): Record<string, unknown> {
+    const tools = body.tools;
+    assert(Array.isArray(tools), `Replay edit target missing: tool ${name}`);
+    const tool = tools.find(
+        (candidate: unknown) =>
+            isRecord(candidate) &&
+            isRecord(candidate.function) &&
+            candidate.function.name === name,
+    );
+    assert(
+        isRecord(tool) && isRecord(tool.function),
+        `Replay edit target missing: tool ${name}`,
+    );
+    return tool.function;
+}
+
 function applyEdits(
     retained: Record<string, unknown>,
     edits: readonly ReplayEdit[],
@@ -194,31 +220,48 @@ function applyEdits(
     const body = structuredClone(retained);
     for (const edit of edits) {
         if ("tool" in edit) {
-            const tools = body.tools;
-            assert(
-                Array.isArray(tools),
-                `Replay edit target missing: tool ${edit.tool}`,
-            );
-            const tool = tools.find((candidate: unknown) => {
-                if (!isRecord(candidate) || !isRecord(candidate.function))
-                    return false;
-                return candidate.function.name === edit.tool;
-            });
-            assert(
-                isRecord(tool) && isRecord(tool.function),
-                `Replay edit target missing: tool ${edit.tool}`,
-            );
-            const description = tool.function.description;
+            const tool = toolFunction(body, edit.tool);
+            const description = tool.description;
             assert(
                 typeof description === "string",
                 `Replay edit target missing: tool ${edit.tool} description`,
             );
-            tool.function.description = replaceExactlyOnce(
+            tool.description = replaceExactlyOnce(
                 description,
                 edit.replace,
                 edit.with,
                 `tool ${edit.tool} description`,
             );
+        } else if ("toolParameters" in edit) {
+            // Schema edits match the compact JSON text, so one replacement can rename, add or require fields.
+            const tool = toolFunction(body, edit.toolParameters);
+            const target = `tool ${edit.toolParameters} parameters`;
+            assert(
+                isRecord(tool.parameters),
+                `Replay edit target missing: ${target}`,
+            );
+            let parameters: unknown;
+            try {
+                parameters = JSON.parse(
+                    replaceExactlyOnce(
+                        JSON.stringify(tool.parameters),
+                        edit.replace,
+                        edit.with,
+                        target,
+                    ),
+                );
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                throw new Error(
+                    `Replay edit must leave ${target} a JSON object: ${error.message}`,
+                    { cause: error },
+                );
+            }
+            assert(
+                isRecord(parameters),
+                `Replay edit must leave ${target} a JSON object`,
+            );
+            tool.parameters = parameters;
         } else if ("message" in edit) {
             const messages = body.messages;
             assert(

@@ -620,7 +620,7 @@ type PreviewScreen =
 const launchText =
     "Research started. The Source researcher is preparing the documentary material.";
 const preparationReply =
-    "## Material ready for examination\n\nThe illustrative documents include company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Gaps: analyst coverage and an unavailable patent search.\n\nThis mock establishes no conclusion about CCC.";
+    "## Material ready for examination\n\nThe illustrative documents include company reporting and integration documentation.\n\n- Examine coordination and substitution dependencies.\n- Still missing: analyst coverage. Not carried out: the patent search, whose register was unavailable.\n\nThis mock establishes no conclusion about CCC.";
 export const preparationQuestionExample = {
     id: "during-preparation",
     label: "Example: ask during preparation",

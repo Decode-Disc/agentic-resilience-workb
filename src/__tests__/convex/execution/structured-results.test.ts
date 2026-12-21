@@ -15,7 +15,10 @@ import {
     retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedCapturedSources,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -58,6 +61,7 @@ async function sourceCompletion(text = "Unfinished 😀 ".repeat(12_500)) {
         kind: "complete" as const,
         needs: before.needs.map((need, index) => ({
             needId: need.id,
+            gap: unexaminedGapDeclaration(),
             unperformed: [
                 index === 0 ? text : "No controlled material is available.",
             ],
@@ -286,7 +290,12 @@ test("dossier purge finds staged result bytes from the first fragment", async ()
 test("oversized documentary needs retain original bytes and return bounded capacity feedback", async () => {
     const baseline = getDocumentSize({
         needs: [
-            { needId: "common-context", unperformed: [""], workRequestIds: [] },
+            {
+                needId: "common-context",
+                gap: unexaminedGapDeclaration(),
+                unperformed: [""],
+                workRequestIds: [],
+            },
         ],
     });
     const text = "x".repeat(CONVEX_MAX_DOCUMENT_BYTES - baseline + 1);

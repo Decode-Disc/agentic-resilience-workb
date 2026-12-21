@@ -1,5 +1,8 @@
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
-import { startSourcesOperation } from "@/__tests__/setup/sources-mission";
+import {
+    startSourcesOperation,
+    unexaminedGapDeclaration,
+} from "@/__tests__/setup/sources-mission";
 import "@convex/execution/agentCatalog";
 import { internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
@@ -174,6 +177,7 @@ test("Sources native_tool completion refuses stale work accounting with mission_
                                                     needs: [
                                                         {
                                                             needId: "common-context",
+                                                            gap: unexaminedGapDeclaration(),
                                                             unperformed: [
                                                                 "Documentary checking remains unfinished.",
                                                             ],

@@ -25,11 +25,12 @@ import {
     coveragePresetGuidance,
     projectSourceDocumentState,
     readSourcesCoverage,
+    readUnreadSearchResults,
     summarizeSourcesPreparation,
 } from "./sources";
 import {
     projectWorkbenchInstructions,
-    readWorkbenchInstructions,
+    readWorkbenchInstructionWindow,
 } from "./workbenchInstructions";
 
 export async function readWorkbenchFacts(
@@ -81,7 +82,8 @@ export async function readWorkbenchFacts(
         ...modelSourceDocumentMetadata(documentMetadata(s)),
         url: s.canonicalUrl,
     }));
-    const instructions = await readWorkbenchInstructions(ctx, run._id);
+    const { requests: instructions, complete: instructionWindowComplete } =
+        await readWorkbenchInstructionWindow(ctx, run._id);
     const controlled =
         preparation?.sourcesMission && reads
             ? await controlledSourcesContributions(ctx, preparation, reads)
@@ -92,6 +94,10 @@ export async function readWorkbenchFacts(
         reads,
         controlled,
     });
+    const unreadSearchResults =
+        reads && preparation?.sourcesMission
+            ? await readUnreadSearchResults(reads, preparation, controlled)
+            : [];
     const eventBasis = framing?.eventBasis;
     const eventReferences =
         eventBasis?.kind === "public"
@@ -199,6 +205,7 @@ export async function readWorkbenchFacts(
             instructionTexts,
             wordingReferences,
         ),
+        ...(instructionWindowComplete ? {} : { analystRequestsTotal: null }),
         ...(preparation?.sourcesMission
             ? {
                   documentaryPreparation: {
@@ -211,6 +218,7 @@ export async function readWorkbenchFacts(
                           preparation,
                           reads,
                       ),
+                      unreadSearchResults,
                       controlledContributions: controlled,
                   },
               }

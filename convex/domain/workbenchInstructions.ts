@@ -20,13 +20,26 @@ import {
     isSourcesSettlementPause,
 } from "./transitions";
 
-/** Resolves current treatment separately from the retained transmission receipt. */
-function recentWorkbenchInstructions(ctx: QueryCtx, runId: Id<"researchRuns">) {
-    return ctx.db
+/** Most recent analyst instruction rows delivered in one context window. */
+const WORKBENCH_INSTRUCTION_WINDOW = 20;
+
+/**
+ * Reads one row beyond the delivery window so this owner can report whether
+ * older requests exist without returning the extra row.
+ */
+async function recentInstructionWindow(
+    ctx: QueryCtx,
+    runId: Id<"researchRuns">,
+) {
+    const rows = await ctx.db
         .query("workbenchInstructions")
         .withIndex("by_run", (q) => q.eq("runId", runId))
         .order("desc")
-        .take(20);
+        .take(WORKBENCH_INSTRUCTION_WINDOW + 1);
+    return {
+        requests: rows.slice(0, WORKBENCH_INSTRUCTION_WINDOW),
+        complete: rows.length <= WORKBENCH_INSTRUCTION_WINDOW,
+    };
 }
 
 /** Original messages represented by the existing Workbench facts projection. */
@@ -34,20 +47,16 @@ export async function workbenchInstructionMessageIds(
     ctx: QueryCtx,
     runId: Id<"researchRuns">,
 ) {
-    return [
-        ...new Set(
-            (await recentWorkbenchInstructions(ctx, runId)).map(
-                (request) => request.messageId,
-            ),
-        ),
-    ];
+    const { requests } = await recentInstructionWindow(ctx, runId);
+    return [...new Set(requests.map((request) => request.messageId))];
 }
 
-export async function readWorkbenchInstructions(
+/** The delivered instruction rows and whether the window contains every stored request. */
+export async function readWorkbenchInstructionWindow(
     ctx: QueryCtx,
     runId: Id<"researchRuns">,
 ) {
-    const requests = await recentWorkbenchInstructions(ctx, runId);
+    const { requests, complete } = await recentInstructionWindow(ctx, runId);
     const preparationIds = [
         ...new Set(
             requests.flatMap((request) =>
@@ -58,34 +67,45 @@ export async function readWorkbenchInstructions(
     const preparations = new Map(
         preparationIds.map((id) => [id, ctx.db.get(id)] as const),
     );
-    return Promise.all(
-        requests.map(async (request) => {
-            const preparation = request.preparationId
-                ? await preparations.get(request.preparationId)
-                : null;
-            const finished = preparation && preparation.status !== "started";
-            const needOutcome = request.needId
-                ? preparation?.sourcesMission?.result?.needs.find(
-                      (n) => n.needId === request.needId,
-                  )
-                : undefined;
-            const requestFinished = preparation?.sourcesMission
-                ? !!needOutcome && needOutcome.unperformed.length === 0
-                : preparation?.status === "complete";
-            return {
-                ...request,
-                transmissionStatus: request.status,
-                status: finished
-                    ? requestFinished
-                        ? ("completed" as const)
-                        : ("limited" as const)
-                    : request.status,
-                outcome: finished
-                    ? "This preparation has ended. Inspect Documents for the retained material, limitations and any unperformed work."
-                    : request.outcome,
-            };
-        }),
-    );
+    return {
+        complete,
+        requests: await Promise.all(
+            requests.map(async (request) => {
+                const preparation = request.preparationId
+                    ? await preparations.get(request.preparationId)
+                    : null;
+                const finished =
+                    preparation && preparation.status !== "started";
+                const needOutcome = request.needId
+                    ? preparation?.sourcesMission?.result?.needs.find(
+                          (n) => n.needId === request.needId,
+                      )
+                    : undefined;
+                const requestFinished = preparation?.sourcesMission
+                    ? !!needOutcome && needOutcome.unperformed.length === 0
+                    : preparation?.status === "complete";
+                return {
+                    ...request,
+                    transmissionStatus: request.status,
+                    status: finished
+                        ? requestFinished
+                            ? ("completed" as const)
+                            : ("limited" as const)
+                        : request.status,
+                    outcome: finished
+                        ? "This preparation has ended. Inspect Documents for the retained material, limitations and any unperformed work."
+                        : request.outcome,
+                };
+            }),
+        ),
+    };
+}
+
+export async function readWorkbenchInstructions(
+    ctx: QueryCtx,
+    runId: Id<"researchRuns">,
+) {
+    return (await readWorkbenchInstructionWindow(ctx, runId)).requests;
 }
 
 /** Model-facing requests preserve actual analyst wording and treatment without persistence metadata. */
