@@ -210,6 +210,7 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 
 if (process.env.LOCAL_RUNTIME_FIXTURE_FAIL === "yes") process.exit(17);
+if (process.env.LOCAL_RUNTIME_FIXTURE_PID_FILE) writeFileSync(process.env.LOCAL_RUNTIME_FIXTURE_PID_FILE, String(process.pid));
 if (process.env.LOCAL_RUNTIME_CONVEX_ARGS_FILE) {
     writeFileSync(process.env.LOCAL_RUNTIME_CONVEX_ARGS_FILE, JSON.stringify(process.argv.slice(2)));
 }
@@ -244,16 +245,21 @@ if (process.env.LOCAL_RUNTIME_FIXTURE_KEEP_CONFIG === "yes") {
 } else server.listen(selectedPort, "127.0.0.1", () => {
     const address = server.address();
     if (!address || typeof address === "string") process.exit(52);
-    if (process.env.LOCAL_RUNTIME_FIXTURE_KEEP_CONFIG !== "yes") {
-        const directory = join(root, ".convex/local/default");
-        mkdirSync(directory, { recursive: true });
-        writeFileSync(join(directory, "config.json"), JSON.stringify({
-            deploymentName,
-            backendVersion: process.argv.includes("--local-backend-version") ? process.argv[process.argv.indexOf("--local-backend-version") + 1] : "precompiled-fixture",
-            ports: { cloud: address.port, site: siteIndex < 0 ? address.port + 1 : Number(process.argv[siteIndex + 1]) },
-            adminKey: "fixture-secret",
-        }));
-    }
+    const directory = join(root, ".convex/local/default");
+    mkdirSync(directory, { recursive: true });
+    const configPath = join(directory, "config.json");
+    const writeConfig = () => writeFileSync(configPath, JSON.stringify({
+        deploymentName: process.env.LOCAL_RUNTIME_FIXTURE_CONFIG_DEPLOYMENT ?? deploymentName,
+        backendVersion: process.argv.includes("--local-backend-version") ? process.argv[process.argv.indexOf("--local-backend-version") + 1] : "precompiled-fixture",
+        ports: { cloud: address.port, site: siteIndex < 0 ? address.port + 1 : Number(process.argv[siteIndex + 1]) },
+        adminKey: "fixture-secret",
+    }));
+    const configGapMs = process.env.LOCAL_RUNTIME_FIXTURE_CONFIG_GAP_MS;
+    if (configGapMs) {
+        // Mimic the CLI's non-atomic rewrite: truncate first, then restore the content.
+        writeFileSync(configPath, "");
+        if (configGapMs !== "hold") setTimeout(writeConfig, Number(configGapMs));
+    } else writeConfig();
     unlinkSync(marker);
 });
 const shutdown = () => {

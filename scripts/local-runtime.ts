@@ -111,6 +111,11 @@ export class LocalRuntimeError extends Error {
     override name = "LocalRuntimeError";
 }
 
+/** The native configuration is not parseable, possibly because the CLI is rewriting it; a waiting caller may retry. */
+export class UnreadableNativeLocalDeploymentConfigError extends LocalRuntimeError {
+    override name = "UnreadableNativeLocalDeploymentConfigError";
+}
+
 /** Reads an existing reservation without allocating one; inspection commands must not mutate state. */
 export function readLocalRuntimePorts(root: string): LocalRuntimePorts | null {
     const identity = getLocalRuntimeIdentity(root);
@@ -954,13 +959,29 @@ export function readNativeLocalDeployment(root: string): NativeLocalDeployment {
             "The native local deployment configuration is missing.",
         );
 
-    let env: Record<string, string | undefined>;
-    let config: Record<string, unknown>;
+    let envText: string;
+    let configText: string;
     try {
-        env = parseEnv(readFileSync(envPath, "utf8"));
-        config = JSON.parse(readFileSync(configPath, "utf8"));
+        envText = readFileSync(envPath, "utf8");
+        configText = readFileSync(configPath, "utf8");
     } catch {
         throw new LocalRuntimeError(
+            "The native local deployment configuration is invalid.",
+        );
+    }
+    let env: Record<string, string | undefined>;
+    try {
+        env = parseEnv(envText);
+    } catch {
+        throw new LocalRuntimeError(
+            "The native local deployment configuration is invalid.",
+        );
+    }
+    let config: Record<string, unknown>;
+    try {
+        config = JSON.parse(configText);
+    } catch {
+        throw new UnreadableNativeLocalDeploymentConfigError(
             "The native local deployment configuration is invalid.",
         );
     }
