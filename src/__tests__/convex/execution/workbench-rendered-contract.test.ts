@@ -1,7 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { agentName, phaseName } from "@convex/domain/agentIdentities";
-import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { buildMissionContext } from "@convex/execution/context";
 import {
@@ -13,6 +13,7 @@ import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { withoutListTotals } from "@/__tests__/setup/context-list-totals";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import {
     seedPausedWorkbench,
@@ -293,9 +294,9 @@ test.each([
                 review.kind === "ready" &&
                 generated.kind === "ready",
         );
-        expect(JSON.parse(review.factsJson).research).toEqual(
-            facts.context.research,
-        );
+        expect(
+            withoutListTotals(JSON.parse(review.factsJson).research),
+        ).toEqual(withoutListTotals(facts.context.research));
         expect(generated.context.research).toEqual(facts.context.research);
         expect(review.factsRevisionHash).toBe(facts.context.factsRevisionHash);
         expect(generated.context.factsRevisionHash).toBe(

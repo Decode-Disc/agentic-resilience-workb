@@ -2037,7 +2037,11 @@ test.each([
         ).toEqual(first);
         expect(probe.totals).toEqual(before);
         if (empty)
-            expect(first).toEqual({ references: [], referencesComplete: true });
+            expect(first).toEqual({
+                references: [],
+                referencesComplete: true,
+                referenceCount: 0,
+            });
     });
 });
 

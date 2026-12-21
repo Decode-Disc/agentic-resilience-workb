@@ -29,6 +29,7 @@ import {
     RESPONSE_CONTROL_LIMITS,
     responseReviewResult,
 } from "@convex/domain/workbenchResponseControlContracts";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import {
@@ -293,17 +294,19 @@ export async function readResponseFacts(
                     )
                 )?.summary
               : undefined;
-    const factsJson = stableStringify({
-        ...context,
-        framing: compactFramingReferences(context.framing),
-        ...(framingWrite ? { framingWrite } : {}),
-        ...(chronology ? { chronology } : {}),
-        activeAnalystMessages,
-        operations: observedOperations,
-        ...(consultedPreparedMaterial.length
-            ? { consultedPreparedMaterial }
-            : {}),
-    });
+    const factsJson = stableStringify(
+        withContextListTotals({
+            ...context,
+            framing: compactFramingReferences(context.framing),
+            ...(framingWrite ? { framingWrite } : {}),
+            ...(chronology ? { chronology } : {}),
+            activeAnalystMessages,
+            operations: observedOperations,
+            ...(consultedPreparedMaterial.length
+                ? { consultedPreparedMaterial }
+                : {}),
+        }),
+    );
     if (
         chronology &&
         new TextEncoder().encode(factsJson).length >

@@ -638,6 +638,8 @@ export function summarizeSourcesPreparation(
             }),
         ),
         needCount: data.needs.length,
+        // The list below is a preview: state its true total, not its length.
+        needsTotal: data.needs.length,
         needReferences: data.needs.map(({ id, version }) => ({ id, version })),
         settledNeedIds: data.result?.needs.map(({ needId }) => needId) ?? [],
         instructionTreatment: sourcesInstructionTreatment(preparation),
@@ -1119,7 +1121,7 @@ export async function sourcesReadingReferenceWindow(
     reads?: SourceReviewReads,
 ) {
     if (!data.captureIds.length)
-        return { references: [], referencesComplete: true };
+        return { references: [], referencesComplete: true, referenceCount: 0 };
     const limit = SOURCES_READING_REFERENCE_LIMIT;
     const pages = reads
         ? await reads.readingRequests(mission._id, limit)
@@ -1164,11 +1166,12 @@ export async function sourcesReadingReferenceWindow(
                   ]
                 : [];
         });
+    const referenceCountExact = pages.every((page) => page.length <= limit);
     return {
         references: references.slice(0, limit),
-        referencesComplete:
-            references.length <= limit &&
-            pages.every((page) => page.length <= limit),
+        referencesComplete: referenceCountExact && references.length <= limit,
+        // Null when a full page may hide older requests: the true total is unknown.
+        referenceCount: referenceCountExact ? references.length : null,
     };
 }
 
@@ -1179,7 +1182,7 @@ export async function sourcesReadingReferences(
     data: SourcesPreparation,
     reads?: SourceReviewReads,
 ) {
-    const { references, referencesComplete } =
+    const { references, referencesComplete, referenceCount } =
         await sourcesReadingReferenceWindow(ctx, mission, data, reads);
     return {
         readingReferences: await Promise.all(
@@ -1192,6 +1195,8 @@ export async function sourcesReadingReferences(
             })),
         ),
         readingReferencesComplete: referencesComplete,
+        // Null states an unknown true total when the read window is full.
+        readingReferencesTotal: referenceCount,
     };
 }
 

@@ -152,6 +152,7 @@ import type * as execution_cancellation from "../execution/cancellation.js";
 import type * as execution_commonOperations from "../execution/commonOperations.js";
 import type * as execution_commonRefusals from "../execution/commonRefusals.js";
 import type * as execution_context from "../execution/context.js";
+import type * as execution_contextListTotals from "../execution/contextListTotals.js";
 import type * as execution_conversationBodies from "../execution/conversationBodies.js";
 import type * as execution_conversationCore from "../execution/conversationCore.js";
 import type * as execution_conversations from "../execution/conversations.js";
@@ -454,6 +455,7 @@ declare const fullApi: ApiFromModules<{
   "execution/commonOperations": typeof execution_commonOperations;
   "execution/commonRefusals": typeof execution_commonRefusals;
   "execution/context": typeof execution_context;
+  "execution/contextListTotals": typeof execution_contextListTotals;
   "execution/conversationBodies": typeof execution_conversationBodies;
   "execution/conversationCore": typeof execution_conversationCore;
   "execution/conversations": typeof execution_conversations;

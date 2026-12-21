@@ -127,6 +127,8 @@ Optional and disabled by default; versioned `responseControlSettings` revisions 
 
 Compose one autonomous method and a stable domain method once at the Pi root. The current Research partner definitions add trusted definition-owned phase instructions alongside the current domain section, and `separated_v1` separates `domain` observations, `mission`/`constraints` authority, `conversationInstructions` and `activeWork` references.
 
+Lists in agent state carry code-computed `<name>Total` siblings, plus `<name>CountByNeed` when their rows name the needs they relate to. A producer that shortens a list states its true total itself (or states it as unknown), and the shared projection never overwrites a producer's statement.
+
 `domain/researchState` owns the compact current projection and the single analyst-facing Source preparation stop sentence (`settledAt` marks handoff, not stop onset). Control transitions and their code-owned confirmations use the same authority and lifecycle projection without evidence hydration, so missing captures or exhausted evidence-read capacity cannot roll back pause or interruption fencing; analytical consultation remains fail-closed. `researchControl` and `approvalCatalog` distinguish non-applicable control actions (`action_not_applicable`) from missing human prerequisites (`human_prerequisite_required`).
 
 ### Native task skills and dated observations

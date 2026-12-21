@@ -113,7 +113,7 @@ import {
     hasWaitingWorkbenchInstructions,
     processWorkbenchInstructions,
     projectWorkbenchInstructions,
-    readWorkbenchInstructions,
+    readWorkbenchInstructionWindow,
 } from "./workbenchInstructions";
 
 /** Retains only the admitted work identities used to settle a Sources proposal. */
@@ -665,7 +665,8 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
             .query("sources")
             .withIndex("by_run_and_url", (q) => q.eq("runId", run._id)))
             searchResults.push(source);
-        const requests = await readWorkbenchInstructions(ctx, run._id);
+        const { requests, complete: instructionWindowComplete } =
+            await readWorkbenchInstructionWindow(ctx, run._id);
         const research = await readResearchContext(ctx, run);
         const basis = research.framing?.eventBasis;
         const company =
@@ -771,6 +772,9 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                       }
                     : null,
                 documentaryRequests,
+                ...(instructionWindowComplete
+                    ? {}
+                    : { documentaryRequestsTotal: null }),
                 activeWork: {
                     qualificationInputVersion: "observed_v1",
                     preparationId: state.preparation._id,
@@ -846,8 +850,10 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
             activeWork[`${name}Truncated`] = false;
             while (retained.length && byteLength() > maximumBytes)
                 retained.pop();
-            activeWork[`${name}Truncated`] =
-                retained.length < observations.length;
+            const truncated = retained.length < observations.length;
+            activeWork[`${name}Truncated`] = truncated;
+            // A count by need derived from the full list would be false once rows are dropped.
+            if (truncated) delete activeWork[`${name}CountByNeed`];
         }
         return state;
     },

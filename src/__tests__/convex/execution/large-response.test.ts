@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import {
@@ -60,7 +61,7 @@ afterEach(() => {
 
 async function activeReply(
     limits: Parameters<typeof seedConversation>[1] = true,
-    definitionVersion = 3,
+    definitionVersion = currentVersions.conversation_validation_v1,
 ) {
     return beginReply(
         await seedConversation(true, limits),
@@ -128,7 +129,7 @@ test.each([
     "malformed",
     "schema",
 ] as const)("a large %s completion returns bounded feedback without rewriting its receipt", async (variant) => {
-    const f = await activeReply({ bytesRead: 128 * 1024 }, 3);
+    const f = await activeReply({ bytesRead: 128 * 1024 });
     const inputJson =
         variant === "malformed"
             ? `{${"x".repeat(responseProbeBytes)}`
@@ -198,7 +199,7 @@ test.each([
 });
 
 test("blank textual completion remains a bounded refusal (native: true)", async () => {
-    const f = await activeReply(true, 3);
+    const f = await activeReply(true);
     const proposal = {
         kind: "complete" as const,
         text: " ".repeat(responseProbeBytes),
@@ -250,7 +251,7 @@ test("blank textual completion remains a bounded refusal (native: true)", async 
 });
 
 test("oversized completion notes retain native correlation without crossing the mutation boundary", async () => {
-    const f = await activeReply({ bytesRead: 128 * 1024 }, 3);
+    const f = await activeReply({ bytesRead: 128 * 1024 });
     const response = {
         kind: "completion_submission" as const,
         call: {
@@ -378,7 +379,7 @@ test("large original JSON formatting does not enlarge canonical operation adopti
 async function beginReply(
     f: Awaited<ReturnType<typeof seedConversation>>,
     requestKey: string,
-    definitionVersion = 3,
+    definitionVersion = currentVersions.conversation_validation_v1,
 ) {
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,

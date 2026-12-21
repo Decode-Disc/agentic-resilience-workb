@@ -1044,6 +1044,9 @@ export const workbenchDefinition: AgentDefinition & {
             research: snapshot.research,
             availableMaterials: snapshot.availableMaterials,
             analystRequests: snapshot.analystRequests,
+            ...(snapshot.analystRequestsTotal === null
+                ? { analystRequestsTotal: null }
+                : {}),
             documentaryPreparation: snapshot.documentaryPreparation,
             responseControl: snapshot.responseControl,
             conversationInstructions: snapshot.conversationInstructions,

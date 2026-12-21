@@ -30,7 +30,7 @@ import {
 } from "./sources";
 import {
     projectWorkbenchInstructions,
-    readWorkbenchInstructions,
+    readWorkbenchInstructionWindow,
 } from "./workbenchInstructions";
 
 export async function readWorkbenchFacts(
@@ -82,7 +82,8 @@ export async function readWorkbenchFacts(
         ...modelSourceDocumentMetadata(documentMetadata(s)),
         url: s.canonicalUrl,
     }));
-    const instructions = await readWorkbenchInstructions(ctx, run._id);
+    const { requests: instructions, complete: instructionWindowComplete } =
+        await readWorkbenchInstructionWindow(ctx, run._id);
     const controlled =
         preparation?.sourcesMission && reads
             ? await controlledSourcesContributions(ctx, preparation, reads)
@@ -204,6 +205,7 @@ export async function readWorkbenchFacts(
             instructionTexts,
             wordingReferences,
         ),
+        ...(instructionWindowComplete ? {} : { analystRequestsTotal: null }),
         ...(preparation?.sourcesMission
             ? {
                   documentaryPreparation: {

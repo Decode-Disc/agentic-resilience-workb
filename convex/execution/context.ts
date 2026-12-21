@@ -3,6 +3,7 @@ import { internalQuery, type QueryCtx } from "@convex/_generated/server";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
 import { workbenchOperationAdmission } from "@convex/domain/workbenchContracts";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { readConversationWording } from "@convex/execution/conversationBodies";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import {
@@ -541,7 +542,7 @@ export async function buildMissionContext(
             : assembled,
         operations,
     );
-    const inputJson = JSON.stringify(assembled);
+    const inputJson = JSON.stringify(withContextListTotals(assembled));
     const effectiveModel = await missionModel(ctx, mission);
     // Only the prepared native input profile is required here; model context capacity is enforced at dispatch.
     await agentInputByteLength(

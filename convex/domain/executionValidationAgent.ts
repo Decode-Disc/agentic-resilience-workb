@@ -30,7 +30,7 @@ export const executionValidationDefinition: AgentDefinition & {
 } = {
     id: "execution_validation_v1",
     identity: "workbench",
-    version: 3,
+    version: 4,
     completionTransport: "native_tool",
     contextRendering: "separated_v1",
     executionScope: "research",
