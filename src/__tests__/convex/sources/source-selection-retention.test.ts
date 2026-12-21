@@ -271,6 +271,28 @@ test.each(
     );
 });
 
+test("treats an investor relations subdomain as company-authored for the saved website", () => {
+    const classified = classifySourceCandidate(
+        {
+            sourceId: "investor-results",
+            canonicalUrl:
+                "https://investor.nvidia.com/financial-info/quarterly-results/default.aspx",
+            title: "Quarterly results",
+            origin: "exa",
+            category: "investor_results",
+            createdAt: 1,
+        },
+        {
+            cik: "0001045810",
+            legalName: "NVIDIA Corporation",
+            ticker: "NVDA",
+            websiteUrl: "https://www.nvidia.com/",
+        },
+    );
+
+    expect(classified.authorityTier).toBe("company_primary");
+});
+
 test.each([
     {
         cik: "0000796343",
