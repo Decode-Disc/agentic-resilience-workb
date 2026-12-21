@@ -228,6 +228,27 @@ export const ensureRunCompanyWebsite = action({
     },
 });
 
+async function settleWikidataFailure(
+    ctx: ActionCtx,
+    operationKey: string,
+    startedAt: number,
+    errorCode: string,
+): Promise<void> {
+    try {
+        await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "failed",
+            attempt: 1,
+            latencyMs: Date.now() - startedAt,
+            errorCode,
+        });
+    } catch {
+        // A terminal provider record from another replay wins.
+    }
+}
+
 /**
  * One Wikidata step: authorization, provider receipt, bounded lookup and
  * settlement. Returns a persisted or replayed resolution, or null so the
@@ -300,34 +321,20 @@ async function resolveWikidataWebsiteForCompany(
             );
             return { url: outcome.url, source: "wikidata" };
         }
-        await ctx.runMutation(internal.providerCalls.recordAttempt, {
-            service: "wikidata",
-            operation: "resolve_company_website",
+        await settleWikidataFailure(
+            ctx,
             operationKey,
-            status: "failed",
-            attempt: 1,
-            latencyMs: Date.now() - startedAt,
-            errorCode:
-                outcome.kind === "failed" ? outcome.errorCode : outcome.kind,
-        });
+            startedAt,
+            outcome.kind === "failed" ? outcome.errorCode : outcome.kind,
+        );
         return null;
     } catch (error) {
-        try {
-            await ctx.runMutation(internal.providerCalls.recordAttempt, {
-                service: "wikidata",
-                operation: "resolve_company_website",
-                operationKey,
-                status: "failed",
-                attempt: 1,
-                latencyMs: Date.now() - startedAt,
-                errorCode:
-                    error instanceof Error
-                        ? error.name
-                        : "UnknownProviderError",
-            });
-        } catch {
-            // A terminal provider record from another replay wins.
-        }
+        await settleWikidataFailure(
+            ctx,
+            operationKey,
+            startedAt,
+            error instanceof Error ? error.name : "UnknownProviderError",
+        );
         return null;
     }
 }
