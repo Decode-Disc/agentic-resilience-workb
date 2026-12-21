@@ -18,7 +18,7 @@ import { readerContributions, readerPages } from "./fixture-data";
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
     summary:
-        "29 documents retained across 8 documentary needs. 1 need found no usable public document. 1 prepared need records a gap. 2 needs have no material: their work was not carried out.",
+        "29 documents retained across 8 documentary needs. 1 need found no usable public document. 1 prepared need records a gap. 1 need has no material: its work was not carried out.",
     notice: {
         title: "The Source researcher stopped before finishing",
         reasons: [
@@ -202,8 +202,9 @@ export const preparationView: SourcesPreparationView = {
             id: "deck",
             label: "Platform plans beyond the investor-day deck",
             questions: ["q3", "q4"],
-            outcome: "unperformed",
+            outcome: "prepared",
             documents: 1,
+            incomplete: true,
             detail: "Reading stopped at slide 40; absence beyond it is not established.",
         },
         {
