@@ -26,6 +26,15 @@ export type SecCompanyMatch = {
     investorRelationsUrl?: string;
     websiteUrl?: string;
     websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
+    /** Official hosts of the company beyond `websiteUrl`, from Wikidata by CIK. */
+    additionalWebsiteHosts?: string[];
+};
+
+/** A resolved company website with the official hosts that belong to it. */
+export type CompanyWebsiteResolution = {
+    url: string;
+    source: "sec_ir" | "wikidata" | "exa" | "probe";
+    additionalWebsiteHosts?: string[];
 };
 
 export interface SecCompanyResolver {
@@ -79,6 +88,18 @@ export async function withWebsiteTimeout<T>(
     }
 }
 
+/** Whether two official-host lists carry the same hosts in the same order. */
+function sameWebsiteHosts(
+    left: ReadonlyArray<string> | undefined,
+    right: ReadonlyArray<string> | undefined,
+): boolean {
+    if (left === undefined || right === undefined) return left === right;
+    return (
+        left.length === right.length &&
+        left.every((host, index) => host === right[index])
+    );
+}
+
 /**
  * Searches the SEC company index without persisting a selection or reserving
  * analysis capacity.
@@ -101,10 +122,9 @@ export async function preflightCompanyWithResolver<PreflightId extends string>(
         revalidate: SecCompanyResolver["revalidate"];
         now: () => number;
         persist: PersistPreflight<PreflightId>;
-        resolveWebsite: (company: SecCompanyMatch) => Promise<{
-            url: string;
-            source: "sec_ir" | "wikidata" | "exa" | "probe";
-        } | null>;
+        resolveWebsite: (
+            company: SecCompanyMatch,
+        ) => Promise<CompanyWebsiteResolution | null>;
     },
 ): Promise<CompanyPreflightResult<PreflightId>> {
     const rawCik = args.cik.trim();
@@ -139,10 +159,9 @@ export async function preflightCompanyWithResolver<PreflightId extends string>(
  */
 async function enrichCompanyWithWebsite(
     company: SecCompanyMatch,
-    resolve: (company: SecCompanyMatch) => Promise<{
-        url: string;
-        source: "sec_ir" | "wikidata" | "exa" | "probe";
-    } | null>,
+    resolve: (
+        company: SecCompanyMatch,
+    ) => Promise<CompanyWebsiteResolution | null>,
 ): Promise<SecCompanyMatch> {
     try {
         const resolution = await resolve(company);
@@ -153,6 +172,9 @@ async function enrichCompanyWithWebsite(
             ...company,
             websiteUrl: resolution.url,
             websiteUrlSource: resolution.source,
+            // A resolution owns its hosts: absent means this website has none,
+            // never a merge with hosts from an earlier resolution.
+            additionalWebsiteHosts: resolution.additionalWebsiteHosts,
         };
     } catch {
         return company;
@@ -161,7 +183,7 @@ async function enrichCompanyWithWebsite(
 
 export type WebsiteBackfillResult = Pick<
     SecCompanyMatch,
-    "websiteUrl" | "websiteUrlSource"
+    "websiteUrl" | "websiteUrlSource" | "additionalWebsiteHosts"
 >;
 
 /**
@@ -182,15 +204,15 @@ export async function backfillRunCompanyWebsiteWithResolver<
         companySnapshot?: SecCompanyMatch;
     },
     dependencies: {
-        resolveWebsite: (company: SecCompanyMatch) => Promise<{
-            url: string;
-            source: "sec_ir" | "wikidata" | "exa" | "probe";
-        } | null>;
+        resolveWebsite: (
+            company: SecCompanyMatch,
+        ) => Promise<CompanyWebsiteResolution | null>;
         persist: (input: {
             runId: RunId;
             companyId: CompanyId;
             websiteUrl: string;
             websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
+            additionalWebsiteHosts?: string[];
         }) => Promise<void>;
     },
 ): Promise<WebsiteBackfillResult> {
@@ -198,7 +220,12 @@ export async function backfillRunCompanyWebsiteWithResolver<
     if (company?.websiteUrl) {
         if (
             args.companySnapshot?.websiteUrl !== company.websiteUrl ||
-            args.companySnapshot?.websiteUrlSource !== company.websiteUrlSource
+            args.companySnapshot?.websiteUrlSource !==
+                company.websiteUrlSource ||
+            !sameWebsiteHosts(
+                args.companySnapshot?.additionalWebsiteHosts,
+                company.additionalWebsiteHosts,
+            )
         ) {
             await dependencies.persist({
                 runId: args.runId,
@@ -207,11 +234,18 @@ export async function backfillRunCompanyWebsiteWithResolver<
                 ...(company.websiteUrlSource
                     ? { websiteUrlSource: company.websiteUrlSource }
                     : {}),
+                ...(company.additionalWebsiteHosts
+                    ? {
+                          additionalWebsiteHosts:
+                              company.additionalWebsiteHosts,
+                      }
+                    : {}),
             });
         }
         return {
             websiteUrl: company.websiteUrl,
             websiteUrlSource: company.websiteUrlSource,
+            additionalWebsiteHosts: company.additionalWebsiteHosts,
         };
     }
 
@@ -224,10 +258,14 @@ export async function backfillRunCompanyWebsiteWithResolver<
         companyId: args.companyId,
         websiteUrl: resolution.url,
         websiteUrlSource: resolution.source,
+        ...(resolution.additionalWebsiteHosts
+            ? { additionalWebsiteHosts: resolution.additionalWebsiteHosts }
+            : {}),
     });
     return {
         websiteUrl: resolution.url,
         websiteUrlSource: resolution.source,
+        additionalWebsiteHosts: resolution.additionalWebsiteHosts,
     };
 }
 
@@ -261,6 +299,12 @@ export const persistPreflight = internalMutation({
         if (websiteUrl !== undefined) requireCompanyWebsiteUrl(websiteUrl);
         const websiteUrlSource =
             args.company.websiteUrlSource ?? existingCompany?.websiteUrlSource;
+        // A supplied website owns its hosts. Without one, the existing cache
+        // keeps them with the website it already had.
+        const additionalWebsiteHosts =
+            args.company.websiteUrl !== undefined
+                ? args.company.additionalWebsiteHosts
+                : existingCompany?.additionalWebsiteHosts;
         const websiteResolvedAt =
             existingCompany && websiteUrl === existingCompany.websiteUrl
                 ? existingCompany.websiteResolvedAt
@@ -271,6 +315,7 @@ export const persistPreflight = internalMutation({
             ...args.company,
             websiteUrl,
             websiteUrlSource,
+            additionalWebsiteHosts,
         };
         const companyId = existingCompany
             ? existingCompany._id
@@ -335,6 +380,7 @@ export const getRunCompanyForWebsiteBackfill = internalQuery({
                 investorRelationsUrl: company.investorRelationsUrl,
                 websiteUrl: company.websiteUrl,
                 websiteUrlSource: company.websiteUrlSource,
+                additionalWebsiteHosts: company.additionalWebsiteHosts,
             },
             companySnapshot: run.companySnapshot,
         };
@@ -354,6 +400,11 @@ export const persistRunCompanyWebsite = internalMutation({
                 v.literal("probe"),
             ),
         ),
+        /**
+         * Official hosts of this website. Absent clears previously stored
+         * hosts: a new resolution replaces them instead of merging.
+         */
+        additionalWebsiteHosts: v.optional(v.array(v.string())),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -372,18 +423,28 @@ export const persistRunCompanyWebsite = internalMutation({
             investorRelationsUrl: company.investorRelationsUrl,
             websiteUrl: company.websiteUrl,
             websiteUrlSource: company.websiteUrlSource,
+            additionalWebsiteHosts: company.additionalWebsiteHosts,
         };
         mergeRunCompanyMetadata(run.companySnapshot, {
             ...company,
             websiteUrl: args.websiteUrl,
+            additionalWebsiteHosts: args.additionalWebsiteHosts,
         });
         if (
             company.websiteUrl === args.websiteUrl &&
             (!args.websiteUrlSource ||
                 company.websiteUrlSource === args.websiteUrlSource) &&
+            sameWebsiteHosts(
+                company.additionalWebsiteHosts,
+                args.additionalWebsiteHosts,
+            ) &&
             snapshot.websiteUrl === args.websiteUrl &&
             (!args.websiteUrlSource ||
-                snapshot.websiteUrlSource === args.websiteUrlSource)
+                snapshot.websiteUrlSource === args.websiteUrlSource) &&
+            sameWebsiteHosts(
+                snapshot.additionalWebsiteHosts,
+                args.additionalWebsiteHosts,
+            )
         ) {
             return null;
         }
@@ -408,10 +469,12 @@ export const persistRunCompanyWebsite = internalMutation({
             ...snapshot,
             websiteUrl: args.websiteUrl,
             websiteUrlSource: snapshotWebsiteUrlSource,
+            additionalWebsiteHosts: args.additionalWebsiteHosts,
         };
         await ctx.db.patch(company._id, {
             websiteUrl: args.websiteUrl,
             websiteUrlSource: companyWebsiteUrlSource,
+            additionalWebsiteHosts: args.additionalWebsiteHosts,
             websiteResolvedAt,
             canonicalizedAt: now,
         });
@@ -433,6 +496,7 @@ const cachedWebsiteEntryValidator = v.object({
             v.literal("probe"),
         ),
     ),
+    additionalWebsiteHosts: v.optional(v.array(v.string())),
     websiteResolvedAt: v.optional(v.number()),
     websiteResolverVersion: v.optional(v.string()),
 });
@@ -453,6 +517,7 @@ export const getWebsiteCacheByCik = internalQuery({
         return {
             websiteUrl: company.websiteUrl,
             websiteUrlSource: company.websiteUrlSource,
+            additionalWebsiteHosts: company.additionalWebsiteHosts,
             websiteResolvedAt: company.websiteResolvedAt,
             websiteResolverVersion: company.websiteResolverVersion,
         };
@@ -506,6 +571,8 @@ export const persistWebsiteResolution = internalMutation({
         searchTime: v.optional(v.number()),
         reportedCost: v.optional(v.number()),
         resolverVersion: v.optional(v.string()),
+        /** Official hosts of this website; absent clears earlier hosts. */
+        additionalWebsiteHosts: v.optional(v.array(v.string())),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -531,6 +598,7 @@ export const persistWebsiteResolution = internalMutation({
                 ...args.company,
                 websiteUrl: args.websiteUrl,
                 websiteUrlSource: args.websiteUrlSource,
+                additionalWebsiteHosts: args.additionalWebsiteHosts,
                 websiteResolvedAt: now,
                 websiteResolverVersion: args.resolverVersion,
                 canonicalizedAt: now,
@@ -540,6 +608,7 @@ export const persistWebsiteResolution = internalMutation({
                 ...args.company,
                 websiteUrl: args.websiteUrl,
                 websiteUrlSource: args.websiteUrlSource,
+                additionalWebsiteHosts: args.additionalWebsiteHosts,
                 websiteResolvedAt: now,
                 websiteResolverVersion: args.resolverVersion,
                 canonicalizedAt: now,
@@ -591,6 +660,7 @@ export const getRunCompany = internalQuery({
                 exchange: company.exchange,
                 investorRelationsUrl: company.investorRelationsUrl,
                 websiteUrl: company.websiteUrl,
+                additionalWebsiteHosts: company.additionalWebsiteHosts,
             },
         };
     },
@@ -619,12 +689,19 @@ export const verifyRevalidation = internalMutation({
         );
         if (knownCompany?.cik === args.resolved.cik && company) {
             const now = Date.now();
+            const resolvedReplacesWebsite =
+                args.resolved.websiteUrl !== undefined &&
+                args.resolved.websiteUrl !== knownCompany.websiteUrl;
             const companyMetadata = {
                 ...args.resolved,
                 websiteUrl: args.resolved.websiteUrl ?? knownCompany.websiteUrl,
                 websiteUrlSource:
                     args.resolved.websiteUrlSource ??
                     knownCompany.websiteUrlSource,
+                additionalWebsiteHosts: resolvedReplacesWebsite
+                    ? args.resolved.additionalWebsiteHosts
+                    : (args.resolved.additionalWebsiteHosts ??
+                      knownCompany.additionalWebsiteHosts),
                 investorRelationsUrl:
                     args.resolved.investorRelationsUrl ??
                     knownCompany.investorRelationsUrl,

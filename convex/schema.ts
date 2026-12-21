@@ -148,6 +148,7 @@ export default defineSchema({
                 v.literal("probe"),
             ),
         ),
+        additionalWebsiteHosts: v.optional(v.array(v.string())),
         websiteResolvedAt: v.optional(v.number()),
         websiteResolverVersion: v.optional(v.string()),
         canonicalizedAt: v.number(),

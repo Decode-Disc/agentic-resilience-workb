@@ -18,6 +18,7 @@ const getRunCompany = makeFunctionReference<
             ticker: string;
             exchange: string;
             websiteUrl?: string;
+            additionalWebsiteHosts?: string[];
             investorRelationsUrl?: string;
         };
     }
@@ -47,7 +48,8 @@ const persistRunCompanyWebsite = makeFunctionReference<
         runId: Id<"researchRuns">;
         companyId: Id<"companies">;
         websiteUrl: string;
-        websiteUrlSource?: "sec_ir" | "exa" | "probe";
+        websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
+        additionalWebsiteHosts?: string[];
     },
     null
 >("companyResolution:persistRunCompanyWebsite");
@@ -126,6 +128,137 @@ test("revalidation does not let stale snapshot domains overwrite current metadat
             websiteUrl: "https://www.servicenow.com/",
             investorRelationsUrl: "https://investor.servicenow.com/",
         },
+    });
+});
+
+test("run snapshot keeps the regional official hosts with their website and replaces them", async () => {
+    const { t, fixture } = await seedRun("draft");
+
+    await t.mutation(persistRunCompanyWebsite, {
+        runId: fixture.runId,
+        companyId: fixture.companyId,
+        websiteUrl: "https://www.servicenow.com/",
+        websiteUrlSource: "wikidata",
+        additionalWebsiteHosts: ["servicenow.cn"],
+    });
+
+    await expect(
+        t.run((ctx) => ctx.db.get(fixture.runId)),
+    ).resolves.toMatchObject({
+        companySnapshot: {
+            websiteUrl: "https://www.servicenow.com/",
+            additionalWebsiteHosts: ["servicenow.cn"],
+        },
+    });
+    await expect(
+        t.run((ctx) => ctx.db.get(fixture.companyId)),
+    ).resolves.toMatchObject({
+        additionalWebsiteHosts: ["servicenow.cn"],
+    });
+
+    await t.mutation(persistRunCompanyWebsite, {
+        runId: fixture.runId,
+        companyId: fixture.companyId,
+        websiteUrl: "https://www.servicenow.com/",
+        websiteUrlSource: "exa",
+    });
+
+    const [run, company] = await t.run((ctx) =>
+        Promise.all([ctx.db.get(fixture.runId), ctx.db.get(fixture.companyId)]),
+    );
+    expect(run?.companySnapshot?.additionalWebsiteHosts).toBeUndefined();
+    expect(company?.additionalWebsiteHosts).toBeUndefined();
+});
+
+test("reads regional official hosts from the current company record", async () => {
+    const { t, fixture } = await seedRun("draft");
+    await t.run(async (ctx) => {
+        await ctx.db.patch(fixture.companyId, {
+            additionalWebsiteHosts: ["servicenow.cn"],
+        });
+        await ctx.db.patch(fixture.runId, {
+            companySnapshot: {
+                ...staleSnapshot,
+                websiteUrl: "https://www.servicenow.com/",
+                additionalWebsiteHosts: ["stale.example"],
+            },
+        });
+    });
+
+    await expect(
+        t.query(getRunCompany, { runId: fixture.runId }),
+    ).resolves.toMatchObject({
+        company: { additionalWebsiteHosts: ["servicenow.cn"] },
+    });
+});
+
+test("preflight persistence drops cached regional hosts when a supplied website replaces them", async () => {
+    const { t, fixture } = await seedRun("draft");
+    const authUserId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const session = t.withIdentity({
+        subject: `${authUserId}|metadata-contract`,
+    });
+    await t.run((ctx) =>
+        ctx.db.patch(fixture.companyId, {
+            websiteUrl: "https://www.servicenow.com/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["servicenow.cn"],
+            websiteResolvedAt: Date.now(),
+        }),
+    );
+
+    await session.mutation(internal.companyResolution.persistPreflight, {
+        query: "NOW",
+        company: {
+            ...staleSnapshot,
+            websiteUrl: "https://investor.servicenow.com/",
+            websiteUrlSource: "sec_ir",
+        },
+        expiresAt: Date.now() + 60_000,
+        resolverVersion: "fixture",
+    });
+
+    const company = await t.run((ctx) => ctx.db.get(fixture.companyId));
+    expect(company).toMatchObject({
+        websiteUrl: "https://investor.servicenow.com/",
+    });
+    expect(company).not.toHaveProperty("additionalWebsiteHosts");
+});
+
+test("preflight persistence keeps cached regional hosts when no new website is supplied", async () => {
+    const { t, fixture } = await seedRun("draft");
+    const authUserId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const session = t.withIdentity({
+        subject: `${authUserId}|metadata-contract`,
+    });
+    await t.run((ctx) =>
+        ctx.db.patch(fixture.companyId, {
+            websiteUrl: "https://www.servicenow.com/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["servicenow.cn"],
+            websiteResolvedAt: Date.now(),
+        }),
+    );
+
+    await session.mutation(internal.companyResolution.persistPreflight, {
+        query: "NOW",
+        company: {
+            ...staleSnapshot,
+            websiteUrl: undefined,
+            websiteUrlSource: undefined,
+        },
+        expiresAt: Date.now() + 60_000,
+        resolverVersion: "fixture",
+    });
+
+    const company = await t.run((ctx) => ctx.db.get(fixture.companyId));
+    expect(company).toMatchObject({
+        websiteUrl: "https://www.servicenow.com/",
+        additionalWebsiteHosts: ["servicenow.cn"],
     });
 });
 

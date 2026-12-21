@@ -131,6 +131,7 @@ export const createFramingDossier = internalMutation({
             investorRelationsUrl: company.investorRelationsUrl,
             websiteUrl: company.websiteUrl,
             websiteUrlSource: company.websiteUrlSource,
+            additionalWebsiteHosts: company.additionalWebsiteHosts,
         };
 
         const runId = await ctx.db.insert("researchRuns", {

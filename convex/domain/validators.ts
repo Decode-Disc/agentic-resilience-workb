@@ -50,6 +50,11 @@ export const companySnapshotValidator = v.object({
             v.literal("probe"),
         ),
     ),
+    /**
+     * Normalized hosts of the company's other official websites, listed by
+     * Wikidata for the same CIK. They share `websiteUrl`'s authority.
+     */
+    additionalWebsiteHosts: v.optional(v.array(v.string())),
 });
 
 export const researchRunLifecycleValidator = v.union(

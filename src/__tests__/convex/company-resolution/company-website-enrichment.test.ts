@@ -407,6 +407,136 @@ test("persists the Wikidata main site and its provider call instead of searching
     });
 });
 
+test("persists the regional official hosts Wikidata lists beside the main website", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.cn/",
+                                  },
+                              },
+                              rank: "normal",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/zh-tw/",
+                                  },
+                              },
+                              rank: "normal",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["cccis.cn"],
+        },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+    await expect(
+        t.run((ctx) =>
+            ctx.db
+                .query("companies")
+                .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+                .unique(),
+        ),
+    ).resolves.toMatchObject({
+        websiteUrl: "https://www.cccis.com/",
+        additionalWebsiteHosts: ["cccis.cn"],
+    });
+    await expect(
+        t.run((ctx) => ctx.db.query("companyPreflights").first()),
+    ).resolves.toMatchObject({
+        companySnapshot: { additionalWebsiteHosts: ["cccis.cn"] },
+    });
+});
+
+test("replaces cached regional hosts when Exa resolves another website", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "valid",
+                url: "https://www.cccis.com/",
+                title: "CCC Intelligent Solutions",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 1,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    await t.run((ctx) =>
+        ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "CCC Intelligent Solutions Holdings Inc.",
+            ticker: "CCCS",
+            exchange: "NASDAQ",
+            websiteUrl: "https://old.example/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["old.cn"],
+            websiteResolvedAt: Date.now() - 31 * 24 * 60 * 60 * 1_000,
+            websiteResolverVersion: WEBSITE_RESOLVER_VERSION,
+            canonicalizedAt: 1,
+        }),
+    );
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "exa",
+        },
+    });
+    const company = await t.run((ctx) =>
+        ctx.db
+            .query("companies")
+            .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+            .unique(),
+    );
+    expect(company).toMatchObject({ websiteUrl: "https://www.cccis.com/" });
+    expect(company).not.toHaveProperty("additionalWebsiteHosts");
+});
+
 test("does not replay a stale cached website after a failed Wikidata attempt", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
     process.env.EXA_API_KEY = "test-key";

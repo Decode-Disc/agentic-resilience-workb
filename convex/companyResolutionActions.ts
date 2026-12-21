@@ -28,6 +28,7 @@ import { type ActionCtx, action, internalAction } from "./_generated/server";
 import {
     backfillRunCompanyWebsiteWithResolver,
     type CompanyPreflightResult,
+    type CompanyWebsiteResolution,
     preflightCompanyWithResolver,
     type SecCompanyMatch,
     searchCompaniesWithResolver,
@@ -168,6 +169,7 @@ const websiteBackfillResultValidator = v.object({
             v.literal("probe"),
         ),
     ),
+    additionalWebsiteHosts: v.optional(v.array(v.string())),
 });
 
 type RunCompanyForWebsiteBackfill = {
@@ -190,6 +192,7 @@ const persistRunCompanyWebsiteRef = makeFunctionReference<
         companyId: Id<"companies">;
         websiteUrl: string;
         websiteUrlSource?: WebsiteSource;
+        additionalWebsiteHosts?: string[];
     },
     null
 >("companyResolution:persistRunCompanyWebsite");
@@ -258,7 +261,7 @@ async function resolveWikidataWebsiteForCompany(
     ctx: ActionCtx,
     company: SecCompanyMatch,
     runId?: Id<"researchRuns">,
-): Promise<{ url: string; source: WebsiteSource } | null> {
+): Promise<CompanyWebsiteResolution | null> {
     if (
         !(await ctx.runQuery(
             internal.runWorkspace.authorizeProvider,
@@ -297,6 +300,7 @@ async function resolveWikidataWebsiteForCompany(
             url: replayedCache.websiteUrl,
             source: (replayedCache.websiteUrlSource ??
                 "wikidata") as WebsiteSource,
+            additionalWebsiteHosts: replayedCache.additionalWebsiteHosts,
         };
     }
     const startedAt = Date.now();
@@ -315,6 +319,7 @@ async function resolveWikidataWebsiteForCompany(
                     company,
                     websiteUrl: outcome.url,
                     websiteUrlSource: "wikidata",
+                    additionalWebsiteHosts: outcome.additionalWebsiteHosts,
                     providerCallId: lease.providerCallId,
                     status: "succeeded",
                     latencyMs: Date.now() - startedAt,
@@ -323,7 +328,11 @@ async function resolveWikidataWebsiteForCompany(
                     resolverVersion: WEBSITE_RESOLVER_VERSION,
                 },
             );
-            return { url: outcome.url, source: "wikidata" };
+            return {
+                url: outcome.url,
+                source: "wikidata",
+                additionalWebsiteHosts: outcome.additionalWebsiteHosts,
+            };
         }
         await settleWikidataFailure(
             ctx,
@@ -353,7 +362,7 @@ async function resolveWebsiteForCompany(
     authUserId: Id<"users">,
     company: SecCompanyMatch,
     runId?: Id<"researchRuns">,
-): Promise<{ url: string; source: WebsiteSource } | null> {
+): Promise<CompanyWebsiteResolution | null> {
     const cache = await ctx.runQuery(
         internal.companyResolution.getWebsiteCacheByCik,
         { cik: company.cik },
@@ -362,6 +371,7 @@ async function resolveWebsiteForCompany(
         ? {
               url: cache.websiteUrl,
               source: (cache.websiteUrlSource ?? "exa") as WebsiteSource,
+              additionalWebsiteHosts: cache.additionalWebsiteHosts,
           }
         : null;
     const cachedIsCurrent =
@@ -424,6 +434,7 @@ async function resolveWebsiteForCompany(
                   url: replayedCache.websiteUrl,
                   source: (replayedCache.websiteUrlSource ??
                       "exa") as WebsiteSource,
+                  additionalWebsiteHosts: replayedCache.additionalWebsiteHosts,
               }
             : cachedResolution;
     }

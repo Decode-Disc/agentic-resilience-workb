@@ -6,6 +6,7 @@ type CompanyMetadata = {
     investorRelationsUrl?: string;
     websiteUrl?: string;
     websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
+    additionalWebsiteHosts?: string[];
 };
 
 export function normalizedCik(cik: string): string {
@@ -56,6 +57,13 @@ export function mergeRunCompanyMetadata(
                   ? snapshot.websiteUrlSource
                   : undefined))
             : selected.websiteUrlSource;
+    const additionalWebsiteHosts =
+        current?.websiteUrl !== undefined
+            ? (current.additionalWebsiteHosts ??
+              (current.websiteUrl === snapshot?.websiteUrl
+                  ? snapshot.additionalWebsiteHosts
+                  : undefined))
+            : selected.additionalWebsiteHosts;
     return {
         cik: selected.cik,
         legalName: selected.legalName,
@@ -65,5 +73,6 @@ export function mergeRunCompanyMetadata(
             current?.investorRelationsUrl ?? selected.investorRelationsUrl,
         websiteUrl,
         websiteUrlSource,
+        additionalWebsiteHosts,
     };
 }
