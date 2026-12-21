@@ -309,7 +309,7 @@ export const requestBilling = internalMutation({
 });
 
 export function providerLeaseDurationMs(
-    service: "sec" | "exa" | "url_metadata" | "pdf" | "model",
+    service: "sec" | "exa" | "wikidata" | "url_metadata" | "pdf" | "model",
     operation: string,
     remainingAuthorityMs?: number,
 ): number {
@@ -330,6 +330,7 @@ export function providerLeaseDurationMs(
     ) {
         return PROVIDER_LEASE_MS.exaContents;
     }
+    if (service === "wikidata") return PROVIDER_LEASE_MS.companyWebsite;
     if (service === "exa" && operation === "resolve_company_website") {
         return PROVIDER_LEASE_MS.companyWebsite;
     }

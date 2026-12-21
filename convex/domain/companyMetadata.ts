@@ -5,7 +5,7 @@ type CompanyMetadata = {
     exchange: string;
     investorRelationsUrl?: string;
     websiteUrl?: string;
-    websiteUrlSource?: "sec_ir" | "exa" | "probe";
+    websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
 };
 
 export function normalizedCik(cik: string): string {

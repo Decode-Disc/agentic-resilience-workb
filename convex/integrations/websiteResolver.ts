@@ -10,14 +10,17 @@
  * Cascade order (cheapest first):
  *   1. SEC `investorWebsite`, accepted only when `classifyIr` returns it
  *      (i.e. it is not an IR-vendor subdomain).
- *   2. Exa `category: 'company'` search — semantic index returns the real
+ *   2. Wikidata by SEC CIK: the preferred official website, otherwise the
+ *      only value without a language qualifier. Ambiguous answers fall
+ *      through instead of guessing.
+ *   3. Exa `category: 'company'` search — semantic index returns the real
  *      homepage even for renamed/hyphenated/non-`.com` companies. Picks the
  *      best candidate via `pickBestExaCompanyResult`.
- *   3. `null` — honest "we could not resolve". The UI renders the building
+ *   4. `null` — honest "we could not resolve". The UI renders the building
  *      icon fallback.
  */
 
-export type WebsiteSource = "sec_ir" | "exa" | "probe";
+export type WebsiteSource = "sec_ir" | "wikidata" | "exa" | "probe";
 
 export type WebsiteResolution = {
     url: string;
@@ -40,6 +43,15 @@ export type ExaCompanySearch = (
 export type ClassifyIrUrl = (
     investorRelationsUrl: string | undefined,
 ) => string | undefined;
+
+/**
+ * Injected structured-registry lookup (Wikidata today). `undefined` means the
+ * answer was missing, failed, rate-limited or ambiguous; the caller then falls
+ * through to search. The resolver never sees provider payloads.
+ */
+export type WikidataWebsiteLookup = (
+    cik: string,
+) => Promise<{ url: string } | undefined>;
 
 const AGGREGATOR_DOMAINS = new Set([
     "wikipedia.org",
@@ -136,40 +148,56 @@ function scoreCandidate(
         return null;
     }
     const tickerBonus = entityTokens.has(ticker.toLowerCase()) ? 0.05 : 0;
-    const rootPathBonus = pathDepth(candidate.url) === 0 ? 0.02 : 0;
-    return overlapRatio + tickerBonus + rootPathBonus;
+    // No root-path bonus: it made a regional root outrank the main site's
+    // localized home page. Path depth only breaks ties within one domain.
+    return overlapRatio + tickerBonus;
+}
+
+function registrableDomain(url: string): string {
+    const hostname = parseHostname(url);
+    return hostname ? bosslessDomain(hostname) : "";
 }
 
 /**
  * Picks the best Exa candidate for a company's marketing homepage. Scoring
- * balances legal-name/token overlap, ticker hint, and root-path preference,
- * while rejecting aggregator domains outright. Returns `undefined` when no
- * candidate clears a minimum confidence threshold.
+ * balances legal-name/token overlap and the ticker hint, while rejecting
+ * aggregator domains outright. Equal scores from different registrable
+ * domains are ambiguous and return `undefined` instead of letting result
+ * order decide; within one domain the shortest path wins, then the URL.
  */
 export function pickBestExaCompanyResult(
     candidates: ReadonlyArray<ExaCompanyCandidate>,
     company: { legalName: string; ticker: string },
 ): ExaCompanyCandidate | undefined {
     const legalNameTokens = normalizeForMatch(company.legalName);
-    let best: { candidate: ExaCompanyCandidate; score: number } | undefined;
-    for (const candidate of candidates) {
+    const scored = candidates.flatMap((candidate) => {
         const score = scoreCandidate(
             candidate,
             legalNameTokens,
             company.ticker,
         );
-        if (score === null) {
-            continue;
-        }
-        if (best === undefined || score > best.score) {
-            best = { candidate, score };
-        }
-    }
+        return score === null ? [] : [{ candidate, score }];
+    });
     const MINIMUM_SCORE_THRESHOLD = 0.5;
-    if (best === undefined || best.score < MINIMUM_SCORE_THRESHOLD) {
+    const bestScore = Math.max(
+        Number.NEGATIVE_INFINITY,
+        ...scored.map((entry) => entry.score),
+    );
+    if (bestScore < MINIMUM_SCORE_THRESHOLD) {
         return undefined;
     }
-    return best.candidate;
+    const best = scored.filter((entry) => entry.score === bestScore);
+    const domains = new Set(
+        best.map((entry) => registrableDomain(entry.candidate.url)),
+    );
+    if (domains.size > 1) {
+        return undefined;
+    }
+    return [...best].sort(
+        (left, right) =>
+            pathDepth(left.candidate.url) - pathDepth(right.candidate.url) ||
+            left.candidate.url.localeCompare(right.candidate.url),
+    )[0].candidate;
 }
 
 /**
@@ -201,6 +229,7 @@ function canonicalizeWebsiteUrl(url: string): string {
  */
 export async function resolveWebsiteUrl(
     company: {
+        cik?: string;
         legalName: string;
         ticker: string;
         investorRelationsUrl?: string;
@@ -208,11 +237,23 @@ export async function resolveWebsiteUrl(
     deps: {
         exaSearch: ExaCompanySearch;
         classifyIr: ClassifyIrUrl;
+        wikidataWebsite?: WikidataWebsiteLookup;
     },
 ): Promise<WebsiteResolution | null> {
     const secWebsite = deps.classifyIr(company.investorRelationsUrl);
     if (secWebsite) {
         return { url: secWebsite, source: "sec_ir" };
+    }
+
+    if (company.cik && deps.wikidataWebsite) {
+        try {
+            const wikidata = await deps.wikidataWebsite(company.cik);
+            if (wikidata) {
+                return { url: wikidata.url, source: "wikidata" };
+            }
+        } catch {
+            // A registry failure must not prevent the search fallback.
+        }
     }
 
     const query = `${company.legalName} official website`;

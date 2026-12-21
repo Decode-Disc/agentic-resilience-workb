@@ -141,7 +141,12 @@ export default defineSchema({
         investorRelationsUrl: v.optional(v.string()),
         websiteUrl: v.optional(v.string()),
         websiteUrlSource: v.optional(
-            v.union(v.literal("sec_ir"), v.literal("exa"), v.literal("probe")),
+            v.union(
+                v.literal("sec_ir"),
+                v.literal("wikidata"),
+                v.literal("exa"),
+                v.literal("probe"),
+            ),
         ),
         websiteResolvedAt: v.optional(v.number()),
         canonicalizedAt: v.number(),

@@ -25,7 +25,7 @@ export type SecCompanyMatch = {
     exchange: string;
     investorRelationsUrl?: string;
     websiteUrl?: string;
-    websiteUrlSource?: "sec_ir" | "exa" | "probe";
+    websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
 };
 
 export interface SecCompanyResolver {
@@ -103,7 +103,7 @@ export async function preflightCompanyWithResolver<PreflightId extends string>(
         persist: PersistPreflight<PreflightId>;
         resolveWebsite: (company: SecCompanyMatch) => Promise<{
             url: string;
-            source: "sec_ir" | "exa" | "probe";
+            source: "sec_ir" | "wikidata" | "exa" | "probe";
         } | null>;
     },
 ): Promise<CompanyPreflightResult<PreflightId>> {
@@ -139,9 +139,10 @@ export async function preflightCompanyWithResolver<PreflightId extends string>(
  */
 async function enrichCompanyWithWebsite(
     company: SecCompanyMatch,
-    resolve: (
-        company: SecCompanyMatch,
-    ) => Promise<{ url: string; source: "sec_ir" | "exa" | "probe" } | null>,
+    resolve: (company: SecCompanyMatch) => Promise<{
+        url: string;
+        source: "sec_ir" | "wikidata" | "exa" | "probe";
+    } | null>,
 ): Promise<SecCompanyMatch> {
     try {
         const resolution = await resolve(company);
@@ -183,13 +184,13 @@ export async function backfillRunCompanyWebsiteWithResolver<
     dependencies: {
         resolveWebsite: (company: SecCompanyMatch) => Promise<{
             url: string;
-            source: "sec_ir" | "exa" | "probe";
+            source: "sec_ir" | "wikidata" | "exa" | "probe";
         } | null>;
         persist: (input: {
             runId: RunId;
             companyId: CompanyId;
             websiteUrl: string;
-            websiteUrlSource?: "sec_ir" | "exa" | "probe";
+            websiteUrlSource?: "sec_ir" | "wikidata" | "exa" | "probe";
         }) => Promise<void>;
     },
 ): Promise<WebsiteBackfillResult> {
@@ -346,7 +347,12 @@ export const persistRunCompanyWebsite = internalMutation({
         companyId: v.id("companies"),
         websiteUrl: v.string(),
         websiteUrlSource: v.optional(
-            v.union(v.literal("sec_ir"), v.literal("exa"), v.literal("probe")),
+            v.union(
+                v.literal("sec_ir"),
+                v.literal("wikidata"),
+                v.literal("exa"),
+                v.literal("probe"),
+            ),
         ),
     },
     returns: v.null(),
@@ -420,7 +426,12 @@ export const persistRunCompanyWebsite = internalMutation({
 const cachedWebsiteEntryValidator = v.object({
     websiteUrl: v.string(),
     websiteUrlSource: v.optional(
-        v.union(v.literal("sec_ir"), v.literal("exa"), v.literal("probe")),
+        v.union(
+            v.literal("sec_ir"),
+            v.literal("wikidata"),
+            v.literal("exa"),
+            v.literal("probe"),
+        ),
     ),
     websiteResolvedAt: v.optional(v.number()),
 });
@@ -481,6 +492,7 @@ export const persistWebsiteResolution = internalMutation({
         websiteUrl: v.string(),
         websiteUrlSource: v.union(
             v.literal("sec_ir"),
+            v.literal("wikidata"),
             v.literal("exa"),
             v.literal("probe"),
         ),
@@ -497,7 +509,8 @@ export const persistWebsiteResolution = internalMutation({
         const now = Date.now();
         const providerCall = await ctx.db.get(args.providerCallId);
         if (
-            providerCall?.service !== "exa" ||
+            (providerCall?.service !== "exa" &&
+                providerCall?.service !== "wikidata") ||
             providerCall.operation !== "resolve_company_website" ||
             providerCall.status !== "started" ||
             (providerCall.leaseExpiresAt !== undefined &&
