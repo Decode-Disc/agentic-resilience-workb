@@ -434,6 +434,7 @@ const cachedWebsiteEntryValidator = v.object({
         ),
     ),
     websiteResolvedAt: v.optional(v.number()),
+    websiteResolverVersion: v.optional(v.string()),
 });
 
 const cachedWebsiteValidator = v.union(cachedWebsiteEntryValidator, v.null());
@@ -453,6 +454,7 @@ export const getWebsiteCacheByCik = internalQuery({
             websiteUrl: company.websiteUrl,
             websiteUrlSource: company.websiteUrlSource,
             websiteResolvedAt: company.websiteResolvedAt,
+            websiteResolverVersion: company.websiteResolverVersion,
         };
     },
 });
@@ -503,6 +505,7 @@ export const persistWebsiteResolution = internalMutation({
         rejected: v.number(),
         searchTime: v.optional(v.number()),
         reportedCost: v.optional(v.number()),
+        resolverVersion: v.optional(v.string()),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -529,6 +532,7 @@ export const persistWebsiteResolution = internalMutation({
                 websiteUrl: args.websiteUrl,
                 websiteUrlSource: args.websiteUrlSource,
                 websiteResolvedAt: now,
+                websiteResolverVersion: args.resolverVersion,
                 canonicalizedAt: now,
             });
         } else {
@@ -537,6 +541,7 @@ export const persistWebsiteResolution = internalMutation({
                 websiteUrl: args.websiteUrl,
                 websiteUrlSource: args.websiteUrlSource,
                 websiteResolvedAt: now,
+                websiteResolverVersion: args.resolverVersion,
                 canonicalizedAt: now,
             });
         }

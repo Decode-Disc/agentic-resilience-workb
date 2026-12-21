@@ -10,6 +10,7 @@ import {
 } from "@convex/integrations/sec";
 import {
     resolveWebsiteUrl,
+    WEBSITE_RESOLVER_VERSION,
     type WebsiteSource,
 } from "@convex/integrations/websiteResolver";
 import {
@@ -37,8 +38,6 @@ import {
     COMPANY_WEBSITE_CACHE_TTL_MS as WEBSITE_CACHE_TTL_MS,
     COMPANY_WEBSITE_TIMEOUT_MS as WEBSITE_TIMEOUT_MS,
 } from "./resourcePolicy";
-
-const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v2";
 
 function createPublicCompanyResolver(ctx: ActionCtx, operationScope: string) {
     const deadlineAt = nodeActionGenerationDeadline(Date.now());
@@ -229,10 +228,109 @@ export const ensureRunCompanyWebsite = action({
     },
 });
 
-type ExaWebsiteAdapter = NonNullable<
-    ReturnType<typeof configuredExaWebsiteSearch>
->;
-type ExaWebsiteBatch = Awaited<ReturnType<ExaWebsiteAdapter["search"]>>;
+/**
+ * One Wikidata step: authorization, provider receipt, bounded lookup and
+ * settlement. Returns a persisted or replayed resolution, or null so the
+ * caller can continue to the Exa search.
+ */
+async function resolveWikidataWebsiteForCompany(
+    ctx: ActionCtx,
+    company: SecCompanyMatch,
+    runId?: Id<"researchRuns">,
+): Promise<{ url: string; source: WebsiteSource } | null> {
+    if (
+        !(await ctx.runQuery(
+            internal.runWorkspace.authorizeProvider,
+            runId ? { runId } : {},
+        ))
+    )
+        return null;
+    const operationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS)}`;
+    let lease: {
+        providerCallId: Id<"providerCalls">;
+        shouldExecute: boolean;
+    };
+    try {
+        lease = await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "started",
+            attempt: 1,
+        });
+    } catch {
+        return null;
+    }
+    if (!lease.shouldExecute) {
+        const replayedCache = await ctx.runQuery(
+            internal.companyResolution.getWebsiteCacheByCik,
+            { cik: company.cik },
+        );
+        return replayedCache
+            ? {
+                  url: replayedCache.websiteUrl,
+                  source: (replayedCache.websiteUrlSource ??
+                      "wikidata") as WebsiteSource,
+              }
+            : null;
+    }
+    const startedAt = Date.now();
+    try {
+        const outcome = await withWebsiteTimeout(
+            lookupWikidataWebsite(company.cik, {
+                fetch: (url, init) => fetch(url, init),
+                userAgent: WIKIDATA_USER_AGENT,
+                signal: AbortSignal.timeout(WEBSITE_TIMEOUT_MS),
+            }),
+        );
+        if (outcome.kind === "resolved") {
+            await ctx.runMutation(
+                internal.companyResolution.persistWebsiteResolution,
+                {
+                    company,
+                    websiteUrl: outcome.url,
+                    websiteUrlSource: "wikidata",
+                    providerCallId: lease.providerCallId,
+                    status: "succeeded",
+                    latencyMs: Date.now() - startedAt,
+                    accepted: 1,
+                    rejected: 0,
+                    resolverVersion: WEBSITE_RESOLVER_VERSION,
+                },
+            );
+            return { url: outcome.url, source: "wikidata" };
+        }
+        await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "failed",
+            attempt: 1,
+            latencyMs: Date.now() - startedAt,
+            errorCode:
+                outcome.kind === "failed" ? outcome.errorCode : outcome.kind,
+        });
+        return null;
+    } catch (error) {
+        try {
+            await ctx.runMutation(internal.providerCalls.recordAttempt, {
+                service: "wikidata",
+                operation: "resolve_company_website",
+                operationKey,
+                status: "failed",
+                attempt: 1,
+                latencyMs: Date.now() - startedAt,
+                errorCode:
+                    error instanceof Error
+                        ? error.name
+                        : "UnknownProviderError",
+            });
+        } catch {
+            // A terminal provider record from another replay wins.
+        }
+        return null;
+    }
+}
 
 /**
  * Resolves the marketing website through one ordered cascade: SEC investor
@@ -255,252 +353,142 @@ async function resolveWebsiteForCompany(
               source: (cache.websiteUrlSource ?? "exa") as WebsiteSource,
           }
         : null;
-    if (
+    const cachedIsCurrent =
         cachedResolution &&
-        (cache?.websiteResolvedAt === undefined ||
-            cache.websiteResolvedAt > Date.now() - WEBSITE_CACHE_TTL_MS)
-    ) {
+        cache?.websiteResolverVersion === WEBSITE_RESOLVER_VERSION &&
+        (cache.websiteResolvedAt === undefined ||
+            cache.websiteResolvedAt > Date.now() - WEBSITE_CACHE_TTL_MS);
+    if (cachedIsCurrent) {
         return cachedResolution;
     }
     const secWebsite = classifyIrAsWebsite(company.investorRelationsUrl);
     if (secWebsite) {
         return { url: secWebsite, source: "sec_ir" };
     }
-    // Website enrichment stays disabled when its search provider is not
-    // configured, so no provider is contacted for a half-configured cascade.
-    const exaAdapter = configuredExaWebsiteSearch();
-    if (!exaAdapter) return cachedResolution;
 
-    const window = Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS);
-    const wikidataOperationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${window}`;
-    const exaOperationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:window:${window}`;
-    let exaAttempt:
-        | {
-              providerCallId: Id<"providerCalls">;
-              startedAt: number;
-              batch?: ExaWebsiteBatch;
-              errorCode?: string;
-          }
-        | undefined;
-    let replayedResolution: { url: string; source: WebsiteSource } | null =
-        null;
-
-    const resolution = await resolveWebsiteUrl(
-        {
-            cik: company.cik,
-            legalName: company.legalName,
-            ticker: company.ticker,
-        },
-        {
-            classifyIr: () => undefined,
-            wikidataWebsite: async (cik) => {
-                if (
-                    !(await ctx.runQuery(
-                        internal.runWorkspace.authorizeProvider,
-                        runId ? { runId } : {},
-                    ))
-                )
-                    return undefined;
-                let lease: {
-                    providerCallId: Id<"providerCalls">;
-                    shouldExecute: boolean;
-                };
-                try {
-                    lease = await ctx.runMutation(
-                        internal.providerCalls.recordAttempt,
-                        {
-                            service: "wikidata",
-                            operation: "resolve_company_website",
-                            operationKey: wikidataOperationKey,
-                            status: "started",
-                            attempt: 1,
-                        },
-                    );
-                } catch {
-                    return undefined;
-                }
-                if (!lease.shouldExecute) return undefined;
-                const startedAt = Date.now();
-                try {
-                    const outcome = await withWebsiteTimeout(
-                        lookupWikidataWebsite(cik, {
-                            fetch: (url, init) => fetch(url, init),
-                            userAgent: WIKIDATA_USER_AGENT,
-                            signal: AbortSignal.timeout(WEBSITE_TIMEOUT_MS),
-                        }),
-                    );
-                    if (outcome.kind === "resolved") {
-                        await ctx.runMutation(
-                            internal.companyResolution.persistWebsiteResolution,
-                            {
-                                company,
-                                websiteUrl: outcome.url,
-                                websiteUrlSource: "wikidata",
-                                providerCallId: lease.providerCallId,
-                                status: "succeeded",
-                                latencyMs: Date.now() - startedAt,
-                                accepted: 1,
-                                rejected: 0,
-                            },
-                        );
-                        return { url: outcome.url };
-                    }
-                    await ctx.runMutation(
-                        internal.providerCalls.recordAttempt,
-                        {
-                            service: "wikidata",
-                            operation: "resolve_company_website",
-                            operationKey: wikidataOperationKey,
-                            status: "failed",
-                            attempt: 1,
-                            latencyMs: Date.now() - startedAt,
-                            errorCode:
-                                outcome.kind === "failed"
-                                    ? outcome.errorCode
-                                    : outcome.kind,
-                        },
-                    );
-                    return undefined;
-                } catch (error) {
-                    await ctx.runMutation(
-                        internal.providerCalls.recordAttempt,
-                        {
-                            service: "wikidata",
-                            operation: "resolve_company_website",
-                            operationKey: wikidataOperationKey,
-                            status: "failed",
-                            attempt: 1,
-                            latencyMs: Date.now() - startedAt,
-                            errorCode:
-                                error instanceof Error
-                                    ? error.name
-                                    : "UnknownProviderError",
-                        },
-                    );
-                    return undefined;
-                }
-            },
-            exaSearch: async (query) => {
-                try {
-                    await ctx.runMutation(
-                        internal.providerCalls.reserveExaWebsiteRateLimit,
-                        { authUserId },
-                    );
-                } catch {
-                    return [];
-                }
-                let lease: {
-                    providerCallId: Id<"providerCalls">;
-                    shouldExecute: boolean;
-                };
-                try {
-                    lease = await ctx.runMutation(
-                        internal.providerCalls.recordAttempt,
-                        {
-                            service: "exa",
-                            operation: "resolve_company_website",
-                            operationKey: exaOperationKey,
-                            status: "started",
-                            attempt: 1,
-                        },
-                    );
-                } catch {
-                    return [];
-                }
-                if (!lease.shouldExecute) {
-                    const replayedCache = await ctx.runQuery(
-                        internal.companyResolution.getWebsiteCacheByCik,
-                        { cik: company.cik },
-                    );
-                    if (replayedCache)
-                        replayedResolution = {
-                            url: replayedCache.websiteUrl,
-                            source: (replayedCache.websiteUrlSource ??
-                                "exa") as WebsiteSource,
-                        };
-                    return [];
-                }
-                const startedAt = Date.now();
-                exaAttempt = {
-                    providerCallId: lease.providerCallId,
-                    startedAt,
-                };
-                try {
-                    const batch = await withWebsiteTimeout(
-                        exaAdapter.search(query),
-                    );
-                    exaAttempt.batch = batch;
-                    return batch.searchResults;
-                } catch (error) {
-                    exaAttempt.errorCode =
-                        error instanceof Error
-                            ? error.name
-                            : "UnknownProviderError";
-                    throw error;
-                }
-            },
-        },
+    const wikidataResolution = await resolveWikidataWebsiteForCompany(
+        ctx,
+        company,
+        runId,
     );
+    if (wikidataResolution) return wikidataResolution;
 
-    const attempt = exaAttempt;
-    let exaSettled = false;
-    if (attempt?.batch && resolution?.source === "exa") {
-        const batch = attempt.batch;
-        try {
-            await ctx.runMutation(
-                internal.companyResolution.persistWebsiteResolution,
-                {
-                    company,
-                    websiteUrl: resolution.url,
-                    websiteUrlSource: "exa",
-                    providerCallId: attempt.providerCallId,
-                    status: batch.rejected > 0 ? "partial" : "succeeded",
-                    latencyMs: Date.now() - attempt.startedAt,
+    const adapter = configuredExaWebsiteSearch();
+    if (!adapter) {
+        return cachedResolution;
+    }
+    try {
+        await ctx.runMutation(
+            internal.providerCalls.reserveExaWebsiteRateLimit,
+            { authUserId },
+        );
+    } catch {
+        return cachedResolution;
+    }
+    const operationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:window:${Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS)}`;
+    let lease: {
+        providerCallId: Id<"providerCalls">;
+        shouldExecute: boolean;
+        status: "started" | "succeeded" | "partial" | "failed";
+    };
+    try {
+        lease = await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "exa",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "started",
+            attempt: 1,
+        });
+    } catch {
+        return cachedResolution;
+    }
+    if (!lease.shouldExecute) {
+        const replayedCache = await ctx.runQuery(
+            internal.companyResolution.getWebsiteCacheByCik,
+            { cik: company.cik },
+        );
+        return replayedCache
+            ? {
+                  url: replayedCache.websiteUrl,
+                  source: (replayedCache.websiteUrlSource ??
+                      "exa") as WebsiteSource,
+              }
+            : cachedResolution;
+    }
+
+    const startedAt = Date.now();
+    try {
+        const batch = await withWebsiteTimeout(
+            adapter.search(`${company.legalName} official website`),
+        );
+        const resolution = await resolveWebsiteUrl(
+            {
+                legalName: company.legalName,
+                ticker: company.ticker,
+                investorRelationsUrl: undefined,
+            },
+            {
+                exaSearch: async () => batch.searchResults,
+                classifyIr: () => undefined,
+            },
+        );
+        if (!resolution) {
+            await ctx.runMutation(internal.providerCalls.recordAttempt, {
+                service: "exa",
+                operation: "resolve_company_website",
+                operationKey,
+                status: "failed",
+                attempt: 1,
+                latencyMs: Date.now() - startedAt,
+                usage: {
                     accepted: batch.searchResults.length,
                     rejected: batch.rejected,
                     searchTime: batch.searchTime,
-                    reportedCost: batch.costDollars,
                 },
-            );
-            exaSettled = true;
-        } catch {
-            // Keep the previous cache rather than claim an unpersisted result.
+                reportedCost: batch.costDollars,
+                errorCode:
+                    batch.searchResults.length === 0 && batch.rejected > 0
+                        ? "invalid_provider_response"
+                        : "website_not_resolved",
+            });
+            return cachedResolution;
         }
-        if (exaSettled) return resolution;
-    }
-    if (attempt && !exaSettled) {
-        const batch = attempt.batch;
+        await ctx.runMutation(
+            internal.companyResolution.persistWebsiteResolution,
+            {
+                company,
+                websiteUrl: resolution.url,
+                websiteUrlSource: resolution.source,
+                providerCallId: lease.providerCallId,
+                status: batch.rejected > 0 ? "partial" : "succeeded",
+                latencyMs: Date.now() - startedAt,
+                accepted: batch.searchResults.length,
+                rejected: batch.rejected,
+                searchTime: batch.searchTime,
+                reportedCost: batch.costDollars,
+                resolverVersion: WEBSITE_RESOLVER_VERSION,
+            },
+        );
+        return resolution;
+    } catch (error) {
         try {
             await ctx.runMutation(internal.providerCalls.recordAttempt, {
                 service: "exa",
                 operation: "resolve_company_website",
-                operationKey: exaOperationKey,
+                operationKey,
                 status: "failed",
                 attempt: 1,
-                latencyMs: Date.now() - attempt.startedAt,
-                ...(batch
-                    ? {
-                          usage: {
-                              accepted: batch.searchResults.length,
-                              rejected: batch.rejected,
-                              searchTime: batch.searchTime,
-                          },
-                          reportedCost: batch.costDollars,
-                      }
-                    : {}),
+                latencyMs: Date.now() - startedAt,
                 errorCode:
-                    attempt.errorCode ??
-                    (batch &&
-                    batch.searchResults.length === 0 &&
-                    batch.rejected > 0
-                        ? "invalid_provider_response"
-                        : "website_not_resolved"),
+                    error instanceof Error
+                        ? error.name
+                        : "UnknownProviderError",
             });
         } catch {
             // A terminal provider record from another replay wins.
         }
+        return cachedResolution;
     }
-    return resolution ?? replayedResolution ?? cachedResolution;
 }
 
 export const revalidateRun = internalAction({

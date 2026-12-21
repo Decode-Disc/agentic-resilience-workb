@@ -10,15 +10,18 @@
  * Cascade order (cheapest first):
  *   1. SEC `investorWebsite`, accepted only when `classifyIr` returns it
  *      (i.e. it is not an IR-vendor subdomain).
- *   2. Wikidata by SEC CIK: the preferred official website, otherwise the
- *      only value without a language qualifier. Ambiguous answers fall
- *      through instead of guessing.
- *   3. Exa `category: 'company'` search — semantic index returns the real
+ *   2. Exa `category: 'company'` search — semantic index returns the real
  *      homepage even for renamed/hyphenated/non-`.com` companies. Picks the
  *      best candidate via `pickBestExaCompanyResult`.
- *   4. `null` — honest "we could not resolve". The UI renders the building
+ *   3. `null` — honest "we could not resolve". The UI renders the building
  *      icon fallback.
+ *
+ * The company-resolution action runs a Wikidata-by-CIK step before this search
+ * stage; this module stays free of provider payloads and owns the Exa pick.
  */
+
+/** Bump when the cascade or its selection rules change, so cached websites resolve again. */
+export const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v2";
 
 export type WebsiteSource = "sec_ir" | "wikidata" | "exa" | "probe";
 
@@ -43,15 +46,6 @@ export type ExaCompanySearch = (
 export type ClassifyIrUrl = (
     investorRelationsUrl: string | undefined,
 ) => string | undefined;
-
-/**
- * Injected structured-registry lookup (Wikidata today). `undefined` means the
- * answer was missing, failed, rate-limited or ambiguous; the caller then falls
- * through to search. The resolver never sees provider payloads.
- */
-export type WikidataWebsiteLookup = (
-    cik: string,
-) => Promise<{ url: string } | undefined>;
 
 const AGGREGATOR_DOMAINS = new Set([
     "wikipedia.org",
@@ -229,7 +223,6 @@ function canonicalizeWebsiteUrl(url: string): string {
  */
 export async function resolveWebsiteUrl(
     company: {
-        cik?: string;
         legalName: string;
         ticker: string;
         investorRelationsUrl?: string;
@@ -237,23 +230,11 @@ export async function resolveWebsiteUrl(
     deps: {
         exaSearch: ExaCompanySearch;
         classifyIr: ClassifyIrUrl;
-        wikidataWebsite?: WikidataWebsiteLookup;
     },
 ): Promise<WebsiteResolution | null> {
     const secWebsite = deps.classifyIr(company.investorRelationsUrl);
     if (secWebsite) {
         return { url: secWebsite, source: "sec_ir" };
-    }
-
-    if (company.cik && deps.wikidataWebsite) {
-        try {
-            const wikidata = await deps.wikidataWebsite(company.cik);
-            if (wikidata) {
-                return { url: wikidata.url, source: "wikidata" };
-            }
-        } catch {
-            // A registry failure must not prevent the search fallback.
-        }
     }
 
     const query = `${company.legalName} official website`;

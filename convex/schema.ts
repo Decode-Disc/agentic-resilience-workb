@@ -149,6 +149,7 @@ export default defineSchema({
             ),
         ),
         websiteResolvedAt: v.optional(v.number()),
+        websiteResolverVersion: v.optional(v.string()),
         canonicalizedAt: v.number(),
     }).index("by_cik", ["cik"]),
     companyPreflights: defineTable({

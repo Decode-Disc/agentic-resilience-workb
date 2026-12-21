@@ -12,7 +12,7 @@
  * receive a domain outcome only.
  */
 
-import { MAX_CAPTURE_OBSERVED_METADATA_BYTES } from "@convex/resourcePolicy";
+import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
 
@@ -224,14 +224,37 @@ async function readJson(
                     : `http_${response.status}`,
         };
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_CAPTURE_OBSERVED_METADATA_BYTES)
+    const declared = Number(response.headers.get("content-length"));
+    if (declared > WIKIDATA_RESPONSE_MAX_BYTES) {
+        await response.body?.cancel();
         return { kind: "failed", errorCode: "response_too_large" };
+    }
+    const reader = response.body?.getReader();
+    if (!reader) return { kind: "failed", errorCode: "invalid_response" };
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = "";
     try {
+        while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            bytes += chunk.value.byteLength;
+            if (bytes > WIKIDATA_RESPONSE_MAX_BYTES) {
+                await reader.cancel();
+                return { kind: "failed", errorCode: "response_too_large" };
+            }
+            text += decoder.decode(chunk.value, { stream: true });
+        }
+    } catch (error) {
         return {
-            kind: "ok",
-            value: JSON.parse(new TextDecoder().decode(bytes)),
+            kind: "failed",
+            errorCode: error instanceof Error ? error.name : "network_error",
         };
+    } finally {
+        reader.releaseLock();
+    }
+    try {
+        return { kind: "ok", value: JSON.parse(text + decoder.decode()) };
     } catch {
         return { kind: "failed", errorCode: "invalid_response" };
     }
