@@ -105,19 +105,19 @@ export function DisclosedLimitation({
     children,
 }: {
     cause: ReactNode;
-    scope: ReactNode;
+    scope?: ReactNode;
     unperformed?: boolean;
     children: ReactNode;
 }) {
     return (
-        <li
+        <div
             className={styles.limitation}
             data-unperformed={unperformed || undefined}>
             <span className={styles.limitationHead}>
                 {cause}
-                <span className="wb-meta">{scope}</span>
+                {scope && <span className="wb-meta">{scope}</span>}
             </span>
             <span className={styles.limitationText}>{children}</span>
-        </li>
+        </div>
     );
 }

@@ -4,7 +4,8 @@ import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
 import {
     formatResearchSummary,
     readResearchState,
-    sourcesCurrentStop,
+    sourcesStopReason,
+    sourcesStopReasonText,
 } from "@convex/domain/researchState";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
 import {
@@ -40,6 +41,8 @@ import {
     readSourcesCoverage,
     readSourcesMission,
     sourcesPreparationPhase,
+    sourcesSettlementCause,
+    sourcesSettlementReason,
     tallyDocumentaryContributions,
     unreadSearchResultRows,
 } from "@convex/domain/sources";
@@ -87,8 +90,10 @@ export const needOutcomeValidator = v.union(
 const overviewValidator = v.object({
     research: researchStateValidator,
     researchSummary: v.string(),
-    /** The Source preparation stop in analyst wording, shared with the research summary. */
-    currentStop: v.union(v.string(), v.null()),
+    /** Short analyst wording for the Source preparation stop, in order. */
+    stopReasons: v.array(v.string()),
+    /** System settlement notes already stated in `stopReasons`, never repeated under a need. */
+    settlementNotes: v.array(v.string()),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     preparationStatus,
     missionStatus: v.optional(missionStatusValidator),
@@ -153,8 +158,6 @@ const overviewValidator = v.object({
         retained: v.number(),
         contextOnly: v.number(),
         notRetained: v.number(),
-        /** A saved capture is available; qualification and usefulness remain separate facts. */
-        notRetainedCaptured: v.number(),
         /** No committed capture is currently available, including failed or ongoing acquisition. */
         notRetainedWithoutAvailableCapture: v.number(),
         excluded: v.number(),
@@ -406,6 +409,27 @@ export const overview = query({
             (qualification) => qualification.contributions,
         );
         const result = data.result;
+        const stop = sourcesStopReason(research);
+        // The stored result keeps the note text, so the cause is recovered only by exact match on a system settlement.
+        const settlementNotes =
+            result?.documentaryAssessment?.author.type === "system"
+                ? [
+                      ...new Set(
+                          result.needs
+                              .flatMap((need) => need.unperformed)
+                              .filter((note) => Boolean(note.trim())),
+                      ),
+                  ]
+                : [];
+        const stopReasons = [
+            ...new Set([
+                ...(stop ? [sourcesStopReasonText(stop)] : []),
+                ...settlementNotes.map((note) => {
+                    const cause = sourcesSettlementCause(note);
+                    return cause ? sourcesSettlementReason(cause) : note;
+                }),
+            ]),
+        ];
         const coverage = await readSourcesCoverage(ctx, preparation, reads);
         const retainedStates = (result?.documents ?? [])
             .map((document) => {
@@ -459,10 +483,10 @@ export const overview = query({
                 questionIds: need.commonContext ? [] : need.questionIds,
                 outcome: !outcome
                     ? unsettledOutcome
-                    : outcome.unperformed.length
-                      ? ("unperformed" as const)
-                      : outcome.contributions.length
-                        ? ("prepared" as const)
+                    : outcome.contributions.length
+                      ? ("prepared" as const)
+                      : outcome.unperformed.length
+                        ? ("unperformed" as const)
                         : ("gap" as const),
                 ...(outcome?.gap?.kind === "stated"
                     ? { gap: outcome.gap.statement }
@@ -497,7 +521,8 @@ export const overview = query({
         return {
             research,
             researchSummary: formatResearchSummary(research),
-            currentStop: sourcesCurrentStop(research),
+            stopReasons,
+            settlementNotes,
             preparationId: preparation._id,
             preparationStatus: preparation.status,
             ...(mission ? { missionStatus: mission.status } : {}),
@@ -543,11 +568,6 @@ export const overview = query({
                 contextOnly: retainedStates.filter((state) => state.contextOnly)
                     .length,
                 notRetained: count((row) => row.membership === "not_retained"),
-                notRetainedCaptured: count(
-                    (row) =>
-                        row.membership === "not_retained" &&
-                        row.capture !== null,
-                ),
                 notRetainedWithoutAvailableCapture: count(
                     (row) =>
                         row.membership === "not_retained" &&

@@ -46,6 +46,7 @@ import {
 import {
     type DocumentaryNeed,
     DocumentaryNeeds,
+    NeedMark,
     type NeedQuestion,
 } from "@/components/workbench-ui/documentary-needs";
 import {
@@ -60,6 +61,7 @@ import {
     type SourceMatrixRow,
 } from "@/components/workbench-ui/source-matrix";
 import {
+    DisclosedLimitation,
     PreparationRows,
     PreparationStageCard,
     PreparationStageRow,
@@ -92,10 +94,11 @@ export type DiscoveryOutcome = "found" | "none" | "unavailable";
 export interface SourcesPreparationView {
     /** What was prepared, supplied by the consumer; never a verdict on the questions. */
     summary: string;
-    /** The one explanation of why Sources stopped, stated with the summary. */
-    stop?: string;
-    /** An earlier explanation recorded at handoff that differs from the current stop. */
-    handoffNote?: string;
+    /** The one explanation of why Sources stopped, shown in its own notice. */
+    notice?: {
+        title: string;
+        reasons: readonly string[];
+    };
     description?: string;
     coverage?: {
         label: string;
@@ -146,11 +149,12 @@ export interface SourcesPreparationView {
         context: number;
         uses: readonly {
             id: string;
-            /** `conflict`: sources disagree; `unused`: captured but not retained; `notCaptured`: no available capture; `excluded`: removed by the analyst. */
+            /** `conflict`: sources disagree; `notEvaluated`: captured but never judged; `unused`: captured but not retained; `notCaptured`: no available capture; `excluded`: removed by the analyst. */
             role:
                 | "primary"
                 | "opposing"
                 | "conflict"
+                | "notEvaluated"
                 | "unused"
                 | "notCaptured"
                 | "excluded";
@@ -190,6 +194,7 @@ const roleBadges = {
         </Badge>
     ),
     unused: <Badge tone="unknown">Not retained</Badge>,
+    notEvaluated: <Badge tone="dashed">Not evaluated</Badge>,
     notCaptured: <Badge tone="dashed">Not captured</Badge>,
     excluded: <Badge tone="unknown">Excluded</Badge>,
 };
@@ -217,15 +222,23 @@ export function SourcesPreparationResult({
     return (
         <>
             <div className={styles.stageSummary} role="status">
-                <p>
-                    {view.summary}
-                    {view.stop && ` ${view.stop}`}
-                </p>
-                {view.handoffNote && (
-                    <p className="wb-meta">{view.handoffNote}</p>
-                )}
+                <p>{view.summary}</p>
                 {view.researchNotice && <p>{view.researchNotice}</p>}
                 <AgentByline agent={SOURCES_AGENT} />
+                {view.notice && (
+                    <div className={styles.stopNotice}>
+                        <DisclosedLimitation
+                            unperformed
+                            cause={
+                                <>
+                                    <NeedMark outcome="unperformed" />
+                                    <span>{view.notice.title}</span>
+                                </>
+                            }>
+                            {view.notice.reasons.join(" ")}
+                        </DisclosedLimitation>
+                    </div>
+                )}
             </div>
             <DocumentaryNeeds
                 questions={view.questions}

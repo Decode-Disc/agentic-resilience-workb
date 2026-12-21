@@ -30,6 +30,8 @@ export interface DocumentaryNeed {
     contributions?: number;
     /** Prepared material exists, but the Source researcher stated what it does not establish. */
     statedGap?: boolean;
+    /** Prepared material exists, but some work on the need was not carried out. */
+    incomplete?: boolean;
     /** A restriction or control result attached to the prepared material. */
     flag?: ReactNode;
     /** Why the need ended this way, in the analyst's terms. */
@@ -125,6 +127,7 @@ function MarkTip({
     const outcome = [
         outcomes[need.outcome].legend,
         need.statedGap ? "gap stated" : undefined,
+        need.incomplete ? "research not finished" : undefined,
         ...counts,
     ]
         .filter(Boolean)

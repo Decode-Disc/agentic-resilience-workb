@@ -264,7 +264,7 @@ function SourcesContent({
                 sortSourcesRows(rows),
                 search.q ?? "",
                 filters,
-            ).map(sourcesMatrixRow)}
+            ).map((row) => sourcesMatrixRow(row, overview))}
             total={rows.length}
             currentId={search.source}
             query={search.q ?? ""}

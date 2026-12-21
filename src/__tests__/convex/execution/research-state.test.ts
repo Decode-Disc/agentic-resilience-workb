@@ -686,7 +686,6 @@ test("captured-only material keeps its qualification and membership distinct in 
         reading: { captured: 5 },
         organize: {
             retained: 4,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 4,
         },
     });
@@ -840,10 +839,12 @@ test("current Sources summary preserves an older handoff explanation as recorded
     expect(overview).toHaveProperty("researchSummary", research.summary);
     expect(research.summary).toContain("model response could not be used");
     // Every surface states the current stop with the same sentence.
-    expect(overview?.currentStop).toBe(
+    expect(overview?.stopReasons).toContain(
+        "Its model response could not be used.",
+    );
+    expect(research.summary).toContain(
         "The Source researcher stopped because its model response could not be used.",
     );
-    expect(research.summary).toContain(overview?.currentStop);
     expect(
         JSON.stringify(
             (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
@@ -898,7 +899,6 @@ test("not-retained unavailable and in-progress captures do not become never-capt
         reading: { captured: 5, notCaptured: 4, unavailable: 1, capturing: 1 },
         organize: {
             retained: 4,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 6,
         },
     });

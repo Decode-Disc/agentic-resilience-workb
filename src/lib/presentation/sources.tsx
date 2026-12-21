@@ -11,6 +11,7 @@ import {
     readingLabels as captureReadingLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
+import { HelpTip } from "@/components/workbench-ui/help-tip";
 import type { SourceMatrixRow } from "@/components/workbench-ui/source-matrix";
 import type {
     ReaderContribution,
@@ -320,24 +321,42 @@ function readingState(reading: SourcesRow["reading"]) {
         : ("unavailable" as const);
 }
 
-/** One wording for inclusion; Context is a retained source whose usable contributions are context only. */
-const membershipLabels: Record<SourcesRow["membership"], string> = {
+/** How one source's selection reads; Context is a retained source whose usable contributions are context only. */
+type SourceSelectionState = SourcesRow["membership"] | "not_evaluated";
+
+/**
+ * How one source's selection reads. A saved capture with no recorded
+ * evaluation was never judged, so it is not shown as a rejected document.
+ */
+function sourceSelectionState(
+    row: Pick<SourcesRow, "membership" | "capture" | "qualification">,
+): SourceSelectionState {
+    return row.membership === "not_retained" &&
+        row.capture !== null &&
+        row.qualification.status === "not_recorded"
+        ? "not_evaluated"
+        : row.membership;
+}
+
+const selectionLabels: Record<SourceSelectionState, string> = {
     retained: "Retained",
     excluded: "Excluded",
     not_retained: "Not retained",
     pending: "Pending",
+    not_evaluated: "Not evaluated",
 };
 
 function membershipBadge(row: SourcesRow) {
-    if (row.membership === "retained" && row.contextOnly)
+    const state = sourceSelectionState(row);
+    if (state === "retained" && row.contextOnly)
         return <Badge tone="ink">Context</Badge>;
     const tone =
-        row.membership === "retained"
+        state === "retained"
             ? "accent"
-            : row.membership === "pending"
+            : state === "pending" || state === "not_evaluated"
               ? "dashed"
               : "unknown";
-    return <Badge tone={tone}>{membershipLabels[row.membership]}</Badge>;
+    return <Badge tone={tone}>{selectionLabels[state]}</Badge>;
 }
 
 function controlBadge(tally: NonNullable<SourcesRow["contributions"]>) {
@@ -392,9 +411,44 @@ export function documentaryContributionSegment(
     };
 }
 
+/** Each need a document serves, with the question labels or common context that introduce it. */
+function servedNeeds(
+    overview: Overview | null | undefined,
+    sourceId: SourcesRow["sourceId"],
+) {
+    const labels = questionLabels(overview);
+    return (overview?.needs ?? [])
+        .filter((need) => need.sourceIds.includes(sourceId))
+        .map((need) => ({
+            id: need.id,
+            information: need.information,
+            labels: need.questionIds.length
+                ? need.questionIds.map(
+                      (questionId) => labels.get(questionId) ?? questionId,
+                  )
+                : ["Common context"],
+        }));
+}
+
+/** Words an empty contributions cell; only a captured document still being prepared says so. */
+function emptyContributionsLabel(row: SourcesRow) {
+    if (row.qualification.status === "recorded") return undefined;
+    return row.capture !== null && sourceSelectionState(row) === "pending"
+        ? "Not evaluated yet"
+        : undefined;
+}
+
 /** One matrix row; inclusion, reading, contribution and control remain separate columns. */
-export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
+export function sourcesMatrixRow(
+    row: SourcesRow,
+    overview?: Overview | null,
+): SourceMatrixRow {
     const tally = row.contributions;
+    const selection = sourceSelectionState(row);
+    const served = servedNeeds(overview, row.sourceId);
+    const serves = served.length
+        ? plural(served.length, ["need", "needs"])
+        : "";
     return {
         id: row.sourceId,
         docType: docTag(row),
@@ -404,8 +458,7 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
         reading: readingState(row.reading),
         readingLabel: readingLabels[row.reading],
         missing: readingState(row.reading) === "unavailable",
-        quiet:
-            row.membership === "not_retained" || row.membership === "excluded",
+        quiet: selection === "not_retained" || selection === "excluded",
         contributions: tally
             ? {
                   count: tally.total,
@@ -419,10 +472,7 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
                       ),
               }
             : undefined,
-        emptyContributionsLabel:
-            row.qualification.status === "not_recorded"
-                ? "No qualification recorded"
-                : undefined,
+        emptyContributionsLabel: emptyContributionsLabel(row),
         restriction: restrictionText(row),
         control: tally ? controlBadge(tally) : undefined,
         selection: (
@@ -431,6 +481,35 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
                 {row.retainedSnapshot &&
                 row.capture?.captureId !== row.retainedSnapshot.captureId ? (
                     <span>Retained from another capture</span>
+                ) : null}
+                {served.length ? (
+                    <HelpTip
+                        trigger={
+                            <button
+                                type="button"
+                                className="mt-[3px] block w-fit cursor-help text-left text-[12px] leading-[16px] text-muted-foreground underline decoration-dotted underline-offset-[3px] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                aria-label={`Serves ${serves}: ${[
+                                    ...new Set(
+                                        served.flatMap((need) => need.labels),
+                                    ),
+                                ].join(", ")}`}
+                                onClick={(event) => event.stopPropagation()}>
+                                Serves {serves}
+                            </button>
+                        }>
+                        <span className="flex flex-col gap-[10px]">
+                            {served.map((need) => (
+                                <span
+                                    key={need.id}
+                                    className="flex flex-col gap-[2px]">
+                                    <b>{need.labels.join(", ")}</b>
+                                    <span className="line-clamp-2">
+                                        {need.information}
+                                    </span>
+                                </span>
+                            ))}
+                        </span>
+                    </HelpTip>
                 ) : null}
             </>
         ),
@@ -469,6 +548,7 @@ export const sourcesMatrixFilters = [
             { id: "any", label: "Any selection" },
             { id: "retained", label: "Retained" },
             { id: "context", label: "Context" },
+            { id: "not_evaluated", label: "Not evaluated" },
             { id: "not_retained", label: "Not retained" },
             { id: "excluded", label: "Excluded" },
             { id: "pending", label: "Pending" },
@@ -544,28 +624,31 @@ export function filterSourcesRows(
             return false;
         const use = filters.use;
         if (use === "any") return true;
+        const selection = sourceSelectionState(row);
         if (use === "context")
-            return row.membership === "retained" && row.contextOnly;
+            return selection === "retained" && row.contextOnly;
         if (use === "retained")
-            return row.membership === "retained" && !row.contextOnly;
-        return row.membership === use;
+            return selection === "retained" && !row.contextOnly;
+        return selection === use;
     });
 }
 
 /** Retained material first, then work still under way, then sources outside the prepared set. */
-const membershipRank: Record<SourcesRow["membership"], number> = {
+const selectionRank: Record<SourceSelectionState, number> = {
     retained: 0,
     pending: 1,
-    not_retained: 2,
-    excluded: 3,
+    not_evaluated: 2,
+    not_retained: 3,
+    excluded: 4,
 };
 
-/** Contribution count first, then retained before pending, not retained and excluded, then title. */
+/** Contribution count first, then retained before pending, not evaluated, not retained and excluded, then title. */
 export function sortSourcesRows(rows: readonly SourcesRow[]) {
     return [...rows].sort(
         (a, b) =>
             (b.contributions?.total ?? 0) - (a.contributions?.total ?? 0) ||
-            membershipRank[a.membership] - membershipRank[b.membership] ||
+            selectionRank[sourceSelectionState(a)] -
+                selectionRank[sourceSelectionState(b)] ||
             a.title.localeCompare(b.title),
     );
 }
@@ -592,15 +675,16 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
         [
             ["retained", "Retained"],
             ["pending", "Being prepared"],
+            ["not_evaluated", "Not evaluated"],
             ["not_retained", "Not retained"],
             ["excluded", "Excluded"],
         ] as const
     )
-        .map(([membership, label]) => ({
-            id: membership,
+        .map(([selection, label]) => ({
+            id: selection,
             label,
             items: rows
-                .filter((row) => row.membership === membership)
+                .filter((row) => sourceSelectionState(row) === selection)
                 .map(item),
         }))
         .filter((group) => group.items.length > 0);
@@ -622,29 +706,29 @@ function hasStatedGap(need: Overview["needs"][number]) {
     return need.outcome === "prepared" && Boolean(need.gap?.trim());
 }
 
+/** A prepared need with unperformed notes left some work unperformed, even though material exists. */
+function hasIncompleteWork(need: Overview["needs"][number]) {
+    return (
+        need.outcome === "prepared" &&
+        need.unperformed.some((note) => Boolean(note.trim()))
+    );
+}
+
 /** Unperformed notes recorded for one need; a stated gap is not a reason the work stopped. */
 function unperformedReason(need: Overview["needs"][number]) {
     return need.unperformed.filter(Boolean).join(" ") || undefined;
 }
 
-/** One need's own notes: its stated gap always, and unperformed notes not already stated for the stage. */
+/** One need's own notes: its stated gap always, and unperformed notes not already stated by the stop notice. */
 function needDetail(
     need: Overview["needs"][number],
-    stated: {
-        stop?: string;
-        sharedReason?: string;
-        atHandoff: boolean;
-    },
+    settlementNotes: ReadonlySet<string>,
 ) {
     const gap = need.gap?.trim() || undefined;
     const unperformed = unperformedReason(need);
     const own =
-        unperformed &&
-        unperformed !== stated.stop &&
-        unperformed !== stated.sharedReason
-            ? stated.atHandoff
-                ? `Recorded at handoff: ${unperformed}`
-                : unperformed
+        unperformed && !settlementNotes.has(unperformed)
+            ? unperformed
             : undefined;
     return [gap, own].filter(Boolean).join(" ") || undefined;
 }
@@ -676,19 +760,7 @@ export function sourcesPreparationView(
     ]);
     const gaps = count("gap");
     const statedGaps = overview.needs.filter(hasStatedGap).length;
-    const unperformed = count("unperformed");
-    // One stop explanation for the stage: the mission's current recorded stop, else the reason shared by the handoff notes.
-    const reasons = overview.needs
-        .map((need) => unperformedReason(need))
-        .filter((reason): reason is string => Boolean(reason));
-    const sharedReason = reasons.find(
-        (reason) => reasons.filter((entry) => entry === reason).length > 1,
-    );
-    const stop = overview.currentStop ?? sharedReason;
-    const handoffNote =
-        sharedReason && sharedReason !== stop
-            ? `Recorded at handoff: ${sharedReason}`
-            : undefined;
+    const withoutMaterial = count("unperformed");
     const summary =
         settled && overview.materialOutcome
             ? [
@@ -699,8 +771,8 @@ export function sourcesPreparationView(
                   statedGaps
                       ? `${plural(statedGaps, ["prepared need", "prepared needs"])} ${statedGaps === 1 ? "records" : "record"} a gap.`
                       : undefined,
-                  unperformed
-                      ? `${plural(unperformed, ["need", "needs"])} ${unperformed === 1 ? "has" : "have"} unperformed work.`
+                  withoutMaterial
+                      ? `${plural(withoutMaterial, ["need", "needs"])} ${withoutMaterial === 1 ? "has" : "have"} no material: ${withoutMaterial === 1 ? "its" : "their"} work was not carried out.`
                       : undefined,
               ]
                   .filter(Boolean)
@@ -723,10 +795,34 @@ export function sourcesPreparationView(
         families.add(row.family);
         if (row.analystSupplied) families.add("analyst_supplied");
     }
+    const selectionCount = (selection: SourceSelectionState) =>
+        rows.filter((row) => sourceSelectionState(row) === selection).length;
+    const notEvaluated = selectionCount("not_evaluated");
+    const capturedNotRetained = rows.filter(
+        (row) =>
+            sourceSelectionState(row) === "not_retained" &&
+            row.capture !== null,
+    ).length;
+    const stopReasons = overview.stopReasons;
+    const settlementNotes = new Set(overview.settlementNotes);
+    // A complete handoff can retain a stop; its title would then claim work was unfinished.
+    const notice =
+        stopReasons.length && overview.materialOutcome !== "complete"
+            ? {
+                  title: `${sourcesAgent} stopped before finishing`,
+                  reasons: [
+                      ...stopReasons,
+                      ...(notEvaluated
+                          ? [
+                                `${plural(notEvaluated, ["captured document", "captured documents"])} ${notEvaluated === 1 ? "was" : "were"} not evaluated.`,
+                            ]
+                          : []),
+                  ],
+              }
+            : undefined;
     return {
         summary,
-        ...(stop ? { stop } : {}),
-        ...(handoffNote ? { handoffNote } : {}),
+        ...(notice ? { notice } : {}),
         ...(coverage && coveragePreset
             ? {
                   coverage: {
@@ -826,12 +922,21 @@ export function sourcesPreparationView(
                           },
                       ]
                     : []),
-                ...(overview.organize.notRetainedCaptured
+                ...(notEvaluated
+                    ? [
+                          {
+                              id: "notEvaluated",
+                              role: "notEvaluated" as const,
+                              text: `${notEvaluated} captured, not evaluated`,
+                          },
+                      ]
+                    : []),
+                ...(capturedNotRetained
                     ? [
                           {
                               id: "unused",
                               role: "unused" as const,
-                              text: `${overview.organize.notRetainedCaptured} captured, not retained`,
+                              text: `${capturedNotRetained} captured, not retained`,
                           },
                       ]
                     : []),
@@ -896,11 +1001,7 @@ export function sourcesPreparationView(
                 : {}),
         })),
         needs: overview.needs.map((need): DocumentaryNeed => {
-            const detail = needDetail(need, {
-                stop,
-                sharedReason,
-                atHandoff: Boolean(overview.materialOutcome),
-            });
+            const detail = needDetail(need, settlementNotes);
             return {
                 id: need.id,
                 label: need.information,
@@ -909,6 +1010,7 @@ export function sourcesPreparationView(
                 documents: need.documents,
                 contributions: need.contributions,
                 ...(hasStatedGap(need) ? { statedGap: true } : {}),
+                ...(hasIncompleteWork(need) ? { incomplete: true } : {}),
                 ...(need.conflicts
                     ? {
                           flag: (
@@ -1331,9 +1433,12 @@ export function sourcesReaderDocument(
 /** Composer draft for a follow-up about one source; the analyst edits and sends it. */
 export function sourceFollowUpDraft(
     kind: "check" | "challenge",
-    row: Pick<SourcesRow, "title" | "url" | "membership">,
+    row: Pick<
+        SourcesRow,
+        "title" | "url" | "membership" | "capture" | "qualification"
+    >,
 ) {
     return kind === "check"
         ? `Please run a targeted documentary check on "${row.title}" (${row.url}). What I want verified: `
-        : `I want to challenge the selection of "${row.title}" (${row.url}), currently ${membershipLabels[row.membership].toLowerCase()}. My reason: `;
+        : `I want to challenge the selection of "${row.title}" (${row.url}), currently ${selectionLabels[sourceSelectionState(row)].toLowerCase()}. My reason: `;
 }

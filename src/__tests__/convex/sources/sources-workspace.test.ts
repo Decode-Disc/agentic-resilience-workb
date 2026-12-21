@@ -267,17 +267,9 @@ test("the Sources workspace keeps reading, contribution, control and membership 
             handed.reading.notCaptured,
     ).toBe(handed.collect.searchResults);
     // Not retained separates read documents with nothing usable from search results never read.
-    expect(handed.organize.notRetainedCaptured).toBe(
-        tallyOf(
-            (entry) =>
-                entry.membership === "not_retained" &&
-                (entry.reading === "full" || entry.reading === "partial"),
-        ),
+    expect(handed.organize.notRetained).toBe(
+        tallyOf((entry) => entry.membership === "not_retained"),
     );
-    expect(
-        handed.organize.notRetainedCaptured +
-            handed.organize.notRetainedWithoutAvailableCapture,
-    ).toBe(handed.organize.notRetained);
     // Controls on retained material are reported separately from every control performed.
     expect(handed.retainedContributions.total).toBe(
         rows
@@ -997,10 +989,54 @@ test("Sources counts an unselected capture with unknown completeness as availabl
         reading: { captured: 1, unknown: 1 },
         organize: {
             notRetained: 1,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 0,
         },
     });
+});
+
+test("an agent-authored completion contributes no stop reason", async () => {
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        const invocationId = await ctx.db.insert("agentInvocations", {
+            runId: f.runId,
+            generation: 4,
+            definitionVersion: 1,
+            taskKey: "fixture-agent-completion",
+            provenance: "simulation",
+            status: "returned",
+            inputJson: "{}",
+            createdAt: 1,
+        });
+        await completeSources(
+            ctx,
+            f.preparationId,
+            {
+                kind: "complete",
+                needListRevision: 1,
+                needs: [
+                    {
+                        needId: "common-context",
+                        unperformed: ["The patent register was unreachable."],
+                        workRequestIds: [],
+                    },
+                ],
+            },
+            undefined,
+            {
+                type: "agent",
+                missionId: f.missionId,
+                invocationId,
+            },
+        );
+    });
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    expect(overview?.stopReasons).toEqual([]);
+    expect(
+        overview?.needs.find((need) => need.id === "common-context")
+            ?.unperformed,
+    ).toEqual(["The patent register was unreachable."]);
 });
 
 test("the overview lists documents found but never read, separately from every not-captured document", async () => {

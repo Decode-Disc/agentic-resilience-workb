@@ -1,6 +1,7 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
+    cleanup,
     fireEvent,
     render,
     screen,
@@ -217,12 +218,42 @@ test("Sources opens on the document matrix without a preparation step", () => {
 });
 
 test("the Progress Sources result accounts for every search result and names conflicts and search results for what they are", () => {
-    convexReactHarness.query(api.sourcesWorkspace.listSources).returns(
-        rows.map((row) => ({
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
+        ...rows.map((row) => ({
             ...row,
             analystSupplied: row.sourceId === sourceId,
         })),
-    );
+        {
+            ...(rows[0] as Row),
+            sourceId: "source-unevaluated" as Id<"sources">,
+            title: "Captured but never judged",
+            membership: "not_retained",
+            capture: {
+                captureId: "capture-2" as Id<"sourceCaptures">,
+                contentHash: "hash-2",
+            },
+            qualification: { status: "not_recorded" },
+            contributions: null,
+        },
+        {
+            ...(rows[0] as Row),
+            sourceId: "source-unused" as Id<"sources">,
+            title: "Judged and left out",
+            membership: "not_retained",
+            capture: {
+                captureId: "capture-3" as Id<"sourceCaptures">,
+                contentHash: "hash-3",
+            },
+            qualification: {
+                status: "recorded",
+                taskId: "task-3" as Id<"aiTaskResults">,
+                version: 1,
+                captureId: "capture-3" as Id<"sourceCaptures">,
+                contentHash: "hash-3",
+            },
+            contributions: null,
+        },
+    ]);
     convexReactHarness.query(api.sourcesWorkspace.overview).returns({
         ...overview,
         materialOutcome: "partial",
@@ -290,7 +321,6 @@ test("the Progress Sources result accounts for every search result and names con
             retained: 4,
             contextOnly: 0,
             notRetained: 5,
-            notRetainedCaptured: 1,
             notRetainedWithoutAvailableCapture: 4,
             excluded: 0,
             restricted: 0,
@@ -330,6 +360,7 @@ test("the Progress Sources result accounts for every search result and names con
     expect(
         screen.getByText("Controls on 29 retained contributions"),
     ).toBeTruthy();
+    expect(screen.getByText("1 captured, not evaluated")).toBeTruthy();
     expect(screen.getByText("1 captured, not retained")).toBeTruthy();
     expect(
         screen.getByText("4 search results without an available capture"),
@@ -459,6 +490,15 @@ test("the matrix keeps reading, documentary contributions and selection separate
     ).toBeTruthy();
     expect(row.getByText("1 for inspection only")).toBeTruthy();
     expect(row.getByText("Pending")).toBeTruthy();
+    // Served needs are listed from the matrix itself, without opening the document.
+    const serves = row.getByRole("button", {
+        name: "Serves 1 need: Q1",
+    });
+    fireEvent.click(serves);
+    expect(onSearchChange).not.toHaveBeenCalled();
+    expect(
+        screen.getByText("Where the platform sits in the claims workflow"),
+    ).toBeTruthy();
     expect(screen.getByText("Capturing")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(rawValues);
     fireEvent.change(
@@ -855,8 +895,41 @@ test("captured-only row does not imply qualification", () => {
     renderSources({ search: { sourcesView: "matrix" } });
     expect(screen.getByText("Complete capture")).toBeTruthy();
     expect(screen.getByText("Not retained")).toBeTruthy();
-    expect(screen.getByText("No qualification recorded")).toBeTruthy();
+    expect(screen.queryByText("No qualification recorded")).toBeNull();
     expect(screen.queryByText(/nothing usable|0 contributions/)).toBeNull();
+});
+
+test("a captured document without a recorded evaluation reads Not evaluated and filters apart from Not retained", () => {
+    const captured = rows[0];
+    assert(captured);
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
+        {
+            ...captured,
+            membership: "not_retained",
+            capture: {
+                captureId: "capture-1" as Id<"sourceCaptures">,
+                contentHash: "hash",
+            },
+            qualification: { status: "not_recorded" },
+            contributions: null,
+        },
+    ]);
+    renderSources({ search: { sourcesView: "matrix", use: "not_evaluated" } });
+    const table = screen.getByRole("table", { name: "Document matrix" });
+    expect(within(table).getByText("Not evaluated")).toBeTruthy();
+    expect(within(table).queryByText("Not retained")).toBeNull();
+    expect(within(table).queryByText("No qualification recorded")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
+    expect(
+        screen.getByRole("menuitemradio", { name: "Not evaluated" }),
+    ).toBeTruthy();
+    cleanup();
+    renderSources({ search: { sourcesView: "matrix", use: "not_retained" } });
+    const filtered = screen.getByRole("table", { name: "Document matrix" });
+    expect(within(filtered).queryByText("Not evaluated")).toBeNull();
+    expect(
+        within(filtered).queryByRole("button", { name: "Form 10-K · FY2025" }),
+    ).toBeNull();
 });
 
 test("supported attribution-only use stays visible without an additional restriction record", () => {
@@ -933,19 +1006,24 @@ test("conflict leaves every effective-use restriction and the retained capture d
     expect(screen.getByText("Retained from another capture")).toBeTruthy();
 });
 
-test("the Progress Sources result states the current stop once and keeps a different handoff note as recorded history", () => {
+test("the Progress Sources result states the stop in its own notice, not in the summary", () => {
+    const settlementNote =
+        "The Source researcher stopped here because you chose to use what was prepared.";
     convexReactHarness.query(api.sourcesWorkspace.overview).returns({
         ...overview,
         materialOutcome: "partial",
         research: { ...overview.research, status: "paused" },
         researchSummary:
             "Research is paused. Recorded stop: The Source researcher stopped because its model response could not be used.",
-        currentStop:
-            "The Source researcher stopped because its model response could not be used.",
+        stopReasons: [
+            "Its model response could not be used.",
+            "You chose to use what was prepared.",
+        ],
+        settlementNotes: [settlementNote],
         needs: overview.needs.map((need) => ({
             ...need,
-            outcome: "unperformed",
-            unperformed: ["The time window ended."],
+            outcome: "prepared",
+            unperformed: [settlementNote],
         })),
     });
     render(
@@ -956,11 +1034,20 @@ test("the Progress Sources result states the current stop once and keeps a diffe
         />,
     );
     expect(
-        screen.getAllByText(/model response could not be used/),
-    ).toHaveLength(1);
+        screen.getByText("The Source researcher stopped before finishing"),
+    ).toBeTruthy();
     expect(
-        screen.getAllByText(/Recorded at handoff:.*time window ended/),
-    ).toHaveLength(1);
+        screen.getByText(
+            "Its model response could not be used. You chose to use what was prepared.",
+        ),
+    ).toBeTruthy();
+    const summary = screen.getByText(/documents retained across/);
+    expect(summary.textContent).not.toMatch(
+        /model response|use what was prepared/,
+    );
+    // A system settlement note is stated by the notice, never again under a need.
+    expect(screen.queryByText(settlementNote)).toBeNull();
+    expect(screen.queryByText("Incomplete")).toBeNull();
     // The dossier pause is not restated by the Sources stage.
     expect(screen.queryByText(/Dossier status:/)).toBeNull();
     expect(screen.queryByText(/Investigation is not available yet/)).toBeNull();

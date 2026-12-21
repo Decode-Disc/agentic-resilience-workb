@@ -183,6 +183,41 @@ export function sourcesSettlementNote(cause: SourcesSettlementCause): string {
     }
 }
 
+const settlementCauses: readonly SourcesSettlementCause[] = [
+    "decision",
+    "allowance_exhausted",
+    "outcome_unknown",
+    "window_ended",
+    "execution_interrupted",
+];
+
+/** Short analyst wording for a settlement cause, beside the recorded note it explains. */
+export function sourcesSettlementReason(cause: SourcesSettlementCause): string {
+    switch (cause) {
+        case "decision":
+            return "You chose to use what was prepared.";
+        case "allowance_exhausted":
+            return "The dossier's searches, retrievals or checks were used up.";
+        case "outcome_unknown":
+            return "The outcome of its last check is unknown.";
+        case "window_ended":
+            return "Its time window ended.";
+        case "execution_interrupted":
+            return "A technical interruption stopped its work.";
+    }
+}
+
+/** Resolves a recorded settlement note back to its cause by exact match; any other note is not a settlement note. */
+export function sourcesSettlementCause(
+    note: string,
+): SourcesSettlementCause | null {
+    return (
+        settlementCauses.find(
+            (cause) => sourcesSettlementNote(cause) === note,
+        ) ?? null
+    );
+}
+
 /** Display outcome of a recorded modern handoff, without reading its mission or history. */
 export function settledSourcesPhase(
     preparation:

@@ -18,8 +18,14 @@ import { readerContributions, readerPages } from "./fixture-data";
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
     summary:
-        "29 documents retained across 8 documentary needs. 1 need found no usable public document. 1 prepared need records a gap. 2 needs have unperformed work.",
-    stop: "The Source researcher stopped because its time window ended.",
+        "29 documents retained across 8 documentary needs. 1 need found no usable public document. 1 prepared need records a gap. 2 needs have no material: their work was not carried out.",
+    notice: {
+        title: "The Source researcher stopped before finishing",
+        reasons: [
+            "Its time window ended.",
+            "You chose to use what was prepared.",
+        ],
+    },
     description:
         "A shared foundation plus searches aimed at Q1–Q4. Each document is collected once and reused by every question.",
     collect: {
@@ -174,6 +180,7 @@ export const preparationView: SourcesPreparationView = {
             documents: 5,
             contributions: 9,
             statedGap: true,
+            incomplete: true,
             detail: "Only the company's own filings describe these steps; no insurer or independent source was found.",
         },
         {

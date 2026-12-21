@@ -177,6 +177,9 @@
 .stageSummary > p {
     @apply m-[0] text-[14.5px] leading-[22px] text-muted-foreground;
 }
+.stopNotice {
+    @apply mt-[10px];
+}
 .pageControls {
     @apply m-[0] w-auto;
 }
