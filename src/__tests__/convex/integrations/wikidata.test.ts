@@ -55,7 +55,7 @@ describe("parseWikidataOfficialWebsites", () => {
 });
 
 describe("selectWikidataOfficialWebsite", () => {
-    it("takes the preferred value over regional normal variants", () => {
+    it("takes the preferred value over regional normal variants and keeps their hosts", () => {
         expect(
             selectWikidataOfficialWebsite([
                 { url: "https://www.nvidia.com/", rank: "preferred" },
@@ -70,7 +70,26 @@ describe("selectWikidataOfficialWebsite", () => {
                     languageOfWork: "Q150",
                 },
             ]),
-        ).toEqual({ kind: "resolved", url: "https://www.nvidia.com/" });
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
+        });
+    });
+
+    it("normalizes and deduplicates the other official hosts without the main host", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.nvidia.com/", rank: "preferred" },
+                { url: "https://nvidia.cn/", rank: "normal" },
+                { url: "https://WWW.nvidia.cn/zh-cn/", rank: "normal" },
+                { url: "https://www.nvidia.com/zh-tw/", rank: "normal" },
+            ]),
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
+        });
     });
 
     it("takes a single value even when it carries a language qualifier", () => {
@@ -123,7 +142,10 @@ describe("lookupWikidataWebsite", () => {
             url.includes("wbgetclaims")
                 ? Response.json({
                       claims: {
-                          P856: [p856("https://www.nvidia.com/", "preferred")],
+                          P856: [
+                              p856("https://www.nvidia.com/", "preferred"),
+                              p856("https://www.nvidia.cn/", "normal", "Q150"),
+                          ],
                       },
                   })
                 : Response.json({ query: { search: [{ title: "Q182477" }] } }),
@@ -134,6 +156,7 @@ describe("lookupWikidataWebsite", () => {
         ).resolves.toEqual({
             kind: "resolved",
             url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
         });
         expect(fetch).toHaveBeenCalledWith(
             expect.stringContaining("haswbstatement%3AP5531%3D0001045810"),

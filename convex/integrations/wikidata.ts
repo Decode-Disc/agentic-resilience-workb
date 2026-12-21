@@ -29,7 +29,16 @@ export type WikidataOfficialWebsite = {
 };
 
 export type WikidataWebsiteOutcome =
-    | { kind: "resolved"; url: string }
+    | {
+          kind: "resolved";
+          url: string;
+          /**
+           * Normalized hosts of the company's other non-deprecated `P856`
+           * values, excluding the main website host. Absent when the main site
+           * is the only official website.
+           */
+          additionalWebsiteHosts?: string[];
+      }
     | { kind: "ambiguous" }
     | { kind: "missing" }
     | { kind: "failed"; errorCode: string };
@@ -158,12 +167,47 @@ function isPersistableWebsiteUrl(value: string): boolean {
     }
 }
 
+/** Lowercased host without a leading `www.`, or undefined for an unusable URL. */
+function websiteHost(url: string): string | undefined {
+    try {
+        const host = new URL(url).hostname
+            .toLocaleLowerCase("en")
+            .replace(/^www\./, "");
+        return host || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** A resolved main website, plus the hosts of the company's other official sites. */
+function resolvedWebsite(
+    url: string,
+    websites: ReadonlyArray<WikidataOfficialWebsite>,
+): WikidataWebsiteOutcome {
+    const mainHost = websiteHost(url);
+    const additionalWebsiteHosts = [
+        ...new Set(
+            websites
+                .map((website) => websiteHost(website.url))
+                .filter(
+                    (host): host is string =>
+                        host !== undefined && host !== mainHost,
+                ),
+        ),
+    ];
+    return additionalWebsiteHosts.length > 0
+        ? { kind: "resolved", url, additionalWebsiteHosts }
+        : { kind: "resolved", url };
+}
+
 /**
  * Chooses the main official website:
  * 1. the single `preferred` value;
  * 2. otherwise the single value;
  * 3. otherwise the only value without a `P407` language qualifier.
  * Several equally plausible values are ambiguous, never a silent first pick.
+ * The hosts of the other non-deprecated values travel with the resolution, so a
+ * regional official site is still recognized as the same company.
  */
 export function selectWikidataOfficialWebsite(
     websites: ReadonlyArray<WikidataOfficialWebsite>,
@@ -178,19 +222,18 @@ export function selectWikidataOfficialWebsite(
     if (unique.length === 0) return { kind: "missing" };
     const preferred = unique.filter((website) => website.rank === "preferred");
     const preferredWebsite = exactlyOne(preferred);
-    if (preferredWebsite)
-        return { kind: "resolved", url: preferredWebsite.url };
+    if (preferredWebsite) return resolvedWebsite(preferredWebsite.url, unique);
     if (preferred.length > 1) return { kind: "ambiguous" };
     const normal = unique.filter((website) => website.rank === "normal");
     const onlyNormal = exactlyOne(normal);
-    if (onlyNormal) return { kind: "resolved", url: onlyNormal.url };
+    if (onlyNormal) return resolvedWebsite(onlyNormal.url, unique);
     if (normal.length === 0) return { kind: "missing" };
     const unqualified = normal.filter(
         (website) => website.languageOfWork === undefined,
     );
     const onlyUnqualified = exactlyOne(unqualified);
     return onlyUnqualified
-        ? { kind: "resolved", url: onlyUnqualified.url }
+        ? resolvedWebsite(onlyUnqualified.url, unique)
         : { kind: "ambiguous" };
 }
 
