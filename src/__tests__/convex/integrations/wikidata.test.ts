@@ -92,6 +92,46 @@ describe("selectWikidataOfficialWebsite", () => {
         });
     });
 
+    it("keeps only same-brand official hosts and drops unrelated or aggregator domains", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.nvidia.com/", rank: "preferred" },
+                { url: "https://www.nvidia.cn/", rank: "normal" },
+                { url: "https://www.example.org/", rank: "normal" },
+                { url: "https://www.reuters.com/technology/", rank: "normal" },
+            ]),
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.cn"],
+        });
+    });
+
+    it("keeps a same-brand host under a multi-part country suffix", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.nvidia.com/", rank: "preferred" },
+                { url: "https://www.nvidia.co.jp/", rank: "normal" },
+            ]),
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: ["nvidia.co.jp"],
+        });
+    });
+
+    it("never keeps a same-brand host whose registrable domain is an aggregator", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.reuters.com/", rank: "preferred" },
+                { url: "https://news.reuters.com/", rank: "normal" },
+            ]),
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.reuters.com/",
+        });
+    });
+
     it("takes a single value even when it carries a language qualifier", () => {
         expect(
             selectWikidataOfficialWebsite([

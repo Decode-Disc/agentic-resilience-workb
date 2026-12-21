@@ -47,7 +47,7 @@ export type ClassifyIrUrl = (
     investorRelationsUrl: string | undefined,
 ) => string | undefined;
 
-const AGGREGATOR_DOMAINS = new Set([
+export const AGGREGATOR_DOMAINS = new Set([
     "wikipedia.org",
     "wikimedia.org",
     "crunchbase.com",
@@ -82,6 +82,40 @@ function bosslessDomain(hostname: string): string {
         return hostname;
     }
     return parts.slice(-2).join(".");
+}
+
+/**
+ * Second-level labels that commonly precede a country suffix (`co.jp`,
+ * `com.cn`). `bosslessDomain` keeps only the last two labels, so without this
+ * it would reduce `nvidia.co.jp` to `co.jp`.
+ */
+const MULTI_PART_SUFFIX_LABELS = new Set([
+    "ac",
+    "co",
+    "com",
+    "edu",
+    "go",
+    "gov",
+    "ne",
+    "net",
+    "or",
+    "org",
+]);
+
+/**
+ * Registrable host for host comparisons. Builds on `bosslessDomain` and keeps
+ * one more label when the last two labels are a multi-part suffix.
+ */
+export function registrableHost(hostname: string): string {
+    const host = hostname.toLocaleLowerCase("en").replace(/^www\./, "");
+    const root = bosslessDomain(host);
+    const labels = host.split(".");
+    const [suffixLabel] = root.split(".");
+    return labels.length > 2 &&
+        suffixLabel !== undefined &&
+        MULTI_PART_SUFFIX_LABELS.has(suffixLabel)
+        ? labels.slice(-3).join(".")
+        : root;
 }
 
 function isAggregator(hostname: string | null): boolean {

@@ -13,6 +13,7 @@
  */
 
 import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
+import { AGGREGATOR_DOMAINS, registrableHost } from "./websiteResolver";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
 
@@ -179,22 +180,41 @@ function websiteHost(url: string): string | undefined {
     }
 }
 
-/** A resolved main website, plus the hosts of the company's other official sites. */
+/** The brand label of a registrable domain: `nvidia` for `nvidia.com` or `nvidia.co.jp`. */
+function brandLabel(domain: string): string {
+    return domain.split(".")[0] ?? "";
+}
+
+/**
+ * A resolved main website, plus the hosts of the company's other official
+ * sites. A regional site is kept only when it shares the main site's brand and
+ * is not a shared publishing platform: an openly editable `P856` value must not
+ * make every document on an unrelated domain read as company-authored.
+ */
 function resolvedWebsite(
     url: string,
     websites: ReadonlyArray<WikidataOfficialWebsite>,
 ): WikidataWebsiteOutcome {
     const mainHost = websiteHost(url);
-    const additionalWebsiteHosts = [
-        ...new Set(
-            websites
-                .map((website) => websiteHost(website.url))
-                .filter(
-                    (host): host is string =>
-                        host !== undefined && host !== mainHost,
-                ),
-        ),
-    ];
+    const mainBrand = mainHost
+        ? brandLabel(registrableHost(mainHost))
+        : undefined;
+    const additionalWebsiteHosts =
+        mainHost && mainBrand
+            ? [
+                  ...new Set(
+                      websites.flatMap((website) => {
+                          const host = websiteHost(website.url);
+                          if (!host || host === mainHost) return [];
+                          const domain = registrableHost(host);
+                          return brandLabel(domain) === mainBrand &&
+                              !AGGREGATOR_DOMAINS.has(domain)
+                              ? [host]
+                              : [];
+                      }),
+                  ),
+              ]
+            : [];
     return additionalWebsiteHosts.length > 0
         ? { kind: "resolved", url, additionalWebsiteHosts }
         : { kind: "resolved", url };
