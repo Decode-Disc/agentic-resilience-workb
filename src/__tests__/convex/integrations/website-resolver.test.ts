@@ -139,6 +139,32 @@ describe("pickBestExaCompanyResult", () => {
         expect(pickBestExaCompanyResult([deep, root], company)).toEqual(root);
         expect(pickBestExaCompanyResult([root, deep], company)).toEqual(root);
     });
+
+    it("treats hosts under one multi-part country suffix as distinct registrable domains", () => {
+        const company = { legalName: "Acme Holdings", ticker: "ACME" };
+
+        expect(
+            pickBestExaCompanyResult(
+                [
+                    { url: "https://acme.co.uk/", entityName: "Acme Holdings" },
+                    {
+                        url: "https://acme-holdings.co.uk/",
+                        entityName: "Acme Holdings",
+                    },
+                ],
+                company,
+            ),
+        ).toBeUndefined();
+    });
+
+    it("rejects an IP address candidate", () => {
+        expect(
+            pickBestExaCompanyResult(
+                [{ url: "http://192.168.0.1/", entityName: "Acme Holdings" }],
+                { legalName: "Acme Holdings", ticker: "ACME" },
+            ),
+        ).toBeUndefined();
+    });
 });
 
 describe("resolveWebsiteUrl", () => {

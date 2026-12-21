@@ -13,7 +13,7 @@
  */
 
 import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
-import { AGGREGATOR_DOMAINS, registrableHost } from "./websiteResolver";
+import { AGGREGATOR_DOMAINS, registrableIdentity } from "./websiteResolver";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
 
@@ -180,11 +180,6 @@ function websiteHost(url: string): string | undefined {
     }
 }
 
-/** The brand label of a registrable domain: `nvidia` for `nvidia.com` or `nvidia.co.jp`. */
-function brandLabel(domain: string): string {
-    return domain.split(".")[0] ?? "";
-}
-
 /**
  * A resolved main website, plus the hosts of the company's other official
  * sites. A regional site is kept only when it shares the main site's brand and
@@ -197,7 +192,7 @@ function resolvedWebsite(
 ): WikidataWebsiteOutcome {
     const mainHost = websiteHost(url);
     const mainBrand = mainHost
-        ? brandLabel(registrableHost(mainHost))
+        ? registrableIdentity(mainHost)?.brand
         : undefined;
     const additionalWebsiteHosts =
         mainHost && mainBrand
@@ -206,9 +201,10 @@ function resolvedWebsite(
                       websites.flatMap((website) => {
                           const host = websiteHost(website.url);
                           if (!host || host === mainHost) return [];
-                          const domain = registrableHost(host);
-                          return brandLabel(domain) === mainBrand &&
-                              !AGGREGATOR_DOMAINS.has(domain)
+                          const identity = registrableIdentity(host);
+                          return identity &&
+                              identity.brand === mainBrand &&
+                              !AGGREGATOR_DOMAINS.has(identity.domain)
                               ? [host]
                               : [];
                       }),

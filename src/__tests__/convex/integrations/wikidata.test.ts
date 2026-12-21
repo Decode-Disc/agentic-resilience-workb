@@ -132,6 +132,26 @@ describe("selectWikidataOfficialWebsite", () => {
         });
     });
 
+    it("uses the public suffix list for same-brand regional hosts", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.nvidia.com/", rank: "preferred" },
+                { url: "https://www.nvidia.co.jp/", rank: "normal" },
+                { url: "https://www.nvidia.com.au/", rank: "normal" },
+                { url: "https://nvidia.gob.mx/", rank: "normal" },
+                { url: "https://nvidia.github.io/", rank: "normal" },
+            ]),
+        ).toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+            additionalWebsiteHosts: [
+                "nvidia.co.jp",
+                "nvidia.com.au",
+                "nvidia.gob.mx",
+            ],
+        });
+    });
+
     it("takes a single value even when it carries a language qualifier", () => {
         expect(
             selectWikidataOfficialWebsite([

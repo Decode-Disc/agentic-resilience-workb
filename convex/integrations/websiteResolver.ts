@@ -20,6 +20,8 @@
  * stage; this module stays free of provider payloads and owns the Exa pick.
  */
 
+import { parse } from "tldts";
+
 /** Bump when the cascade or its selection rules change, so cached websites resolve again. */
 export const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v2";
 
@@ -76,54 +78,35 @@ function parseHostname(url: string): string | null {
     }
 }
 
-function bosslessDomain(hostname: string): string {
-    const parts = hostname.split(".");
-    if (parts.length <= 2) {
-        return hostname;
-    }
-    return parts.slice(-2).join(".");
-}
-
 /**
- * Second-level labels that commonly precede a country suffix (`co.jp`,
- * `com.cn`). `bosslessDomain` keeps only the last two labels, so without this
- * it would reduce `nvidia.co.jp` to `co.jp`.
+ * Registrable identity of a hostname, shared by aggregator rejection, the Exa
+ * tie ambiguity check and the Wikidata same-brand filter.
+ *
+ * Private suffixes are deliberately not allowed: `nvidia.github.io` is hosted
+ * on GitHub's shared platform, so its registrable owner is `github.io`, not
+ * NVIDIA. IP addresses have no registrable identity and are rejected.
  */
-const MULTI_PART_SUFFIX_LABELS = new Set([
-    "ac",
-    "co",
-    "com",
-    "edu",
-    "go",
-    "gov",
-    "ne",
-    "net",
-    "or",
-    "org",
-]);
-
-/**
- * Registrable host for host comparisons. Builds on `bosslessDomain` and keeps
- * one more label when the last two labels are a multi-part suffix.
- */
-export function registrableHost(hostname: string): string {
-    const host = hostname.toLocaleLowerCase("en").replace(/^www\./, "");
-    const root = bosslessDomain(host);
-    const labels = host.split(".");
-    const [suffixLabel] = root.split(".");
-    return labels.length > 2 &&
-        suffixLabel !== undefined &&
-        MULTI_PART_SUFFIX_LABELS.has(suffixLabel)
-        ? labels.slice(-3).join(".")
-        : root;
+export function registrableIdentity(
+    hostname: string,
+): { domain: string; brand: string } | null {
+    const { domain, domainWithoutSuffix } = parse(hostname, {
+        allowPrivateDomains: false,
+    });
+    return domain && domainWithoutSuffix
+        ? { domain, brand: domainWithoutSuffix }
+        : null;
 }
 
 function isAggregator(hostname: string | null): boolean {
     if (!hostname) {
         return true;
     }
-    const root = bosslessDomain(hostname);
-    return AGGREGATOR_DOMAINS.has(root) || AGGREGATOR_DOMAINS.has(hostname);
+    const identity = registrableIdentity(hostname);
+    return (
+        !identity ||
+        AGGREGATOR_DOMAINS.has(identity.domain) ||
+        AGGREGATOR_DOMAINS.has(hostname)
+    );
 }
 
 function pathDepth(url: string): number {
@@ -183,7 +166,8 @@ function scoreCandidate(
 
 function registrableDomain(url: string): string {
     const hostname = parseHostname(url);
-    return hostname ? bosslessDomain(hostname) : "";
+    if (!hostname) return "";
+    return registrableIdentity(hostname)?.domain ?? "";
 }
 
 /**
