@@ -3,6 +3,7 @@ import {
     parseWikidataOfficialWebsites,
     selectWikidataOfficialWebsite,
 } from "@convex/integrations/wikidata";
+import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
 import { describe, expect, it, vi } from "vitest";
 
 function p856(
@@ -145,6 +146,34 @@ describe("lookupWikidataWebsite", () => {
         await expect(
             lookupWikidataWebsite("1045810", { fetch }),
         ).resolves.toEqual({ kind: "failed", errorCode: "rate_limited" });
+    });
+
+    it("stops reading a response body past the byte bound", async () => {
+        let cancelled = false;
+        let pulls = 0;
+        const chunk = new Uint8Array(1024).fill(0x78);
+        const totalChunks =
+            Math.ceil(WIKIDATA_RESPONSE_MAX_BYTES / chunk.byteLength) + 100;
+        const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                pulls += 1;
+                if (pulls > totalChunks) {
+                    controller.close();
+                    return;
+                }
+                controller.enqueue(chunk);
+            },
+            cancel() {
+                cancelled = true;
+            },
+        });
+        const fetch = vi.fn(async () => new Response(body));
+
+        await expect(
+            lookupWikidataWebsite("1045810", { fetch }),
+        ).resolves.toEqual({ kind: "failed", errorCode: "response_too_large" });
+        expect(cancelled).toBe(true);
+        expect(pulls).toBeLessThan(totalChunks);
     });
 
     it("reports a missing entity without fetching claims", async () => {

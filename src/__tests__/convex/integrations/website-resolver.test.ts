@@ -236,83 +236,18 @@ describe("resolveWebsiteUrl", () => {
         expect(result).toBeNull();
     });
 
-    it("prefers the Wikidata main site over its regional variants without searching", async () => {
-        const exaSearch = vi.fn();
-        const result = await resolveWebsiteUrl(
-            { ...baseInput, cik: "0001045810" },
-            {
-                exaSearch,
-                classifyIr: () => undefined,
-                wikidataWebsite: async () => ({
-                    url: "https://www.nvidia.com/",
-                }),
-            },
-        );
-
-        expect(result).toEqual({
-            url: "https://www.nvidia.com/",
-            source: "wikidata",
-        });
-        expect(exaSearch).not.toHaveBeenCalled();
-    });
-
-    it("keeps a non-.com main site returned by Wikidata", async () => {
-        const result = await resolveWebsiteUrl(
-            {
-                cik: "0001652044",
-                legalName: "Alphabet Inc.",
-                ticker: "GOOGL",
-            },
-            {
-                exaSearch: vi.fn(),
-                classifyIr: () => undefined,
-                wikidataWebsite: async () => ({ url: "https://abc.xyz/" }),
-            },
-        );
-
-        expect(result).toEqual({ url: "https://abc.xyz/", source: "wikidata" });
-    });
-
-    it("falls back to Exa when Wikidata is missing, failed or rate limited", async () => {
-        const exaSearch = vi.fn(async () => [
-            { url: "https://servicenow.com/", entityName: "ServiceNow" },
-        ]);
-        const input = { ...baseInput, cik: "0001373715" };
-
-        await expect(
-            resolveWebsiteUrl(input, {
-                exaSearch,
-                classifyIr: () => undefined,
-                wikidataWebsite: async () => undefined,
-            }),
-        ).resolves.toEqual({
-            url: "https://servicenow.com/",
-            source: "exa",
-        });
-        await expect(
-            resolveWebsiteUrl(input, {
-                exaSearch,
-                classifyIr: () => undefined,
-                wikidataWebsite: async () => {
-                    throw new Error("Wikidata 429");
-                },
-            }),
-        ).resolves.toEqual({
-            url: "https://servicenow.com/",
-            source: "exa",
-        });
-    });
-
     it("does not confirm an ambiguous Exa result", async () => {
         const result = await resolveWebsiteUrl(
-            { ...baseInput, cik: "0001045810" },
+            {
+                legalName: "NVIDIA Corporation",
+                ticker: "NVDA",
+            },
             {
                 exaSearch: async () => [
                     { url: "https://nvidia.cn/", entityName: "NVIDIA" },
                     { url: "https://www.nvidia.com/", entityName: "NVIDIA" },
                 ],
                 classifyIr: () => undefined,
-                wikidataWebsite: async () => undefined,
             },
         );
 

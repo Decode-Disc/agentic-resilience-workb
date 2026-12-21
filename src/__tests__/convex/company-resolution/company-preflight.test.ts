@@ -605,7 +605,9 @@ test("preflights of the same CIK in the same millisecond retain separate user re
     const second = t.withIdentity({ subject: `${secondId}|sec-transport` });
     await preflight();
     await second.action(preflightCompany, { cik: company.cik });
-    const calls = await t.run((ctx) => ctx.db.query("providerCalls").collect());
+    const calls = (
+        await t.run((ctx) => ctx.db.query("providerCalls").collect())
+    ).filter((call) => call.service === "sec");
     expect(calls).toMatchObject([
         {
             operation: "refresh_filing_index",
@@ -649,7 +651,12 @@ test("preflight keeps the company and leaves the index empty on a malformed fili
         await t.run((ctx) => ctx.db.query("secFilingIndexFetches").collect()),
     ).toEqual([]);
     expect(
-        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+        await t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((query) => query.eq(query.field("service"), "sec"))
+                .collect(),
+        ),
     ).toMatchObject([
         {
             operation: "refresh_filing_index",
@@ -741,7 +748,12 @@ test.each([
             .mock.calls.map(([, , options]) => options?.timeoutMs),
     ).toEqual([DEFAULT_SEC_TIMEOUT_MS, DEFAULT_SEC_TIMEOUT_MS]);
     expect(
-        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+        await t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((query) => query.eq(query.field("service"), "sec"))
+                .collect(),
+        ),
     ).toMatchObject([
         {
             status: "failed",
