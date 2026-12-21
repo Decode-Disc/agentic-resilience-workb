@@ -1,0 +1,160 @@
+import {
+    lookupWikidataWebsite,
+    parseWikidataOfficialWebsites,
+    selectWikidataOfficialWebsite,
+} from "@convex/integrations/wikidata";
+import { describe, expect, it, vi } from "vitest";
+
+function p856(
+    url: string,
+    rank?: "preferred" | "normal" | "deprecated",
+    language?: string,
+) {
+    return {
+        mainsnak: { datavalue: { value: url } },
+        ...(rank ? { rank } : {}),
+        ...(language
+            ? {
+                  qualifiers: {
+                      P407: [{ datavalue: { value: { id: language } } }],
+                  },
+              }
+            : {}),
+    };
+}
+
+describe("parseWikidataOfficialWebsites", () => {
+    it("reads the URL, rank and P407 language qualifier of each P856 claim", () => {
+        expect(
+            parseWikidataOfficialWebsites({
+                claims: {
+                    P856: [
+                        p856("https://www.nvidia.com/", "preferred"),
+                        p856("https://www.nvidia.com/zh-tw/", "normal", "Q188"),
+                        p856("https://old.example/", "deprecated"),
+                    ],
+                },
+            }),
+        ).toEqual([
+            { url: "https://www.nvidia.com/", rank: "preferred" },
+            {
+                url: "https://www.nvidia.com/zh-tw/",
+                rank: "normal",
+                languageOfWork: "Q188",
+            },
+        ]);
+    });
+
+    it("returns nothing for a malformed payload", () => {
+        expect(parseWikidataOfficialWebsites(null)).toEqual([]);
+        expect(
+            parseWikidataOfficialWebsites({ claims: { P856: [{}] } }),
+        ).toEqual([]);
+    });
+});
+
+describe("selectWikidataOfficialWebsite", () => {
+    it("takes the preferred value over regional normal variants", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.nvidia.com/", rank: "preferred" },
+                {
+                    url: "https://www.nvidia.com/zh-tw/",
+                    rank: "normal",
+                    languageOfWork: "Q188",
+                },
+                {
+                    url: "https://www.nvidia.cn/",
+                    rank: "normal",
+                    languageOfWork: "Q150",
+                },
+            ]),
+        ).toEqual({ kind: "resolved", url: "https://www.nvidia.com/" });
+    });
+
+    it("takes a single value even when it carries a language qualifier", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                {
+                    url: "https://www.meta.com/",
+                    rank: "normal",
+                    languageOfWork: "Q1860",
+                },
+            ]),
+        ).toEqual({ kind: "resolved", url: "https://www.meta.com/" });
+    });
+
+    it("takes the only unqualified value among several normal values", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://www.example.com/", rank: "normal" },
+                {
+                    url: "https://www.example.com/zh/",
+                    rank: "normal",
+                    languageOfWork: "Q150",
+                },
+            ]),
+        ).toEqual({ kind: "resolved", url: "https://www.example.com/" });
+    });
+
+    it("is ambiguous when several unqualified values remain", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "https://example.com/", rank: "normal" },
+                { url: "https://example.org/", rank: "normal" },
+            ]),
+        ).toEqual({ kind: "ambiguous" });
+    });
+
+    it("discards values that are not public HTTPS addresses", () => {
+        expect(
+            selectWikidataOfficialWebsite([
+                { url: "http://example.com/", rank: "preferred" },
+                { url: "https://user:secret@example.com/", rank: "normal" },
+            ]),
+        ).toEqual({ kind: "missing" });
+    });
+});
+
+describe("lookupWikidataWebsite", () => {
+    it("resolves through the CIK search and the P856 claims", async () => {
+        const fetch = vi.fn(async (url: string) =>
+            url.includes("wbgetclaims")
+                ? Response.json({
+                      claims: {
+                          P856: [p856("https://www.nvidia.com/", "preferred")],
+                      },
+                  })
+                : Response.json({ query: { search: [{ title: "Q182477" }] } }),
+        );
+
+        await expect(
+            lookupWikidataWebsite("1045810", { fetch }),
+        ).resolves.toEqual({
+            kind: "resolved",
+            url: "https://www.nvidia.com/",
+        });
+        expect(fetch.mock.calls[0][0]).toContain(
+            "haswbstatement%3AP5531%3D0001045810",
+        );
+    });
+
+    it("reports a rate limit instead of throwing", async () => {
+        const fetch = vi.fn(async () => new Response("", { status: 429 }));
+
+        await expect(
+            lookupWikidataWebsite("1045810", { fetch }),
+        ).resolves.toEqual({ kind: "failed", errorCode: "rate_limited" });
+    });
+
+    it("reports a missing entity without fetching claims", async () => {
+        const fetch = vi.fn(async () =>
+            Response.json({ query: { search: [] } }),
+        );
+
+        await expect(
+            lookupWikidataWebsite("1045810", { fetch }),
+        ).resolves.toEqual({ kind: "missing" });
+        expect(fetch).toHaveBeenCalledOnce();
+    });
+});
