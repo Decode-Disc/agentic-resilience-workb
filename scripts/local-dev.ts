@@ -30,6 +30,7 @@ import {
     stopLocalRuntime,
     stopLocalRuntimeInvocation,
     stopLocalRuntimeListener,
+    UnreadableNativeLocalDeploymentConfigError,
 } from "./local-runtime.ts";
 import { syncResourcePolicy } from "./sync-resource-policy.ts";
 
@@ -507,6 +508,7 @@ async function waitForBackend(
 ): Promise<void> {
     const deadline = Date.now() + STARTUP_TIMEOUT_MS;
     let processPublished = false;
+    let unreadableConfig = false;
     while (Date.now() < deadline) {
         if (child.exitCode !== null || child.signalCode !== null) {
             const status = await exit;
@@ -516,12 +518,13 @@ async function waitForBackend(
             );
         }
         if (existsSync(join(root, ".convex/local/default/config.json"))) {
-            const deployment = readNativeLocalDeployment(root);
-            if (deployment.deploymentName !== deploymentName)
-                throw new LocalDevError(
-                    "The native Convex watcher selected another local deployment.",
-                );
             try {
+                const deployment = readNativeLocalDeployment(root);
+                unreadableConfig = false;
+                if (deployment.deploymentName !== deploymentName)
+                    throw new LocalDevError(
+                        "The native Convex watcher selected another local deployment.",
+                    );
                 await resolveLocalRuntime(root, {
                     requiredOrigins: ["convex"],
                 });
@@ -540,6 +543,13 @@ async function waitForBackend(
                 return;
             } catch (error) {
                 if (
+                    error instanceof UnreadableNativeLocalDeploymentConfigError
+                ) {
+                    unreadableConfig = true;
+                    await delay(LOCAL_RUNTIME_POLICY.backendReadinessPollMs);
+                    continue;
+                }
+                if (
                     error instanceof Error &&
                     error.message ===
                         "The configured local Convex backend is unavailable."
@@ -552,6 +562,10 @@ async function waitForBackend(
         }
         await delay(LOCAL_RUNTIME_POLICY.backendReadinessPollMs);
     }
+    if (unreadableConfig)
+        throw new LocalDevError(
+            "The native local deployment configuration is invalid.",
+        );
     throw new LocalDevError(
         "The native local Convex backend did not become ready before the startup timeout.",
     );

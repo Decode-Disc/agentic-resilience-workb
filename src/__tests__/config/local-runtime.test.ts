@@ -1255,6 +1255,85 @@ it("reports native startup failure and does not leave a readiness projection", a
     expect(existsSync(join(first, ".local-runtime/manifest.json"))).toBe(false);
 }, 20_000);
 
+it("keeps waiting while the native CLI rewrites its local configuration", async () => {
+    const { first } = await createWorktreePair();
+    const child = spawnLocalDev(
+        first,
+        "convex:dev",
+        {
+            LOCAL_RUNTIME_FIXTURE_CONFIG_GAP_MS: "2000",
+            LOCAL_RUNTIME_STARTUP_TIMEOUT_MS: "10000",
+        },
+        [],
+        "pipe",
+    );
+    let output = "";
+    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+
+    const outcome = await Promise.race([
+        waitForRuntimeManifest(first).then(() => "ready" as const),
+        processExit(child).then((code) => `exited:${code}` as const),
+    ]);
+    expect(outcome, output).toBe("ready");
+    child.kill("SIGTERM");
+    expect(await processExit(child), output).toBe(0);
+}, 20_000);
+
+it("fails with the invalid configuration message when the local configuration stays unreadable", async () => {
+    const { first } = await createWorktreePair();
+    const pidPath = join(first, "fixture-cli-pid");
+    const child = spawnLocalDev(
+        first,
+        "convex:dev",
+        {
+            LOCAL_RUNTIME_FIXTURE_CONFIG_GAP_MS: "hold",
+            LOCAL_RUNTIME_FIXTURE_PID_FILE: pidPath,
+            LOCAL_RUNTIME_STARTUP_TIMEOUT_MS: "1500",
+        },
+        [],
+        "pipe",
+    );
+    let output = "";
+    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+
+    expect(await processExit(child), output).toBe(1);
+    expect(output).toContain(
+        "The native local deployment configuration is invalid.",
+    );
+    expect(output).not.toContain(
+        "did not become ready before the startup timeout",
+    );
+    const pid = Number(readFileSync(pidPath, "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+}, 20_000);
+
+it("fails immediately when the native CLI selects another local deployment", async () => {
+    const { first } = await createWorktreePair();
+    const child = spawnLocalDev(
+        first,
+        "convex:dev",
+        {
+            LOCAL_RUNTIME_FIXTURE_CONFIG_DEPLOYMENT: "runtime-other",
+            LOCAL_RUNTIME_STARTUP_TIMEOUT_MS: "5000",
+        },
+        [],
+        "pipe",
+    );
+    let output = "";
+    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+
+    expect(await processExit(child), output).toBe(1);
+    expect(output).toMatch(
+        /does not match \.env\.local selection|selected another local deployment/,
+    );
+    expect(output).not.toContain(
+        "did not become ready before the startup timeout",
+    );
+}, 20_000);
+
 it("gives the native CLI the configured startup budget", async () => {
     const { first } = await createWorktreePair();
     const path = join(first, "native-budget.json");
