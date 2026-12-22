@@ -27,7 +27,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 28;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 29;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -541,6 +541,12 @@ export const workbenchSchemas = {
             v.array(v.object({ url: v.string(), date: dateEvidenceValidator })),
         ),
     }),
+    // Input fields the executor derives for a model call; model-visible history omits them.
+    // The analyst message id stays visible because the model sometimes chooses it.
+    executorInputFields: {
+        adjust_framing: [["expectedRevision"], ["eventBasisRequired"]],
+        check_response_coherence: [["invocationId"], ["requestHash"]],
+    },
 };
 
 /** Transmission is a persisted receipt; later treatment is projected separately. */

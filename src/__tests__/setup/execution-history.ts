@@ -126,19 +126,23 @@ type HistoryInput = Extract<
 >;
 
 /** Calls the real persisted dispatcher; no reader or accounting behavior is reproduced here. */
-export async function dispatchHistory(f: HistoryFixture, input: HistoryInput) {
+export async function dispatchHistory(
+    f: Pick<HistoryFixture, "t" | "missionId">,
+    input: HistoryInput,
+    expectedGeneration = 1,
+) {
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: f.missionId,
-            expectedGeneration: 1,
+            expectedGeneration,
             cause: "history-test",
             input,
         },
     );
     const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
-        expectedGeneration: 1,
+        expectedGeneration,
     });
     return { requestId, outcome };
 }

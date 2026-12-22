@@ -1,3 +1,4 @@
+import { executorInputFields } from "./agentSchemas";
 import { refusalIssues } from "./errors";
 import { retainablePayload } from "./journalPayloads";
 import { admittedInputHash, contextObservationSequence } from "./journalReads";
@@ -100,6 +101,63 @@ function observablePayload(payload: RetainedPayload) {
         throw executionError("journal_payload_invalid");
     const value: unknown = JSON.parse(payload.json);
     return { state: "complete", value };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Removes one declared input field; arrays on the path are traversed element by element. */
+function withoutField(value: unknown, path: readonly string[]): unknown {
+    if (Array.isArray(value))
+        return value.map((item) => withoutField(item, path));
+    const [key, ...rest] = path;
+    if (!isRecord(value) || key === undefined || !(key in value)) return value;
+    const { [key]: child, ...others } = value;
+    return rest.length
+        ? { ...others, [key]: withoutField(child, rest) }
+        : others;
+}
+
+/**
+ * Model-visible operation observations omit executor bindings (pins and
+ * executor-supplied input fields). The retained journal keeps them as evidence,
+ * and non-operation or incomplete observations pass through unchanged.
+ */
+function projectOperationObservation(
+    event: Doc<"agentExecutionEvents">,
+    observation: ReturnType<typeof observablePayload>,
+) {
+    if (
+        observation.state !== "complete" ||
+        !("value" in observation) ||
+        !event.requestId ||
+        !OPERATION_OBSERVATIONS.has(event.kind) ||
+        !isRecord(observation.value)
+    )
+        return observation;
+    const input = observation.value.input;
+    const kind =
+        isRecord(input) && typeof input.kind === "string"
+            ? input.kind
+            : undefined;
+    const paths: readonly (readonly string[])[] = [
+        ["pin"],
+        ["effect", "pin"],
+        ...(kind
+            ? (executorInputFields[kind] ?? []).map((path) => [
+                  "input",
+                  ...path,
+              ])
+            : []),
+    ];
+    return {
+        ...observation,
+        value: paths.reduce<unknown>(
+            (current, path) => withoutField(current, path),
+            observation.value,
+        ),
+    };
 }
 
 /** Current operation status is compact; detailed input/result remains in its immutable observation. */
@@ -410,7 +468,7 @@ async function historyEventParts(
     if (event.contextObservation)
         throw executionError("journal_payload_backfill_required");
     const observation = event.payload
-        ? observablePayload(event.payload)
+        ? projectOperationObservation(event, observablePayload(event.payload))
         : event.kind === "invocation_refused"
           ? {
                 state: "incomplete",
