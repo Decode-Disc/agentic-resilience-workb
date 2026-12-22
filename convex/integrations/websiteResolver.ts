@@ -23,7 +23,7 @@
 import { parse } from "tldts";
 
 /** Bump when the cascade or its selection rules change, so cached websites resolve again. */
-export const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v2";
+export const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v3";
 
 export type WebsiteSource = "sec_ir" | "wikidata" | "exa" | "probe";
 
