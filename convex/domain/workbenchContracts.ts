@@ -542,8 +542,10 @@ export const workbenchSchemas = {
         ),
     }),
     // Input fields the executor derives for a model call; model-visible history omits them.
+    // The analyst message id stays visible because the model sometimes chooses it.
     executorInputFields: {
         adjust_framing: [["expectedRevision"], ["eventBasisRequired"]],
+        check_response_coherence: [["invocationId"], ["requestHash"]],
     },
 };
 

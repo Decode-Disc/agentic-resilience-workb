@@ -65,13 +65,21 @@ export const operationPinValidator = v.union(
 export const agentOperationSuccessValidator = v.union(
     ...registeredSchemas.map((schema) => schema.success),
 );
-/** Executor-supplied input paths per operation kind, hidden from model-visible history. */
+/**
+ * Executor-supplied input paths per operation kind, hidden from model-visible
+ * history. Changing this table changes what agents read, so it requires a
+ * definition version increase.
+ */
 export const executorInputFields: Readonly<
     Record<string, readonly (readonly string[])[]>
-> = Object.fromEntries(
-    registeredSchemas.flatMap((schema) =>
-        "executorInputFields" in schema
-            ? Object.entries(schema.executorInputFields)
-            : [],
+> = {
+    // A refused call's envelope is shared protocol, not a domain operation.
+    invalid: [["inputReference"]],
+    ...Object.fromEntries(
+        registeredSchemas.flatMap((schema) =>
+            "executorInputFields" in schema
+                ? Object.entries(schema.executorInputFields)
+                : [],
+        ),
     ),
-);
+};
