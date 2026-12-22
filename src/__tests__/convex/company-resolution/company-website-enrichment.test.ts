@@ -819,6 +819,218 @@ test("persists a successful Exa result and replays it without a second search", 
     ).resolves.toEqual([expect.objectContaining({ status: "succeeded" })]);
 });
 
+function exaWebsiteResult(url = "https://www.cccis.com/") {
+    return {
+        results: [
+            {
+                id: "valid",
+                url,
+                title: "CCC Intelligent Solutions",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 7,
+        costDollars: { total: 0.001 },
+    };
+}
+
+async function providerCallsFor(
+    t: ReturnType<typeof convexTest>,
+    service: "exa" | "wikidata",
+) {
+    return t.run((ctx) =>
+        ctx.db
+            .query("providerCalls")
+            .filter((query) => query.eq(query.field("service"), service))
+            .collect(),
+    );
+}
+
+test("looks up Exa again on the next selection after a failed website search", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockRejectedValueOnce(new Error("Temporary Exa failure"));
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({ company: { cik: "1818201" } });
+    exaSearch.mockResolvedValueOnce(exaWebsiteResult());
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "exa",
+        },
+    });
+    expect(exaSearch).toHaveBeenCalledTimes(2);
+    await expect(providerCallsFor(t, "exa")).resolves.toMatchObject([
+        { status: "failed", attempt: 1 },
+        { status: "succeeded", attempt: 2 },
+    ]);
+});
+
+test("looks up Wikidata again on the next selection after an ambiguous answer, then reuses the found website", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "";
+    mockSecCompanyIndex();
+    let claimReads = 0;
+    simulateWikidata((url) => {
+        if (!url.includes("wbgetclaims"))
+            return Response.json({ query: { search: [{ title: "Q1" }] } });
+        claimReads += 1;
+        return claimReads === 1
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.net/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                      ],
+                  },
+              });
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({ company: { cik: "1818201" } });
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: { websiteUrl: "https://www.cccis.com/" },
+    });
+    expect(claimReads).toBe(2);
+    await expect(providerCallsFor(t, "wikidata")).resolves.toMatchObject([
+        { status: "failed", errorCode: "ambiguous", attempt: 1 },
+        { status: "succeeded", attempt: 2 },
+    ]);
+});
+
+test("looks up Wikidata again on the next selection after a transient provider error", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "";
+    mockSecCompanyIndex();
+    let searches = 0;
+    simulateWikidata((url) => {
+        if (!url.includes("wbgetclaims")) {
+            searches += 1;
+            if (searches === 1) throw new Error("network down");
+            return Response.json({ query: { search: [{ title: "Q1" }] } });
+        }
+        return Response.json({
+            claims: {
+                P856: [
+                    {
+                        mainsnak: {
+                            datavalue: { value: "https://www.cccis.com/" },
+                        },
+                        rank: "preferred",
+                    },
+                ],
+            },
+        });
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({ company: { cik: "1818201" } });
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+    expect(searches).toBe(2);
+    await expect(providerCallsFor(t, "wikidata")).resolves.toMatchObject([
+        { status: "failed", errorCode: "Error", attempt: 1 },
+        { status: "succeeded", attempt: 2 },
+    ]);
+});
+
+test("shares an in-flight Exa website lookup instead of starting a second one", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+    await t.run((ctx) =>
+        ctx.db.insert("providerCalls", {
+            service: "exa",
+            operation: "resolve_company_website",
+            operationKey: `company:1818201:resolver:${WEBSITE_RESOLVER_VERSION}:window:${Math.floor(Date.now() / COMPANY_WEBSITE_CACHE_TTL_MS)}`,
+            status: "started",
+            attempt: 1,
+            leaseExpiresAt: Date.now() + 60_000,
+            createdAt: Date.now(),
+        }),
+    );
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({ company: { cik: "1818201" } });
+    expect(exaSearch).not.toHaveBeenCalled();
+    await expect(providerCallsFor(t, "exa")).resolves.toMatchObject([
+        { status: "started", attempt: 1 },
+    ]);
+});
+
 test("ignores a website resolver result that arrives after its timeout", async () => {
     let release: ((value: string) => void) | undefined;
     const lateResult = new Promise<string>((resolve) => {

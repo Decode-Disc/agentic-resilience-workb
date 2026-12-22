@@ -234,6 +234,7 @@ export const ensureRunCompanyWebsite = action({
 async function settleWikidataFailure(
     ctx: ActionCtx,
     operationKey: string,
+    attempt: number,
     startedAt: number,
     errorCode: string,
 ): Promise<void> {
@@ -243,7 +244,7 @@ async function settleWikidataFailure(
             operation: "resolve_company_website",
             operationKey,
             status: "failed",
-            attempt: 1,
+            attempt,
             latencyMs: Date.now() - startedAt,
             errorCode,
         });
@@ -270,6 +271,10 @@ async function resolveWikidataWebsiteForCompany(
     )
         return null;
     const operationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS)}`;
+    const attempt = await ctx.runQuery(
+        internal.providerCalls.nextAttemptForOperationKey,
+        { operationKey },
+    );
     let lease: {
         providerCallId: Id<"providerCalls">;
         shouldExecute: boolean;
@@ -280,7 +285,7 @@ async function resolveWikidataWebsiteForCompany(
             operation: "resolve_company_website",
             operationKey,
             status: "started",
-            attempt: 1,
+            attempt,
         });
     } catch {
         return null;
@@ -337,6 +342,7 @@ async function resolveWikidataWebsiteForCompany(
         await settleWikidataFailure(
             ctx,
             operationKey,
+            attempt,
             startedAt,
             outcome.kind === "failed" ? outcome.errorCode : outcome.kind,
         );
@@ -345,6 +351,7 @@ async function resolveWikidataWebsiteForCompany(
         await settleWikidataFailure(
             ctx,
             operationKey,
+            attempt,
             startedAt,
             error instanceof Error ? error.name : "UnknownProviderError",
         );
@@ -407,6 +414,10 @@ async function resolveWebsiteForCompany(
         return cachedResolution;
     }
     const operationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:window:${Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS)}`;
+    const attempt = await ctx.runQuery(
+        internal.providerCalls.nextAttemptForOperationKey,
+        { operationKey },
+    );
     let lease: {
         providerCallId: Id<"providerCalls">;
         shouldExecute: boolean;
@@ -418,7 +429,7 @@ async function resolveWebsiteForCompany(
             operation: "resolve_company_website",
             operationKey,
             status: "started",
-            attempt: 1,
+            attempt,
         });
     } catch {
         return cachedResolution;
@@ -461,7 +472,7 @@ async function resolveWebsiteForCompany(
                 operation: "resolve_company_website",
                 operationKey,
                 status: "failed",
-                attempt: 1,
+                attempt,
                 latencyMs: Date.now() - startedAt,
                 usage: {
                     accepted: batch.searchResults.length,
@@ -500,7 +511,7 @@ async function resolveWebsiteForCompany(
                 operation: "resolve_company_website",
                 operationKey,
                 status: "failed",
-                attempt: 1,
+                attempt,
                 latencyMs: Date.now() - startedAt,
                 errorCode:
                     error instanceof Error

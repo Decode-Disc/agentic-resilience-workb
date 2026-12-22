@@ -88,6 +88,7 @@ import {
     INITIAL_PREPARATION_ATTEMPTS,
     MAX_PREPARATION_ATTEMPT_HISTORY,
     nextPreparationAttempt,
+    persistedSourcePreparationError,
     preparationBudgetBlock,
     preparationDispatchOutcomeValidator,
     preparationFailureClass,
@@ -96,7 +97,6 @@ import {
     readPreparationLimits,
     requireSecRetryAdmission,
     reservedSourcesCaptures,
-    persistedSourcePreparationError,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import {
@@ -598,6 +598,36 @@ async function requireSourcesReadAttempt(
     }
     throw refuse();
 }
+
+/**
+ * Returns the attempt number a caller should record next for an operation
+ * key. An in-flight or settled attempt is replayed; a terminal failure is
+ * retried under a new attempt so the earlier receipt stays intact.
+ */
+export const nextAttemptForOperationKey = internalQuery({
+    args: { operationKey: v.string() },
+    returns: v.number(),
+    handler: async (ctx, args) => {
+        const calls = await ctx.db
+            .query("providerCalls")
+            .withIndex("by_operation_key", (query) =>
+                query.eq("operationKey", args.operationKey),
+            )
+            .collect();
+        if (calls.length === 0) return 1;
+        const latestAttempt = calls.reduce(
+            (latest, call) => Math.max(latest, call.attempt),
+            0,
+        );
+        const latest = calls.filter((call) => call.attempt === latestAttempt);
+        // A still-running attempt is shared; only a settled failure is retried.
+        if (latest.some((call) => call.status === "started"))
+            return latestAttempt;
+        return latest.every((call) => call.status === "failed")
+            ? latestAttempt + 1
+            : latestAttempt;
+    },
+});
 
 export const recordAttempt = internalMutation({
     args: {

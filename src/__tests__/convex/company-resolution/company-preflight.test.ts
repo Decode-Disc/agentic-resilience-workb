@@ -628,6 +628,14 @@ test("preflights of the same CIK in the same millisecond retain separate user re
             stepKey: "filing_index_preflight",
             status: "succeeded",
         },
+        // The second selection retries the failed website lookup under a new attempt.
+        {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "failed",
+            errorCode: "missing",
+            attempt: 2,
+        },
     ]);
     const secCalls = calls.filter((call) => call.service === "sec");
     expect(secCalls[1]?.operationKey).toContain(
