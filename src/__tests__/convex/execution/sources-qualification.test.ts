@@ -1,6 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
+import {
+    readingStepIdentity,
+    sourcesReadingInputHash,
+} from "@convex/domain/documentReadingPlan";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     retainedTextParts,
@@ -643,11 +646,15 @@ test("search and acquisition admissions stop before exceeding each dossier's sha
                     sourceId,
                     captureId: capture._id,
                 },
-                "exa_contents",
+                "reading_direct",
                 canonicalUrl,
             ),
             attempt: 1,
-            inputHash: capture.requestInputHash,
+            inputHash: sourcesReadingInputHash(
+                "reading_direct",
+                canonicalUrl,
+                capture.requestInputHash,
+            ),
             status: "started" as const,
         };
     };

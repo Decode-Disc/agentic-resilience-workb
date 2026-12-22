@@ -35,8 +35,10 @@ import {
 import {
     filingIndexOperation,
     framingReadingEntry,
-    isAnalystReadingStep,
     isSourceReadingOperation,
+    isWebPageReadingStep,
+    publicationDateOperation,
+    publicationDateStep,
     qualifiesForExaFallback,
     readingLedgerMatches,
     readingPlan,
@@ -78,6 +80,7 @@ import {
     type QueryCtx,
 } from "./_generated/server";
 import { requireAdmin } from "./administrationAuthority";
+import { readEffectiveDeploymentSettings } from "./deploymentSettingsEffective";
 import { assertEvidenceExecutionFence } from "./domain/evidenceAuthority";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
@@ -398,6 +401,8 @@ const preparationAttemptPlanValidator = v.object({
     errorCode: v.optional(v.string()),
     retryAt: v.optional(v.number()),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
+    /** The direct read is already recorded as a cut success; continue with the fallback reader. */
+    continueReading: v.optional(v.boolean()),
     diagnosticReason: v.optional(v.string()),
     previousDiagnostic: schema.tables.providerCalls.validator.fields.diagnostic,
 });
@@ -480,32 +485,34 @@ export const requestBilling = internalMutation({
         ),
 });
 
-async function hasExaFallbackReceipt(
+type ReadingReceiptScope = Pick<
+    Infer<typeof providerAttemptValidator>,
+    | "runId"
+    | "missionId"
+    | "corpusRevisionId"
+    | "preparationId"
+    | "sourceId"
+    | "operationRequestId"
+    | "executionGeneration"
+    | "workflowVersion"
+>;
+
+async function hasReadingReceipt(
     ctx: MutationCtx,
-    args: Pick<
-        Infer<typeof providerAttemptValidator>,
-        | "runId"
-        | "missionId"
-        | "corpusRevisionId"
-        | "preparationId"
-        | "sourceId"
-        | "operationRequestId"
-        | "executionGeneration"
-        | "workflowVersion"
-    >,
-    direct: ReturnType<typeof readingStepIdentity>,
+    args: ReadingReceiptScope,
+    identity: ReturnType<typeof readingStepIdentity>,
     inputHash: string,
+    settled: (receipt: Doc<"providerCalls">) => boolean,
 ) {
     const receipts = await ctx.db
         .query("providerCalls")
         .withIndex("by_operation_key", (q) =>
-            q.eq("operationKey", direct.operationKey),
+            q.eq("operationKey", identity.operationKey),
         )
         .take(MAX_PREPARATION_ATTEMPT_HISTORY);
     return receipts.some(
         (receipt) =>
-            readingLedgerMatches(receipt, direct) &&
-            receipt.status === "failed" &&
+            readingLedgerMatches(receipt, identity) &&
             receipt.runId === args.runId &&
             receipt.missionId === args.missionId &&
             receipt.corpusRevisionId === args.corpusRevisionId &&
@@ -515,7 +522,40 @@ async function hasExaFallbackReceipt(
             receipt.executionGeneration === args.executionGeneration &&
             receipt.workflowVersion === args.workflowVersion &&
             receipt.inputHash === inputHash &&
-            qualifiesForExaFallback(receipt.dispatchOutcome, receipt.errorCode),
+            settled(receipt),
+    );
+}
+
+/** A fallback may follow a qualifying direct failure or a succeeded cut direct text. */
+function hasFallbackDirectReceipt(
+    ctx: MutationCtx,
+    args: ReadingReceiptScope,
+    direct: ReturnType<typeof readingStepIdentity>,
+    inputHash: string,
+) {
+    return hasReadingReceipt(ctx, args, direct, inputHash, (receipt) =>
+        receipt.status === "failed"
+            ? qualifiesForExaFallback(
+                  receipt.dispatchOutcome,
+                  receipt.errorCode,
+              )
+            : receipt.status === "succeeded" && receipt.textCut === true,
+    );
+}
+
+/** Exa is refused once Firecrawl returned an uncut text for the same request. */
+function hasUncutFirecrawlReceipt(
+    ctx: MutationCtx,
+    args: ReadingReceiptScope,
+    identity: ReturnType<typeof readingStepIdentity>,
+    inputHash: string,
+) {
+    return hasReadingReceipt(
+        ctx,
+        args,
+        identity,
+        inputHash,
+        (receipt) => receipt.status === "succeeded" && receipt.textCut !== true,
     );
 }
 
@@ -523,6 +563,129 @@ type PreparationReadAttempt = Infer<typeof providerAttemptValidator> & {
     preparationId: Id<"sourceSelectionProposalRebuilds">;
     sourceId: Id<"sources">;
 };
+
+const webPageReadingSteps = [
+    "reading_direct",
+    "reading_firecrawl",
+    "reading_exa_fallback",
+] as const;
+
+/** Whether this request already obtained the page text from one of its readers. */
+async function hasObtainedReading(
+    ctx: MutationCtx,
+    args: ReadingReceiptScope,
+    reading: (step: (typeof webPageReadingSteps)[number]) => {
+        identity: ReturnType<typeof readingStepIdentity>;
+        inputHash: string;
+    },
+) {
+    for (const step of webPageReadingSteps) {
+        const { identity, inputHash } = reading(step);
+        if (
+            await hasReadingReceipt(
+                ctx,
+                args,
+                identity,
+                inputHash,
+                (receipt) => receipt.status === "succeeded",
+            )
+        )
+            return true;
+    }
+    return false;
+}
+
+/** Whether this framing acquisition has committed its own capture. */
+async function hasSavedFramingDocument(
+    ctx: MutationCtx,
+    args: ReadingReceiptScope,
+) {
+    const request = args.operationRequestId
+        ? await ctx.db.get(args.operationRequestId)
+        : null;
+    if (
+        request?.pin?.kind !== "documentary_v1" ||
+        request.pin.target.kind !== "acquisition"
+    )
+        return false;
+    const captureKey = `${request._id}:${request.pin.target.requestInputHash}`;
+    const capture = await ctx.db
+        .query("sourceCaptures")
+        .withIndex("by_capture_key", (q) => q.eq("captureKey", captureKey))
+        .unique();
+    return (
+        capture?.status === "committed" &&
+        capture.executionGeneration === args.executionGeneration
+    );
+}
+
+/** A date request follows the saved document of the same request, and a source is asked once. */
+async function requireSourcesDateAttempt(
+    ctx: MutationCtx,
+    args: PreparationReadAttempt,
+) {
+    const refuse = () => sourcePreparationError("attempt_identity_conflict");
+    const earlier = await ctx.db
+        .query("providerCalls")
+        .withIndex("by_run_source_operation", (q) =>
+            q
+                .eq("runId", args.runId)
+                .eq("sourceId", args.sourceId)
+                .eq("operation", publicationDateOperation),
+        )
+        .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    if (
+        args.attempt !== 1 ||
+        earlier.some(
+            (call) =>
+                call.operationKey !== args.operationKey &&
+                preparationFailureClass(call) !== "not_dispatched",
+        )
+    )
+        throw refuse();
+    const capture = await ctx.db
+        .query("sourceCaptures")
+        .withIndex("by_preparation_and_source", (q) =>
+            q
+                .eq("preparationId", args.preparationId)
+                .eq("sourceId", args.sourceId),
+        )
+        .filter((q) =>
+            q.and(
+                q.eq(q.field("status"), "committed"),
+                q.eq(q.field("operationRequestId"), args.operationRequestId),
+                q.eq(q.field("executionGeneration"), args.executionGeneration),
+            ),
+        )
+        .first();
+    if (!capture) throw refuse();
+    const { preparation, target } = await requireSourcesReadingCapture(
+        ctx,
+        capture._id,
+        args,
+        "committed",
+    );
+    const url = sourcesReadingUrl(target, capture);
+    if (!url || !readingPlan(target).includes("reading_direct")) throw refuse();
+    const scope = {
+        preparationKey: preparation.operationKey,
+        sourceId: capture.sourceId,
+        captureId: capture._id,
+    };
+    const reading = (
+        step: (typeof webPageReadingSteps)[number] | "reading_publication_date",
+    ) => ({
+        identity: readingStepIdentity(scope, step, url),
+        inputHash: sourcesReadingInputHash(step, url, capture.requestInputHash),
+    });
+    const date = reading(publicationDateStep);
+    if (
+        !readingLedgerMatches(args, date.identity) ||
+        args.inputHash !== date.inputHash ||
+        !(await hasObtainedReading(ctx, args, reading))
+    )
+        throw refuse();
+}
 
 async function requireSourcesReadAttempt(
     ctx: MutationCtx,
@@ -559,7 +722,7 @@ async function requireSourcesReadAttempt(
             sourcesReadingInputHash(step, url, capture.requestInputHash)
         )
             throw refuse();
-        if (step !== "reading_exa_fallback") return;
+        if (!isWebPageReadingStep(step) || step === "reading_direct") return;
         const directStep = "reading_direct";
         const hash = sourcesReadingInputHash(
             directStep,
@@ -576,23 +739,60 @@ async function requireSourcesReadAttempt(
             )
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
         for (const reader of captures) {
+            const receiptScope = {
+                ...args,
+                executionGeneration: reader.executionGeneration,
+                operationRequestId: reader.operationRequestId,
+            };
+            const readerScope = { ...scope, captureId: reader._id };
             if (
-                await hasExaFallbackReceipt(
+                !(await hasFallbackDirectReceipt(
                     ctx,
-                    {
-                        ...args,
-                        executionGeneration: reader.executionGeneration,
-                        operationRequestId: reader.operationRequestId,
-                    },
-                    readingStepIdentity(
-                        { ...scope, captureId: reader._id },
-                        directStep,
-                        url,
-                    ),
+                    receiptScope,
+                    readingStepIdentity(readerScope, directStep, url),
                     hash,
-                )
+                ))
             )
+                continue;
+            if (step === "reading_exa_fallback") {
+                if (
+                    await hasUncutFirecrawlReceipt(
+                        ctx,
+                        receiptScope,
+                        readingStepIdentity(
+                            readerScope,
+                            "reading_firecrawl",
+                            url,
+                        ),
+                        sourcesReadingInputHash(
+                            "reading_firecrawl",
+                            url,
+                            capture.requestInputHash,
+                        ),
+                    )
+                )
+                    throw refuse();
                 return;
+            }
+            // Firecrawl runs only when the current setting enables it, and at most once.
+            const settings = await readEffectiveDeploymentSettings(ctx);
+            if (settings.webPageReader.fallback !== "firecrawl") throw refuse();
+            const firecrawlIdentity = readingStepIdentity(
+                readerScope,
+                "reading_firecrawl",
+                url,
+            );
+            const priorFirecrawl = await ctx.db
+                .query("providerCalls")
+                .withIndex("by_operation_key", (q) =>
+                    q.eq("operationKey", firecrawlIdentity.operationKey),
+                )
+                .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+            if (
+                priorFirecrawl.some((receipt) => receipt.attempt < args.attempt)
+            )
+                throw refuse();
+            return;
         }
         throw refuse();
     }
@@ -655,6 +855,17 @@ export const recordAttempt = internalMutation({
         )
             return reserveMissionModelAttempt(ctx, args);
         const now = Date.now();
+        // A campaign's dollar ceiling cannot account for Firecrawl credits.
+        if (
+            args.status === "started" &&
+            args.service === "firecrawl" &&
+            args.runId
+        ) {
+            const campaign = await ctx.db.get(args.runId);
+            if (campaign?.purpose === "browser_test")
+                throw sourcePreparationError("paid_work_disabled");
+        }
+        const dateRead = args.operation === publicationDateOperation;
         const sourcesRead =
             !!args.preparationId && isSourceReadingOperation(args.operation);
         const sourcesDirect =
@@ -672,10 +883,21 @@ export const recordAttempt = internalMutation({
                 !isOneShotPreparationOperation(args.operation))
         )
             throw sourcePreparationError("attempt_identity_conflict");
+        // Only a settled direct or Firecrawl success may say its text was cut; that is what admits the next reader.
+        if (
+            args.textCut !== undefined &&
+            (args.textCut !== true ||
+                args.status !== "succeeded" ||
+                (args.stepKey !== "reading_direct" &&
+                    args.stepKey !== "reading_firecrawl"))
+        )
+            throw sourcePreparationError("attempt_identity_conflict");
         if (args.status === "started" && sourcesRead) {
             if (!args.preparationId || !args.sourceId)
                 throw sourcePreparationError("attempt_identity_conflict");
-            await requireSourcesReadAttempt(ctx, {
+            await (dateRead
+                ? requireSourcesDateAttempt
+                : requireSourcesReadAttempt)(ctx, {
                 ...args,
                 preparationId: args.preparationId,
                 sourceId: args.sourceId,
@@ -710,9 +932,10 @@ export const recordAttempt = internalMutation({
         }
         const framingLookup =
             args.operation === "framing_context_search" ||
-            args.operation === "framing_context_read";
+            args.operation === "framing_context_read" ||
+            (dateRead && !args.preparationId);
         if (
-            isAnalystReadingStep(args.stepKey) &&
+            isWebPageReadingStep(args.stepKey) &&
             !framingLookup &&
             !sourcesRead
         )
@@ -837,7 +1060,31 @@ export const recordAttempt = internalMutation({
                         : undefined,
                 });
                 const step = framingStep;
-                if (
+                if (step === publicationDateStep) {
+                    const reading = (
+                        read:
+                            | (typeof webPageReadingSteps)[number]
+                            | typeof publicationDateStep,
+                    ) => ({
+                        identity: readingStepIdentity(
+                            { requestId: args.operationRequestId ?? "" },
+                            read,
+                        ),
+                        inputHash: framingProviderInputHash(
+                            readingStepInput(read, { url: reference.url }),
+                            framingAuthority.acquisitionInputHash,
+                        ),
+                    });
+                    if (
+                        !plan.includes("reading_direct") ||
+                        framingAuthority.operation !== "acquire_document" ||
+                        !(await hasSavedFramingDocument(ctx, args)) ||
+                        !(await hasObtainedReading(ctx, args, reading))
+                    )
+                        throw sourcePreparationError(
+                            "attempt_identity_conflict",
+                        );
+                } else if (
                     !step ||
                     step === "exa_contents_batch" ||
                     !plan.includes(step)
@@ -856,15 +1103,43 @@ export const recordAttempt = internalMutation({
                         )
                 )
                     throw sourcePreparationError("attempt_identity_conflict");
+                const directHash = framingProviderInputHash(
+                    readingStepInput("reading_direct", reference),
+                    framingAuthority.acquisitionInputHash,
+                );
                 if (
-                    step === "reading_exa_fallback" &&
+                    step === "reading_firecrawl" &&
                     (!framingScope ||
-                        !(await hasExaFallbackReceipt(
+                        (await readEffectiveDeploymentSettings(ctx))
+                            .webPageReader.fallback !== "firecrawl" ||
+                        !(await hasFallbackDirectReceipt(
                             ctx,
                             args,
                             readingStepIdentity(framingScope, "reading_direct"),
+                            directHash,
+                        )))
+                )
+                    throw sourcePreparationError("attempt_identity_conflict");
+                if (
+                    step === "reading_exa_fallback" &&
+                    (!framingScope ||
+                        !(await hasFallbackDirectReceipt(
+                            ctx,
+                            args,
+                            readingStepIdentity(framingScope, "reading_direct"),
+                            directHash,
+                        )) ||
+                        (await hasUncutFirecrawlReceipt(
+                            ctx,
+                            args,
+                            readingStepIdentity(
+                                framingScope,
+                                "reading_firecrawl",
+                            ),
                             framingProviderInputHash(
-                                readingStepInput("reading_direct", reference),
+                                readingStepInput("reading_firecrawl", {
+                                    url: reference.url,
+                                }),
                                 framingAuthority.acquisitionInputHash,
                             ),
                         )))
@@ -1131,7 +1406,11 @@ export const recordAttempt = internalMutation({
                 }
             }
 
-            if (args.service === "exa" || args.service === "model") {
+            if (
+                args.service === "exa" ||
+                args.service === "model" ||
+                args.service === "firecrawl"
+            ) {
                 const paidWork = await ctx.db
                     .query("paidWorkControls")
                     .withIndex("by_key", (query) => query.eq("key", "global"))
@@ -1247,7 +1526,8 @@ export const recordAttempt = internalMutation({
                 requireSecRetryAdmission(args.attempt, previous, now);
             }
 
-            if (framingAuthority)
+            // The date of a page already read is not another reading.
+            if (framingAuthority && !dateRead)
                 await requireFramingProviderAllowance(
                     ctx,
                     framingAuthority,
@@ -1255,6 +1535,14 @@ export const recordAttempt = internalMutation({
                         ? args.operation
                         : "framing_context_read",
                     framingStep === "sec_filing_read",
+                    (args.stepKey === "reading_firecrawl" ||
+                        args.stepKey === "reading_exa_fallback") &&
+                        args.operationRequestId
+                        ? readingStepIdentity(
+                              { requestId: args.operationRequestId },
+                              "reading_direct",
+                          ).operationKey
+                        : undefined,
                 );
             let recoveryOfProviderCallId: Id<"providerCalls"> | undefined;
             let structuredOutputPolicy: Doc<"providerCalls">["structuredOutputPolicy"];
@@ -1578,6 +1866,7 @@ export const recordAttempt = internalMutation({
                 (["succeeded", "partial"].includes(args.status)
                     ? "response_received"
                     : undefined),
+            textCut: args.textCut,
             httpStatus: args.httpStatus,
             retryAfterAt: args.retryAfterAt,
             completedAt: now,

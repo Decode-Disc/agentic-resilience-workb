@@ -1,4 +1,4 @@
-import { Socket } from "node:net";
+import { isIP, Socket } from "node:net";
 import { resetSecCompanyIndexCache } from "@convex/integrations/sec";
 import { afterAll, afterEach, vi } from "vitest";
 
@@ -47,23 +47,81 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 const connect = Socket.prototype.connect;
-const LOOPBACK_HOSTS = new Set([undefined, "localhost", "127.0.0.1", "::1"]);
 
-/** Loopback listeners and IPC paths stay on this machine; any other destination is an unmocked network call. */
-function staysLocal(args: unknown[]) {
-    const [options, host] = Array.isArray(args[0]) ? args[0] : args;
-    if (typeof options === "number") return LOOPBACK_HOSTS.has(host as string);
-    if (typeof options === "string") return true;
-    if (typeof options !== "object" || options === null) return false;
-    if ("path" in options && options.path !== undefined) return true;
-    return LOOPBACK_HOSTS.has(
-        "host" in options ? (options.host as string | undefined) : undefined,
+/** Loopback only: 127.0.0.0/8, ::1 and their IPv4-mapped forms. */
+function isLoopbackAddress(address: string) {
+    return (
+        address === "::1" ||
+        address.startsWith("127.") ||
+        address.startsWith("::ffff:127.")
     );
 }
 
+function isLoopbackHost(host: string | undefined) {
+    return (
+        host === undefined || host === "localhost" || isLoopbackAddress(host)
+    );
+}
+
+/** What a connection with no route reports, as the kernel would on an offline machine. */
+function unreachable() {
+    return Object.assign(new Error("Network is unreachable"), {
+        code: "ENETUNREACH",
+    });
+}
+
+type Lookup = (
+    hostname: string,
+    options: unknown,
+    callback: (error: unknown, address?: unknown, family?: unknown) => void,
+) => void;
+
+/**
+ * Any non-loopback destination fails at once like a machine with no network.
+ * A pinned request supplies its own `lookup`, so the address it would actually
+ * connect to decides, not the host name; loopback addresses and IPC paths pass.
+ */
 Socket.prototype.connect = function (this: Socket, ...args: unknown[]) {
-    if (!staysLocal(args))
-        throw new Error("Unmocked socket connection in offline test");
+    const target = Array.isArray(args[0]) ? args[0][0] : args[0];
+    if (typeof target !== "object" || target === null)
+        return Reflect.apply(connect, this, args) as Socket;
+    const options = target as Record<string, unknown>;
+    if (typeof options.path === "string" && options.path.length > 0)
+        return Reflect.apply(connect, this, args) as Socket;
+    if (typeof options.lookup === "function") {
+        const lookup = options.lookup as Lookup;
+        options.lookup = ((hostname, lookupOptions, callback) => {
+            lookup(hostname, lookupOptions, (error, address, family) => {
+                if (error) return callback(error, address, family);
+                const addresses = Array.isArray(address)
+                    ? address.map((entry) =>
+                          String(
+                              (entry as { address?: unknown }).address ?? entry,
+                          ),
+                      )
+                    : [String(address)];
+                return addresses.every(isLoopbackAddress)
+                    ? callback(null, address, family)
+                    : queueMicrotask(() => callback(unreachable()));
+            });
+        }) satisfies Lookup;
+        return Reflect.apply(connect, this, args) as Socket;
+    }
+    const host =
+        typeof options.host === "string"
+            ? options.host
+            : typeof options.hostname === "string"
+              ? options.hostname
+              : undefined;
+    if (isLoopbackHost(host))
+        return Reflect.apply(connect, this, args) as Socket;
+    if (isIP(host ?? "") !== 0) {
+        queueMicrotask(() => this.destroy(unreachable()));
+        return this;
+    }
+    options.lookup = ((_hostname, _options, callback) => {
+        queueMicrotask(() => callback(unreachable()));
+    }) satisfies Lookup;
     return Reflect.apply(connect, this, args) as Socket;
 };
 

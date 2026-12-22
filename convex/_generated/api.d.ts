@@ -39,6 +39,7 @@ import type * as domain_conversationValidationOperations from "../domain/convers
 import type * as domain_coverImageUrl from "../domain/coverImageUrl.js";
 import type * as domain_documentDates from "../domain/documentDates.js";
 import type * as domain_documentReadingPlan from "../domain/documentReadingPlan.js";
+import type * as domain_documentTextCompleteness from "../domain/documentTextCompleteness.js";
 import type * as domain_documentaryAccess from "../domain/documentaryAccess.js";
 import type * as domain_documentaryRefusals from "../domain/documentaryRefusals.js";
 import type * as domain_documentaryUsePolicy from "../domain/documentaryUsePolicy.js";
@@ -68,6 +69,7 @@ import type * as domain_manualSourceIntake from "../domain/manualSourceIntake.js
 import type * as domain_preparedAnalystWording from "../domain/preparedAnalystWording.js";
 import type * as domain_previewCache from "../domain/previewCache.js";
 import type * as domain_providerAvailability from "../domain/providerAvailability.js";
+import type * as domain_publicReaderIdentity from "../domain/publicReaderIdentity.js";
 import type * as domain_publicSourceUrl from "../domain/publicSourceUrl.js";
 import type * as domain_researchContext from "../domain/researchContext.js";
 import type * as domain_researchPlan from "../domain/researchPlan.js";
@@ -220,6 +222,8 @@ import type * as integrations_exaEvidence from "../integrations/exaEvidence.js";
 import type * as integrations_exaSdkSearch from "../integrations/exaSdkSearch.js";
 import type * as integrations_exaSearchClient from "../integrations/exaSearchClient.js";
 import type * as integrations_exaSearchResultValidation from "../integrations/exaSearchResultValidation.js";
+import type * as integrations_firecrawl from "../integrations/firecrawl.js";
+import type * as integrations_firecrawlConfiguration from "../integrations/firecrawlConfiguration.js";
 import type * as integrations_modelCapacity from "../integrations/modelCapacity.js";
 import type * as integrations_modelInput from "../integrations/modelInput.js";
 import type * as integrations_modelRouting from "../integrations/modelRouting.js";
@@ -244,6 +248,7 @@ import type * as integrations_showcaseClaimAdapter from "../integrations/showcas
 import type * as integrations_showcaseVerifierAdapter from "../integrations/showcaseVerifierAdapter.js";
 import type * as integrations_sourceEmbeddings from "../integrations/sourceEmbeddings.js";
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
+import type * as integrations_webPageContent from "../integrations/webPageContent.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as integrations_wikidata from "../integrations/wikidata.js";
 import type * as invitations from "../invitations.js";
@@ -343,6 +348,7 @@ declare const fullApi: ApiFromModules<{
   "domain/coverImageUrl": typeof domain_coverImageUrl;
   "domain/documentDates": typeof domain_documentDates;
   "domain/documentReadingPlan": typeof domain_documentReadingPlan;
+  "domain/documentTextCompleteness": typeof domain_documentTextCompleteness;
   "domain/documentaryAccess": typeof domain_documentaryAccess;
   "domain/documentaryRefusals": typeof domain_documentaryRefusals;
   "domain/documentaryUsePolicy": typeof domain_documentaryUsePolicy;
@@ -372,6 +378,7 @@ declare const fullApi: ApiFromModules<{
   "domain/preparedAnalystWording": typeof domain_preparedAnalystWording;
   "domain/previewCache": typeof domain_previewCache;
   "domain/providerAvailability": typeof domain_providerAvailability;
+  "domain/publicReaderIdentity": typeof domain_publicReaderIdentity;
   "domain/publicSourceUrl": typeof domain_publicSourceUrl;
   "domain/researchContext": typeof domain_researchContext;
   "domain/researchPlan": typeof domain_researchPlan;
@@ -524,6 +531,8 @@ declare const fullApi: ApiFromModules<{
   "integrations/exaSdkSearch": typeof integrations_exaSdkSearch;
   "integrations/exaSearchClient": typeof integrations_exaSearchClient;
   "integrations/exaSearchResultValidation": typeof integrations_exaSearchResultValidation;
+  "integrations/firecrawl": typeof integrations_firecrawl;
+  "integrations/firecrawlConfiguration": typeof integrations_firecrawlConfiguration;
   "integrations/modelCapacity": typeof integrations_modelCapacity;
   "integrations/modelInput": typeof integrations_modelInput;
   "integrations/modelRouting": typeof integrations_modelRouting;
@@ -548,6 +557,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/showcaseVerifierAdapter": typeof integrations_showcaseVerifierAdapter;
   "integrations/sourceEmbeddings": typeof integrations_sourceEmbeddings;
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
+  "integrations/webPageContent": typeof integrations_webPageContent;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   "integrations/wikidata": typeof integrations_wikidata;
   invitations: typeof invitations;

@@ -14,11 +14,13 @@ import {
     documentaryControlOutput,
     documentaryQualificationOutput,
     observedDestinationValidator,
+    pageDeclarationsValidator,
     sourcesCoverageVersion,
     sourcesEnvelopeValidator,
     sourcesPreparationValidator,
 } from "@convex/domain/sourcesContracts";
 import { responseControlPolicy } from "@convex/domain/workbenchResponseControlContracts";
+import { webPageReaderSettingsValidator } from "./deploymentSettingsEffective";
 import { authTables } from "@convex-dev/auth/server";
 import { vWorkflowId } from "@convex-dev/workflow";
 import { defineSchema, defineTable } from "convex/server";
@@ -559,6 +561,7 @@ export default defineSchema({
         }),
     sourceCaptures: defineTable({
         observedDestinations: v.optional(v.array(observedDestinationValidator)),
+        pageDeclarations: v.optional(pageDeclarationsValidator),
         representationCompleteness: v.optional(
             captureRepresentationCompleteness,
         ),
@@ -1050,6 +1053,7 @@ export default defineSchema({
         publicContextBudget: v.optional(publicContextAllowanceValidator),
         sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
         sourcesPreparationWindowMinutes: v.optional(v.number()),
+        webPageReader: v.optional(webPageReaderSettingsValidator),
         revision: v.number(),
         updatedByVisitorId: v.optional(v.id("visitors")),
         reason: v.optional(v.string()),

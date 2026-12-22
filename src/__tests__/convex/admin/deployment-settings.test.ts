@@ -68,13 +68,50 @@ test("returns the code defaults when no settings row exists", async () => {
         publicContextBudget: { searches: 5, readings: 5 },
         sourcesEnvelope: defaultEnvelope,
         sourcesPreparationWindowMinutes: 15,
+        webPageReader: { fallback: "exa", firecrawlAccess: "automatic" },
         defaults: {
             publicContextBudget: { searches: 5, readings: 5 },
             sourcesEnvelope: defaultEnvelope,
             sourcesPreparationWindowMinutes: 15,
+            webPageReader: { fallback: "exa", firecrawlAccess: "automatic" },
         },
         revision: 0,
     });
+});
+
+test("writes, validates and audits the web page reader settings", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    const written = await admin.mutation(api.deploymentSettings.update, {
+        expectedRevision: 0,
+        settings: {
+            webPageReader: { fallback: "firecrawl", firecrawlAccess: "basic" },
+        },
+        reason: "Use Firecrawl as the fallback page reader.",
+    });
+    expect(written).toMatchObject({
+        revision: 1,
+        webPageReader: { fallback: "firecrawl", firecrawlAccess: "basic" },
+    });
+    expect(
+        (await admin.query(api.deploymentSettings.get, {})).webPageReader,
+    ).toEqual({ fallback: "firecrawl", firecrawlAccess: "basic" });
+    const audit = await t.run(({ db }) => db.query("auditEvents").unique());
+    expect(audit?.reason).toContain("webPageReader");
+    await expect(
+        admin.mutation(api.deploymentSettings.update, {
+            expectedRevision: 1,
+            settings: {
+                // An untyped client can still send a value the validator rejects.
+                webPageReader: {
+                    fallback: "other",
+                    firecrawlAccess: "basic",
+                } as never,
+            },
+            reason: "Invalid reader choice.",
+        }),
+    ).rejects.toThrow();
 });
 
 test("applies an administrator value over the code defaults", async () => {

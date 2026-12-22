@@ -200,7 +200,7 @@ test("Sources shows an available capture with unverified completeness on desktop
             .getByRole("row")
             .filter({ hasText: "Industry overview · reused" });
         await expect(
-            row.getByText("Completeness unverified", { exact: true }),
+            row.getByText("May be incomplete", { exact: true }),
         ).toBeVisible();
         await expect(
             row.getByRole("button", {

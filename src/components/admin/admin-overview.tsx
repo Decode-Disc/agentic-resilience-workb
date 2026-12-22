@@ -61,6 +61,13 @@ import {
     ItemTitle,
 } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useMediaQuery } from "@/hooks/use-responsive";
@@ -79,7 +86,16 @@ import {
     deploymentBudgetRows,
     deploymentBudgetValues,
     deploymentCapabilityCopy,
+    deploymentPageReaderFailureCopy,
+    deploymentPageReaderRows,
+    FIRECRAWL_ACCESS_HELP,
+    FIRECRAWL_ACCESS_LABELS,
+    FIRECRAWL_ACCESS_UNUSED_HELP,
+    FIRECRAWL_KEY_HELP,
     formatAdminCost,
+    PAGE_READER_FALLBACK_HELP,
+    PAGE_READER_LABELS,
+    type WebPageReader,
 } from "@/lib/presentation/admin";
 import {
     MODEL_REFRESH_FAILURE_COPY,
@@ -279,6 +295,12 @@ export function AdminOverview({
                     title="Budgets unavailable"
                     description="Deployment budgets could not be loaded. Paid work and the models above remain available.">
                     <BudgetsCardWithQuery />
+                </LoadErrorBoundary>
+                <LoadErrorBoundary
+                    variant="compact"
+                    title="Page reading unavailable"
+                    description="Page reading settings could not be loaded. Paid work and the models above remain available.">
+                    <PageReaderCardWithQuery />
                 </LoadErrorBoundary>
             </div>
             <aside
@@ -504,6 +526,7 @@ export function ConfigurationStateCard({
     const blockedCount = readiness?.filter(
         (entry) => entry.status === "blocked",
     ).length;
+    const skipped = readiness?.some((entry) => entry.status === "skipped");
     return (
         <Card size="sm" id="configuration-state-card" className="scroll-mt-24">
             <CardHeader>
@@ -522,7 +545,9 @@ export function ConfigurationStateCard({
                     triggerId="configuration-state-trigger"
                     summary={
                         readiness ? (
-                            blockedCount === 0 ? (
+                            blockedCount === 0 && skipped ? (
+                                <Badge tone="review">Firecrawl skipped</Badge>
+                            ) : blockedCount === 0 ? (
                                 <Badge tone="success">All ready</Badge>
                             ) : (
                                 <Badge tone="review">
@@ -916,6 +941,269 @@ function BudgetsDialog({
                 ) : null}
             </div>
         </AdminReasonDialog>
+    );
+}
+
+/** Query-owning wrapper for the page reading card and its edit dialog; lives inside its own LoadErrorBoundary. */
+function PageReaderCardWithQuery() {
+    const settings = useQuery(api.deploymentSettings.get, {});
+    const update = useMutation(api.deploymentSettings.update);
+    const [dialogOpen, setDialogOpen] = useState(false);
+    const [value, setValue] = useState<WebPageReader | null>(null);
+    const [failure, setFailure] = useState<string | null>(null);
+    return (
+        <>
+            <PageReaderCard
+                settings={settings}
+                onEdit={() => {
+                    if (!settings) return;
+                    setValue(settings.webPageReader);
+                    setFailure(null);
+                    setDialogOpen(true);
+                }}
+            />
+            {settings && value ? (
+                <PageReaderDialog
+                    current={settings.webPageReader}
+                    value={value}
+                    open={dialogOpen}
+                    failure={failure}
+                    onChange={setValue}
+                    onClose={() => setDialogOpen(false)}
+                    onConfirm={async (reason) => {
+                        try {
+                            await update({
+                                expectedRevision: settings.revision,
+                                settings: { webPageReader: value },
+                                reason,
+                            });
+                            toast.success(
+                                "Page reading saved. It applies from the next page read.",
+                            );
+                            return true;
+                        } catch (error) {
+                            setFailure(deploymentPageReaderFailureCopy(error));
+                            return false;
+                        }
+                    }}
+                />
+            ) : null}
+        </>
+    );
+}
+
+/** Which reader follows the publisher's own site; values differing from their default are marked. */
+function PageReaderCard({
+    settings,
+    onEdit,
+}: {
+    settings: DeploymentBudgets | undefined;
+    onEdit: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const rows = settings ? deploymentPageReaderRows(settings) : [];
+    const changedCount = rows.filter((row) => row.differsFromDefault).length;
+    return (
+        <Card size="sm">
+            <CardHeader>
+                <CardTitle>
+                    <h3>Page reading</h3>
+                </CardTitle>
+                <CardDescription>
+                    How public web pages are read. Changes apply from the next
+                    page read.
+                </CardDescription>
+            </CardHeader>
+            <CardContent>
+                <SummaryDisclosure
+                    open={open}
+                    onOpenChange={setOpen}
+                    summary={
+                        <span className="text-sm font-medium">
+                            {!settings
+                                ? "Checking"
+                                : changedCount === 0
+                                  ? "All at default"
+                                  : `${changedCount} changed`}
+                        </span>
+                    }>
+                    {!settings ? (
+                        <div
+                            role="status"
+                            aria-label="Loading page reading"
+                            className="space-y-2">
+                            <Skeleton className="h-10 w-full" />
+                            <Skeleton className="h-10 w-full" />
+                        </div>
+                    ) : (
+                        <dl className="space-y-3">
+                            {rows.map((row) => (
+                                <div key={row.key} className="space-y-0.5">
+                                    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3">
+                                        <dt className="min-w-0 text-sm">
+                                            {row.label}
+                                        </dt>
+                                        <dd className="font-medium">
+                                            {row.value}
+                                        </dd>
+                                        <dd>
+                                            {row.differsFromDefault ===
+                                            null ? null : row.differsFromDefault ? (
+                                                <Badge tone="review">
+                                                    Changed
+                                                </Badge>
+                                            ) : (
+                                                <span className="text-xs text-muted-foreground">
+                                                    Default
+                                                </span>
+                                            )}
+                                        </dd>
+                                    </div>
+                                    <dd className="text-xs text-muted-foreground">
+                                        {row.help}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    )}
+                </SummaryDisclosure>
+            </CardContent>
+            <CardFooter className="mt-auto">
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!settings}
+                    onClick={onEdit}>
+                    <Icon iconNode={Settings02Icon} />
+                    Edit page reading
+                </Button>
+            </CardFooter>
+        </Card>
+    );
+}
+
+function PageReaderDialog({
+    current,
+    value,
+    open,
+    failure,
+    onChange,
+    onClose,
+    onConfirm,
+}: {
+    current: WebPageReader;
+    value: WebPageReader;
+    open: boolean;
+    failure: string | null;
+    onChange: (value: WebPageReader) => void;
+    onClose: () => void;
+    onConfirm: (reason: string) => Promise<boolean>;
+}) {
+    const usesFirecrawl = value.fallback === "firecrawl";
+    const unchanged =
+        value.fallback === current.fallback &&
+        value.firecrawlAccess === current.firecrawlAccess;
+    return (
+        <AdminReasonDialog
+            open={open}
+            title="Edit page reading"
+            description="These settings apply to the whole deployment, from the next page read."
+            reasonLabel="Reason for this change"
+            confirmLabel="Save page reading"
+            pendingLabel="Saving…"
+            confirmDisabled={unchanged}
+            onClose={onClose}
+            onConfirm={onConfirm}>
+            <div className="space-y-4">
+                <ReaderSelect
+                    id="page-reader-fallback"
+                    label="Fallback page reader"
+                    help={
+                        usesFirecrawl
+                            ? `${PAGE_READER_FALLBACK_HELP} ${FIRECRAWL_KEY_HELP}`
+                            : PAGE_READER_FALLBACK_HELP
+                    }
+                    value={value.fallback}
+                    options={PAGE_READER_LABELS}
+                    onChange={(fallback) => onChange({ ...value, fallback })}
+                />
+                <ReaderSelect
+                    id="firecrawl-access"
+                    label="Firecrawl access"
+                    help={
+                        usesFirecrawl
+                            ? FIRECRAWL_ACCESS_HELP
+                            : FIRECRAWL_ACCESS_UNUSED_HELP
+                    }
+                    disabled={!usesFirecrawl}
+                    value={value.firecrawlAccess}
+                    options={FIRECRAWL_ACCESS_LABELS}
+                    onChange={(firecrawlAccess) =>
+                        onChange({ ...value, firecrawlAccess })
+                    }
+                />
+                {unchanged ? (
+                    <p className="text-xs text-muted-foreground">
+                        {BUDGETS_UNCHANGED_COPY}
+                    </p>
+                ) : null}
+                {failure ? (
+                    <p role="alert" className="text-sm text-destructive">
+                        {failure}
+                    </p>
+                ) : null}
+            </div>
+        </AdminReasonDialog>
+    );
+}
+
+function ReaderSelect<Value extends string>({
+    id,
+    label,
+    help,
+    value,
+    options,
+    disabled = false,
+    onChange,
+}: {
+    id: string;
+    label: string;
+    help: string;
+    value: Value;
+    options: Record<Value, string>;
+    disabled?: boolean;
+    onChange: (value: Value) => void;
+}) {
+    const entries = Object.entries(options) as Array<[Value, string]>;
+    return (
+        <div className="space-y-1">
+            <Label htmlFor={id}>{label}</Label>
+            <Select
+                value={value}
+                disabled={disabled}
+                items={entries.map(([value, label]) => ({ value, label }))}
+                onValueChange={(next) => {
+                    if (next !== null) onChange(next as Value);
+                }}>
+                <SelectTrigger
+                    id={id}
+                    className="w-full"
+                    aria-label={label}
+                    aria-describedby={`${id}-help`}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                    {entries.map(([option, optionLabel]) => (
+                        <SelectItem key={option} value={option}>
+                            {optionLabel}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <p id={`${id}-help`} className="text-xs text-muted-foreground">
+                {help}
+            </p>
+        </div>
     );
 }
 

@@ -38,11 +38,19 @@ test("formats one ready or blocked line per capability", () => {
             variables: ["PREVIEW_SERVICE_URL"],
             missingVariables: [],
         },
+        {
+            capability: "firecrawl_reader",
+            status: "skipped",
+            cause: "missing_reader_key",
+            variables: ["FIRECRAWL_API_KEY"],
+            missingVariables: ["FIRECRAWL_API_KEY"],
+        },
     ]);
     expect(lines).toEqual([
         "Research partner: ready",
         "Source preparation: blocked (missing_search_key) (set EXA_API_KEY)",
         "Document previews: blocked (paid_work_off)",
+        "Firecrawl page reader: skipped (missing_reader_key) (set FIRECRAWL_API_KEY)",
     ]);
 });
 

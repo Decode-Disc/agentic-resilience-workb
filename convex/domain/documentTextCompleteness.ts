@@ -1,0 +1,49 @@
+import { MIN_CUT_TEXT_LAST_LINE_CHARACTERS } from "@convex/resourcePolicy";
+
+/** Sentence and clause enders, including their full-width CJK forms. */
+const SENTENCE_END = /[.!?…:;。！？：；]/u;
+/** Closing quotes, brackets and trailing Markdown emphasis that may follow an ender. */
+const CLOSING = /["'”’»)\]｝」』】〉》_*~]/u;
+
+function lastNonEmptyLine(text: string) {
+    const lines = text.split(/\r\n|\r|\n/u);
+    for (let index = lines.length - 1; index >= 0; index--) {
+        const line = lines[index]?.trim();
+        if (line) return line;
+    }
+    return undefined;
+}
+
+/**
+ * Whether a reader text ends before its article does.
+ *
+ * The rule is the measured one: the last non-empty line is at least
+ * `MIN_CUT_TEXT_LAST_LINE_CHARACTERS` long and does not end with closing
+ * punctuation. Closing punctuation is a sentence or clause ender, optionally
+ * followed by closing quotes, brackets or Markdown emphasis, or one of those
+ * closers itself. A cut exactly at the end of a sentence stays undetectable;
+ * this function never guesses past its evidence.
+ */
+function isCutWebPageText(text: string): boolean {
+    const line = lastNonEmptyLine(text);
+    if (!line || line.length < MIN_CUT_TEXT_LAST_LINE_CHARACTERS) return false;
+    const last = line.at(-1);
+    if (!last) return false;
+    if (CLOSING.test(last)) return false;
+    return !SENTENCE_END.test(last);
+}
+
+/**
+ * Completeness of a public web page reading: a detected cut or a reader-reported
+ * text limit is `partial`, an uncut read of the page's own HTML is `complete`
+ * because it is the publisher's representation, and an uncut Exa read is
+ * `unknown` because Exa gives no evidence that its extraction is whole.
+ */
+export function webPageRepresentationCompleteness(
+    text: string,
+    reader: "direct" | "firecrawl" | "exa",
+    textLimitReached = false,
+): "complete" | "partial" | "unknown" {
+    if (textLimitReached || isCutWebPageText(text)) return "partial";
+    return reader === "exa" ? "unknown" : "complete";
+}

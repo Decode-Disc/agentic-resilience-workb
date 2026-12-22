@@ -217,6 +217,7 @@ beforeEach(() => {
             controls: 8,
         },
         sourcesPreparationWindowMinutes: 15,
+        webPageReader: { fallback: "exa", firecrawlAccess: "automatic" },
         defaults: {
             publicContextBudget: { searches: 5, readings: 5 },
             sourcesEnvelope: {
@@ -228,6 +229,7 @@ beforeEach(() => {
                 controls: 8,
             },
             sourcesPreparationWindowMinutes: 15,
+            webPageReader: { fallback: "exa", firecrawlAccess: "automatic" },
         },
         revision: 3,
     } as never);
@@ -1373,4 +1375,212 @@ test("a revision conflict is shown inline in the budgets dialog", async () => {
         await screen.findByText(/changed since you opened this dialog/),
     ).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+const storedReader = (webPageReader: {
+    fallback: "exa" | "firecrawl";
+    firecrawlAccess: "basic" | "automatic";
+}) => {
+    const budgets = {
+        publicContextBudget: { searches: 5, readings: 5 },
+        sourcesEnvelope: {
+            version: 1,
+            maxNeeds: 4,
+            initialSearches: 2,
+            complementSearches: 1,
+            acquisitions: 6,
+            controls: 8,
+        },
+        sourcesPreparationWindowMinutes: 15,
+    };
+    convexReactHarness.query(api.deploymentSettings.get).returns({
+        ...budgets,
+        webPageReader,
+        defaults: {
+            ...budgets,
+            webPageReader: { fallback: "exa", firecrawlAccess: "automatic" },
+        },
+        revision: 3,
+    } as never);
+};
+
+async function choose(field: string, option: string) {
+    fireEvent.click(screen.getByRole("combobox", { name: field }));
+    const item = await screen.findByRole("option", { name: option });
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+}
+
+async function openPageReading() {
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit page reading" }),
+    );
+}
+
+function saveReader() {
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Several publishers block the current reader." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save page reading" }));
+}
+
+function readerCard() {
+    return within(
+        screen
+            .getByRole("heading", { name: "Page reading" })
+            .closest('[data-slot="card"]') as HTMLElement,
+    );
+}
+
+test("the page reading card shows Exa by default and Firecrawl access as not applicable", async () => {
+    mockWideScreen();
+    render(<AdminPage />);
+    await screen.findByRole("button", { name: "Edit page reading" });
+    const card = readerCard();
+    expect(card.getByText("All at default")).toBeTruthy();
+    expect(card.getByText("Exa")).toBeTruthy();
+    expect(card.getByText("Not applicable with Exa")).toBeTruthy();
+    expect(card.getByText(/read on the publisher's site first/)).toBeTruthy();
+});
+
+test("choosing Firecrawl and Basic access saves only the reader setting", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    await openPageReading();
+    expect(
+        screen
+            .getByRole("combobox", { name: "Firecrawl access" })
+            .hasAttribute("data-disabled"),
+    ).toBe(true);
+    expect(
+        screen.getByRole("button", { name: "Save page reading" }),
+    ).toHaveProperty("disabled", true);
+    await choose("Fallback page reader", "Firecrawl");
+    expect(
+        screen.getByText(/Firecrawl is skipped and Exa is used/),
+    ).toBeTruthy();
+    await choose("Firecrawl access", "Basic");
+    saveReader();
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith({
+            expectedRevision: 3,
+            settings: {
+                webPageReader: {
+                    fallback: "firecrawl",
+                    firecrawlAccess: "basic",
+                },
+            },
+            reason: "Several publishers block the current reader.",
+        }),
+    );
+});
+
+test("switching back to Exa keeps the stored Firecrawl access", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    storedReader({ fallback: "firecrawl", firecrawlAccess: "basic" });
+    render(<AdminPage />);
+    await openPageReading();
+    await choose("Fallback page reader", "Exa");
+    saveReader();
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                settings: {
+                    webPageReader: {
+                        fallback: "exa",
+                        firecrawlAccess: "basic",
+                    },
+                },
+            }),
+        ),
+    );
+});
+
+test("a revision conflict is shown inline in the page reading dialog", async () => {
+    const update = vi.fn().mockRejectedValue(new Error("version_conflict"));
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    await openPageReading();
+    await choose("Fallback page reader", "Firecrawl");
+    saveReader();
+    expect(
+        await screen.findByText(/changed since you opened this dialog/),
+    ).toBeTruthy();
+    expect(screen.queryByText("version_conflict")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("a selected Firecrawl without a key reads as skipped and blocks nothing", async () => {
+    mockWideScreen();
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "firecrawl_reader",
+            status: "skipped",
+            cause: "missing_reader_key",
+            variables: ["FIRECRAWL_API_KEY"],
+            missingVariables: ["FIRECRAWL_API_KEY"],
+        },
+    ]);
+    render(<AdminPage />);
+    expect(await screen.findByText("Firecrawl page reader")).toBeTruthy();
+    expect(screen.getByText("Skipped")).toBeTruthy();
+    expect(screen.getByText("Firecrawl skipped")).toBeTruthy();
+    expect(screen.getByText("Missing: FIRECRAWL_API_KEY")).toBeTruthy();
+    expect(screen.getByText(/Exa is used instead/)).toBeTruthy();
+    expect(screen.queryByText(/blocked/)).toBeNull();
+    expect(screen.queryByText(/missing_reader_key/)).toBeNull();
+});
+
+const firecrawlCall = (id: string, creditsUsed: number) => ({
+    _id: id,
+    runId: "run-research",
+    service: "firecrawl",
+    operation: "scrape_page",
+    status: "succeeded",
+    attempt: 1,
+    dispatchOutcome: "response_received",
+    usage: { firecrawl: { requestedAccess: "automatic", creditsUsed } },
+    createdAt: 3,
+});
+
+test("Firecrawl attempts show their credits, never a dollar amount", async () => {
+    mockWideScreen();
+    convexReactHarness.query(api.adminOperations.get).returns({
+        ...operations,
+        providerCalls: [
+            firecrawlCall("fire-3", 3),
+            firecrawlCall("fire-1", 1),
+            failedExaCall,
+        ],
+    });
+    render(<AdminPage />);
+    fireEvent.click(screen.getByRole("tab", { name: "Activity & spend" }));
+    expect(await screen.findByText("3 credits")).toBeTruthy();
+    expect(screen.getByText("1 credit")).toBeTruthy();
+    expect(
+        screen.getAllByText("Firecrawl page reader · Page reading"),
+    ).toHaveLength(2);
+    // The Exa dollar cost is the whole dollar total, and credits leave nothing unconfirmed.
+    const spend = within(screen.getByLabelText("Recent spend"));
+    expect(spend.getByText("$0.02")).toBeTruthy();
+    expect(spend.getByText("Cost not confirmed").nextSibling?.textContent).toBe(
+        "0",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Service: All" }));
+    fireEvent.click(
+        screen.getByRole("menuitemradio", { name: "Firecrawl page reader" }),
+    );
+    expect(
+        screen.getAllByRole("button", { name: "Inspect attempt" }),
+    ).toHaveLength(2);
 });

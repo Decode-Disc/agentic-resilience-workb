@@ -26,7 +26,7 @@ type RunOverview = Pick<
 type ProviderCall = Pick<
     FunctionReturnType<typeof api.adminOperations.get>["providerCalls"][number],
     "status" | "reportedCost" | "billing"
->;
+> & { usage?: unknown };
 
 export type AdminAttentionFacts = {
     paidWorkEnabled: boolean;
@@ -72,6 +72,7 @@ const CAPABILITY_LABELS: Record<ReadinessEntry["capability"], string> = {
     sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
     source_previews: "Document previews",
+    firecrawl_reader: "Firecrawl page reader",
 };
 
 const CAUSE_COPY: Record<
@@ -102,6 +103,11 @@ const CAUSE_COPY: Record<
         nextAction:
             "Configure the preview service coordinates in the deployment variables, then reload.",
     },
+    missing_reader_key: {
+        cause: "The Firecrawl key is missing, so Firecrawl is skipped and Exa is used instead.",
+        nextAction:
+            "Add the Firecrawl key to the deployment variables, then reload.",
+    },
 };
 
 /** Readable configuration state for one capability; variable names stay secondary detail in the card. */
@@ -126,7 +132,7 @@ export function deploymentCapabilityCopy(
     const copy = CAUSE_COPY[entry.cause];
     return {
         label,
-        statusLabel: "Blocked",
+        statusLabel: entry.status === "skipped" ? "Skipped" : "Blocked",
         tone: "review",
         cause: copy.cause,
         nextAction: copy.nextAction,
@@ -344,6 +350,61 @@ export function deploymentBudgetChangedPatch(
     return changed;
 }
 
+export type WebPageReader = DeploymentBudgets["webPageReader"];
+
+export const PAGE_READER_LABELS: Record<WebPageReader["fallback"], string> = {
+    exa: "Exa",
+    firecrawl: "Firecrawl",
+};
+
+export const FIRECRAWL_ACCESS_LABELS: Record<
+    WebPageReader["firecrawlAccess"],
+    string
+> = {
+    basic: "Basic",
+    automatic: "Automatic",
+};
+
+export const PAGE_READER_FALLBACK_HELP =
+    "Pages are read on the publisher's site first; this reader is tried next. With Firecrawl selected, Exa remains the last resort.";
+
+export const FIRECRAWL_ACCESS_HELP =
+    "Automatic may use stronger access for sites that block readers and can cost more credits.";
+
+export const FIRECRAWL_ACCESS_UNUSED_HELP =
+    "Not used while Exa is selected. The stored choice is kept.";
+
+export const FIRECRAWL_KEY_HELP =
+    "If the Firecrawl key is not configured, Firecrawl is skipped and Exa is used until it is.";
+
+/** One readable row per reader setting; access has no effect, and no change mark, while Exa is selected. */
+export function deploymentPageReaderRows(settings: DeploymentBudgets) {
+    const { webPageReader: current, defaults } = settings;
+    const usesFirecrawl = current.fallback === "firecrawl";
+    return [
+        {
+            key: "fallback",
+            label: "Fallback page reader",
+            value: PAGE_READER_LABELS[current.fallback],
+            help: PAGE_READER_FALLBACK_HELP,
+            differsFromDefault:
+                current.fallback !== defaults.webPageReader.fallback,
+        },
+        {
+            key: "firecrawlAccess",
+            label: "Firecrawl access",
+            value: usesFirecrawl
+                ? FIRECRAWL_ACCESS_LABELS[current.firecrawlAccess]
+                : "Not applicable with Exa",
+            help: FIRECRAWL_ACCESS_HELP,
+            differsFromDefault: usesFirecrawl
+                ? current.firecrawlAccess !==
+                  defaults.webPageReader.firecrawlAccess
+                : null,
+        },
+    ];
+}
+
 /** Inline hint shown while the dialog values match the effective budgets. */
 export const BUDGETS_UNCHANGED_COPY = "No changes yet.";
 
@@ -358,12 +419,22 @@ const BUDGETS_CONFLICT_COPY =
 const BUDGETS_FAILURE_COPY =
     "We couldn't save these budgets. Review the values and try again.";
 
+function isVersionConflict(error: unknown) {
+    return error instanceof Error && error.message.includes("version_conflict");
+}
+
 /** Inline copy for a failed budget save, without raw server detail. */
 export function deploymentBudgetFailureCopy(error: unknown): string {
-    const message = error instanceof Error ? error.message : "";
-    return message.includes("version_conflict")
+    return isVersionConflict(error)
         ? BUDGETS_CONFLICT_COPY
         : BUDGETS_FAILURE_COPY;
+}
+
+/** Inline copy for a failed page reading save, without raw server detail. */
+export function deploymentPageReaderFailureCopy(error: unknown): string {
+    return isVersionConflict(error)
+        ? "These settings changed since you opened this dialog. Reload the page to see the current values, then try again."
+        : "We couldn't save these settings. Try again.";
 }
 
 /** One readable state per catalogue model, with what it means for analysts; shared by the overview and the model rows. */
@@ -460,6 +531,7 @@ const BLOCKED_CAUSE_PHRASES: Record<
     missing_search_key: "the search provider key is missing",
     missing_sec_identity: "the SEC identity is missing",
     missing_preview_service: "the preview service is not configured",
+    missing_reader_key: "the Firecrawl key is missing",
 };
 
 /** One plain sentence combining the distinct causes behind blocked capabilities. */
@@ -551,16 +623,31 @@ export type ProviderCostState =
     | { kind: "conflict" }
     | { kind: "unavailable" }
     | { kind: "checking" }
+    | { kind: "credits"; credits: number }
     | { kind: "none" };
 
+/** Firecrawl reports credits, which are never converted to or added with dollars. */
+function firecrawlCredits(usage: unknown): number | undefined {
+    const credits = (
+        usage as { firecrawl?: { creditsUsed?: unknown } } | null | undefined
+    )?.firecrawl?.creditsUsed;
+    return typeof credits === "number" ? credits : undefined;
+}
+
+export function formatProviderCredits(credits: number) {
+    return `${credits.toLocaleString("en")} ${credits === 1 ? "credit" : "credits"}`;
+}
+
 export function providerCostState(
-    call: Partial<Pick<ProviderCall, "reportedCost" | "billing">>,
+    call: Partial<Pick<ProviderCall, "reportedCost" | "billing" | "usage">>,
 ): ProviderCostState {
     if (call.billing?.state === "conflict") return { kind: "conflict" };
     if (call.reportedCost !== undefined)
         return { kind: "confirmed", amount: call.reportedCost };
     if (call.billing?.state === "unavailable") return { kind: "unavailable" };
     if (call.billing) return { kind: "checking" };
+    const credits = firecrawlCredits(call.usage);
+    if (credits !== undefined) return { kind: "credits", credits };
     return { kind: "none" };
 }
 
@@ -578,7 +665,8 @@ export function adminRecentSpend(
     for (const call of calls) {
         const cost = providerCostState(call);
         if (cost.kind === "confirmed") confirmedCost += cost.amount;
-        else if (cost.kind !== "none") unconfirmed += 1;
+        else if (cost.kind !== "none" && cost.kind !== "credits")
+            unconfirmed += 1;
         if (call.status === "failed") failed += 1;
         if (call.createdAt !== undefined && now - call.createdAt < DAY_MS)
             lastDay += 1;

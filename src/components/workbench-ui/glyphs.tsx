@@ -473,8 +473,8 @@ export type ReadingState = "full" | "partial" | "unknown" | "unavailable";
 /** Capture completeness, not how much the agent read: a complete capture is not proof of complete reading. */
 export const readingLabels: Record<ReadingState, string> = {
     full: "Complete capture",
-    partial: "Partial capture",
-    unknown: "Completeness unverified",
+    partial: "Excerpt only",
+    unknown: "May be incomplete",
     unavailable: "Unavailable",
 };
 

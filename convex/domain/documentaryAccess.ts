@@ -31,11 +31,7 @@ import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { operationHasStarted } from "@convex/execution/executionProtocol";
 import { missionScope } from "@convex/execution/missionData";
-import {
-    EXA_NORMALIZER_VERSION,
-    QUALIFICATION_NORMALIZER_VERSION,
-    SEC_NORMALIZER_VERSION,
-} from "@convex/integrations/evidenceNormalization";
+import { captureNormalizerVersion } from "@convex/integrations/evidenceNormalization";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import { validate } from "convex-helpers/validators";
 import { mergeRunCompanyMetadata } from "./companyMetadata";
@@ -228,7 +224,7 @@ export async function resolveSourcesAcquisition(
         ? source.origin === "sec"
         : readingEntry(canonicalUrl, company.cik, "exa_search_result") ===
           "sec_filing";
-    const normalizerVersion = `${isSec ? SEC_NORMALIZER_VERSION : EXA_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
+    const normalizerVersion = captureNormalizerVersion(isSec);
     const requestInputHash = acquisitionIdentity(
         canonicalUrl,
         company.cik,
@@ -337,7 +333,7 @@ export async function requireSourcesAcquisitionRequest(
     return target;
 }
 
-/** Rebuilds provider authority from the prepared source and its reserved capture. */
+/** Rebuilds provider authority from the prepared source and its capture, reserved unless stated. */
 export async function requireSourcesReadingCapture(
     ctx: QueryCtx,
     captureId: Id<"sourceCaptures">,
@@ -350,12 +346,13 @@ export async function requireSourcesReadingCapture(
         executionGeneration?: number;
         workflowVersion?: number;
     },
+    status: "reserved" | "committed" = "reserved",
 ) {
     const refuse = () => sourcePreparationError("attempt_identity_conflict");
     if (!args.preparationId || !args.sourceId) throw refuse();
     const capture = await ctx.db.get(captureId);
     if (
-        capture?.status !== "reserved" ||
+        capture?.status !== status ||
         capture.runId !== args.runId ||
         capture.preparationId !== args.preparationId ||
         capture.sourceId !== args.sourceId ||
@@ -945,7 +942,7 @@ export async function resolveFramingAcquisition(
             : origin === "exa"
               ? EXA_RETRIEVAL_VERSION
               : PINNED_PUBLIC_RETRIEVAL_VERSION;
-    const normalizerVersion = `${origin === "exa" ? EXA_NORMALIZER_VERSION : SEC_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
+    const normalizerVersion = captureNormalizerVersion(origin === "sec");
     const requestInputHash = acquisitionIdentity(
         canonicalUrl,
         company.cik,

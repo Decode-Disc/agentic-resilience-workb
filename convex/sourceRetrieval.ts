@@ -71,7 +71,9 @@ async function eligibleCapture(
     ) {
         throw sourcePreparationError("capture_unavailable");
     }
-    return { ...capture, contentHash: capture.contentHash };
+    // Page declarations stay with the evidence owner; read projections never forward them.
+    const { pageDeclarations: _pageDeclarations, ...captureValue } = capture;
+    return { ...captureValue, contentHash: capture.contentHash };
 }
 
 /** Continue the canonical build when it exists, otherwise extend the selected published index. */
@@ -738,9 +740,10 @@ async function validatePreparedCapture(
     const key = state?.scopeKey ?? sourceCaptureScopeKey(args.runId);
     if (state && state.contentHash !== capture.contentHash)
         throw sourcePreparationError("capture_identity_conflict");
+    const { pageDeclarations: _pageDeclarations, ...captureValue } = capture;
     return {
         status: "available" as const,
-        capture: { ...capture, contentHash: capture.contentHash },
+        capture: { ...captureValue, contentHash: capture.contentHash },
         state,
         key,
     };

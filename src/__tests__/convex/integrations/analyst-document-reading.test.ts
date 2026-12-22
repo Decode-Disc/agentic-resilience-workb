@@ -3,7 +3,9 @@ import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { run as runWorker } from "@convex/execution/piWorker";
+import { WEB_PAGE_NORMALIZER_VERSION } from "@convex/integrations/evidenceNormalization";
 import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_DOCUMENT_BYTES,
@@ -120,7 +122,9 @@ test("Sources revalidates the publisher URL before admitting Exa fallback", asyn
     const f = await sourcesAcquisition();
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const exa = vi.fn(async () =>
-        Response.json({ results: [{ id: "report", url, text }] }),
+        Response.json({
+            results: [{ id: "report", url, text, publishedDate: "2026-11-17" }],
+        }),
     );
     vi.stubGlobal("fetch", exa);
     simulatePublisher(() => {
@@ -156,6 +160,7 @@ test("Sources retains the exact Exa link origin from the matching result", async
         category: "official_product",
     });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
+    simulatePublisher(() => new Response(null, { status: 403 }));
     const link = "https://example.org/issuer-policy";
     const body = `${text} ${link}`;
     const hash = createHash("sha256").update(body).digest("hex");
@@ -299,7 +304,14 @@ test("Sources retains the Exa representation for a supplied PDF", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const fetch = vi.fn(async () =>
         Response.json({
-            results: [{ id: "pdf", url, text: `  ${text}  \r\n` }],
+            results: [
+                {
+                    id: "pdf",
+                    url,
+                    text: `  ${text}  \r\n`,
+                    publishedDate: "2026-11-17",
+                },
+            ],
         }),
     );
     vi.stubGlobal("fetch", fetch);
@@ -402,6 +414,285 @@ test("a Sources acquisition reads a supplied page directly and retains its publi
     expect(fetch).not.toHaveBeenCalled();
 });
 
+const articleBody =
+    "The issuer said demand remained steady across its main markets and that its order book was healthy at the end of the quarter. Analysts at Example Research noted strong renewals in the northern region while new accounts grew at a measured pace. Management repeated its earlier guidance and declined to comment on product speculation.";
+
+test("a direct HTML page that declares nothing records an examined page with no declarations", async () => {
+    const f = await sourcesAcquisition();
+    simulatePublisher(
+        () =>
+            new Response(
+                `<html><head><title>Issuer policy</title></head><body><article><p>${articleBody}</p><p>${articleBody}</p></article></body></html>`,
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "committed",
+        pageDeclarations: {
+            pageExamined: true,
+            items: [],
+            omittedCount: 0,
+        },
+    });
+});
+
+test("a direct HTML page without a head element records an unexamined page", async () => {
+    const f = await sourcesAcquisition();
+    const page = `<!doctype html><title>Issuer policy</title><link rel="canonical" href="${url}"><p>${articleBody}</p><p>${articleBody}</p>`;
+    simulatePublisher(
+        () =>
+            new Response(page, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "committed",
+        pageDeclarations: {
+            pageExamined: false,
+            items: [],
+            omittedCount: 0,
+        },
+    });
+});
+
+test("an empty HTML response ends as the existing no-text failure", async () => {
+    const f = await sourcesAcquisition();
+    simulatePublisher(
+        () =>
+            new Response("", {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+    const outcome = await f.execute();
+
+    expect(outcome).toMatchObject({
+        kind: "unavailable",
+        code: "retrieval_unavailable",
+    });
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "unavailable",
+        failureCode: "retrieval_unavailable",
+    });
+});
+
+test("a plain-text direct read keeps its text and records no page declarations", async () => {
+    const f = await sourcesAcquisition();
+    simulatePublisher(
+        () =>
+            new Response(`  ${text}  `, {
+                headers: { "content-type": "text/plain" },
+            }),
+    );
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    assert(capture?.storageId);
+    const storageId = capture.storageId;
+    expect(
+        await f.t.run(async ({ storage }) =>
+            (await storage.get(storageId))?.text(),
+        ),
+    ).toBe(text);
+    expect(capture).toMatchObject({ status: "committed" });
+    expect(capture).not.toHaveProperty("pageDeclarations");
+});
+
+test.each([
+    ["with an author", "Ada Example"],
+    ["without an author", undefined],
+] as const)("an Exa fallback records an unexamined page %s", async (_label, author) => {
+    const f = await sourcesAcquisition();
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    { id: "report", url, text, ...(author ? { author } : {}) },
+                ],
+            }),
+        ),
+    );
+    simulatePublisher(() => new Response(null, { status: 403 }));
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "committed",
+        pageDeclarations: {
+            pageExamined: false,
+            items: author
+                ? [
+                      {
+                          kind: "author",
+                          value: author,
+                          origin: "Exa contents author",
+                      },
+                  ]
+                : [],
+            omittedCount: 0,
+        },
+    });
+});
+
+test("an oversized page declaration is omitted without failing the capture", async () => {
+    const f = await sourcesAcquisition();
+    const oversizedAuthor = "x".repeat(200_000);
+    const page = `<html><head>
+        <link rel="canonical" href="${url}">
+        <meta property="og:site_name" content="Example Media">
+        <meta name="author" content="${oversizedAuthor}">
+    </head><body><article><p>${articleBody}</p><p>${articleBody}</p></article></body></html>`;
+    simulatePublisher(
+        () =>
+            new Response(page, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "committed",
+        pageDeclarations: {
+            pageExamined: true,
+            items: [
+                { kind: "canonical_url", value: url },
+                { kind: "publisher", value: "Example Media" },
+            ],
+            omittedCount: 1,
+        },
+    });
+});
+
+test("a capture stored under the previous reading identity is not reused", async () => {
+    const f = await sourcesAcquisition();
+    const previous = await f.t.run(({ db }) =>
+        db.insert("sourceCaptures", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            preparationId: f.preparationId,
+            executionGeneration: 3,
+            captureKey: "capture-from-previous-reading-identity",
+            requestInputHash: "capture-from-previous-reading-identity",
+            status: "committed",
+            requestedUrl: url,
+            normalizerVersion: "exa-text-v1+qualification-text-v1",
+            createdAt: 1,
+            updatedAt: 1,
+        }),
+    );
+    simulatePublisher(
+        () =>
+            new Response(
+                `<html><body><article><p>${articleBody}</p><p>${articleBody}</p></article></body></html>`,
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+
+    const second = await f.execute();
+
+    assert(second.kind === "success", JSON.stringify(second));
+    const captures = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").collect(),
+    );
+    expect(captures).toHaveLength(2);
+    const fresh = captures.find((capture) => capture._id !== previous);
+    expect(fresh).toMatchObject({ status: "committed" });
+    expect(fresh?.normalizerVersion).toContain(WEB_PAGE_NORMALIZER_VERSION);
+    expect(fresh?.requestInputHash).not.toBe(
+        "capture-from-previous-reading-identity",
+    );
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+});
+
+test("a cleaned direct text stays searchable and citable by offset", async () => {
+    const f = await sourcesAcquisition();
+    simulatePublisher(
+        () =>
+            new Response(
+                `<html><body><article><p>${articleBody}</p><p>${articleBody}</p></article></body></html>`,
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+    const outcome = await f.execute();
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    assert(capture?.storageId);
+    const storageId = capture.storageId;
+    const stored = await f.t.run(async ({ storage }) =>
+        (await storage.get(storageId))?.text(),
+    );
+    assert(stored);
+
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 3,
+            cause: "search-cleaned-text",
+            input: {
+                kind: "search_available_material",
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: capture._id,
+                }),
+                query: "steady demand",
+            },
+        },
+    );
+    const read = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 3,
+    });
+
+    assert(read.kind === "success", JSON.stringify(read));
+    const passages = await f.t.run(({ db }) =>
+        db.query("sourceSearchPassages").collect(),
+    );
+    const mine = passages.filter(
+        (passage) => passage.captureId === capture._id,
+    );
+    expect(mine.length).toBeGreaterThan(0);
+    expect(
+        mine.some((passage) =>
+            passage.quotation.includes("demand remained steady"),
+        ),
+    ).toBe(true);
+    for (const passage of mine)
+        expect(stored.slice(passage.startOffset, passage.endOffset)).toBe(
+            passage.quotation,
+        );
+});
+
 test("framing acquire_document uses Exa only after the publisher returns an unsupported PDF", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const exa = vi.fn(async () =>
@@ -454,7 +745,9 @@ test.each([
 }) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const exa = vi.fn(async () =>
-        Response.json({ results: [{ id: "report", url, text }] }),
+        Response.json({
+            results: [{ id: "report", url, text, publishedDate: "2026-11-17" }],
+        }),
     );
     vi.stubGlobal("fetch", exa);
     const f =
@@ -494,7 +787,6 @@ test.each([
 
 test.each([
     ["missing Exa", "missing_configuration"],
-    ["exhausted grant", "public_context_allowance_exhausted"],
     ["publication hold", "provider_publication_held"],
 ] as const)("framing reports %s when Exa fallback is blocked", async (cause, code) => {
     vi.stubEnv("EXA_API_KEY", cause === "missing Exa" ? "" : "fixture-only");
@@ -502,7 +794,7 @@ test.each([
         throw new Error("Fallback must not dispatch");
     });
     vi.stubGlobal("fetch", exa);
-    const f = await framingPage(cause === "exhausted grant" ? 1 : 2);
+    const f = await framingPage(2);
     simulatePublisher(async () => {
         if (cause === "publication hold")
             await f.t.run(({ db }) =>
@@ -524,8 +816,6 @@ test.each([
 
 test.each([
     "private redirect",
-    "unexpected redirect status",
-    "unknown dispatch",
     "cancelled",
 ] as const)("%s never dispatches Exa", async (cause) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
@@ -540,9 +830,6 @@ test.each([
                 status: 302,
                 headers: { location: "https://127.0.0.1/private" },
             });
-        if (cause === "unknown dispatch") throw new Error("Connection reset");
-        if (cause === "unexpected redirect status")
-            return new Response(null, { status: 304 });
         const mission = await f.t.run(({ db }) => db.get(f.missionId));
         assert(mission?.conversationTurnId);
         await f.client.mutation(api.execution.conversations.stopResponse, {
@@ -560,16 +847,68 @@ test.each([
         {
             stepKey: "reading_direct",
             status: "failed",
-            dispatchOutcome:
-                cause === "unknown dispatch" ? "unknown" : "response_received",
+            dispatchOutcome: "response_received",
             errorCode:
                 cause === "private redirect"
                     ? "source_url_not_public"
-                    : cause === "unexpected redirect status"
-                      ? "source_read_unavailable"
-                      : cause === "cancelled"
-                        ? "publisher_refused"
-                        : "framing_provider_failed",
+                    : "publisher_refused",
+        },
+    ]);
+});
+
+test.each([
+    {
+        cause: "unexpected redirect status",
+        response: () => new Response(null, { status: 304 }),
+        dispatchOutcome: "response_received",
+        errorCode: "source_read_unavailable",
+    },
+    {
+        cause: "connection reset",
+        response: () => {
+            throw Object.assign(new Error("Connection reset"), {
+                code: "ECONNRESET",
+            });
+        },
+        dispatchOutcome: "unknown",
+        errorCode: "source_read_unavailable",
+    },
+    {
+        cause: "redirect without location",
+        response: () => new Response(null, { status: 302 }),
+        dispatchOutcome: "response_received",
+        errorCode: "source_redirect_unavailable",
+    },
+] as const)("$cause after dispatch continues through Exa", async ({
+    response,
+    dispatchOutcome,
+    errorCode,
+}) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(async () =>
+        Response.json({
+            results: [{ id: "report", url, text, publishedDate: "2026-11-17" }],
+        }),
+    );
+    vi.stubGlobal("fetch", exa);
+    const f = await framingPage();
+    simulatePublisher(response);
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome,
+            errorCode,
+        },
+        {
+            stepKey: "reading_exa_fallback",
+            status: "succeeded",
+            dispatchOutcome: "response_received",
         },
     ]);
 });

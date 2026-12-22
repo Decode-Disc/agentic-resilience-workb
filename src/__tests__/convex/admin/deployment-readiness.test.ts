@@ -1,3 +1,4 @@
+import { internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
@@ -301,4 +302,85 @@ test("the internal query returns the full detail for the terminal summary", asyn
             missingVariables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
         }),
     );
+});
+
+const firecrawlSelected = {
+    webPageReader: {
+        fallback: "firecrawl" as const,
+        firecrawlAccess: "automatic" as const,
+    },
+};
+
+async function selectFirecrawl(t: ReturnType<typeof convexTest>) {
+    await t.mutation(internal.deploymentSettings.setForTest, {
+        settings: firecrawlSelected,
+    });
+}
+
+test.each([
+    {
+        label: "a missing key skips it",
+        key: "",
+        paidWorkOff: false,
+        entry: {
+            status: "skipped",
+            cause: "missing_reader_key",
+            missingVariables: ["FIRECRAWL_API_KEY"],
+        },
+    },
+    {
+        label: "a configured key makes it ready",
+        key: "fixture-firecrawl-key",
+        paidWorkOff: false,
+        entry: { status: "ready", cause: null, missingVariables: [] },
+    },
+    {
+        label: "paid work off blocks it",
+        key: "fixture-firecrawl-key",
+        paidWorkOff: true,
+        entry: {
+            status: "blocked",
+            cause: "paid_work_off",
+            missingVariables: [],
+        },
+    },
+])("a selected Firecrawl reader is reported: $label", async (scenario) => {
+    configureSecrets();
+    vi.stubEnv("FIRECRAWL_API_KEY", scenario.key);
+    const { t, admin } = await setupAdmin();
+    await selectFirecrawl(t);
+    if (scenario.paidWorkOff)
+        await t.run(({ db }) =>
+            db.insert("paidWorkControls", {
+                key: "global",
+                enabled: false,
+                updatedAt: 2,
+            }),
+        );
+    const entries = await admin.query(adminReadiness, {});
+    expect(entries.map((e) => e.capability)).toEqual([
+        ...CAPABILITIES,
+        "firecrawl_reader",
+    ]);
+    expect(entries.at(-1)).toMatchObject({
+        ...scenario.entry,
+        variables: ["FIRECRAWL_API_KEY"],
+    });
+    if (!scenario.paidWorkOff)
+        expect(entries.slice(0, -1).map((e) => e.status)).toEqual(
+            CAPABILITIES.map(() => "ready"),
+        );
+});
+
+test("analysts never see the Firecrawl reader", async () => {
+    configureSecrets();
+    vi.stubEnv("FIRECRAWL_API_KEY", "");
+    const t = convexTest(schema, modules);
+    const { analystUserId } = await createVisitors(t);
+    await selectFirecrawl(t);
+    const readiness = await t
+        .withIdentity({ subject: `${analystUserId}|readiness-analyst` })
+        .query(analystReadiness, {});
+    expect(readiness.map((e) => e.capability)).toEqual([...CAPABILITIES]);
+    expect(JSON.stringify(readiness)).not.toMatch(/firecrawl|FIRECRAWL/);
 });

@@ -27,7 +27,11 @@ import {
     readCaptureIndexState,
     storedCaptureDocumentValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
-import { observedDestinationValidator } from "@convex/domain/sourcesContracts";
+import {
+    observedDestinationValidator,
+    observedMetadataSize,
+    pageDeclarationsValidator,
+} from "@convex/domain/sourcesContracts";
 import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
@@ -39,6 +43,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
+    type MutationCtx,
     type QueryCtx,
 } from "./_generated/server";
 import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
@@ -51,11 +56,7 @@ import {
 } from "./domain/sourcePreparationAuthority";
 import { SOURCE_QUALIFICATION_INPUT_POLICY } from "./domain/sourceQualification";
 import { companySnapshotValidator } from "./domain/validators";
-import {
-    EXA_NORMALIZER_VERSION,
-    QUALIFICATION_NORMALIZER_VERSION,
-    SEC_NORMALIZER_VERSION,
-} from "./integrations/evidenceNormalization";
+import { captureNormalizerVersion } from "./integrations/evidenceNormalization";
 
 import {
     CONVEX_MAX_ARRAY_VALUES,
@@ -622,7 +623,7 @@ export const reserveUpload = internalMutation({
             throw executionError("capture_identity_changed");
         const normalizerVersion =
             acquisition?.normalizerVersion ??
-            `${source.origin === "sec" ? SEC_NORMALIZER_VERSION : EXA_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
+            captureNormalizerVersion(source.origin === "sec");
         const requestInputHash =
             acquisition?.pin.target.requestInputHash ??
             sha256Hex(
@@ -941,9 +942,75 @@ export const attachStorage = internalMutation({
     },
 });
 
+/** Appends a capture's date evidence to its source, within the row and result limits. */
+async function appendCaptureDates(
+    ctx: MutationCtx,
+    source: Doc<"sources">,
+    {
+        stored,
+        added,
+        captureId,
+        document,
+    }: {
+        stored: Doc<"sources">["dateEvidence"];
+        added: Doc<"sources">["dateEvidence"];
+        captureId: Id<"sourceCaptures">;
+        document: Doc<"sourceCaptures">["document"];
+    },
+) {
+    const merged = unionDateEvidence(
+        stored,
+        added.map((item) => ({ ...item, captureId })),
+    );
+    const updatedSource = { ...source, dateEvidence: merged };
+    if (
+        merged.length > CONVEX_MAX_ARRAY_VALUES ||
+        getDocumentSize(updatedSource) > CONVEX_MAX_DOCUMENT_BYTES
+    )
+        throw sourcePreparationError("capture_invalid");
+    const metadata = documentMetadata(updatedSource, { document });
+    // The projected document must fit inside any receipt that carries it.
+    if (
+        new TextEncoder().encode(
+            JSON.stringify(modelSourceDocumentMetadata(metadata)),
+        ).byteLength > MAX_OPERATION_RESULT_BYTES
+    )
+        throw sourcePreparationError("operation_result_capacity");
+    if (merged.length !== source.dateEvidence.length)
+        await ctx.db.patch(source._id, { dateEvidence: merged });
+    return metadata;
+}
+
+/** The date requested for a saved document; the capture itself does not change. */
+export const appendPublicationDate = internalMutation({
+    args: {
+        ...captureWriteOwner,
+        captureId: v.id("sourceCaptures"),
+        dateEvidence: dateEvidenceValidator,
+    },
+    returns: documentMetadataValidator,
+    handler: async (ctx, args) => {
+        const capture = await requireCaptureWriter(
+            ctx,
+            await ctx.db.get(args.captureId),
+            args,
+        );
+        const source = await ctx.db.get(capture.sourceId);
+        if (capture.status !== "committed" || source?.runId !== capture.runId)
+            throw sourcePreparationError("capture_identity_changed");
+        return appendCaptureDates(ctx, source, {
+            stored: source.dateEvidence,
+            added: [args.dateEvidence],
+            captureId: capture._id,
+            document: capture.document,
+        });
+    },
+});
+
 export const finalize = internalMutation({
     args: {
         observedDestinations: v.optional(v.array(observedDestinationValidator)),
+        pageDeclarations: v.optional(pageDeclarationsValidator),
         representationCompleteness: v.optional(
             captureRepresentationCompleteness,
         ),
@@ -1029,9 +1096,10 @@ export const finalize = internalMutation({
             throw sourcePreparationError("capture_invalid");
         if (
             (args.observedDestinations?.length ?? 0) > 64 ||
-            getDocumentSize({
-                observedDestinations: args.observedDestinations ?? [],
-            }) > MAX_CAPTURE_OBSERVED_METADATA_BYTES ||
+            observedMetadataSize(
+                args.observedDestinations ?? [],
+                args.pageDeclarations,
+            ) > MAX_CAPTURE_OBSERVED_METADATA_BYTES ||
             !captureDateEvidenceFits(
                 args.dateEvidence,
                 args.displayedDateEvidence,
@@ -1070,28 +1138,12 @@ export const finalize = internalMutation({
             );
             stored = unionDateEvidence(stored, displayed);
         }
-        const merged = unionDateEvidence(
+        const document = await appendCaptureDates(ctx, source, {
             stored,
-            dateEvidence.map((item) => ({ ...item, captureId: capture._id })),
-        );
-        const updatedSource = { ...source, dateEvidence: merged };
-        if (
-            merged.length > CONVEX_MAX_ARRAY_VALUES ||
-            getDocumentSize(updatedSource) > CONVEX_MAX_DOCUMENT_BYTES
-        )
-            throw sourcePreparationError("capture_invalid");
-        const document = documentMetadata(updatedSource, {
+            added: dateEvidence,
+            captureId: capture._id,
             document: args.document,
         });
-        // The projected document must fit inside any receipt that carries it.
-        if (
-            new TextEncoder().encode(
-                JSON.stringify(modelSourceDocumentMetadata(document)),
-            ).byteLength > MAX_OPERATION_RESULT_BYTES
-        )
-            throw sourcePreparationError("operation_result_capacity");
-        if (merged.length !== source.dateEvidence.length)
-            await ctx.db.patch(source._id, { dateEvidence: merged });
         await ctx.db.patch(capture._id, {
             ...metadata,
             status: "committed",

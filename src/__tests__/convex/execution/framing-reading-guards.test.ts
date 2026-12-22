@@ -63,7 +63,7 @@ async function scheduleAcquisition(
     return args;
 }
 
-test("framing cannot admit a direct publisher read of an Exa candidate", async () => {
+test("framing admits a direct publisher read of an Exa candidate", async () => {
     const f = await observedCandidate();
     const args = await scheduleAcquisition(f, f.reference);
     const { requestId } = args;
@@ -75,7 +75,6 @@ test("framing cannot admit a direct publisher read of an Exa candidate", async (
         internal.workbenchPublicContext.forExecution,
         args,
     );
-    const before = await providerReceipts(f);
     await expect(
         f.t.mutation(internal.providerCalls.recordAttempt, {
             runId: f.runId,
@@ -92,8 +91,7 @@ test("framing cannot admit a direct publisher read of an Exa candidate", async (
             status: "started",
             attempt: 1,
         }),
-    ).rejects.toThrow("attempt_identity_conflict");
-    expect(await providerReceipts(f)).toEqual(before);
+    ).resolves.toMatchObject({ shouldExecute: true });
 });
 
 test.each([

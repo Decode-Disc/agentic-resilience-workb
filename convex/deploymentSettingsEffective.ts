@@ -4,16 +4,27 @@ import {
     DEFAULT_PUBLIC_CONTEXT_BUDGET,
     DEFAULT_SOURCES_ENVELOPE,
     DEFAULT_SOURCES_PREPARATION_WINDOW_MINUTES,
+    DEFAULT_WEB_PAGE_READER,
     SOURCES_ENVELOPE_MAX_ACQUISITIONS,
     SOURCES_ENVELOPE_MAX_COUNT,
 } from "./resourcePolicy";
 import { sourcesEnvelopeValidator } from "./sourcesStartSettings";
 import { type Infer, v } from "convex/values";
 
+/** The fallback reader used after the publisher's own page, and the Firecrawl access mode it requests. */
+export const webPageReaderSettingsValidator = v.object({
+    fallback: v.union(v.literal("exa"), v.literal("firecrawl")),
+    firecrawlAccess: v.union(v.literal("basic"), v.literal("automatic")),
+});
+export type WebPageReaderSettings = Infer<
+    typeof webPageReaderSettingsValidator
+>;
+
 export const effectiveSettingsValidator = v.object({
     publicContextBudget: publicContextAllowanceValidator,
     sourcesEnvelope: sourcesEnvelopeValidator,
     sourcesPreparationWindowMinutes: v.number(),
+    webPageReader: webPageReaderSettingsValidator,
 });
 export type EffectiveDeploymentSettings = Infer<
     typeof effectiveSettingsValidator
@@ -23,6 +34,7 @@ export const deploymentSettingsPatchValidator = v.object({
     publicContextBudget: v.optional(publicContextAllowanceValidator),
     sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
     sourcesPreparationWindowMinutes: v.optional(v.number()),
+    webPageReader: v.optional(webPageReaderSettingsValidator),
 });
 export type DeploymentSettingsPatch = Infer<
     typeof deploymentSettingsPatchValidator
@@ -32,6 +44,7 @@ export const deploymentSettingsDefaults: EffectiveDeploymentSettings = {
     publicContextBudget: { ...DEFAULT_PUBLIC_CONTEXT_BUDGET },
     sourcesEnvelope: { ...DEFAULT_SOURCES_ENVELOPE },
     sourcesPreparationWindowMinutes: DEFAULT_SOURCES_PREPARATION_WINDOW_MINUTES,
+    webPageReader: { ...DEFAULT_WEB_PAGE_READER },
 };
 
 function validCount(value: number): boolean {
@@ -108,6 +121,8 @@ export async function readEffectiveDeploymentSettings(
         sourcesPreparationWindowMinutes:
             row?.sourcesPreparationWindowMinutes ??
             deploymentSettingsDefaults.sourcesPreparationWindowMinutes,
+        webPageReader:
+            row?.webPageReader ?? deploymentSettingsDefaults.webPageReader,
         revision: row?.revision ?? 0,
     };
 }

@@ -63,10 +63,15 @@ export type SecReportSource = "sec" | "exa" | "replay";
 
 /** Report headers carry event evidence only for a confirmed filing target. */
 export function secReportSourceForReading(
-    channel: "sec" | "exa" | "direct" | "frozen",
+    channel: "sec" | "exa" | "direct" | "firecrawl" | "frozen",
     entry: import("./documentReadingPlan").ReadingEntry,
 ): SecReportSource | undefined {
-    if (entry !== "sec_filing" || channel === "direct") return undefined;
+    if (
+        entry !== "sec_filing" ||
+        channel === "direct" ||
+        channel === "firecrawl"
+    )
+        return undefined;
     return channel === "frozen" ? "replay" : channel;
 }
 
@@ -106,6 +111,22 @@ const months = [
     "november",
     "december",
 ];
+
+/** Full or usual abbreviated English month name to 01-12. */
+function monthNumber(name: string | undefined) {
+    const written = name?.toLowerCase();
+    const index = months.findIndex(
+        (month) =>
+            month === written ||
+            month.slice(0, 3) === written ||
+            (month === "september" && written === "sept"),
+    );
+    return index < 0 ? undefined : String(index + 1).padStart(2, "0");
+}
+
+function calendarDay(year: string, month: string, day: string) {
+    return `${year}-${month}-${day.padStart(2, "0")}`;
+}
 
 export function parseProviderDate(
     raw: string,
@@ -152,6 +173,31 @@ export function newer(
         : left >= right + 36 * hour;
 }
 
+const zonelessDateTime =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?$/;
+/** `November 23, 2026`, optionally followed by a clock time and a zone abbreviation. */
+const writtenDate =
+    /^([a-z]+)\.? (\d{1,2}), (\d{4})(?:,? (?:at )?(?:(?:0?[1-9]|1[0-2]):[0-5]\d(?::[0-5]\d)? ?[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?: (?![ap]m\b)[a-z]{2,5})?)?$/i;
+
+/**
+ * A date as a page declares it. Forms that name no offset keep only the calendar
+ * day as written, because the instant they mean is unknown.
+ */
+export function pageDateEvidence(
+    raw: string,
+    kind: DateEvidence["kind"],
+    origin: DateEvidence["origin"],
+): DateEvidence | undefined {
+    const written = writtenDate.exec(raw);
+    const month = monthNumber(written?.[1]);
+    const value =
+        written && month
+            ? calendarDay(written[3] ?? "", month, written[2] ?? "")
+            : (zonelessDateTime.exec(raw)?.[1] ?? raw);
+    const date = parseProviderDate(value);
+    return date && { ...date, kind, origin };
+}
+
 /** Extracts only explicit documentary indications from the retained text. */
 export function textDateEvidence(
     text: string,
@@ -182,15 +228,9 @@ export function textDateEvidence(
     for (const form of forms) {
         if (form.kind === "event" && !secReportSource) continue;
         for (const match of text.matchAll(form.pattern)) {
-            const month = months.findIndex(
-                (name) =>
-                    name === match[1]?.toLowerCase() ||
-                    name.slice(0, 3) === match[1]?.toLowerCase() ||
-                    (name === "september" &&
-                        match[1]?.toLowerCase() === "sept"),
-            );
-            if (month < 0) continue;
-            const value = `${match[3]}-${String(month + 1).padStart(2, "0")}-${match[2]?.padStart(2, "0")}`;
+            const month = monthNumber(match[1]);
+            if (!month) continue;
+            const value = calendarDay(match[3] ?? "", month, match[2] ?? "");
             if (parseProviderDate(value)) {
                 const item: DateEvidence = {
                     kind: form.kind,

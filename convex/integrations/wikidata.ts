@@ -12,13 +12,11 @@
  * receive a domain outcome only.
  */
 
+import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
 import { AGGREGATOR_DOMAINS, registrableIdentity } from "./websiteResolver";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
-
-/** Wikimedia asks for a descriptive agent; this is a project identifier, not a contact address. */
-export const WIKIDATA_USER_AGENT = "AgenticResilienceWorkbench/1.0";
 
 export type WikidataWebsiteRank = "preferred" | "normal" | "deprecated";
 
@@ -270,7 +268,7 @@ async function readJson(
         response = await deps.fetch(url, {
             headers: {
                 Accept: "application/json",
-                "User-Agent": deps.userAgent ?? WIKIDATA_USER_AGENT,
+                "User-Agent": deps.userAgent ?? PUBLIC_READER_USER_AGENT,
             },
             ...(deps.signal ? { signal: deps.signal } : {}),
         });

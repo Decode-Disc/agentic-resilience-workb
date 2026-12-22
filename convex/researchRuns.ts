@@ -1,3 +1,4 @@
+import { publicationDateOperation } from "@convex/domain/documentReadingPlan";
 import { readSourcesDecisionRequestId } from "@convex/execution/approvalCore";
 import {
     applyRequestedResearchPause,
@@ -325,6 +326,8 @@ async function projectRun(ctx: QueryCtx, run: Doc<"researchRuns">) {
             q.eq("runId", run._id).eq("status", "failed"),
         )
         .order("desc")
+        // A missed publication date leaves its reading successful: not a failure to report.
+        .filter((q) => q.neq(q.field("operation"), publicationDateOperation))
         .take(5);
     const cutoff = latestFailures.at(-1)?.createdAt;
     const newerFailures = latestFailures
@@ -347,6 +350,9 @@ async function projectRun(ctx: QueryCtx, run: Doc<"researchRuns">) {
                           .eq("createdAt", cutoff),
                   )
                   .order("asc")
+                  .filter((q) =>
+                      q.neq(q.field("operation"), publicationDateOperation),
+                  )
                   .take(5 - newerFailures.length);
     const providerFailures = [...newerFailures, ...cutoffFailures].map(
         (call) => ({

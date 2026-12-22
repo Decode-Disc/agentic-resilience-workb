@@ -15,6 +15,7 @@ import {
     classifyManualSourceIntakeError,
     manualSourceIntakeError,
 } from "./domain/manualSourceIntake";
+import { PUBLIC_READER_USER_AGENT } from "./domain/publicReaderIdentity";
 import { validatePublicSourceUrl } from "./domain/publicSourceUrl";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
 import type { ObserveProviderDispatch } from "./domain/sourcePreparationAuthority";
@@ -437,6 +438,10 @@ export function requestPinnedPublicSource(
     const maxBytes = options?.maxBytes ?? MAX_RESPONSE_BYTES;
     const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const allowPdfBody = options?.allowPdfBody ?? false;
+    const callerHeaders = options?.headers ?? {};
+    const callerSendsUserAgent = Object.keys(callerHeaders).some(
+        (name) => name.toLowerCase() === "user-agent",
+    );
     if (options?.signal?.aborted) return Promise.reject(options.signal.reason);
 
     return new Promise((resolve, reject) => {
@@ -483,9 +488,16 @@ export function requestPinnedPublicSource(
             url,
             {
                 method: "GET",
+                // A one-off agent: the global keep-alive agent pools sockets by
+                // host and port, so a later request pinned to another approved
+                // address could reuse the earlier connection.
+                agent: false,
                 headers: {
                     Accept: "text/html,application/xhtml+xml,application/pdf;q=0.8",
-                    ...options?.headers,
+                    ...(callerSendsUserAgent
+                        ? {}
+                        : { "User-Agent": PUBLIC_READER_USER_AGENT }),
+                    ...callerHeaders,
                     "Accept-Encoding": "identity",
                     Host: url.host,
                 },

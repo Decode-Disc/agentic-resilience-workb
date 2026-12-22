@@ -313,18 +313,14 @@ export function SourceMatrix({
                 <div className={styles.empty}>{empty}</div>
             )}
             <div className={styles.legend}>
-                <span className={styles.legendItem}>
-                    <ReadingGlyph state="full" size={12} />
-                    Full
-                </span>
-                <span className={styles.legendItem}>
-                    <ReadingGlyph state="partial" size={12} />
-                    Partial
-                </span>
-                <span className={styles.legendItem}>
-                    <ReadingGlyph state="unavailable" size={12} />
-                    Unavailable
-                </span>
+                {(["full", "partial", "unknown", "unavailable"] as const).map(
+                    (state) => (
+                        <span key={state} className={styles.legendItem}>
+                            <ReadingGlyph state={state} size={12} />
+                            {readingLabels[state]}
+                        </span>
+                    ),
+                )}
                 <span className={styles.legendItem}>
                     <ClassDistributionBar
                         width={40}

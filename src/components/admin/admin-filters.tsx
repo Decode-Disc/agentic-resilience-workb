@@ -146,6 +146,7 @@ const serviceOptions: ReadonlyArray<FilterOption> = [
     { value: "sec", label: "SEC public filings" },
     { value: "exa", label: "Independent web discovery" },
     { value: "url_metadata", label: "Public URL inspection" },
+    { value: "firecrawl", label: "Firecrawl page reader" },
     { value: "pdf", label: "PDF processing" },
 ];
 

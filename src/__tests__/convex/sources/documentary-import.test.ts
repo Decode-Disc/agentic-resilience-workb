@@ -2,6 +2,7 @@ import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
@@ -383,9 +384,29 @@ test("a retained source rejected after pinning refuses a workbench re-dispatch a
 });
 
 test.each([
-    "reading_direct",
-    "reading_exa_fallback",
-] as const)("a retained import preserves retrieval time from %s", async (stepKey) => {
+    {
+        label: "reading_direct",
+        identity: (requestId: Id<"agentOperationRequests">) =>
+            readingStepIdentity({ requestId }, "reading_direct"),
+    },
+    {
+        label: "reading_exa_fallback",
+        identity: (requestId: Id<"agentOperationRequests">) =>
+            readingStepIdentity({ requestId }, "reading_exa_fallback"),
+    },
+    {
+        // Earlier single Exa reads shared the batch ledger identity.
+        label: "an earlier single Exa read",
+        identity: (requestId: Id<"agentOperationRequests">) => ({
+            service: "exa" as const,
+            operation: "framing_context_read",
+            stepKey: "framing_context_read",
+            operationKey: `workbench:${requestId}:framing_context_read`,
+        }),
+    },
+])("a retained import preserves retrieval time from $label", async ({
+    identity,
+}) => {
     const { t, active, historical, reference, fetch } =
         await seedHistoricalRead();
     const retrievedAt = Date.UTC(2026, 10, 17);
@@ -394,7 +415,7 @@ test.each([
             runId: historical.runId,
             missionId: active.missionId,
             operationRequestId: historical._id,
-            ...readingStepIdentity({ requestId: historical._id }, stepKey),
+            ...identity(historical._id),
             attempt: 1,
             status: "succeeded",
             dispatchOutcome: "response_received",
@@ -415,6 +436,62 @@ test.each([
     assert(outcome.kind === "success", JSON.stringify(outcome));
     expect(JSON.parse(outcome.valueJson).retrievedAt).toBe(retrievedAt);
     expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each([
+    { completeness: "partial" as const, kept: "reading_direct" as const },
+    { completeness: "unknown" as const, kept: "reading_exa_fallback" as const },
+])("a retained import attributes a text read twice to the reader that produced it ($completeness)", async ({
+    completeness,
+    kept,
+}) => {
+    const { t, active, historical, reference } = await seedHistoricalRead();
+    const directAt = Date.UTC(2026, 10, 17);
+    const exaAt = directAt + 1000;
+    await t.run(async ({ db }) => {
+        const request = await db.get(historical._id);
+        assert(request?.outcome?.kind === "success");
+        const value = JSON.parse(request.outcome.valueJson);
+        value.document.acquisitionCompleteness = completeness;
+        await db.patch(historical._id, {
+            outcome: {
+                ...request.outcome,
+                valueJson: JSON.stringify(value),
+            },
+        });
+        for (const [step, completedAt, textCut] of [
+            ["reading_direct", directAt, true],
+            ["reading_exa_fallback", exaAt, undefined],
+        ] as const)
+            await db.insert("providerCalls", {
+                runId: historical.runId,
+                missionId: active.missionId,
+                operationRequestId: historical._id,
+                ...readingStepIdentity({ requestId: historical._id }, step),
+                attempt: 1,
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+                ...(textCut === undefined ? {} : { textCut }),
+                createdAt: completedAt - 100,
+                completedAt,
+            });
+    });
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "import-retained-reading-attribution",
+        input: { kind: "read_in_context", reference },
+    });
+
+    const outcome = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).retrievedAt).toBe(
+        kept === "reading_direct" ? directAt : exaAt,
+    );
 });
 
 test("imports adopted historical public text once without changing its bytes or provenance", async () => {

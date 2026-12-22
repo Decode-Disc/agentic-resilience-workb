@@ -398,6 +398,7 @@ const providerServiceLabels: Record<string, string> = {
     sec: "SEC public filings",
     exa: "Independent web discovery",
     url_metadata: "Public URL inspection",
+    firecrawl: "Firecrawl page reader",
 };
 
 const providerStatusLabels: Record<string, string> = {
@@ -414,6 +415,7 @@ const providerOperationLabels: Record<string, string> = {
     resolve_company_website: "Company website lookup",
     search: "Search",
     inspect_launch_manual_source: "Reference inspection",
+    scrape_page: "Page reading",
 };
 
 const providerErrorLabels: Record<string, string> = {

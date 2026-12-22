@@ -1,6 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter, getEventListeners } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { OutgoingHttpHeaders } from "node:http";
 import type { RequestOptions } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getActiveResourcesInfo } from "node:process";
+import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import { afterEach, assert, describe, expect, test, vi } from "vitest";
 import { pinnedLookup } from "@/__tests__/setup/public-dns";
 
@@ -269,6 +275,139 @@ describe("requestPinnedPublicSource", () => {
         if (clock === "controlled") await vi.advanceTimersByTimeAsync(200);
         expect(destroyRequest).not.toHaveBeenCalled();
         expect(response.destroy).not.toHaveBeenCalled();
+    });
+
+    test("two pinned reads of one host open separate connections instead of reusing a pooled socket", async () => {
+        const actualHttps =
+            await vi.importActual<typeof import("node:https")>("node:https");
+        const fixtureDir = mkdtempSync(join(tmpdir(), "pinned-https-agent-"));
+        execFileSync(
+            "openssl",
+            [
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                join(fixtureDir, "key.pem"),
+                "-out",
+                join(fixtureDir, "cert.pem"),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+            ],
+            { stdio: "ignore" },
+        );
+        const servedFrom: string[] = [];
+        const server = actualHttps.createServer(
+            {
+                key: readFileSync(join(fixtureDir, "key.pem")),
+                cert: readFileSync(join(fixtureDir, "cert.pem")),
+            },
+            (request, response) => {
+                servedFrom.push(request.socket.localAddress ?? "");
+                response.writeHead(200, { "content-type": "text/html" });
+                response.end("<html>pinned</html>");
+            },
+        );
+        try {
+            await new Promise<void>((resolve, reject) => {
+                server.once("error", reject);
+                server.listen(0, "0.0.0.0", resolve);
+            });
+            const address = server.address();
+            assert(address && typeof address === "object");
+            const url = `https://localhost:${address.port}/page`;
+            for (const pinnedAddress of ["127.0.0.1", "127.0.0.2"]) {
+                mockHttpsRequest.mockImplementationOnce(
+                    (target, requestOptions, receive) =>
+                        actualHttps.request(
+                            target,
+                            { ...requestOptions, rejectUnauthorized: false },
+                            receive as unknown as (
+                                response: import("node:http").IncomingMessage,
+                            ) => void,
+                        ),
+                );
+                const response = await requestPinnedPublicSource(
+                    url,
+                    pinnedAddress,
+                );
+                expect(await response.text()).toBe("<html>pinned</html>");
+            }
+            expect(servedFrom).toEqual(["127.0.0.1", "127.0.0.2"]);
+        } finally {
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            rmSync(fixtureDir, { recursive: true, force: true });
+        }
+    });
+
+    test("a response from an address other than the pinned one is refused", async () => {
+        const response = Object.assign(new EventEmitter(), {
+            socket: { remoteAddress: "93.184.216.35" },
+            headers: { "content-type": "text/html" },
+            statusCode: 200,
+            destroy: vi.fn(),
+        });
+        mockHttpsRequest.mockImplementationOnce((_url, _options, receive) =>
+            Object.assign(new EventEmitter(), {
+                destroy: vi.fn(),
+                end: () => receive(response),
+            }),
+        );
+        await expect(
+            requestPinnedPublicSource(
+                "https://example.com/page",
+                "93.184.216.34",
+            ),
+        ).rejects.toThrow(
+            "Source connection did not use the validated address",
+        );
+        expect(response.destroy).toHaveBeenCalledOnce();
+    });
+
+    const userAgentCases: Array<{
+        supplied: Record<string, string> | undefined;
+        expected: string;
+    }> = [
+        { supplied: undefined, expected: PUBLIC_READER_USER_AGENT },
+        {
+            supplied: { "User-Agent": "Research research@example.com" },
+            expected: "Research research@example.com",
+        },
+        {
+            supplied: { "user-agent": "Lowercase research@example.com" },
+            expected: "Lowercase research@example.com",
+        },
+    ];
+    test.each(
+        userAgentCases,
+    )("sends exactly one User-Agent header: $expected", async ({
+        supplied,
+        expected,
+    }) => {
+        const controller = new AbortController();
+        const pending = requestPinnedPublicSource(
+            "https://example.com/page",
+            "93.184.216.34",
+            { headers: supplied, signal: controller.signal },
+        );
+        const headers = mockHttpsRequest.mock.lastCall?.[1]?.headers ?? {};
+        const isHeaderRecord = (
+            value: typeof headers,
+        ): value is OutgoingHttpHeaders => !Array.isArray(value);
+        if (!isHeaderRecord(headers))
+            throw new Error("expected outgoing header record");
+        const userAgentNames = Object.keys(headers).filter(
+            (name) => name.toLowerCase() === "user-agent",
+        );
+        expect(userAgentNames).toHaveLength(1);
+        expect(headers[userAgentNames[0] ?? ""]).toBe(expected);
+        controller.abort(new Error("headers fixture finished"));
+        await expect(pending).rejects.toThrow("headers fixture finished");
     });
 });
 

@@ -21,11 +21,22 @@ export type ReadingStep =
     | "index_lookup"
     | "index_download_on_miss"
     | "sec_filing_read"
-    | "exa_contents"
     | "exa_contents_batch"
-    | AnalystReadingStep;
+    | WebPageReadingStep
+    | typeof publicationDateStep;
 
-export type AnalystReadingStep = "reading_direct" | "reading_exa_fallback";
+/**
+ * A request for the publication date of a page already read. It belongs to no
+ * reading plan: its answer is never the document.
+ */
+export const publicationDateStep = "reading_publication_date";
+export const publicationDateOperation = "read_publication_date";
+
+/** The fallback readers run in this order; the publisher's own page always comes first. */
+export type WebPageReadingStep =
+    | "reading_direct"
+    | "reading_firecrawl"
+    | "reading_exa_fallback";
 export type ReadingTransportStep = Exclude<
     ReadingStep,
     "index_lookup" | "index_download_on_miss"
@@ -41,7 +52,7 @@ type IndexReadingScope =
     | FramingReadingScope
     | Pick<SourcesReadingScope, "captureId">;
 type ReadingLedgerIdentity = {
-    service: "sec" | "exa" | "url_metadata";
+    service: "sec" | "exa" | "url_metadata" | "firecrawl";
     operation: string;
     stepKey: string;
     operationKey: string;
@@ -89,27 +100,36 @@ export function readingPlan(
                 "sec_filing_read",
             ];
         case "exa_search_result":
-            return ["exa_contents"];
+        case "analyst_page":
+            return [
+                "reading_direct",
+                "reading_firecrawl",
+                "reading_exa_fallback",
+            ];
         case "exa_batch":
             return ["exa_contents_batch"];
-        case "analyst_page":
-            return ["reading_direct", "reading_exa_fallback"];
     }
 }
 
 const exaReadOptions = {
     text: { maxCharacters: MAX_EXA_TEXT_CHARACTERS },
 };
+/** Only a freshly fetched copy can know more than the reading already made. */
+const exaDateOptions = { ...exaReadOptions, maxAgeHours: 0 };
 
 // Leave room for JSON escaping and reference metadata in the shared result.
 export const framingContextExcerptCharacters = Math.floor(
     MAX_OPERATION_RESULT_BYTES / (8 * SOURCES_MAX_EVIDENCE_REFERENCES),
 );
 
-export function isAnalystReadingStep(
+export function isWebPageReadingStep(
     step: string | undefined,
-): step is AnalystReadingStep {
-    return step === "reading_direct" || step === "reading_exa_fallback";
+): step is WebPageReadingStep {
+    return (
+        step === "reading_direct" ||
+        step === "reading_firecrawl" ||
+        step === "reading_exa_fallback"
+    );
 }
 
 type SingleReadingStep = Exclude<ReadingTransportStep, "exa_contents_batch">;
@@ -120,11 +140,16 @@ export function readingStepInput(
     target: { urls: string[] },
 ): { urls: string[]; options: typeof exaReadOptions };
 export function readingStepInput(
+    step: typeof publicationDateStep,
+    target: { url: string },
+): { urls: string[]; options: typeof exaDateOptions };
+export function readingStepInput(
     step: SingleReadingStep,
     target: Pick<ReadingTarget, "url" | "sec">,
 ):
     | string
     | { urls: string[]; options: typeof exaReadOptions }
+    | { urls: string[]; options: typeof exaDateOptions }
     | { cik: string; accession: string; url: string }
     | undefined;
 export function readingStepInput(
@@ -141,10 +166,12 @@ export function readingStepInput(
     const { url, sec } = target;
     switch (step) {
         case "reading_direct":
+        case "reading_firecrawl":
             return url;
-        case "exa_contents":
         case "reading_exa_fallback":
             return { urls: [url], options: exaReadOptions };
+        case publicationDateStep:
+            return { urls: [url], options: exaDateOptions };
         case "sec_filing_read":
             return (
                 sec && {
@@ -168,18 +195,27 @@ export const readingTransports = {
         operation: "retrieve_filing_html",
         framingStep: "sec_filing",
     },
-    exa_contents: exaContentsTransport,
-    // Query verifications used this ledger identity before batch reads had their own plan step.
+    // Query verifications and earlier single reads used this ledger identity before batch reads had their own plan step.
     exa_contents_batch: exaContentsTransport,
     reading_direct: {
         service: "url_metadata",
         operation: "retrieve_public_document",
         framingStep: "reading_direct",
     },
+    reading_firecrawl: {
+        service: "firecrawl",
+        operation: "scrape_page",
+        framingStep: "reading_firecrawl",
+    },
     reading_exa_fallback: {
         service: "exa",
         operation: "get_contents",
         framingStep: "reading_exa_fallback",
+    },
+    reading_publication_date: {
+        service: "exa",
+        operation: publicationDateOperation,
+        framingStep: publicationDateStep,
     },
 } as const satisfies Record<
     ReadingTransportStep,
@@ -262,7 +298,11 @@ export function readingStepIdentity(
     if (framing)
         return {
             service: transport.service,
-            operation: "framing_context_read",
+            // Its own operation: it is not one of the lookup's counted readings.
+            operation:
+                step === publicationDateStep
+                    ? publicationDateOperation
+                    : "framing_context_read",
             stepKey: transport.framingStep,
             operationKey: `workbench:${scope.requestId}:${transport.framingStep}`,
         } as const;
@@ -271,7 +311,10 @@ export function readingStepIdentity(
     return {
         service: transport.service,
         operation: transport.operation,
-        stepKey: isAnalystReadingStep(step) ? step : "source_preparation",
+        stepKey:
+            isWebPageReadingStep(step) || step === publicationDateStep
+                ? step
+                : "source_preparation",
         operationKey: `${scope.preparationKey}:step:source_preparation:source:${scope.sourceId}:capture:${scope.captureId}:${transport.operation}:${url}`,
     } as const;
 }
@@ -298,7 +341,7 @@ export function sourcesReadingInputHash(
     url: string,
     captureInputHash: string,
 ) {
-    return isAnalystReadingStep(step)
+    return isWebPageReadingStep(step) || step === publicationDateStep
         ? sha256Hex(
               stableStringify({
                   acquisitionInputHash: captureInputHash,
@@ -319,15 +362,18 @@ export function secReadingUrl(target: ReadingTarget) {
     );
 }
 
+/** The one URL a public web page is read at, however it arrived or was stored. */
+export function webPageReadingUrl(url: string) {
+    return canonicalFramingUrl(url) ?? url;
+}
+
 export function sourcesReadingUrl(
     target: ReadingTarget,
     capture: { resolvedUrl?: string },
 ) {
     return target.entry === "sec_filing"
         ? (capture.resolvedUrl ?? secReadingUrl(target))
-        : target.entry === "analyst_page"
-          ? target.url
-          : canonicalFramingUrl(target.url);
+        : webPageReadingUrl(target.url);
 }
 
 /** Older captures may only have retained the resolved filing URL in their receipt. */
@@ -339,19 +385,26 @@ export function retainedSecReadingUrl(operationKey: string) {
         : operationKey.slice(boundary + marker.length);
 }
 
-/** A publisher that refuses, serves an unsupported type or times out leaves the page readable through Exa. */
+/**
+ * Publisher-side failures that leave the same page readable through Exa.
+ * URL-policy, deadline, cancellation and authority failures never qualify.
+ */
+const exaFallbackErrorCodes = new Set([
+    "publisher_refused",
+    "publisher_unresponsive",
+    "unsupported_representation",
+    "source_redirect_unavailable",
+    "source_read_unavailable",
+]);
+
 export function qualifiesForExaFallback(
     dispatchOutcome: string | undefined,
     errorCode: string | undefined,
 ) {
-    if (errorCode === "publisher_unresponsive")
-        return (
-            dispatchOutcome === "unknown" ||
-            dispatchOutcome === "response_received"
-        );
     return (
-        dispatchOutcome === "response_received" &&
-        (errorCode === "publisher_refused" ||
-            errorCode === "unsupported_representation")
+        (dispatchOutcome === "unknown" ||
+            dispatchOutcome === "response_received") &&
+        errorCode !== undefined &&
+        exaFallbackErrorCodes.has(errorCode)
     );
 }

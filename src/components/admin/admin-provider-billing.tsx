@@ -6,11 +6,19 @@ import { useMutation } from "convex/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { providerCostState } from "@/lib/presentation/admin";
+import {
+    formatProviderCredits,
+    providerCostState,
+} from "@/lib/presentation/admin";
 
 type ProviderCall = Pick<
     Doc<"providerCalls">,
-    "_id" | "billing" | "providerObservation" | "reportedCost" | "status"
+    | "_id"
+    | "billing"
+    | "providerObservation"
+    | "reportedCost"
+    | "status"
+    | "usage"
 >;
 
 /** Accounting can become known while the original response remains incomplete. */
@@ -37,7 +45,9 @@ export function AdminProviderBilling({ call }: { call: ProviderCall }) {
                 ? "Cost unavailable"
                 : cost.kind === "checking"
                   ? "Checking cost…"
-                  : "Cost not recorded";
+                  : cost.kind === "credits"
+                    ? `Cost reported: ${formatProviderCredits(cost.credits)}`
+                    : "Cost not recorded";
     const retryReady = retryAt !== undefined && now >= retryAt;
     const recoverable =
         call.providerObservation &&

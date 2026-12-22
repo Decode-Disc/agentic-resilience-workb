@@ -568,7 +568,13 @@ test("Sources refresh reserves one new provider attempt and preserves the earlie
         provider.mockImplementationOnce(async () =>
             providerFixtureResponse({
                 results: [
-                    { id: source.canonicalUrl, url: source.canonicalUrl, text },
+                    {
+                        id: source.canonicalUrl,
+                        url: source.canonicalUrl,
+                        text,
+                        // Dated, so reading it needs no publication date request.
+                        publishedDate: "2026-11-17",
+                    },
                 ],
                 searchTime: 1,
                 costDollars: { total: 0.01 },
