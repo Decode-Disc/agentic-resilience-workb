@@ -245,6 +245,7 @@ import type * as integrations_showcaseVerifierAdapter from "../integrations/show
 import type * as integrations_sourceEmbeddings from "../integrations/sourceEmbeddings.js";
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
+import type * as integrations_wikidata from "../integrations/wikidata.js";
 import type * as invitations from "../invitations.js";
 import type * as modelConfiguration from "../modelConfiguration.js";
 import type * as modelConfigurationActions from "../modelConfigurationActions.js";
@@ -548,6 +549,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/sourceEmbeddings": typeof integrations_sourceEmbeddings;
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
+  "integrations/wikidata": typeof integrations_wikidata;
   invitations: typeof invitations;
   modelConfiguration: typeof modelConfiguration;
   modelConfigurationActions: typeof modelConfigurationActions;

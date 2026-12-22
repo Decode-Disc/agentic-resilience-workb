@@ -1,12 +1,15 @@
 import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { withWebsiteTimeout } from "@convex/companyResolution";
+import { WEBSITE_RESOLVER_VERSION } from "@convex/integrations/websiteResolver";
+import { COMPANY_WEBSITE_CACHE_TTL_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import { simulateWikidata } from "@/__tests__/setup/wikidata";
 
 const { exaSearch } = vi.hoisted(() => ({ exaSearch: vi.fn() }));
 
@@ -131,6 +134,7 @@ test("search answers from the SEC list alone; the known website is read separate
             websiteUrl: "https://www.cccis.com/",
             websiteUrlSource: "exa",
             websiteResolvedAt: Date.now(),
+            websiteResolverVersion: WEBSITE_RESOLVER_VERSION,
             canonicalizedAt: 1,
         }),
     );
@@ -208,6 +212,7 @@ test("keeps a stale cached website when Exa refresh fails during preflight", asy
     process.env.EXA_API_KEY = "test-key";
     mockSecCompanyIndex();
     exaSearch.mockRejectedValue(new Error("Temporary Exa failure"));
+    simulateWikidata();
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     await t.run((ctx) =>
@@ -274,6 +279,7 @@ test("persists a partial Exa website result on preflight and replays it from the
         searchTime: 19,
         costDollars: { total: 0.001 },
     });
+    simulateWikidata();
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     const session = await createSession(t);
@@ -320,6 +326,497 @@ test("persists a partial Exa website result on preflight and replays it from the
         websiteUrlSource: "exa",
         websiteResolvedAt: expect.any(Number),
     });
+});
+
+test("persists the Wikidata main site and its provider call instead of searching", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/zh-tw/",
+                                  },
+                              },
+                              rank: "normal",
+                              qualifiers: {
+                                  P407: [
+                                      {
+                                          datavalue: {
+                                              value: { id: "Q1860" },
+                                          },
+                                      },
+                                  ],
+                              },
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+    await expect(
+        t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((query) => query.eq(query.field("service"), "wikidata"))
+                .collect(),
+        ),
+    ).resolves.toEqual([
+        expect.objectContaining({
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "succeeded",
+        }),
+    ]);
+    await expect(
+        t.run((ctx) =>
+            ctx.db
+                .query("companies")
+                .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+                .unique(),
+        ),
+    ).resolves.toMatchObject({
+        websiteUrl: "https://www.cccis.com/",
+        websiteUrlSource: "wikidata",
+    });
+});
+
+test("persists the regional official hosts Wikidata lists beside the main website", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.cn/",
+                                  },
+                              },
+                              rank: "normal",
+                          },
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/zh-tw/",
+                                  },
+                              },
+                              rank: "normal",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["cccis.cn"],
+        },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+    await expect(
+        t.run((ctx) =>
+            ctx.db
+                .query("companies")
+                .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+                .unique(),
+        ),
+    ).resolves.toMatchObject({
+        websiteUrl: "https://www.cccis.com/",
+        additionalWebsiteHosts: ["cccis.cn"],
+    });
+    await expect(
+        t.run((ctx) => ctx.db.query("companyPreflights").first()),
+    ).resolves.toMatchObject({
+        companySnapshot: { additionalWebsiteHosts: ["cccis.cn"] },
+    });
+});
+
+test("replaces cached regional hosts when Exa resolves another website", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "valid",
+                url: "https://www.cccis.com/",
+                title: "CCC Intelligent Solutions",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 1,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    await t.run((ctx) =>
+        ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "CCC Intelligent Solutions Holdings Inc.",
+            ticker: "CCCS",
+            exchange: "NASDAQ",
+            websiteUrl: "https://old.example/",
+            websiteUrlSource: "wikidata",
+            additionalWebsiteHosts: ["old.cn"],
+            websiteResolvedAt: Date.now() - 31 * 24 * 60 * 60 * 1_000,
+            websiteResolverVersion: WEBSITE_RESOLVER_VERSION,
+            canonicalizedAt: 1,
+        }),
+    );
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "exa",
+        },
+    });
+    const company = await t.run((ctx) =>
+        ctx.db
+            .query("companies")
+            .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+            .unique(),
+    );
+    expect(company).toMatchObject({ websiteUrl: "https://www.cccis.com/" });
+    expect(company).not.toHaveProperty("additionalWebsiteHosts");
+});
+
+test("does not replay a stale cached website after a failed Wikidata attempt", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "main",
+                url: "https://www.nvidia.com/",
+                title: "NVIDIA",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 1,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const userId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const session = t.withIdentity({ subject: `${userId}|website-enrichment` });
+    await t.run(async (ctx) => {
+        await ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "NVIDIA Corporation",
+            ticker: "NVDA",
+            exchange: "NASDAQ",
+            websiteUrl: "https://nvidia.cn/",
+            websiteUrlSource: "exa",
+            websiteResolvedAt: Date.now(),
+            canonicalizedAt: 1,
+        });
+        await ctx.db.insert("providerCalls", {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey: `company:1818201:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${Math.floor(Date.now() / COMPANY_WEBSITE_CACHE_TTL_MS)}`,
+            status: "failed",
+            attempt: 1,
+            errorCode: "missing",
+            createdAt: Date.now(),
+        });
+    });
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.nvidia.com/",
+            websiteUrlSource: "exa",
+        },
+    });
+    expect(exaSearch).toHaveBeenCalledOnce();
+});
+
+test("resolves a Wikidata website when Exa is not configured", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+});
+
+test("replays a persisted Wikidata answer when its attempt already ran", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "exa",
+                url: "https://exa.example/",
+                title: "CCC",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 1,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+
+    await t.run(async (ctx) => {
+        const company = await ctx.db
+            .query("companies")
+            .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+            .unique();
+        if (!company) throw new Error("Company fixture missing");
+        await ctx.db.patch(company._id, {
+            websiteUrl: "https://www.cccis.com/concurrent",
+            websiteUrlSource: "wikidata",
+            websiteResolvedAt: Date.now() - 31 * 24 * 60 * 60 * 1_000,
+        });
+    });
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: { websiteUrl: "https://www.cccis.com/concurrent" },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+});
+
+test("re-resolves a cached website recorded before the current resolver version", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata((url) =>
+        url.includes("wbgetclaims")
+            ? Response.json({
+                  claims: {
+                      P856: [
+                          {
+                              mainsnak: {
+                                  datavalue: {
+                                      value: "https://www.cccis.com/",
+                                  },
+                              },
+                              rank: "preferred",
+                          },
+                      ],
+                  },
+              })
+            : Response.json({ query: { search: [{ title: "Q1" }] } }),
+    );
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    await t.run((ctx) =>
+        ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "CCC Intelligent Solutions Holdings Inc.",
+            ticker: "CCCS",
+            exchange: "NASDAQ",
+            websiteUrl: "https://old.example/",
+            websiteUrlSource: "exa",
+            websiteResolvedAt: Date.now(),
+            canonicalizedAt: 1,
+        }),
+    );
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: {
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "wikidata",
+        },
+    });
+    expect(exaSearch).not.toHaveBeenCalled();
+});
+
+test("persists a successful Exa result and replays it without a second search", async () => {
+    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
+    process.env.EXA_API_KEY = "test-key";
+    mockSecCompanyIndex();
+    simulateWikidata();
+    exaSearch.mockResolvedValue({
+        results: [
+            {
+                id: "valid",
+                url: "https://www.cccis.com/",
+                title: "CCC Intelligent Solutions",
+                entities: [
+                    {
+                        type: "company",
+                        properties: {
+                            name: "CCC Intelligent Solutions Holdings Inc.",
+                        },
+                    },
+                ],
+            },
+        ],
+        searchTime: 19,
+        costDollars: { total: 0.001 },
+    });
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    const session = await createSession(t);
+
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: { websiteUrl: "https://www.cccis.com/" },
+    });
+    await t.run(async (ctx) => {
+        const company = await ctx.db
+            .query("companies")
+            .withIndex("by_cik", (query) => query.eq("cik", "1818201"))
+            .unique();
+        if (!company) throw new Error("Company fixture missing");
+        await ctx.db.patch(company._id, {
+            websiteResolvedAt: Date.now() - 31 * 24 * 60 * 60 * 1_000,
+        });
+    });
+    await expect(
+        session.action(preflightCompany, { cik: "1818201" }),
+    ).resolves.toMatchObject({
+        company: { websiteUrl: "https://www.cccis.com/" },
+    });
+    expect(exaSearch).toHaveBeenCalledOnce();
+    await expect(
+        t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((query) => query.eq(query.field("service"), "exa"))
+                .collect(),
+        ),
+    ).resolves.toEqual([expect.objectContaining({ status: "succeeded" })]);
 });
 
 test("ignores a website resolver result that arrives after its timeout", async () => {

@@ -102,6 +102,95 @@ describe("pickBestExaCompanyResult", () => {
             }),
         ).toBeUndefined();
     });
+
+    it("does not confirm a regional root over the main site, in either order", () => {
+        const company = { legalName: "NVIDIA Corporation", ticker: "NVDA" };
+        const regional = { url: "https://nvidia.cn/", entityName: "NVIDIA" };
+        const main = { url: "https://www.nvidia.com/", entityName: "NVIDIA" };
+
+        expect(
+            pickBestExaCompanyResult([regional, main], company),
+        ).toBeUndefined();
+        expect(
+            pickBestExaCompanyResult([main, regional], company),
+        ).toBeUndefined();
+    });
+
+    it("does not let a regional root outrank the main site's localized home page", () => {
+        expect(
+            pickBestExaCompanyResult(
+                [
+                    {
+                        url: "https://www.nvidia.com/en-us/",
+                        entityName: "NVIDIA",
+                    },
+                    { url: "https://nvidia.cn/", entityName: "NVIDIA" },
+                ],
+                { legalName: "NVIDIA Corporation", ticker: "NVDA" },
+            ),
+        ).toBeUndefined();
+    });
+
+    it("prefers the shortest path deterministically within one domain", () => {
+        const company = { legalName: "Acme Holdings", ticker: "ACME" };
+        const deep = { url: "https://acme.com/products", entityName: "Acme" };
+        const root = { url: "https://acme.com/", entityName: "Acme" };
+
+        expect(pickBestExaCompanyResult([deep, root], company)).toEqual(root);
+        expect(pickBestExaCompanyResult([root, deep], company)).toEqual(root);
+    });
+
+    it("treats hosts under one multi-part country suffix as distinct registrable domains", () => {
+        const company = { legalName: "Acme Holdings", ticker: "ACME" };
+
+        expect(
+            pickBestExaCompanyResult(
+                [
+                    {
+                        url: "https://alpha.co.uk/",
+                        entityName: "Acme Holdings",
+                    },
+                    { url: "https://beta.co.uk/", entityName: "Acme Holdings" },
+                ],
+                company,
+            ),
+        ).toBeUndefined();
+    });
+
+    it("rejects an IP address candidate", () => {
+        expect(
+            pickBestExaCompanyResult(
+                [{ url: "http://192.168.0.1/", entityName: "Acme Holdings" }],
+                { legalName: "Acme Holdings", ticker: "ACME" },
+            ),
+        ).toBeUndefined();
+    });
+
+    it("prefers the candidate whose domain brand names the company", () => {
+        const company = { legalName: "Mobileye Global Inc.", ticker: "MBLY" };
+
+        expect(
+            pickBestExaCompanyResult(
+                [
+                    { url: "https://mobileye.com/", entityName: "Mobileye" },
+                    {
+                        url: "https://ims.mobileye.com/",
+                        entityName: "Mobileye IMS",
+                    },
+                    { url: "https://waymo.com/", entityName: "Waymo" },
+                    {
+                        url: "https://mobilityglobal.com/",
+                        entityName: "Mobility Global",
+                    },
+                    { url: "https://waze.com/", entityName: "Waze" },
+                ],
+                company,
+            ),
+        ).toEqual({
+            url: "https://mobileye.com/",
+            entityName: "Mobileye",
+        });
+    });
 });
 
 describe("resolveWebsiteUrl", () => {
@@ -195,6 +284,24 @@ describe("resolveWebsiteUrl", () => {
             exaSearch,
             classifyIr: () => undefined,
         });
+
+        expect(result).toBeNull();
+    });
+
+    it("does not confirm an ambiguous Exa result", async () => {
+        const result = await resolveWebsiteUrl(
+            {
+                legalName: "NVIDIA Corporation",
+                ticker: "NVDA",
+            },
+            {
+                exaSearch: async () => [
+                    { url: "https://nvidia.cn/", entityName: "NVIDIA" },
+                    { url: "https://www.nvidia.com/", entityName: "NVIDIA" },
+                ],
+                classifyIr: () => undefined,
+            },
+        );
 
         expect(result).toBeNull();
     });

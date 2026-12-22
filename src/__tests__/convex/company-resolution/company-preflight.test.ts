@@ -13,13 +13,14 @@ import schema from "@convex/schema";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { getFunctionName, makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
     secSubmissions,
     simulatePublisher,
 } from "@/__tests__/setup/framing-publisher";
+import { simulateWikidata } from "@/__tests__/setup/wikidata";
 
 const company = {
     legalName: "CCC Intelligent Solutions Holdings Inc.",
@@ -31,6 +32,10 @@ const company = {
 
 const modules = import.meta.glob("/convex/**/*.ts");
 const originalSecUserAgent = process.env.SEC_USER_AGENT;
+
+beforeEach(() => {
+    simulateWikidata();
+});
 
 afterEach(() => {
     vi.mocked(requestPinnedPublicSource).mockClear();
@@ -613,15 +618,22 @@ test("preflights of the same CIK in the same millisecond retain separate user re
             status: "succeeded",
         },
         {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "failed",
+            errorCode: "missing",
+        },
+        {
             operation: "refresh_filing_index",
             stepKey: "filing_index_preflight",
             status: "succeeded",
         },
     ]);
-    expect(calls[1]?.operationKey).toContain(
+    const secCalls = calls.filter((call) => call.service === "sec");
+    expect(secCalls[1]?.operationKey).toContain(
         `preflight:${secondId}:${company.cik}:${Date.now()}:`,
     );
-    expect(calls[0]?.operationKey).not.toBe(calls[1]?.operationKey);
+    expect(secCalls[0]?.operationKey).not.toBe(secCalls[1]?.operationKey);
 });
 
 test("preflight keeps the company and leaves the index empty on a malformed filing list", async () => {
@@ -656,6 +668,12 @@ test("preflight keeps the company and leaves the index empty on a malformed fili
             status: "failed",
             errorCode: "sec_submissions_malformed",
             httpStatus: 200,
+        },
+        {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "failed",
+            errorCode: "missing",
         },
     ]);
 });
@@ -754,6 +772,12 @@ test.each([
             attempt: 2,
             dispatchOutcome: "response_received",
             httpStatus: 200,
+        },
+        {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            status: "failed",
+            errorCode: "missing",
         },
     ]);
 });

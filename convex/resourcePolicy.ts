@@ -144,6 +144,16 @@ export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
+/**
+ * Buffered untrusted provider JSON bound (bytes) for one Wikidata API response.
+ * Purpose: the CIK search (at most two hits) and the P856-only claims of one
+ * entity, where each claim carries a URL, a rank, an optional P407 qualifier and
+ * references. Unit: UTF-8 bytes of the decoded body. Source: the documented
+ * `query&list=search` and `wbgetclaims` shapes, with headroom for reference
+ * snaks. Exhaustion: typed `response_too_large`; the caller falls back to the
+ * Exa search.
+ */
+export const WIKIDATA_RESPONSE_MAX_BYTES = 64 * 1024;
 
 // Extraction capacities; overflow must remain explicit, never an implied complete reading.
 export const MAX_PDF_PAGES = 400;

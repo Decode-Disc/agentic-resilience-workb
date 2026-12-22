@@ -321,6 +321,11 @@ export type SourceSelectionCompany = {
     legalName: string;
     ticker: string;
     websiteUrl?: string;
+    /**
+     * Normalized hosts of the company's other official websites, as listed by
+     * Wikidata for the same CIK. They carry the same authority as `websiteUrl`.
+     */
+    additionalWebsiteHosts?: ReadonlyArray<string>;
     investorRelationsUrl?: string;
 };
 
@@ -519,6 +524,17 @@ function normalizedHost(value: string): string {
 
 function matchesHost(host: string, registeredHost: string): boolean {
     return host === registeredHost || host.endsWith(`.${registeredHost}`);
+}
+
+/** A stored official host may be a bare host name or a URL; both normalize to a host. */
+function normalizedRegisteredHost(value: string): string {
+    return (
+        normalizedHost(value) ||
+        value
+            .trim()
+            .toLocaleLowerCase("en")
+            .replace(/^www\./, "")
+    );
 }
 
 function registeredHost(
@@ -750,6 +766,13 @@ function authorityTier(
         ? normalizedHost(company.investorRelationsUrl)
         : "";
     if (companyHost && matchesHost(host, companyHost)) {
+        return "company_primary";
+    }
+    if (
+        (company?.additionalWebsiteHosts ?? []).some((additionalHost) =>
+            matchesHost(host, normalizedRegisteredHost(additionalHost)),
+        )
+    ) {
         return "company_primary";
     }
     if (

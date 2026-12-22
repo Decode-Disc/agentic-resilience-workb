@@ -8,7 +8,15 @@ import {
     createSecCompanyResolver,
     secIdentityConfigured,
 } from "@convex/integrations/sec";
-import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
+import {
+    resolveWebsiteUrl,
+    WEBSITE_RESOLVER_VERSION,
+    type WebsiteSource,
+} from "@convex/integrations/websiteResolver";
+import {
+    lookupWikidataWebsite,
+    WIKIDATA_USER_AGENT,
+} from "@convex/integrations/wikidata";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { refreshCompanyFilings } from "@convex/secFilingIndexActions";
 import { getAuthUserId } from "@convex-dev/auth/server";
@@ -20,15 +28,17 @@ import { type ActionCtx, action, internalAction } from "./_generated/server";
 import {
     backfillRunCompanyWebsiteWithResolver,
     type CompanyPreflightResult,
+    type CompanyWebsiteResolution,
     preflightCompanyWithResolver,
     type SecCompanyMatch,
     searchCompaniesWithResolver,
     type WebsiteBackfillResult,
     withWebsiteTimeout,
 } from "./companyResolution";
-import { COMPANY_WEBSITE_CACHE_TTL_MS as WEBSITE_CACHE_TTL_MS } from "./resourcePolicy";
-
-const WEBSITE_RESOLVER_VERSION = "exa-company-website-v1";
+import {
+    COMPANY_WEBSITE_CACHE_TTL_MS as WEBSITE_CACHE_TTL_MS,
+    COMPANY_WEBSITE_TIMEOUT_MS as WEBSITE_TIMEOUT_MS,
+} from "./resourcePolicy";
 
 function createPublicCompanyResolver(ctx: ActionCtx, operationScope: string) {
     const deadlineAt = nodeActionGenerationDeadline(Date.now());
@@ -152,8 +162,14 @@ export const preflight = action({
 const websiteBackfillResultValidator = v.object({
     websiteUrl: v.optional(v.string()),
     websiteUrlSource: v.optional(
-        v.union(v.literal("sec_ir"), v.literal("exa"), v.literal("probe")),
+        v.union(
+            v.literal("sec_ir"),
+            v.literal("wikidata"),
+            v.literal("exa"),
+            v.literal("probe"),
+        ),
     ),
+    additionalWebsiteHosts: v.optional(v.array(v.string())),
 });
 
 type RunCompanyForWebsiteBackfill = {
@@ -175,7 +191,8 @@ const persistRunCompanyWebsiteRef = makeFunctionReference<
         runId: Id<"researchRuns">;
         companyId: Id<"companies">;
         websiteUrl: string;
-        websiteUrlSource?: "sec_ir" | "exa" | "probe";
+        websiteUrlSource?: WebsiteSource;
+        additionalWebsiteHosts?: string[];
     },
     null
 >("companyResolution:persistRunCompanyWebsite");
@@ -206,7 +223,7 @@ export const ensureRunCompanyWebsite = action({
         );
         return backfillRunCompanyWebsiteWithResolver(runCompany, {
             resolveWebsite: (company) =>
-                resolveWebsiteForCompany(ctx, authUserId, company),
+                resolveWebsiteForCompany(ctx, authUserId, company, args.runId),
             persist: async (input): Promise<void> => {
                 await ctx.runMutation(persistRunCompanyWebsiteRef, input);
             },
@@ -214,11 +231,138 @@ export const ensureRunCompanyWebsite = action({
     },
 });
 
+async function settleWikidataFailure(
+    ctx: ActionCtx,
+    operationKey: string,
+    startedAt: number,
+    errorCode: string,
+): Promise<void> {
+    try {
+        await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "failed",
+            attempt: 1,
+            latencyMs: Date.now() - startedAt,
+            errorCode,
+        });
+    } catch {
+        // A terminal provider record from another replay wins.
+    }
+}
+
+/**
+ * One Wikidata step: authorization, provider receipt, bounded lookup and
+ * settlement. Returns a persisted or replayed resolution, or null so the
+ * caller can continue to the Exa search.
+ */
+async function resolveWikidataWebsiteForCompany(
+    ctx: ActionCtx,
+    company: SecCompanyMatch,
+    runId?: Id<"researchRuns">,
+): Promise<CompanyWebsiteResolution | null> {
+    if (
+        !(await ctx.runQuery(
+            internal.runWorkspace.authorizeProvider,
+            runId ? { runId } : {},
+        ))
+    )
+        return null;
+    const operationKey = `company:${company.cik}:resolver:${WEBSITE_RESOLVER_VERSION}:wikidata:window:${Math.floor(Date.now() / WEBSITE_CACHE_TTL_MS)}`;
+    let lease: {
+        providerCallId: Id<"providerCalls">;
+        shouldExecute: boolean;
+    };
+    try {
+        lease = await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            service: "wikidata",
+            operation: "resolve_company_website",
+            operationKey,
+            status: "started",
+            attempt: 1,
+        });
+    } catch {
+        return null;
+    }
+    if (!lease.shouldExecute) {
+        const replayedCache = await ctx.runQuery(
+            internal.companyResolution.getWebsiteCacheByCik,
+            { cik: company.cik },
+        );
+        // A stale entry must not short-circuit the corrected search.
+        if (
+            !replayedCache ||
+            replayedCache.websiteResolverVersion !== WEBSITE_RESOLVER_VERSION
+        )
+            return null;
+        return {
+            url: replayedCache.websiteUrl,
+            source: (replayedCache.websiteUrlSource ??
+                "wikidata") as WebsiteSource,
+            additionalWebsiteHosts: replayedCache.additionalWebsiteHosts,
+        };
+    }
+    const startedAt = Date.now();
+    try {
+        const outcome = await withWebsiteTimeout(
+            lookupWikidataWebsite(company.cik, {
+                fetch: (url, init) => fetch(url, init),
+                userAgent: WIKIDATA_USER_AGENT,
+                signal: AbortSignal.timeout(WEBSITE_TIMEOUT_MS),
+            }),
+        );
+        if (outcome.kind === "resolved") {
+            await ctx.runMutation(
+                internal.companyResolution.persistWebsiteResolution,
+                {
+                    company,
+                    websiteUrl: outcome.url,
+                    websiteUrlSource: "wikidata",
+                    additionalWebsiteHosts: outcome.additionalWebsiteHosts,
+                    providerCallId: lease.providerCallId,
+                    status: "succeeded",
+                    latencyMs: Date.now() - startedAt,
+                    accepted: 1,
+                    rejected: 0,
+                    resolverVersion: WEBSITE_RESOLVER_VERSION,
+                },
+            );
+            return {
+                url: outcome.url,
+                source: "wikidata",
+                additionalWebsiteHosts: outcome.additionalWebsiteHosts,
+            };
+        }
+        await settleWikidataFailure(
+            ctx,
+            operationKey,
+            startedAt,
+            outcome.kind === "failed" ? outcome.errorCode : outcome.kind,
+        );
+        return null;
+    } catch (error) {
+        await settleWikidataFailure(
+            ctx,
+            operationKey,
+            startedAt,
+            error instanceof Error ? error.name : "UnknownProviderError",
+        );
+        return null;
+    }
+}
+
+/**
+ * Resolves the marketing website through one ordered cascade: SEC investor
+ * relations, Wikidata by CIK, then Exa search. Every provider call is recorded
+ * before its I/O, and a failure falls through instead of guessing.
+ */
 async function resolveWebsiteForCompany(
     ctx: ActionCtx,
     authUserId: Id<"users">,
     company: SecCompanyMatch,
-): Promise<{ url: string; source: "sec_ir" | "exa" | "probe" } | null> {
+    runId?: Id<"researchRuns">,
+): Promise<CompanyWebsiteResolution | null> {
     const cache = await ctx.runQuery(
         internal.companyResolution.getWebsiteCacheByCik,
         { cik: company.cik },
@@ -226,20 +370,30 @@ async function resolveWebsiteForCompany(
     const cachedResolution = cache
         ? {
               url: cache.websiteUrl,
-              source: cache.websiteUrlSource ?? ("exa" as const),
+              source: (cache.websiteUrlSource ?? "exa") as WebsiteSource,
+              additionalWebsiteHosts: cache.additionalWebsiteHosts,
           }
         : null;
-    if (
+    const cachedIsCurrent =
         cachedResolution &&
-        (cache?.websiteResolvedAt === undefined ||
-            cache.websiteResolvedAt > Date.now() - WEBSITE_CACHE_TTL_MS)
-    ) {
+        cache?.websiteResolverVersion === WEBSITE_RESOLVER_VERSION &&
+        (cache.websiteResolvedAt === undefined ||
+            cache.websiteResolvedAt > Date.now() - WEBSITE_CACHE_TTL_MS);
+    if (cachedIsCurrent) {
         return cachedResolution;
     }
     const secWebsite = classifyIrAsWebsite(company.investorRelationsUrl);
     if (secWebsite) {
         return { url: secWebsite, source: "sec_ir" };
     }
+
+    const wikidataResolution = await resolveWikidataWebsiteForCompany(
+        ctx,
+        company,
+        runId,
+    );
+    if (wikidataResolution) return wikidataResolution;
+
     const adapter = configuredExaWebsiteSearch();
     if (!adapter) {
         return cachedResolution;
@@ -274,10 +428,13 @@ async function resolveWebsiteForCompany(
             internal.companyResolution.getWebsiteCacheByCik,
             { cik: company.cik },
         );
-        return replayedCache
+        return replayedCache?.websiteResolverVersion ===
+            WEBSITE_RESOLVER_VERSION
             ? {
                   url: replayedCache.websiteUrl,
-                  source: replayedCache.websiteUrlSource ?? ("exa" as const),
+                  source: (replayedCache.websiteUrlSource ??
+                      "exa") as WebsiteSource,
+                  additionalWebsiteHosts: replayedCache.additionalWebsiteHosts,
               }
             : cachedResolution;
     }
@@ -332,6 +489,7 @@ async function resolveWebsiteForCompany(
                 rejected: batch.rejected,
                 searchTime: batch.searchTime,
                 reportedCost: batch.costDollars,
+                resolverVersion: WEBSITE_RESOLVER_VERSION,
             },
         );
         return resolution;

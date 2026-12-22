@@ -39,12 +39,22 @@ export const companySnapshotValidator = v.object({
      */
     websiteUrl: v.optional(v.string()),
     /**
-     * Provenance of the websiteUrl resolution. 'sec_ir' today — Exa and
-     * HEAD-probe sources will be added with the cascade slice.
+     * Provenance of the websiteUrl resolution: the SEC investor-relations
+     * address, Wikidata by CIK, Exa search, or a HEAD probe.
      */
     websiteUrlSource: v.optional(
-        v.union(v.literal("sec_ir"), v.literal("exa"), v.literal("probe")),
+        v.union(
+            v.literal("sec_ir"),
+            v.literal("wikidata"),
+            v.literal("exa"),
+            v.literal("probe"),
+        ),
     ),
+    /**
+     * Normalized hosts of the company's other official websites, listed by
+     * Wikidata for the same CIK. They share `websiteUrl`'s authority.
+     */
+    additionalWebsiteHosts: v.optional(v.array(v.string())),
 });
 
 export const researchRunLifecycleValidator = v.union(

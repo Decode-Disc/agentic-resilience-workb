@@ -6,6 +6,7 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { protectedDiagnosticValidator } from "./operationContracts";
 import { piDispatchLeaseValidator } from "./piSession";
+
 const providerStreamTerminationValidator = v.object({
     kind: v.literal("finished"),
     source: v.literal("stream"),
@@ -36,6 +37,7 @@ export const providerCallsTable = defineTable({
         v.literal("model"),
         v.literal("sec"),
         v.literal("exa"),
+        v.literal("wikidata"),
         v.literal("url_metadata"),
         v.literal("pdf"),
     ),
@@ -153,6 +155,7 @@ export const serviceValidator = v.union(
     v.literal("model"),
     v.literal("sec"),
     v.literal("exa"),
+    v.literal("wikidata"),
     v.literal("url_metadata"),
     v.literal("pdf"),
 );

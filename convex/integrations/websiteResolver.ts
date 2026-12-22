@@ -15,9 +15,17 @@
  *      best candidate via `pickBestExaCompanyResult`.
  *   3. `null` — honest "we could not resolve". The UI renders the building
  *      icon fallback.
+ *
+ * The company-resolution action runs a Wikidata-by-CIK step before this search
+ * stage; this module stays free of provider payloads and owns the Exa pick.
  */
 
-export type WebsiteSource = "sec_ir" | "exa" | "probe";
+import { parse } from "tldts";
+
+/** Bump when the cascade or its selection rules change, so cached websites resolve again. */
+export const WEBSITE_RESOLVER_VERSION = "wikidata-company-website-v3";
+
+export type WebsiteSource = "sec_ir" | "wikidata" | "exa" | "probe";
 
 export type WebsiteResolution = {
     url: string;
@@ -41,7 +49,7 @@ export type ClassifyIrUrl = (
     investorRelationsUrl: string | undefined,
 ) => string | undefined;
 
-const AGGREGATOR_DOMAINS = new Set([
+export const AGGREGATOR_DOMAINS = new Set([
     "wikipedia.org",
     "wikimedia.org",
     "crunchbase.com",
@@ -70,20 +78,35 @@ function parseHostname(url: string): string | null {
     }
 }
 
-function bosslessDomain(hostname: string): string {
-    const parts = hostname.split(".");
-    if (parts.length <= 2) {
-        return hostname;
-    }
-    return parts.slice(-2).join(".");
+/**
+ * Registrable identity of a hostname, shared by aggregator rejection, the Exa
+ * tie ambiguity check and the Wikidata same-brand filter.
+ *
+ * Private suffixes are deliberately not allowed: `nvidia.github.io` is hosted
+ * on GitHub's shared platform, so its registrable owner is `github.io`, not
+ * NVIDIA. IP addresses have no registrable identity and are rejected.
+ */
+export function registrableIdentity(
+    hostname: string,
+): { domain: string; brand: string } | null {
+    const { domain, domainWithoutSuffix } = parse(hostname, {
+        allowPrivateDomains: false,
+    });
+    return domain && domainWithoutSuffix
+        ? { domain, brand: domainWithoutSuffix }
+        : null;
 }
 
 function isAggregator(hostname: string | null): boolean {
     if (!hostname) {
         return true;
     }
-    const root = bosslessDomain(hostname);
-    return AGGREGATOR_DOMAINS.has(root) || AGGREGATOR_DOMAINS.has(hostname);
+    const identity = registrableIdentity(hostname);
+    return (
+        !identity ||
+        AGGREGATOR_DOMAINS.has(identity.domain) ||
+        AGGREGATOR_DOMAINS.has(hostname)
+    );
 }
 
 function pathDepth(url: string): number {
@@ -136,40 +159,83 @@ function scoreCandidate(
         return null;
     }
     const tickerBonus = entityTokens.has(ticker.toLowerCase()) ? 0.05 : 0;
-    const rootPathBonus = pathDepth(candidate.url) === 0 ? 0.02 : 0;
-    return overlapRatio + tickerBonus + rootPathBonus;
+    // No root-path bonus: it made a regional root outrank the main site's
+    // localized home page. Path depth only breaks ties within one domain.
+    return overlapRatio + tickerBonus;
+}
+
+function registrableDomain(url: string): string {
+    const hostname = parseHostname(url);
+    if (!hostname) return "";
+    return registrableIdentity(hostname)?.domain ?? "";
+}
+
+/** Whether the candidate's registrable brand is one of the company's legal-name tokens. */
+function brandMatchesLegalName(
+    url: string,
+    legalNameTokens: Set<string>,
+): boolean {
+    const hostname = parseHostname(url);
+    if (!hostname) return false;
+    const identity = registrableIdentity(hostname);
+    return identity !== null && legalNameTokens.has(identity.brand);
+}
+
+/** Host labels, so an apex domain outranks a product subdomain on an otherwise equal candidate. */
+function hostnameLabelCount(url: string): number {
+    const hostname = parseHostname(url);
+    return hostname ? hostname.split(".").length : Number.POSITIVE_INFINITY;
 }
 
 /**
  * Picks the best Exa candidate for a company's marketing homepage. Scoring
- * balances legal-name/token overlap, ticker hint, and root-path preference,
- * while rejecting aggregator domains outright. Returns `undefined` when no
- * candidate clears a minimum confidence threshold.
+ * balances legal-name/token overlap and the ticker hint, while rejecting
+ * aggregator domains outright. Among equal scores, candidates whose
+ * registrable brand names the company rank above the rest; if those still
+ * span different registrable domains the result is ambiguous and returns
+ * `undefined` instead of letting result order decide. Within one domain the
+ * shortest path wins, then the fewest host labels, then the URL.
  */
 export function pickBestExaCompanyResult(
     candidates: ReadonlyArray<ExaCompanyCandidate>,
     company: { legalName: string; ticker: string },
 ): ExaCompanyCandidate | undefined {
     const legalNameTokens = normalizeForMatch(company.legalName);
-    let best: { candidate: ExaCompanyCandidate; score: number } | undefined;
-    for (const candidate of candidates) {
+    const scored = candidates.flatMap((candidate) => {
         const score = scoreCandidate(
             candidate,
             legalNameTokens,
             company.ticker,
         );
-        if (score === null) {
-            continue;
-        }
-        if (best === undefined || score > best.score) {
-            best = { candidate, score };
-        }
-    }
+        return score === null ? [] : [{ candidate, score }];
+    });
     const MINIMUM_SCORE_THRESHOLD = 0.5;
-    if (best === undefined || best.score < MINIMUM_SCORE_THRESHOLD) {
+    const bestScore = Math.max(
+        Number.NEGATIVE_INFINITY,
+        ...scored.map((entry) => entry.score),
+    );
+    if (bestScore < MINIMUM_SCORE_THRESHOLD) {
         return undefined;
     }
-    return best.candidate;
+    const best = scored.filter((entry) => entry.score === bestScore);
+    const brandMatches = best.filter((entry) =>
+        brandMatchesLegalName(entry.candidate.url, legalNameTokens),
+    );
+    const finalists = brandMatches.length > 0 ? brandMatches : best;
+    const domains = new Set(
+        finalists.map((entry) => registrableDomain(entry.candidate.url)),
+    );
+    if (domains.size > 1) {
+        return undefined;
+    }
+    const [winner] = [...finalists].sort(
+        (left, right) =>
+            pathDepth(left.candidate.url) - pathDepth(right.candidate.url) ||
+            hostnameLabelCount(left.candidate.url) -
+                hostnameLabelCount(right.candidate.url) ||
+            left.candidate.url.localeCompare(right.candidate.url),
+    );
+    return winner?.candidate;
 }
 
 /**
