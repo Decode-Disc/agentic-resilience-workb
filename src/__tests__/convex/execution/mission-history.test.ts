@@ -10,6 +10,10 @@ import { readMissionState } from "@convex/execution/missionHistory";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    documentaryControlFixture,
+    twoRevisionFixture,
+} from "@/__tests__/setup/documentary-control";
+import {
     dispatchHistory,
     seedHistoryMission,
 } from "@/__tests__/setup/execution-history";
@@ -19,6 +23,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import { readHistoryEvent } from "@/__tests__/setup/retained-history";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
+import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
     vi.unstubAllEnvs();
@@ -584,4 +589,316 @@ test("continuation rejects a predecessor pin whose frontier disagrees with its r
             expectedGeneration: 1,
         }),
     ).rejects.toThrow("history_receipt_invalid");
+});
+
+type HistoryTest = Awaited<ReturnType<typeof seedHistoryMission>>["t"];
+type HistoryEntry = {
+    sequence: number;
+    offset: number;
+    totalCharacters: number;
+    content: string;
+};
+type HistoryPage = {
+    history: { entries: HistoryEntry[]; continueCursor: string | null };
+};
+
+/** Reads one immutable history event through the real consult_mission_state operation. */
+async function consultEvent(
+    t: HistoryTest,
+    missionId: Id<"agentMissions">,
+    generation: number,
+    reference: Id<"agentExecutionEvents">,
+    cursor?: string,
+) {
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: generation,
+        cause: "history-executor-bindings",
+        input: {
+            kind: "consult_mission_state",
+            ...(cursor ? { cursor } : { reference }),
+        },
+    });
+    const outcome = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: generation,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    return JSON.parse(outcome.valueJson) as HistoryPage;
+}
+
+/** Reassembles every page of one event, refusing a page that does not continue the document. */
+async function consultWholeEvent(
+    t: HistoryTest,
+    missionId: Id<"agentMissions">,
+    generation: number,
+    reference: Id<"agentExecutionEvents">,
+) {
+    let cursor: string | undefined;
+    let content = "";
+    for (let pages = 0; pages < 16; pages++) {
+        const page = await consultEvent(
+            t,
+            missionId,
+            generation,
+            reference,
+            cursor,
+        );
+        const entry = page.history.entries[0];
+        assert(entry);
+        expect(entry.offset).toBe(content.length);
+        content += entry.content;
+        cursor = page.history.continueCursor ?? undefined;
+        if (!cursor) return content;
+    }
+    throw new Error("history did not finish within its page bound");
+}
+
+/** The stored journal payload, verified against its own hash before it is parsed. */
+async function storedObservation(
+    t: HistoryTest,
+    eventId: Id<"agentExecutionEvents">,
+) {
+    const event = await t.run((ctx) => ctx.db.get(eventId));
+    assert(event?.payload?.state === "complete" && event.payload.json);
+    expect(event.payload.contentHash).toBe(sha256Hex(event.payload.json));
+    return JSON.parse(event.payload.json) as {
+        input: Record<string, unknown>;
+        pin?: unknown;
+        outcome?: unknown;
+        effect?: { pin?: unknown; outcome?: unknown };
+    };
+}
+
+function projectedObservation(content: string) {
+    const document = JSON.parse(content) as {
+        observation?: { state: string; value?: Record<string, unknown> };
+    };
+    assert(document.observation?.state === "complete");
+    return document.observation.value as {
+        input: Record<string, unknown>;
+        pin?: unknown;
+        outcome?: unknown;
+        effect?: { pin?: unknown; outcome?: unknown };
+    };
+}
+
+/** Dispatches a real adjust_framing whose stored input carries executor-bound fields. */
+async function dispatchFramingAdjustment() {
+    const f = await seedWorkbench(true);
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(active);
+    const message = await f.t.run(async (ctx) =>
+        (
+            await ctx.db
+                .query("agentMessageDeliveries")
+                .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
+                .take(64)
+        ).find((row) => row.role === "user"),
+    );
+    assert(message);
+    const content = {
+        scope: "",
+        questions: [
+            {
+                id: "control",
+                shortLabel: "Control",
+                text: "Who controls validation?",
+                rationale: "Inspect the documented workflow.",
+            },
+        ],
+    };
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            cause: "history-executor-bindings",
+            input: {
+                kind: "adjust_framing",
+                messageId: message._id,
+                expectedRevision: 1,
+                eventBasisRequired: true,
+                content,
+                eventBasis: { kind: "none" },
+            },
+        },
+    );
+    const outcome = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const events = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_request_and_kind", (q) =>
+                q.eq("requestId", requestId),
+            )
+            .collect(),
+    );
+    return {
+        ...f,
+        missionId: active.missionId,
+        messageId: message._id,
+        content,
+        requestId,
+        events,
+    };
+}
+
+test("operation history omits pins and executor-bound framing input while the journal keeps them", async () => {
+    const f = await dispatchFramingAdjustment();
+    const completed = f.events.find(
+        (event) => event.kind === "operation_completed",
+    );
+    assert(completed);
+    const storedCompleted = await storedObservation(f.t, completed._id);
+    expect(storedCompleted.pin).toBeDefined();
+    expect(storedCompleted.input).toBeDefined();
+    expect(storedCompleted.outcome).toBeDefined();
+    const projectedCompleted = projectedObservation(
+        await consultWholeEvent(f.t, f.missionId, 1, completed._id),
+    );
+    expect(projectedCompleted).not.toHaveProperty("pin");
+    expect(projectedCompleted.input).toMatchObject({
+        kind: "adjust_framing",
+        messageId: f.messageId,
+    });
+    expect(projectedCompleted.outcome).toEqual(storedCompleted.outcome);
+
+    const applied = f.events.find(
+        (event) => event.kind === "operation_effect_applied",
+    );
+    assert(applied);
+    const storedApplied = await storedObservation(f.t, applied._id);
+    assert(storedApplied.effect);
+    expect(storedApplied.effect.pin).toBeDefined();
+    expect(storedApplied.effect.outcome).toBeDefined();
+    expect(storedApplied.input.expectedRevision).toBe(1);
+    expect(storedApplied.input.eventBasisRequired).toBe(true);
+    const projectedApplied = projectedObservation(
+        await consultWholeEvent(f.t, f.missionId, 1, applied._id),
+    );
+    expect(projectedApplied).not.toHaveProperty("pin");
+    expect(projectedApplied.effect).not.toHaveProperty("pin");
+    expect(projectedApplied.effect?.outcome).toEqual(
+        storedApplied.effect.outcome,
+    );
+    expect(projectedApplied.input).toMatchObject({
+        kind: "adjust_framing",
+        messageId: f.messageId,
+        content: f.content,
+    });
+    expect(projectedApplied.input).not.toHaveProperty("expectedRevision");
+    expect(projectedApplied.input).not.toHaveProperty("eventBasisRequired");
+});
+
+test("qualification history omits executor-bound task and contribution versions", async () => {
+    const f = await twoRevisionFixture();
+    const request = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_input_kind", (q) =>
+                q
+                    .eq("missionId", f.missionId)
+                    .eq("input.kind", "submit_documentary_qualification"),
+            )
+            .order("desc")
+            .first(),
+    );
+    assert(request);
+    const event = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_request_and_kind", (q) =>
+                q.eq("requestId", request._id),
+            )
+            .first(),
+    );
+    assert(event);
+    const stored = await storedObservation(f.t, event._id);
+    expect(stored.pin).toBeDefined();
+    expect(stored.input.expectedTaskId).toBe(f.first.taskId);
+    const storedChanges = stored.input.changes as {
+        contributionId?: string;
+        expectedVersion?: number;
+        contribution?: { statement?: string };
+    }[];
+    const corrected = storedChanges.find(
+        (change) => change.contributionId !== undefined,
+    );
+    assert(corrected?.expectedVersion !== undefined);
+
+    const projected = projectedObservation(
+        await consultWholeEvent(f.t, f.missionId, 4, event._id),
+    );
+    expect(projected).not.toHaveProperty("pin");
+    expect(projected.input).not.toHaveProperty("expectedTaskId");
+    const projectedChanges = projected.input.changes as typeof storedChanges;
+    expect(
+        projectedChanges.every((change) => !("expectedVersion" in change)),
+    ).toBe(true);
+    const projectedCorrection = projectedChanges.find(
+        (change) => change.contributionId === corrected.contributionId,
+    );
+    expect(projectedCorrection?.contribution?.statement).toBe(
+        corrected.contribution?.statement,
+    );
+});
+
+test("a multi-page operation history reassembles to one document with one stable hash and no pin", async () => {
+    const f = await documentaryControlFixture("context");
+    const [change] = f.input.changes;
+    assert(change);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "large-history-record",
+            input: {
+                ...f.input,
+                changes: [
+                    {
+                        ...change,
+                        contribution: {
+                            ...change.contribution,
+                            statement: "Large retained statement. ".repeat(
+                                4_000,
+                            ),
+                        },
+                    },
+                ],
+            },
+        },
+    );
+    const event = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_request_and_kind", (q) =>
+                q.eq("requestId", requestId).eq("kind", "operation_requested"),
+            )
+            .first(),
+    );
+    assert(event);
+    const stored = await storedObservation(f.t, event._id);
+    expect(stored.pin).toBeDefined();
+
+    const whole = await consultWholeEvent(f.t, f.missionId, 4, event._id);
+    expect(whole.length).toBeGreaterThan(MAX_OPERATION_RESULT_BYTES);
+    const projected = projectedObservation(whole);
+    expect(projected).not.toHaveProperty("pin");
+
+    // The production paged reader verifies one content hash across every page.
+    const retained = await readHistoryEvent(f.t, event);
+    expect(retained.json).toBe(whole);
 });

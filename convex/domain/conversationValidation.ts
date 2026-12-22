@@ -27,7 +27,7 @@ export const conversationValidationDefinition: AgentDefinition & {
 } = {
     id: "conversation_validation_v1",
     identity: "workbench",
-    version: 4,
+    version: 5,
     completionTransport: "native_tool",
     contextRendering: "separated_v1",
     executionScope: "conversation",

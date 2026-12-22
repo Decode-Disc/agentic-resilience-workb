@@ -65,3 +65,13 @@ export const operationPinValidator = v.union(
 export const agentOperationSuccessValidator = v.union(
     ...registeredSchemas.map((schema) => schema.success),
 );
+/** Executor-supplied input paths per operation kind, hidden from model-visible history. */
+export const executorInputFields: Readonly<
+    Record<string, readonly (readonly string[])[]>
+> = Object.fromEntries(
+    registeredSchemas.flatMap((schema) =>
+        "executorInputFields" in schema
+            ? Object.entries(schema.executorInputFields)
+            : [],
+    ),
+);

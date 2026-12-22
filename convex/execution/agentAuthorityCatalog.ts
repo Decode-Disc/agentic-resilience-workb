@@ -110,11 +110,11 @@ const executionValidation: Authority = {
 };
 
 export const currentVersions = {
-    workbench_v1: 28,
-    sources_v1: 20,
-    saved_material_inspection_v1: 9,
-    conversation_validation_v1: 4,
-    execution_validation_v1: 4,
+    workbench_v1: 29,
+    sources_v1: 21,
+    saved_material_inspection_v1: 10,
+    conversation_validation_v1: 5,
+    execution_validation_v1: 5,
 } as const;
 
 const authorities: Record<keyof typeof currentVersions, Authority> = {

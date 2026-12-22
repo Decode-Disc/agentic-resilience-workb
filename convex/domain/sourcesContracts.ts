@@ -657,6 +657,13 @@ export const sourcesSchemas = {
         preparationId: v.id("sourceSelectionProposalRebuilds"),
         needListRevision: v.number(),
     }),
+    // Input fields the executor derives for a model call; model-visible history omits them.
+    executorInputFields: {
+        submit_documentary_qualification: [
+            ["expectedTaskId"],
+            ["changes", "expectedVersion"],
+        ],
+    },
     success: commonOperationSuccessValidator,
 };
 export type SourcesOperation = Infer<typeof sourcesOperationValidator>;
