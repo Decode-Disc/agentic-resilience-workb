@@ -146,11 +146,11 @@ describe("pickBestExaCompanyResult", () => {
         expect(
             pickBestExaCompanyResult(
                 [
-                    { url: "https://acme.co.uk/", entityName: "Acme Holdings" },
                     {
-                        url: "https://acme-holdings.co.uk/",
+                        url: "https://alpha.co.uk/",
                         entityName: "Acme Holdings",
                     },
+                    { url: "https://beta.co.uk/", entityName: "Acme Holdings" },
                 ],
                 company,
             ),
@@ -164,6 +164,32 @@ describe("pickBestExaCompanyResult", () => {
                 { legalName: "Acme Holdings", ticker: "ACME" },
             ),
         ).toBeUndefined();
+    });
+
+    it("prefers the candidate whose domain brand names the company", () => {
+        const company = { legalName: "Mobileye Global Inc.", ticker: "MBLY" };
+
+        expect(
+            pickBestExaCompanyResult(
+                [
+                    { url: "https://mobileye.com/", entityName: "Mobileye" },
+                    {
+                        url: "https://ims.mobileye.com/",
+                        entityName: "Mobileye IMS",
+                    },
+                    { url: "https://waymo.com/", entityName: "Waymo" },
+                    {
+                        url: "https://mobilityglobal.com/",
+                        entityName: "Mobility Global",
+                    },
+                    { url: "https://waze.com/", entityName: "Waze" },
+                ],
+                company,
+            ),
+        ).toEqual({
+            url: "https://mobileye.com/",
+            entityName: "Mobileye",
+        });
     });
 });
 

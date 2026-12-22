@@ -170,12 +170,31 @@ function registrableDomain(url: string): string {
     return registrableIdentity(hostname)?.domain ?? "";
 }
 
+/** Whether the candidate's registrable brand is one of the company's legal-name tokens. */
+function brandMatchesLegalName(
+    url: string,
+    legalNameTokens: Set<string>,
+): boolean {
+    const hostname = parseHostname(url);
+    if (!hostname) return false;
+    const identity = registrableIdentity(hostname);
+    return identity !== null && legalNameTokens.has(identity.brand);
+}
+
+/** Host labels, so an apex domain outranks a product subdomain on an otherwise equal candidate. */
+function hostnameLabelCount(url: string): number {
+    const hostname = parseHostname(url);
+    return hostname ? hostname.split(".").length : Number.POSITIVE_INFINITY;
+}
+
 /**
  * Picks the best Exa candidate for a company's marketing homepage. Scoring
  * balances legal-name/token overlap and the ticker hint, while rejecting
- * aggregator domains outright. Equal scores from different registrable
- * domains are ambiguous and return `undefined` instead of letting result
- * order decide; within one domain the shortest path wins, then the URL.
+ * aggregator domains outright. Among equal scores, candidates whose
+ * registrable brand names the company rank above the rest; if those still
+ * span different registrable domains the result is ambiguous and returns
+ * `undefined` instead of letting result order decide. Within one domain the
+ * shortest path wins, then the fewest host labels, then the URL.
  */
 export function pickBestExaCompanyResult(
     candidates: ReadonlyArray<ExaCompanyCandidate>,
@@ -199,15 +218,21 @@ export function pickBestExaCompanyResult(
         return undefined;
     }
     const best = scored.filter((entry) => entry.score === bestScore);
+    const brandMatches = best.filter((entry) =>
+        brandMatchesLegalName(entry.candidate.url, legalNameTokens),
+    );
+    const finalists = brandMatches.length > 0 ? brandMatches : best;
     const domains = new Set(
-        best.map((entry) => registrableDomain(entry.candidate.url)),
+        finalists.map((entry) => registrableDomain(entry.candidate.url)),
     );
     if (domains.size > 1) {
         return undefined;
     }
-    const [winner] = [...best].sort(
+    const [winner] = [...finalists].sort(
         (left, right) =>
             pathDepth(left.candidate.url) - pathDepth(right.candidate.url) ||
+            hostnameLabelCount(left.candidate.url) -
+                hostnameLabelCount(right.candidate.url) ||
             left.candidate.url.localeCompare(right.candidate.url),
     );
     return winner?.candidate;
