@@ -336,6 +336,8 @@ export async function requireFramingProviderAllowance(
     authority: Awaited<ReturnType<typeof requirePublicContextRequest>>,
     operation: "framing_context_search" | "framing_context_read",
     sec: boolean,
+    /** The direct read this fallback continues; it is the same page, already counted. */
+    continuedOperationKey?: string,
 ) {
     if (authority.secWithinMission && sec) return;
     const limit =
@@ -351,12 +353,21 @@ export async function requireFramingProviderAllowance(
             q.eq("runId", authority.run._id).eq("operation", operation),
         )
         .filter((q) =>
-            authority.secWithinMission
-                ? q.neq(q.field("service"), "sec")
-                : q.or(
-                      q.neq(q.field("service"), "sec"),
-                      q.neq(q.field("dispatchOutcome"), "not_dispatched"),
-                  ),
+            q.and(
+                // The fallbacks continue a direct read already counted for this page,
+                // and admission requires that direct receipt, so a page costs one.
+                q.neq(q.field("stepKey"), "reading_exa_fallback"),
+                q.neq(q.field("stepKey"), "reading_firecrawl"),
+                ...(continuedOperationKey
+                    ? [q.neq(q.field("operationKey"), continuedOperationKey)]
+                    : []),
+                authority.secWithinMission
+                    ? q.neq(q.field("service"), "sec")
+                    : q.or(
+                          q.neq(q.field("service"), "sec"),
+                          q.neq(q.field("dispatchOutcome"), "not_dispatched"),
+                      ),
+            ),
         )
         .take(limit);
     if (admitted.length >= limit) throw exhausted();

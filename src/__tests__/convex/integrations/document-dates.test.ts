@@ -8,7 +8,9 @@ import {
     providerDateEvidence,
     textDateEvidence,
 } from "@convex/domain/documentDates";
-import { expect, test } from "vitest";
+import { htmlPublicationEvidence } from "@convex/integrations/evidenceNormalization";
+import { exaPublicationDate } from "@convex/integrations/exa";
+import { assert, expect, test } from "vitest";
 
 test("date reconciliation retains incompatible origins and separates date roles", () => {
     const dates = documentDates([
@@ -245,5 +247,161 @@ test("model evidence keeps date provenance without internal observation identifi
         value: "2026-05-08",
         precision: "day",
         origin: { kind: "sec_field", label: "filingDate", raw: "2026-05-08" },
+    });
+});
+
+const publicationTag = (raw: string) =>
+    htmlPublicationEvidence(
+        `<meta property="article:published_time" content="${raw}">`,
+    );
+
+test.each([
+    ["November 23, 2026, 5:20 PM EST", "2026-11-23"],
+    ["Nov. 23, 2026", "2026-11-23"],
+    ["Sept 3, 2026, 09:05", "2026-09-03"],
+    ["December 1, 2026 12:00 a.m. GMT", "2026-12-01"],
+    ["2026-12-02T11:59:08", "2026-12-02"],
+    ["2026-12-02T23:59", "2026-12-02"],
+])("keeps the written calendar day of the page date %s", (raw, value) => {
+    expect(publicationTag(raw)).toEqual([
+        {
+            kind: "publication",
+            value,
+            precision: "day",
+            origin: {
+                kind: "metadata",
+                label: "article:published_time",
+                raw,
+            },
+        },
+    ]);
+});
+
+test("a page date with a time zone offset stays an instant", () => {
+    expect(publicationTag("2026-12-02T11:59:08-05:00")).toMatchObject([
+        { value: "2026-12-02T11:59:08-05:00", precision: "instant" },
+    ]);
+});
+
+test.each([
+    "February 30, 2026",
+    "February 30, 2026, 5:20 PM EST",
+    "November 23, 2026, 25:00",
+    "November 23, 2026, 13:00 PM",
+    "2026-02-30T11:59:08",
+    "2026-12-02T25:00:00",
+    "03/04/2026",
+    "23 November 2026",
+    "Published November 23, 2026",
+    "November 23, 2026 was a busy day",
+    "Novem 23, 2026",
+])("refuses the unclear or impossible page date %s", (raw) => {
+    expect(publicationTag(raw)).toEqual([]);
+});
+
+test.each([
+    "publisheddate",
+    "PublishedDate",
+])("reads the publication date a page declares in meta name %s", (name) => {
+    const raw = "November 23, 2026, 5:20 PM EST";
+
+    expect(
+        htmlPublicationEvidence(`<meta name="${name}" content="${raw}">`),
+    ).toEqual([
+        {
+            kind: "publication",
+            value: "2026-11-23",
+            precision: "day",
+            origin: { kind: "metadata", label: "publisheddate", raw },
+        },
+    ]);
+});
+
+const jsonLd = (node: unknown) =>
+    `<script type="application/ld+json">${JSON.stringify(node)}</script>`;
+
+test.each([
+    "video",
+    "audio",
+])("an article's embedded %s does not date the article", (property) => {
+    const html = jsonLd({
+        "@type": "NewsArticle",
+        datePublished: "2026-11-23",
+        [property]: {
+            "@type": "MediaObject",
+            datePublished: "2026-11-24",
+        },
+    });
+
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-11-23",
+    ]);
+});
+
+test("a microdata video inside an article does not date the article", () => {
+    const html = `<article itemscope itemtype="https://schema.org/NewsArticle">
+        <meta itemprop="datePublished" content="2026-11-23">
+        <div itemprop="video" itemscope itemtype="https://schema.org/VideoObject">
+            <meta itemprop="datePublished" content="2026-11-24">
+        </div>
+    </article>`;
+
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-11-23",
+    ]);
+});
+
+test.each([
+    [
+        "JSON-LD",
+        jsonLd({ "@type": "VideoObject", datePublished: "2026-11-24" }),
+    ],
+    [
+        "microdata",
+        `<div itemscope itemtype="https://schema.org/VideoObject"><meta itemprop="datePublished" content="2026-11-24"></div>`,
+    ],
+])("a page that is itself a video keeps its %s date", (_form, html) => {
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-11-24",
+    ]);
+});
+
+test.each([
+    "2026-11-08T00:00:00.000Z",
+    "2026-11-08T00:00:00Z",
+    "2026-11-08T00:00+00:00",
+])("keeps only the day of the Exa date %s", (raw) => {
+    expect(exaPublicationDate(raw, "search")).toEqual({
+        kind: "publication",
+        value: "2026-11-08",
+        precision: "day",
+        origin: { kind: "metadata", label: "Exa search publishedDate", raw },
+    });
+});
+
+test.each([
+    "2026-11-08T13:05:00.000Z",
+    "2026-11-08T00:00:00.001Z",
+    "2026-11-07T19:00:00-05:00",
+])("keeps the Exa date %s as an instant", (raw) => {
+    expect(exaPublicationDate(raw, "contents")).toMatchObject({
+        value: raw,
+        precision: "instant",
+    });
+});
+
+test("a date stored as a midnight instant agrees with the same day observed again", () => {
+    const raw = "2026-11-08T00:00:00.000Z";
+    const stored = providerDateEvidence(raw, "publication", {
+        kind: "metadata",
+        label: "Exa search publishedDate",
+        raw,
+    });
+    const observed = exaPublicationDate(raw, "search");
+    assert(stored && observed);
+
+    expect(documentDates([stored, observed]).publication).toMatchObject({
+        status: "known",
+        evidence: [{ precision: "day" }, { precision: "instant" }],
     });
 });

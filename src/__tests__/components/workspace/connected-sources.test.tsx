@@ -893,7 +893,9 @@ test("captured-only row does not imply qualification", () => {
         },
     ]);
     renderSources({ search: { sourcesView: "matrix" } });
-    expect(screen.getByText("Complete capture")).toBeTruthy();
+    expect(
+        within(screen.getByRole("table")).getByText("Complete capture"),
+    ).toBeTruthy();
     expect(screen.getByText("Not retained")).toBeTruthy();
     expect(screen.queryByText("No qualification recorded")).toBeNull();
     expect(screen.queryByText(/nothing usable|0 contributions/)).toBeNull();

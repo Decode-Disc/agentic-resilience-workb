@@ -309,7 +309,14 @@ export const requestBilling = internalMutation({
 });
 
 export function providerLeaseDurationMs(
-    service: "sec" | "exa" | "wikidata" | "url_metadata" | "pdf" | "model",
+    service:
+        | "sec"
+        | "exa"
+        | "wikidata"
+        | "url_metadata"
+        | "pdf"
+        | "model"
+        | "firecrawl",
     operation: string,
     remainingAuthorityMs?: number,
 ): number {
@@ -326,7 +333,9 @@ export function providerLeaseDurationMs(
     }
     if (
         service === "exa" &&
-        (operation === "get_contents" || operation === "framing_context_read")
+        (operation === "get_contents" ||
+            operation === "framing_context_read" ||
+            operation === "read_publication_date")
     ) {
         return PROVIDER_LEASE_MS.exaContents;
     }

@@ -536,8 +536,8 @@ export const sourcesMatrixFilters = [
         options: [
             { id: "any", label: "Any capture" },
             { id: "full", label: "Complete" },
-            { id: "partial", label: "Partial" },
-            { id: "unknown", label: "Completeness unverified" },
+            { id: "partial", label: captureReadingLabels.partial },
+            { id: "unknown", label: captureReadingLabels.unknown },
             { id: "unread", label: "Not captured" },
         ],
     },

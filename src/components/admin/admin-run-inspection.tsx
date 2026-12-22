@@ -31,7 +31,11 @@ import {
     ItemTitle,
 } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatAdminCost } from "@/lib/presentation/admin";
+import {
+    formatAdminCost,
+    formatProviderCredits,
+    providerCostState,
+} from "@/lib/presentation/admin";
 import {
     providerErrorLabel,
     providerOperationLabel,
@@ -72,6 +76,15 @@ function toProviderCallProjection(call: ReceiptDoc): ProviderCall {
         recoveryOfProviderCallId: call.recoveryOfProviderCallId,
         createdAt: call.createdAt,
     };
+}
+
+function reportedCostSuffix(call: ReceiptDoc) {
+    const cost = providerCostState(call);
+    if (cost.kind === "credits")
+        return ` · ${formatProviderCredits(cost.credits)}`;
+    return call.reportedCost !== undefined
+        ? ` · Reported cost ${formatAdminCost(call.reportedCost)}`
+        : "";
 }
 
 /** Read-only dossier history with its provider receipts. */
@@ -199,10 +212,9 @@ export function AdminRunInspection({
                                                                 )}{" "}
                                                                 · Attempt{" "}
                                                                 {call.attempt}
-                                                                {call.reportedCost !==
-                                                                undefined
-                                                                    ? ` · Reported cost ${formatAdminCost(call.reportedCost)}`
-                                                                    : ""}
+                                                                {reportedCostSuffix(
+                                                                    call,
+                                                                )}
                                                             </ItemDescription>
                                                         </ItemContent>
                                                         <ItemActions>

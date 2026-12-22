@@ -40,6 +40,7 @@ export const providerCallsTable = defineTable({
         v.literal("wikidata"),
         v.literal("url_metadata"),
         v.literal("pdf"),
+        v.literal("firecrawl"),
     ),
     operation: v.string(),
     operationKey: v.string(),
@@ -116,6 +117,8 @@ export const providerCallsTable = defineTable({
     ),
     retryable: v.optional(v.boolean()),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
+    /** The direct reader returned a cut text, so the fallback reader may be admitted. */
+    textCut: v.optional(v.boolean()),
     httpStatus: v.optional(v.number()),
     retryAfterAt: v.optional(v.number()),
     recoveryOfProviderCallId: v.optional(v.id("providerCalls")),
@@ -158,6 +161,7 @@ export const serviceValidator = v.union(
     v.literal("wikidata"),
     v.literal("url_metadata"),
     v.literal("pdf"),
+    v.literal("firecrawl"),
 );
 const providerCallStatusValidator = v.union(
     v.literal("started"),
@@ -207,6 +211,7 @@ export const providerAttemptValidator = v.object({
     retryable: v.optional(v.boolean()),
     termination: v.optional(providerStreamTerminationValidator),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
+    textCut: providerCallsTable.validator.fields.textCut,
     httpStatus: v.optional(v.number()),
     retryAfterAt: v.optional(v.number()),
 });

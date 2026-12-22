@@ -2164,7 +2164,7 @@ test("the candidate revision displays the authorized program-level citation with
         await screen.findByRole("dialog", { name: "Cited document" }),
     );
     expect(reader.getByText("Service bulletin")).toBeTruthy();
-    expect(reader.getByText("Partial capture · example.org")).toBeTruthy();
+    expect(reader.getByText("Excerpt only · example.org")).toBeTruthy();
     expect(reader.queryByText("Documents")).toBeNull();
     expect(
         reader

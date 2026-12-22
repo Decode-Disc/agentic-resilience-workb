@@ -7,8 +7,12 @@ import {
 export { SOURCES_PROTOCOL } from "./sourcesScope";
 
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
+import {
+    CONVEX_MAX_ARRAY_VALUES,
+    MAX_CAPTURE_OBSERVED_METADATA_BYTES,
+} from "@convex/resourcePolicy";
 import { sourcesEnvelopeValidator } from "@convex/sourcesStartSettings";
-import { type Infer, v } from "convex/values";
+import { getConvexSize, getDocumentSize, type Infer, v } from "convex/values";
 import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
 import {
     coveragePresetValidator,
@@ -25,6 +29,73 @@ export const observedDestinationValidator = v.object({
     startOffset: v.number(),
     representationHash: v.string(),
 });
+
+const pageDeclarationValidator = v.object({
+    kind: v.union(
+        v.literal("canonical_url"),
+        v.literal("publisher"),
+        v.literal("author"),
+        v.literal("copyright"),
+    ),
+    value: v.string(),
+    origin: v.string(),
+});
+export type PageDeclaration = Infer<typeof pageDeclarationValidator>;
+
+export const pageDeclarationsValidator = v.object({
+    pageExamined: v.boolean(),
+    items: v.array(pageDeclarationValidator),
+    omittedCount: v.number(),
+});
+export type PageDeclarations = Infer<typeof pageDeclarationsValidator>;
+
+type ObservedDestination = Infer<typeof observedDestinationValidator>;
+
+/** Bytes the capture's observed links and page declarations occupy together. */
+export function observedMetadataSize(
+    observedDestinations: ReadonlyArray<ObservedDestination>,
+    pageDeclarations?: PageDeclarations,
+): number {
+    return getDocumentSize({
+        observedDestinations: [...observedDestinations],
+        ...(pageDeclarations ? { pageDeclarations } : {}),
+    });
+}
+
+/**
+ * Keeps whole declarations in their order while they and the observed links fit
+ * the capture metadata bound. A declaration that does not fit is counted as
+ * omitted, never truncated, and never fails the read.
+ *
+ * Convex sizes are additive: an array or object adds its own constant overhead
+ * plus each member, and a number always occupies the same size. Measuring each
+ * declaration once is therefore exact for the final kept list and omitted count.
+ */
+export function boundedPageDeclarations(
+    pageExamined: boolean,
+    declarations: ReadonlyArray<PageDeclaration>,
+    observedDestinations: ReadonlyArray<ObservedDestination>,
+): PageDeclarations {
+    const items: PageDeclaration[] = [];
+    let size = observedMetadataSize(observedDestinations, {
+        pageExamined,
+        items,
+        omittedCount: 0,
+    });
+    for (const declaration of declarations) {
+        if (items.length >= CONVEX_MAX_ARRAY_VALUES) break;
+        const declarationSize = getConvexSize(declaration);
+        if (size + declarationSize > MAX_CAPTURE_OBSERVED_METADATA_BYTES)
+            continue;
+        items.push(declaration);
+        size += declarationSize;
+    }
+    return {
+        pageExamined,
+        items,
+        omittedCount: declarations.length - items.length,
+    };
+}
 
 export const SOURCES_COVERAGE_VERSION = "sources_coverage_v1";
 export const sourcesCoverageVersion = v.literal(SOURCES_COVERAGE_VERSION);

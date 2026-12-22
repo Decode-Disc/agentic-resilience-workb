@@ -1,6 +1,6 @@
 import {
     type DateEvidence,
-    providerDateEvidence,
+    pageDateEvidence,
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
@@ -12,16 +12,27 @@ import {
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
+export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v1";
 export const PDF_NORMALIZER_VERSION = "pdf-fixture-v1";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
+
+/**
+ * The normalizer identity a capture reserves before reading. It names the
+ * reading method that serves the source as a whole; the retrieval version
+ * records which reader actually answered.
+ */
+export function captureNormalizerVersion(isSec: boolean): string {
+    return `${isSec ? SEC_NORMALIZER_VERSION : WEB_PAGE_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
+}
 
 const publicationMetaLabels = new Map([
     ["article:published_time", "article:published_time"],
     ["dcterms.issued", "dcterms.issued"],
     ["dc.issued", "DC.issued"],
+    ["publisheddate", "publisheddate"],
 ]);
 
-/** schema.org properties whose values are other documents (listed items, posts, parts, reviews, comments). */
+/** schema.org properties whose values are other documents (listed items, posts, parts, reviews, comments, embedded media). */
 const containedDocumentProperties = new Set([
     "itemListElement",
     "blogPost",
@@ -30,9 +41,18 @@ const containedDocumentProperties = new Set([
     "review",
     "reviews",
     "comment",
+    "video",
+    "audio",
 ]);
 
-function* jsonLdPublicationDates(text: string): Generator<string> {
+/**
+ * Walks a JSON-LD payload and yields the page's own nodes, skipping documents
+ * contained in the page (listed items, related posts, reviews, comments, media).
+ * `topLevel` marks nodes reached from the root through arrays or `@graph`.
+ */
+export function* pageJsonLdNodes(
+    text: string,
+): Generator<{ node: Record<string, unknown>; topLevel: boolean }> {
     let data: unknown;
     try {
         data = JSON.parse(text);
@@ -40,27 +60,39 @@ function* jsonLdPublicationDates(text: string): Generator<string> {
         return;
     }
 
-    const pending = [data];
+    const pending: Array<{ value: unknown; topLevel: boolean }> = [
+        { value: data, topLevel: true },
+    ];
     while (pending.length > 0) {
-        const node = pending.pop();
-        if (Array.isArray(node)) {
-            for (let index = node.length - 1; index >= 0; index--) {
-                pending.push(node[index]);
+        const next = pending.pop();
+        if (!next) continue;
+        if (Array.isArray(next.value)) {
+            for (let index = next.value.length - 1; index >= 0; index--) {
+                pending.push({
+                    value: next.value[index],
+                    topLevel: next.topLevel,
+                });
             }
-        } else if (node && typeof node === "object") {
-            if (
-                "datePublished" in node &&
-                typeof node.datePublished === "string"
-            ) {
-                yield node.datePublished;
-            }
+        } else if (next.value && typeof next.value === "object") {
+            const node = next.value as Record<string, unknown>;
+            yield { node, topLevel: next.topLevel };
             const entries = Object.entries(node);
             for (let index = entries.length - 1; index >= 0; index--) {
                 const entry = entries[index];
-                if (entry && !containedDocumentProperties.has(entry[0]))
-                    pending.push(entry[1]);
+                if (!entry || containedDocumentProperties.has(entry[0]))
+                    continue;
+                pending.push({
+                    value: entry[1],
+                    topLevel: entry[0] === "@graph" && next.topLevel,
+                });
             }
         }
+    }
+}
+
+function* jsonLdPublicationDates(text: string): Generator<string> {
+    for (const { node } of pageJsonLdNodes(text)) {
+        if (typeof node.datePublished === "string") yield node.datePublished;
     }
 }
 
@@ -69,7 +101,7 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
     const evidence: DateEvidence[] = [];
     const record = (label: string, raw: string | undefined) => {
         if (raw === undefined) return;
-        const date = providerDateEvidence(raw.trim(), "publication", {
+        const date = pageDateEvidence(raw.trim(), "publication", {
             kind: "metadata",
             label,
             raw,

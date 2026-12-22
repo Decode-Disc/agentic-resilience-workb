@@ -67,7 +67,7 @@ async function sourceReading(entry: "exa" | "analyst_url") {
     };
 }
 
-test("Sources rejects a private Exa destination before recording an attempt", async () => {
+test("Sources rejects a private destination before dispatching Exa", async () => {
     const f = await sourceReading("exa");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     pinnedLookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
@@ -88,7 +88,14 @@ test("Sources rejects a private Exa destination before recording an attempt", as
         status: "unavailable",
         failureCode: "source_url_not_public",
     });
-    expect(await providerReceipts(f)).toEqual([]);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: "not_dispatched",
+            errorCode: "source_url_not_public",
+        },
+    ]);
     expect(exa).not.toHaveBeenCalled();
 });
 
@@ -216,4 +223,40 @@ test("a Sources qualification lot admits and retains a direct publisher reading"
             dispatchOutcome: "response_received",
         },
     ]);
+});
+
+test("Sources keeps a cut publisher text when paid work is disabled before the Exa fallback", async () => {
+    const f = await sourceReading("analyst_url");
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(async () =>
+        Response.json({
+            results: [
+                { id: "report", url, text: "The issuer adopted the policy." },
+            ],
+        }),
+    );
+    vi.stubGlobal("fetch", exa);
+    const cutLine =
+        "The issuer said demand remained steady across its main markets and that its order book was healthy at the end of the quarter";
+    simulatePublisher(async () => {
+        await f.t.run(({ db }) =>
+            db.insert("paidWorkControls", {
+                key: "global",
+                enabled: false,
+                updatedAt: Date.now(),
+            }),
+        );
+        return new Response(
+            `<html><body><article><p>A first complete paragraph of the issuer publication.</p><p>${cutLine}</p></article></body></html>`,
+            { headers: { "content-type": "text/html" } },
+        );
+    });
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).representationCompleteness).toBe(
+        "partial",
+    );
+    expect(exa).not.toHaveBeenCalled();
 });

@@ -25,8 +25,8 @@ test("requests metadata-only Exa results", async () => {
                 title: "Independent analysis",
                 publishedAt: Date.parse("2026-06-01T00:00:00.000Z"),
                 publishedDate: {
-                    value: "2026-06-01T00:00:00.000Z",
-                    precision: "instant",
+                    value: "2026-06-01",
+                    precision: "day",
                     kind: "publication",
                     origin: {
                         kind: "metadata",

@@ -1,6 +1,7 @@
 import type { Id } from "./_generated/dataModel";
 import {
     internalMutation,
+    internalQuery,
     mutation,
     query,
     type MutationCtx,
@@ -30,6 +31,7 @@ function changedSettingFields(settings: DeploymentSettingsPatch): string[] {
     if (settings.sourcesEnvelope !== undefined) fields.push("sourcesEnvelope");
     if (settings.sourcesPreparationWindowMinutes !== undefined)
         fields.push("sourcesPreparationWindowMinutes");
+    if (settings.webPageReader !== undefined) fields.push("webPageReader");
     return fields;
 }
 
@@ -63,6 +65,9 @@ async function writeSettings(
                       args.settings.sourcesPreparationWindowMinutes,
               }
             : {}),
+        ...(args.settings.webPageReader
+            ? { webPageReader: args.settings.webPageReader }
+            : {}),
         revision,
         ...(args.updatedByVisitorId
             ? { updatedByVisitorId: args.updatedByVisitorId }
@@ -79,6 +84,7 @@ async function writeSettings(
         sourcesEnvelope: effective.sourcesEnvelope,
         sourcesPreparationWindowMinutes:
             effective.sourcesPreparationWindowMinutes,
+        webPageReader: effective.webPageReader,
     };
 }
 
@@ -106,6 +112,7 @@ export const get = query({
             sourcesEnvelope: effective.sourcesEnvelope,
             sourcesPreparationWindowMinutes:
                 effective.sourcesPreparationWindowMinutes,
+            webPageReader: effective.webPageReader,
             defaults: deploymentSettingsDefaults,
             revision: effective.revision,
             updatedByVisitorId: row?.updatedByVisitorId,
@@ -153,6 +160,22 @@ export const update = mutation({
             occurredAt: Date.now(),
         });
         return written;
+    },
+});
+
+/** Read-only settings view for Node actions that choose a reader at the next page read. */
+export const effectiveForExecution = internalQuery({
+    args: {},
+    returns: effectiveSettingsValidator,
+    handler: async (ctx) => {
+        const effective = await readEffectiveDeploymentSettings(ctx);
+        return {
+            publicContextBudget: effective.publicContextBudget,
+            sourcesEnvelope: effective.sourcesEnvelope,
+            sourcesPreparationWindowMinutes:
+                effective.sourcesPreparationWindowMinutes,
+            webPageReader: effective.webPageReader,
+        };
     },
 });
 

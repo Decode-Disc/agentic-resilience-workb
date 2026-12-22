@@ -1,8 +1,8 @@
+import "@/__tests__/setup/firecrawl";
 import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
-import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { run as runWorker } from "@convex/execution/piWorker";
 import { runPiMission } from "@convex/integrations/piMission";
@@ -16,6 +16,11 @@ import { acquireDocument } from "@convex/sourceCaptureActions";
 import { execute as runSourcesOperation } from "@convex/sourcesMissionActions";
 import type { FunctionArgs } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import {
+    enableFirecrawl,
+    firecrawlKey,
+    firecrawlMock,
+} from "@/__tests__/setup/firecrawl";
 import { providerReceipts } from "@/__tests__/setup/framing-lookup";
 import {
     simulatePublisher,
@@ -26,6 +31,10 @@ import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
+import {
+    killNextRun,
+    registeredHandler,
+} from "@/__tests__/setup/process-death";
 import {
     dispatchSourcesOperation,
     rejectFixtureSource,
@@ -38,14 +47,15 @@ const url = "https://example.org/results";
 const text = "Revenue increased.";
 const contentHash = createHash("sha256").update(text).digest("hex");
 const SECOND = 1000;
+/** Dated, so reading it needs no publication date request. */
+const publishedDate = "2026-11-17";
 const page = () =>
-    new Response(`<p>${text}</p>`, {
-        headers: { "content-type": "text/html" },
-    });
-
-/** The registered action whose handler the Convex scheduler runs. */
-const scheduled = (action: unknown) =>
-    action as { _handler(ctx: ActionCtx, args: unknown): Promise<unknown> };
+    new Response(
+        `<meta property="article:published_time" content="${publishedDate}"><p>${text}</p>`,
+        {
+            headers: { "content-type": "text/html" },
+        },
+    );
 
 restoreTestGlobalsAfterEach();
 afterEach(() => vi.restoreAllMocks());
@@ -57,7 +67,7 @@ async function framedReading(
 ) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.spyOn(scheduled(runWorker), "_handler").mockResolvedValue(null);
+    vi.spyOn(registeredHandler(runWorker), "_handler").mockResolvedValue(null);
     const f = await seed();
     await f.t.run(async ({ db }) => {
         const fixedFramingRevisionId = await db.insert("framingRevisions", {
@@ -192,37 +202,12 @@ async function framedReading(
         expect(await dispatchFixtureOperation(f.t, worker)).toMatchObject({
             kind: "waiting",
         });
-        let dead = !during;
-        const lost = () => new Error("Process died");
-        const alive =
-            <Args extends unknown[], Result>(
-                call: (...args: Args) => Promise<Result>,
-            ) =>
-            (...args: Args) =>
-                dead ? Promise.reject(lost()) : call(...args);
-        during?.(() => {
-            dead = true;
-            throw lost();
-        });
-        const reader = scheduled(acquireDocument);
-        const read = reader._handler;
-        vi.spyOn(reader, "_handler").mockImplementationOnce((ctx, args) =>
-            read(
-                {
-                    ...ctx,
-                    runQuery: alive(ctx.runQuery) as typeof ctx.runQuery,
-                    runMutation: alive(
-                        ctx.runMutation,
-                    ) as typeof ctx.runMutation,
-                },
-                args,
-            ),
-        );
+        const lost = killNextRun(acquireDocument, during);
         const reported = vi.spyOn(console, "error").mockReturnValue();
         await elapse(0);
         expect(reported).toHaveBeenCalledWith(
             expect.stringContaining("acquireDocument"),
-            lost(),
+            lost,
         );
         reported.mockRestore();
         /** What the mission's worker observes at its next check. */
@@ -250,7 +235,7 @@ async function framedReading(
 /** Exa refuses the given number of reads, then returns the page. */
 function exaAfter(failures: number, failure: () => Promise<Response>) {
     const exa = vi.fn(async (_url?: string, _init?: RequestInit) =>
-        Response.json({ results: [{ id: "page", url, text }] }),
+        Response.json({ results: [{ id: "page", url, text, publishedDate }] }),
     );
     if (failures === Number.POSITIVE_INFINITY) exa.mockImplementation(failure);
     else for (let i = 0; i < failures; i++) exa.mockImplementationOnce(failure);
@@ -502,7 +487,9 @@ test("resuming research retries every document that failed", async () => {
     await dispatchSourcesOperation(f.t, { requestId, expectedGeneration: 3 });
     exa.mockImplementation(async (_url?: string, init?: RequestInit) => {
         const [read] = JSON.parse(String(init?.body)).urls;
-        return Response.json({ results: [{ id: read, url: read, text }] });
+        return Response.json({
+            results: [{ id: read, url: read, text, publishedDate }],
+        });
     });
 
     const outcomes = await f.pauseAndResume();
@@ -721,9 +708,10 @@ test("a search whose process dies stops holding the mission and is not repeated"
         },
     );
     await dispatchFixtureOperation(f.t, { requestId, ...scope });
-    vi.spyOn(scheduled(runSourcesOperation), "_handler").mockRejectedValueOnce(
-        new Error("Process died"),
-    );
+    vi.spyOn(
+        registeredHandler(runSourcesOperation),
+        "_handler",
+    ).mockRejectedValueOnce(new Error("Process died"));
     const reported = vi.spyOn(console, "error").mockReturnValue();
     await f.elapse(0);
     expect(reported).toHaveBeenCalledTimes(1);
@@ -831,11 +819,16 @@ async function pageShowingLink() {
 test("resuming research reads a failed link again after the reading that showed it expires", async () => {
     const f = await pageShowingLink();
     const exa = exaAfter(2, serviceUnavailable);
+    simulatePublisher((target) =>
+        target === f.linked ? new Response(null, { status: 403 }) : page(),
+    );
     expect(
         await dispatchSourcesOperation(f.t, await f.requestLink("read-link")),
     ).toMatchObject({ kind: "unavailable" });
     exa.mockImplementation(async () =>
-        Response.json({ results: [{ id: "annex", url: f.linked, text }] }),
+        Response.json({
+            results: [{ id: "annex", url: f.linked, text, publishedDate }],
+        }),
     );
 
     const [result, ...others] = await f.pauseAndResume();
@@ -860,7 +853,12 @@ test("an agent asking again for a link whose reading was lost gets the document 
     const f = await pageShowingLink();
     const exa = exaAfter(0, serviceUnavailable);
     exa.mockImplementation(async () =>
-        Response.json({ results: [{ id: "annex", url: f.linked, text }] }),
+        Response.json({
+            results: [{ id: "annex", url: f.linked, text, publishedDate }],
+        }),
+    );
+    simulatePublisher((target) =>
+        target === f.linked ? new Response(null, { status: 403 }) : page(),
     );
     await f.requestLink("read-link");
     const check = await f.readUntilProcessDies((die) =>
@@ -1046,4 +1044,217 @@ test.each([
 
     expect(await steps()).toEqual(after);
     expect(exa).toHaveBeenCalledTimes(stopped === "Exa" ? 1 : 0);
+});
+
+test("resuming research continues with Exa after a cut publisher read without reading the publisher again", async () => {
+    const f = await framedReading();
+    const exa = exaAfter(0, serviceUnavailable);
+    const cutText = `The issuer said demand remained steady across its main markets and that its order book was healthy at the end of the quarter`;
+    const hold = () =>
+        f.t.run(({ db }) =>
+            db.insert("piPublication", { key: "workers", held: true }),
+        );
+    simulatePublisher(async () => {
+        await hold();
+        return new Response(`<p>${cutText}</p>`, {
+            headers: { "content-type": "text/html" },
+        });
+    });
+    expect(await f.execute()).toEqual({
+        kind: "unavailable",
+        code: "provider_publication_held",
+    });
+    expect(await providerReceipts(f)).toMatchObject([
+        { stepKey: "reading_direct", status: "succeeded", textCut: true },
+    ]);
+    await f.t.run(async ({ db }) => {
+        const held = await db.query("piPublication").unique();
+        if (held) await db.delete(held._id);
+    });
+
+    const [result, ...others] = await f.pauseAndResume();
+
+    expect(others).toEqual([]);
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(await providerReceipts(f)).toMatchObject([
+        { stepKey: "reading_direct", status: "succeeded" },
+        { stepKey: "reading_exa_fallback", status: "succeeded" },
+    ]);
+});
+
+test("a process that dies while asking for the date leaves the document saved and never asks again", async () => {
+    const f = await framedReading();
+    const exa = exaAfter(0, serviceUnavailable);
+    simulatePublisher(
+        () =>
+            new Response(`<p>${text}</p>`, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+    const check = await f.readUntilProcessDies((die) =>
+        exa.mockImplementationOnce(die),
+    );
+    await check();
+
+    await f.work(IO_PROVIDER_LEASE_MS.exaContents);
+    await f.pauseAndResume(IO_PROVIDER_LEASE_MS.exaContents);
+
+    expect(await f.reading()).toBe("full");
+    const saved = await f.t.run(async ({ db }) => ({
+        captures: await db.query("sourceCaptures").collect(),
+        preparation: await db.get(f.preparationId),
+    }));
+    expect(saved.captures).toMatchObject([
+        { status: "committed", contentHash },
+    ]);
+    expect(saved.preparation?.sourcesMission).toMatchObject({
+        acquisitions: 1,
+        captureIds: [saved.captures[0]?._id],
+    });
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(
+        (await providerReceipts(f)).map(({ stepKey }) => stepKey),
+    ).toStrictEqual(["reading_direct", "reading_publication_date"]);
+});
+
+test("an analyst who cancels research while the date is asked for keeps the saved document, undated", async () => {
+    const f = await framedReading();
+    const exa = exaAfter(0, serviceUnavailable);
+    exa.mockImplementationOnce(async () => {
+        await f.analyst.mutation(api.workflowControls.cancel, {
+            runId: f.runId,
+        });
+        return Response.json({
+            results: [{ id: "page", url, text, publishedDate }],
+        });
+    });
+    simulatePublisher(
+        () =>
+            new Response(`<p>${text}</p>`, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+    await f.execute();
+
+    expect(exa).toHaveBeenCalledTimes(1);
+    const saved = await f.t.run(async ({ db }) => ({
+        captures: await db.query("sourceCaptures").collect(),
+        source: await db.get(f.sourceId),
+    }));
+    expect(saved.captures).toMatchObject([
+        { status: "committed", contentHash },
+    ]);
+    expect(saved.source?.dateEvidence).toEqual([]);
+});
+
+test("a SEC filing without a publication date asks Exa for none", async () => {
+    const f = await framedReading(seedSecFilingAcquisition);
+    const exa = exaAfter(0, serviceUnavailable);
+    simulatePublisher(
+        () =>
+            new Response(`<p>${text}</p>`, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+    expect(await f.execute()).toMatchObject({ kind: "success" });
+
+    expect(exa).not.toHaveBeenCalled();
+    expect(
+        (await providerReceipts(f)).map(({ stepKey }) => stepKey),
+    ).not.toContain("reading_publication_date");
+});
+
+/** The publisher refuses and Firecrawl is the next reader before Exa. */
+async function firecrawlReading(
+    publisher = () => new Response(null, { status: 403 }),
+) {
+    const f = await framedReading();
+    vi.stubEnv("FIRECRAWL_API_KEY", firecrawlKey);
+    await enableFirecrawl(f);
+    simulatePublisher(publisher);
+    const exa = exaAfter(0, serviceUnavailable);
+    return { ...f, exa };
+}
+
+const firecrawlArticle = "Firecrawl read the whole article.";
+const firecrawlSucceeds = () =>
+    firecrawlMock.scrape.mockResolvedValue({
+        rawHtml: `<meta property="article:published_time" content="${publishedDate}"><p>${firecrawlArticle}</p>`,
+        metadata: { statusCode: 200, contentType: "text/html", url },
+    });
+
+/** The publisher's text, cut off before the article ends. */
+const cutPublisherPage = () =>
+    new Response(
+        `<meta property="article:published_time" content="${publishedDate}"><article><p>${"The issuer said demand remained steady. ".repeat(12)}</p><p>Management repeated its earlier guidance and declined to comment</p></article>`,
+        { headers: { "content-type": "text/html" } },
+    );
+
+async function savedDocument(f: Awaited<ReturnType<typeof framedReading>>) {
+    return f.t.run(async ({ db, storage }) => {
+        const captures = await db
+            .query("sourceCaptures")
+            .filter((q) => q.eq(q.field("status"), "committed"))
+            .collect();
+        assert(captures.length === 1 && captures[0]?.storageId);
+        return (await storage.get(captures[0].storageId))?.text();
+    });
+}
+
+test.each([
+    ["a refused publisher", undefined],
+    ["a cut publisher text", cutPublisherPage],
+] as const)("a process that dies during Firecrawl after %s is followed by Exa, not Firecrawl", async (_label, publisher) => {
+    const f = await firecrawlReading(publisher);
+    const check = await f.readUntilProcessDies((die) =>
+        firecrawlMock.scrape.mockImplementationOnce(die),
+    );
+    expect(await check()).toEqual(lostReading);
+
+    expect(await f.work(IO_PROVIDER_LEASE_MS.exaContents)).toMatchObject([
+        { kind: "success" },
+    ]);
+
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(firecrawlMock.scrape).toHaveBeenCalledTimes(1);
+    expect(f.exa).toHaveBeenCalledTimes(1);
+    expect(await savedDocument(f)).toBe(text);
+});
+
+test("resuming research after Firecrawl and Exa failed repeats Exa alone", async () => {
+    const f = await firecrawlReading();
+    f.exa
+        .mockImplementationOnce(serviceUnavailable)
+        .mockImplementationOnce(serviceUnavailable);
+    firecrawlMock.scrape.mockRejectedValue(
+        new firecrawlMock.SdkError("unavailable", 500),
+    );
+    expect(await f.execute()).toMatchObject({ kind: "unavailable" });
+
+    expect(await f.pauseAndResume()).toMatchObject([{ kind: "success" }]);
+
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(firecrawlMock.scrape).toHaveBeenCalledTimes(1);
+    expect(f.exa).toHaveBeenCalledTimes(3);
+    expect(await savedDocument(f)).toBe(text);
+});
+
+test("an uncut Firecrawl read is never repeated after a resume", async () => {
+    const f = await firecrawlReading();
+    firecrawlSucceeds();
+    const first = await f.execute();
+    assert(first?.kind === "success", JSON.stringify(first));
+
+    expect(await f.pauseAndResume()).toEqual([]);
+    expect(await f.read("agent-asks-again")).toEqual(first);
+
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(firecrawlMock.scrape).toHaveBeenCalledTimes(1);
+    expect(f.exa).not.toHaveBeenCalled();
+    expect(await savedDocument(f)).toBe(firecrawlArticle);
 });

@@ -156,13 +156,18 @@ export async function retainedDocumentRoot(
         secForm: access.source?.secForm,
         dateEvidence,
     });
-    let retrievedAt: number | undefined;
-    for (const step of [
+    const readingSteps = [
         "reading_exa_fallback",
+        "reading_firecrawl",
         "reading_direct",
-        "exa_contents",
+        "exa_contents_batch",
         "sec_filing_read",
-    ] as const) {
+    ] as const;
+    const succeededReceipts = new Map<
+        (typeof readingSteps)[number],
+        Doc<"providerCalls">
+    >();
+    for (const step of readingSteps) {
         const identity = readingStepIdentity({ requestId: root._id }, step);
         const receipt = await ctx.db
             .query("providerCalls")
@@ -175,11 +180,37 @@ export async function retainedDocumentRoot(
             receipt.operationRequestId === root._id &&
             receipt.operation === identity.operation &&
             receipt.completedAt !== undefined
-        ) {
-            retrievedAt = receipt.completedAt;
-            break;
-        }
+        )
+            succeededReceipts.set(step, receipt);
     }
+    // The completeness of the kept text narrows its reader: only Exa yields
+    // "unknown", an uncut page's own HTML yields "complete", and a kept cut
+    // text is "partial" for the last reader that succeeded.
+    const attributionOrder =
+        record.acquisitionCompleteness === "unknown" &&
+        succeededReceipts.has("reading_exa_fallback")
+            ? ([
+                  "reading_exa_fallback",
+                  "reading_firecrawl",
+                  "reading_direct",
+              ] as const)
+            : record.acquisitionCompleteness === "complete" &&
+                succeededReceipts.has("reading_firecrawl")
+              ? ([
+                    "reading_firecrawl",
+                    "reading_direct",
+                    "reading_exa_fallback",
+                ] as const)
+              : record.acquisitionCompleteness === "partial"
+                ? ([
+                      "reading_direct",
+                      "reading_firecrawl",
+                      "reading_exa_fallback",
+                  ] as const)
+                : readingSteps;
+    const retrievedAt = attributionOrder
+        .map((step) => succeededReceipts.get(step)?.completedAt)
+        .find((completedAt) => completedAt !== undefined);
     return {
         rootOperationId: root._id,
         canonicalUrl,
@@ -539,9 +570,11 @@ async function documentaryCaptureSelection(
     const source = await ctx.db.get(capture.sourceId);
     if (source?.runId !== frame.run._id)
         throw executionError("capture_identity_conflict");
+    // Page declarations stay with the evidence owner; model-visible material never carries them.
+    const { pageDeclarations: _pageDeclarations, ...captureValue } = capture;
     return {
         capture: {
-            ...capture,
+            ...captureValue,
             contentHash: capture.contentHash,
             document: documentMetadata(source, capture),
             representationCompleteness:

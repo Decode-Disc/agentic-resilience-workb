@@ -30,6 +30,7 @@ import {
 import {
     adminRecentSpend,
     formatAdminCost,
+    formatProviderCredits,
     providerCostState,
 } from "@/lib/presentation/admin";
 import {
@@ -44,7 +45,10 @@ type ProviderCall = FunctionReturnType<
 >["providerCalls"][number];
 
 const COST_CELL: Record<
-    Exclude<ReturnType<typeof providerCostState>["kind"], "confirmed">,
+    Exclude<
+        ReturnType<typeof providerCostState>["kind"],
+        "confirmed" | "credits"
+    >,
     string
 > = {
     conflict: "Conflicting reports",
@@ -197,7 +201,14 @@ export function AdminProviderActivity({
                                                         ? formatAdminCost(
                                                               cost.amount,
                                                           )
-                                                        : COST_CELL[cost.kind]}
+                                                        : cost.kind ===
+                                                            "credits"
+                                                          ? formatProviderCredits(
+                                                                cost.credits,
+                                                            )
+                                                          : COST_CELL[
+                                                                cost.kind
+                                                            ]}
                                                 </td>
                                                 <td className="hidden py-3 pr-4 text-xs whitespace-nowrap text-muted-foreground md:table-cell">
                                                     {new Date(

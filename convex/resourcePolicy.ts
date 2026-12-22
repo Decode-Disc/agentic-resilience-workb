@@ -140,7 +140,37 @@ export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
  * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
  */
 export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 2 * 1024 * 1024;
+/**
+ * Memory constraint: maximum `<` characters in one captured web page before DOM parsing,
+ * a proxy for markup node count rather than bytes. Unit: occurrences of `<` in the decoded HTML.
+ * Source: peak RSS of one page read in a standalone Node 26 process (2026-12-22, against
+ * Convex's 512 MiB Node action limit): 2 MiB of ordinary paragraphs (about 87,000 tags) used
+ * 363 MiB, 1 MiB of very dense markup (about 262,000 tags) used 614 MiB, while a real 2.7 MiB
+ * news page used 214 MiB. Effect: over the limit, `readWebPage` skips DOM parsing and returns
+ * the existing fallback text with no declarations.
+ */
+export const MAX_WEB_PAGE_MARKUP_TAGS = 100_000;
+/**
+ * Anti-runaway bound: maximum nested elements below `body` before Article selection is skipped.
+ * Unit: element nesting depth under `body`. Source: measured on this module (2026-12-22, Node 26):
+ * 256 levels took 1.7 s, 512 levels 8 s and 1,000 levels over 25 s, cubic cost that blocks the
+ * event loop, while the nine real pages nest at most 35 levels. Effect: beyond the limit,
+ * `readWebPage` returns the existing fallback text while keeping declarations read from the head
+ * and JSON-LD, and never runs Readability.
+ */
+export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
+/**
+ * Detection threshold for a cut web page text.
+ * Kind: heuristic detection bound, not a retrieval, storage or budget limit.
+ * Purpose: the last non-empty line must be long enough that a reader stopping mid-sentence is
+ * plausible before its missing closing punctuation counts as a cut. A shorter final line is
+ * usually a heading, caption or navigation remnant, so it is not evidence either way.
+ * Unit: UTF-16 code units (JavaScript string length) of that last non-empty line.
+ * Source: measured on 24 real reader texts on 2026-12-22; 60 characters found 2 real cuts and
+ * no false one. A cut exactly at a sentence end stays undetectable by design.
+ */
+export const MIN_CUT_TEXT_LAST_LINE_CHARACTERS = 60;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
@@ -237,6 +267,15 @@ export const DEFAULT_SEC_TIMEOUT_MS = 10_000;
 export const MAX_EXA_CONTENTS_ATTEMPTS = 2;
 export const MAX_EXA_TEXT_CHARACTERS = 1_000_000;
 export const DEFAULT_EXA_CONTENTS_TIMEOUT_MS = 120_000;
+/**
+ * Provider request timeout for one Firecrawl page scrape.
+ * Kind: execution timeout for an external read, not a generation or storage limit.
+ * Source: chosen (not the SDK default) so a blocked page does not hold the analyst
+ * and the page can still be read through Exa within the same operation. The caller
+ * sends the smaller of this value and the reading's remaining time, and waits
+ * longer than it so Firecrawl's own answer and cost are normally received.
+ */
+export const DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS = 60_000;
 export const COMPANY_PREFLIGHT_TTL_MS = 15 * 60 * 1000;
 export const SEC_COMPANY_INDEX_CACHE_TTL_MS = 15 * 60 * 1000;
 export const COMPANY_WEBSITE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -418,6 +457,8 @@ export const IO_PROVIDER_LEASE_MS = {
     exaContents:
         DEFAULT_EXA_CONTENTS_TIMEOUT_MS + EXA_CONTENTS_SETTLEMENT_GRACE_MS,
     companyWebsite: COMPANY_WEBSITE_TIMEOUT_MS + IO_SETTLEMENT_GRACE_MS,
+    // The SDK waits 5 s beyond the timeout it sends; the grace covers that wait and settlement.
+    firecrawl: DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS + 2 * IO_SETTLEMENT_GRACE_MS,
 } as const;
 /** Billing lookup exclusivity/recheck interval, never evidence that a generation finished. */
 export const BILLING_LOOKUP_LEASE_MS = 30_000;
@@ -498,6 +539,11 @@ export const DEFAULT_SOURCES_ENVELOPE = {
     controls: 8,
 } as const;
 export const DEFAULT_SOURCES_PREPARATION_WINDOW_MINUTES = 15;
+/** Administrator-owned fallback reader order for public web pages; the direct publisher read always comes first. */
+export const DEFAULT_WEB_PAGE_READER = {
+    fallback: "exa",
+    firecrawlAccess: "automatic",
+} as const;
 
 /** Scheduling, publication recovery and known-terminal settlement; none grants model dispatch authority. */
 export const NATIVE_WORKER_POLICY = {

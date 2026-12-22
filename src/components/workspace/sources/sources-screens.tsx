@@ -52,6 +52,7 @@ import {
 import {
     ClaimGlyph,
     ReadingBar,
+    readingLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
@@ -523,19 +524,23 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                     />
                     <span className={styles.readingLegend}>
                         <span>
-                            <b>{reading.full}</b> complete
+                            <b>{reading.full}</b>{" "}
+                            {readingLabels.full.toLowerCase()}
                         </span>
                         <span>
-                            <b>{reading.partial}</b> partial
+                            <b>{reading.partial}</b>{" "}
+                            {readingLabels.partial.toLowerCase()}
                         </span>
                         {(reading.unknown ?? 0) > 0 && (
                             <span>
-                                <b>{reading.unknown}</b> completeness unverified
+                                <b>{reading.unknown}</b>{" "}
+                                {readingLabels.unknown.toLowerCase()}
                             </span>
                         )}
                         {reading.unavailable > 0 && (
                             <span>
-                                <b>{reading.unavailable}</b> unavailable
+                                <b>{reading.unavailable}</b>{" "}
+                                {readingLabels.unavailable.toLowerCase()}
                             </span>
                         )}
                         {(reading.notCaptured ?? 0) > 0 && (

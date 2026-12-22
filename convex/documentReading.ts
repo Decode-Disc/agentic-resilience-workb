@@ -10,9 +10,11 @@ import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
+    unionDateEvidence,
 } from "@convex/domain/documentDates";
 import {
     filingIndexInputHash,
+    publicationDateStep,
     qualifiesForExaFallback,
     type ReadingTarget,
     type ReadingTransportStep,
@@ -21,7 +23,9 @@ import {
     readingStepInput,
     secReadingUrl,
     sourcesReadingInputHash,
+    webPageReadingUrl,
 } from "@convex/domain/documentReadingPlan";
+import { webPageRepresentationCompleteness } from "@convex/domain/documentTextCompleteness";
 import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
 import { ManualSourceIntakeError } from "@convex/domain/manualSourceIntake";
 import {
@@ -36,10 +40,12 @@ import {
     providerRetryAfterAt,
     sourcesReadingDeadline,
 } from "@convex/domain/sourcePreparationAuthority";
+import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     EXA_NORMALIZER_VERSION,
     extractObservedDestinations,
@@ -48,15 +54,24 @@ import {
     SEC_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
 import {
+    canonicalizeUrl,
     createExaContentsAdapter,
     ExaContentsError,
     exaPublicationDate,
     readExaContentsResult,
 } from "@convex/integrations/exa";
-import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
+import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
+import {
+    createFirecrawlScrapeClient,
+    FIRECRAWL_RETRIEVAL_VERSION,
+    FirecrawlPageError,
+    type FirecrawlScrapedPage,
+} from "@convex/integrations/firecrawl";
+import { readFirecrawlApiKey } from "@convex/integrations/firecrawlConfiguration";
+import { rejectedOutputDiagnostic } from "@convex/integrations/modelTransport";
 import {
     requestPinnedSec,
     SecGrantRefused,
@@ -66,10 +81,13 @@ import {
     type SecFetchInit,
     waitForSecRetry,
 } from "@convex/integrations/sec";
+import { readWebPage } from "@convex/integrations/webPageContent";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
+    DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
     DEFAULT_SEC_TIMEOUT_MS,
     DOCUMENT_READING_DNS_TIMEOUT_MS,
+    IO_SETTLEMENT_GRACE_MS,
     MANUAL_SOURCE_METADATA_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
     MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
@@ -105,6 +123,7 @@ export function documentaryProviderFailureCode(error: unknown) {
         return publicSourceUrlFailureCode(error);
     if (error instanceof DiscoveryRequestError) return error.code;
     if (error instanceof ExaContentsError) return error.errorCode;
+    if (error instanceof FirecrawlPageError) return error.errorCode;
     if (error instanceof ManualSourceIntakeError) return error.data.code;
     return executionFailureCode(error);
 }
@@ -213,6 +232,7 @@ export async function observeFramingDocumentaryProvider<T>(
             retryable: false,
             httpStatus: telemetry.httpStatus,
             retryAfterAt: telemetry.retryAfterAt,
+            usage: telemetry.usage,
             diagnostic: telemetry.diagnostic,
             dispatchOutcome: attemptObservation.outcome,
             latencyMs: Date.now() - startedAt,
@@ -223,8 +243,10 @@ export async function observeFramingDocumentaryProvider<T>(
         ...attempt,
         status: "succeeded",
         reportedCost: observation.cost,
+        usage: telemetry.usage,
         diagnostic: observation.diagnostic,
         dispatchOutcome: "response_received",
+        textCut: telemetry.textCut,
         latencyMs: Date.now() - startedAt,
     });
     return { kind: "observed" as const, value: observation.value };
@@ -242,6 +264,8 @@ type ReadingFailure = {
     kind: "unavailable";
     code: string;
     dispatchOutcome?: Attempt["dispatchOutcome"];
+    /** A cut direct text is already recorded; continue with the fallback reader. */
+    continueReading?: boolean;
 };
 
 type ReadingOutcome<T> = { kind: "observed"; value: T } | ReadingFailure;
@@ -255,6 +279,7 @@ type AdapterTelemetry = Pick<
     | "dispatchOutcome"
     | "usage"
     | "reportedCost"
+    | "textCut"
 >;
 
 type ReadDispatch<T> = (
@@ -303,13 +328,16 @@ type DocumentBatchTarget = {
 export type DocumentReading = {
     url: string;
     text: string;
-    channel: "sec" | "exa" | "direct" | "frozen";
+    channel: "sec" | "exa" | "direct" | "firecrawl" | "frozen";
     normalizerVersion: string;
     retrievalVersion: string;
     representationCompleteness: "complete" | "partial" | "unknown";
     observedDestinations?: ReturnType<typeof extractObservedDestinations>;
+    pageDeclarations?: { pageExamined: boolean; items: PageDeclaration[] };
     evidence: DateEvidence[];
     copiedDateEvidence: DateEvidence[];
+    /** Set for a read web page: the URL whose publication date may be requested. */
+    webPageUrl?: string;
 };
 
 export function framingReadingAuthority(
@@ -467,12 +495,14 @@ export function sourcesReadingAuthority(
                         }))
                     )
                         continue;
-                    if (previousFailure) return previousFailure;
+                    if (previousFailure && !plan.continueReading)
+                        return previousFailure;
                     return plan.errorCode
                         ? {
                               kind: "unavailable" as const,
                               code: plan.errorCode,
                               dispatchOutcome: plan.dispatchOutcome,
+                              continueReading: plan.continueReading,
                           }
                         : documentaryRefusals.unavailable(
                               "retrieval_unavailable",
@@ -543,6 +573,8 @@ export function sourcesReadingAuthority(
                     };
                     if (
                         step === "reading_direct" ||
+                        step === "reading_firecrawl" ||
+                        step === publicationDateStep ||
                         telemetry.dispatchOutcome !== "response_received" ||
                         !isTransientProviderHttpStatus(telemetry.httpStatus) ||
                         plan.attempt >= INITIAL_PREPARATION_ATTEMPTS
@@ -622,6 +654,49 @@ async function resolvePublicReadingUrl(
     }
 }
 
+/** A coded Error is a network, TLS or HTTP-parser failure; Node's programming errors are TypeError/RangeError. */
+function isTransportFailure(error: unknown): error is Error & { code: string } {
+    return (
+        error instanceof Error &&
+        typeof (error as { code?: unknown }).code === "string" &&
+        !(error instanceof TypeError) &&
+        !(error instanceof RangeError)
+    );
+}
+
+/** Names a publisher-side failure precisely; undefined leaves an unexpected error undisguised. */
+function publisherTransportFailure(
+    error: unknown,
+): ExecutionErrorCode | undefined {
+    if (error instanceof PublicSourceUrlError)
+        return publicSourceUrlFailureCode(error);
+    if (error instanceof ManualSourceIntakeError) {
+        switch (error.data.code) {
+            case "unsupported_content_type":
+                return "unsupported_representation";
+            case "request_timeout":
+                return "publisher_unresponsive";
+            case "response_too_large":
+            case "connection_failed":
+            case "upstream_unavailable":
+            case "upstream_rate_limited":
+            case "redirect_limit":
+            case "access_blocked":
+            case "not_found":
+                return "source_read_unavailable";
+            default:
+                return undefined;
+        }
+    }
+    return isTransportFailure(error) ? "source_read_unavailable" : undefined;
+}
+
+function throwPublisherFailure(error: unknown): never {
+    const code = publisherTransportFailure(error);
+    if (!code) throw error;
+    throw executionError(code);
+}
+
 async function readPinnedPublisher(
     authority: ReadingAuthority,
     url: string,
@@ -650,12 +725,13 @@ async function readPinnedPublisher(
             },
         ).catch((error: unknown) => {
             // The attempt signal only ever aborts on timeout.
-            if (!signal.aborted) throw error;
-            throw executionError(
-                Date.now() >= authority.deadlineAt
-                    ? "execution_deadline"
-                    : "publisher_unresponsive",
-            );
+            if (signal.aborted)
+                throw executionError(
+                    Date.now() >= authority.deadlineAt
+                        ? "execution_deadline"
+                        : "publisher_unresponsive",
+                );
+            return throwPublisherFailure(error);
         });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             telemetry.httpStatus = response.status;
@@ -665,10 +741,8 @@ async function readPinnedPublisher(
             current = new URL(location, destination.canonicalUrl).toString();
             continue;
         }
-        const mediaType = response.headers
-            .get("content-type")
-            ?.split(";")[0]
-            ?.trim();
+        const mediaType =
+            response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
         if (!response.ok) {
             telemetry.httpStatus = response.status;
             telemetry.retryAfterAt = providerRetryAfterAt(
@@ -684,7 +758,7 @@ async function readPinnedPublisher(
         }
         if (
             !["text/html", "application/xhtml+xml", "text/plain"].includes(
-                mediaType ?? "",
+                mediaType,
             )
         ) {
             telemetry.httpStatus = response.status;
@@ -694,7 +768,10 @@ async function readPinnedPublisher(
         telemetry.httpStatus = response.status;
         return {
             url: destination.canonicalUrl,
-            text: await response.text(),
+            mediaType,
+            text: await response
+                .text()
+                .catch((error: unknown) => throwPublisherFailure(error)),
         };
     }
     throw executionError("source_redirect_unavailable");
@@ -705,23 +782,151 @@ function exaDocumentReading(
     contents: {
         text: string;
         publishedDate?: string;
+        author?: string;
         textLimitReached?: boolean;
     },
     copiedDateEvidence: DateEvidence[],
 ): DocumentReading {
     const publication = exaPublicationDate(contents.publishedDate, "contents");
+    const author = contents.author?.trim();
     return {
         url,
         text: contents.text,
         channel: "exa",
         retrievalVersion: EXA_RETRIEVAL_VERSION,
         normalizerVersion: EXA_NORMALIZER_VERSION,
-        representationCompleteness: contents.textLimitReached
-            ? "partial"
-            : "unknown",
+        representationCompleteness: webPageRepresentationCompleteness(
+            contents.text,
+            "exa",
+            contents.textLimitReached,
+        ),
+        pageDeclarations: {
+            pageExamined: false,
+            items: author
+                ? [
+                      {
+                          kind: "author" as const,
+                          value: author,
+                          origin: "Exa contents author",
+                      },
+                  ]
+                : [],
+        },
         evidence: publication ? [publication] : [],
         copiedDateEvidence,
     };
+}
+
+/**
+ * One public HTML page read into the same text, declarations, dates and links,
+ * whichever reader returned the page's own HTML.
+ */
+function htmlPageReading(
+    html: string,
+    url: string,
+    channel: "direct" | "firecrawl",
+    copiedDateEvidence: DateEvidence[],
+    options: {
+        examinePublicationTags: boolean;
+        reportedPartial?: boolean;
+    },
+): DocumentReading {
+    const webPage = readWebPage(html);
+    return {
+        url,
+        text: webPage.text,
+        channel,
+        normalizerVersion: webPage.normalizerVersion,
+        retrievalVersion:
+            channel === "direct"
+                ? PINNED_PUBLIC_RETRIEVAL_VERSION
+                : FIRECRAWL_RETRIEVAL_VERSION,
+        representationCompleteness: webPageRepresentationCompleteness(
+            webPage.text,
+            channel,
+            options.reportedPartial,
+        ),
+        observedDestinations: extractObservedDestinations(html, url),
+        pageDeclarations: {
+            pageExamined: webPage.pageExamined,
+            items: webPage.declarations,
+        },
+        evidence: options.examinePublicationTags
+            ? htmlPublicationEvidence(html)
+            : [],
+        copiedDateEvidence,
+    };
+}
+
+/**
+ * Keeps the longest obtained text, with the reader data and state that produced it,
+ * and every date any reading of the page gave, each with its own origin.
+ */
+function keepLongestReading(
+    current: DocumentReading | undefined,
+    next: DocumentReading,
+) {
+    if (!current) return next;
+    const [kept, dropped] =
+        next.text.length > current.text.length
+            ? [next, current]
+            : [current, next];
+    return {
+        ...kept,
+        evidence: unionDateEvidence(kept.evidence, dropped.evidence),
+    };
+}
+
+/**
+ * Asks Exa once for a fresh copy of a page no reading could date. Only the
+ * date is used: the obtained text and its attribution stay as they are.
+ */
+export async function requestPublicationDate(
+    authority: ReadingAuthority,
+    url: string,
+): Promise<DateEvidence | undefined> {
+    const client = configuredExaContentsClient();
+    const timeoutMs = Math.min(
+        DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
+        authority.deadlineAt - Date.now() - IO_SETTLEMENT_GRACE_MS,
+    );
+    if (!client || timeoutMs <= 0) return;
+    const input = readingStepInput(publicationDateStep, { url });
+    const outcome = await authority.attempt(
+        publicationDateStep,
+        { url, hashInput: input, timeoutMs },
+        async (signal, observeDispatch, telemetry) => {
+            await authority.check();
+            signal.throwIfAborted();
+            const response = await client.getContents(
+                input.urls,
+                input.options,
+                { signal, observeDispatch },
+            );
+            const source = response.statuses?.[0]?.source;
+            telemetry.reportedCost = response.costDollars?.total;
+            telemetry.usage = { publicationDate: { source } };
+            const raw = response.results.find(
+                (result) =>
+                    URL.canParse(result.url) &&
+                    canonicalizeUrl(result.url) === canonicalizeUrl(url),
+            )?.publishedDate;
+            if (!raw) return undefined;
+            // Exa may answer from its cache: only a reported crawl is fresh.
+            const copy =
+                source === "crawled"
+                    ? "freshly crawled copy"
+                    : source === "cached"
+                      ? "cached copy"
+                      : "copy of unreported freshness";
+            return exaPublicationDate(
+                raw,
+                "contents",
+                `, date request, ${copy}`,
+            );
+        },
+    );
+    return outcome.kind === "observed" ? outcome.value : undefined;
 }
 
 /** Both discovery and batch retrieval validate public destinations within the caller's remaining time. */
@@ -834,6 +1039,32 @@ async function readExaBatch(
     return result;
 }
 
+/** Refusals that leave a cut direct text usable: allowance, qualification budget or paid-work limits of the fallback. */
+const fallbackAllowanceCodes = new Set([
+    // requireFramingProviderAllowance (convex/workbenchPublicContext.ts)
+    "public_context_allowance_exhausted",
+    // Qualification provider admission (convex/execution/providerCallReceipts.ts)
+    "qualification_budget_exhausted",
+    // Paid-work gate in recordAttempt (convex/providerCalls.ts)
+    "paid_work_disabled",
+]);
+
+function isFallbackAllowanceRefusal(error: unknown) {
+    const code = preparationFailureCode(error) ?? executionFailureCode(error);
+    return code !== undefined && fallbackAllowanceCodes.has(code);
+}
+
+/** A cancelled, stale or unauthorized read stops and saves nothing, even after a cut direct text. */
+const stoppingCodes = new Set([
+    // assertPreparationExecutionFence and execution authority checks
+    "stale_execution",
+    "not_authorized",
+]);
+
+function isStoppingFailure(code: string | undefined) {
+    return code !== undefined && stoppingCodes.has(code);
+}
+
 /** Executes the admitted channel and returns its representation before caller-specific storage. */
 export async function readDocument(
     ctx: ActionCtx,
@@ -854,8 +1085,11 @@ export async function readDocument(
 > {
     if (target.entry === "exa_batch") return readExaBatch(authority, target);
     const copiedDateEvidence = target.copiedDateEvidence ?? [];
-    let url = target.url;
     const plan = readingPlan(target);
+    // Every public web page is read at one URL, whether supplied or discovered.
+    let url = plan.includes("reading_direct")
+        ? webPageReadingUrl(target.url)
+        : target.url;
     if (target.storedSourceUrl !== undefined) {
         const resolved = await resolvePublicReadingUrl(
             target.storedSourceUrl,
@@ -1012,81 +1246,233 @@ export async function readDocument(
             },
         );
     }
-    if (plan.includes("reading_direct")) {
-        const initial = await authority.attempt(
-            "reading_direct",
-            {
+    if (!plan.includes("reading_direct"))
+        return documentaryRefusals.unavailable("source_read_unavailable");
+
+    const complete = (
+        reading: DocumentReading,
+    ): ReadingOutcome<DocumentReading> => ({
+        kind: "observed",
+        value: { ...reading, webPageUrl: url },
+    });
+
+    // Read at the next page read, so an administrator change applies to it.
+    const settings = await ctx.runQuery(
+        internal.deploymentSettings.effectiveForExecution,
+        {},
+    );
+    const firecrawlApiKey = readFirecrawlApiKey();
+    const firecrawlClient = firecrawlApiKey
+        ? createFirecrawlScrapeClient(firecrawlApiKey)
+        : undefined;
+
+    // The longest text obtained so far, kept even when every later reader fails.
+    let bestReading: DocumentReading | undefined;
+    let lastFailure: ReadingFailure | undefined;
+
+    const initial = await authority.attempt(
+        "reading_direct",
+        {
+            url,
+            hashInput: readingStepInput("reading_direct", { url }),
+            timeoutMs: MANUAL_SOURCE_METADATA_TIMEOUT_MS,
+        },
+        async (
+            signal,
+            observeDispatch,
+            telemetry,
+        ): Promise<DocumentReading> => {
+            const page = await readPinnedPublisher(
+                authority,
                 url,
-                hashInput: readingStepInput("reading_direct", { url }),
-                timeoutMs: MANUAL_SOURCE_METADATA_TIMEOUT_MS,
-            },
-            async (
                 signal,
                 observeDispatch,
                 telemetry,
-            ): Promise<DocumentReading> => {
-                const page = await readPinnedPublisher(
-                    authority,
-                    url,
-                    signal,
-                    observeDispatch,
-                    telemetry,
-                );
-                const originalBytes = Buffer.byteLength(page.text, "utf8");
-                const examinePublicationTags =
-                    originalBytes <= MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
-                if (!examinePublicationTags) {
-                    telemetry.diagnostic = {
-                        reason: "html_publication_tags_not_examined_size_limit",
-                        originalBytes,
-                        truncated: false,
-                    };
-                }
-                return {
-                    url: page.url,
-                    text: normalizeSecHtml(page.text).normalizedText,
-                    channel: "direct",
-                    normalizerVersion: SEC_NORMALIZER_VERSION,
-                    retrievalVersion: PINNED_PUBLIC_RETRIEVAL_VERSION,
-                    representationCompleteness: "complete",
-                    observedDestinations: extractObservedDestinations(
-                        page.text,
-                        page.url,
-                    ),
-                    evidence: examinePublicationTags
-                        ? htmlPublicationEvidence(page.text)
-                        : [],
-                    copiedDateEvidence,
+            );
+            const originalBytes = Buffer.byteLength(page.text, "utf8");
+            const examinePublicationTags =
+                originalBytes <= MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
+            if (!examinePublicationTags) {
+                telemetry.diagnostic = {
+                    reason: "html_publication_tags_not_examined_size_limit",
+                    originalBytes,
+                    truncated: false,
                 };
-            },
-        );
-        if (initial.kind === "observed") return initial;
+            }
+            if (
+                page.mediaType === "text/html" ||
+                page.mediaType === "application/xhtml+xml"
+            ) {
+                const reading = htmlPageReading(
+                    page.text,
+                    page.url,
+                    "direct",
+                    copiedDateEvidence,
+                    { examinePublicationTags },
+                );
+                if (reading.representationCompleteness === "partial")
+                    telemetry.textCut = true;
+                return reading;
+            }
+            const text = normalizeSecHtml(page.text).normalizedText;
+            const completeness = webPageRepresentationCompleteness(
+                text,
+                "direct",
+            );
+            if (completeness === "partial") telemetry.textCut = true;
+            return {
+                url: page.url,
+                text,
+                channel: "direct",
+                normalizerVersion: SEC_NORMALIZER_VERSION,
+                retrievalVersion: PINNED_PUBLIC_RETRIEVAL_VERSION,
+                representationCompleteness: completeness,
+                observedDestinations: extractObservedDestinations(
+                    page.text,
+                    page.url,
+                ),
+                evidence: examinePublicationTags
+                    ? htmlPublicationEvidence(page.text)
+                    : [],
+                copiedDateEvidence,
+            };
+        },
+    );
+    if (initial.kind === "observed") {
+        if (initial.value.representationCompleteness !== "partial")
+            return complete(initial.value);
+        // A cut direct text is worth keeping even when the next reader is unavailable.
+        bestReading = initial.value;
+    } else {
+        lastFailure = initial;
         if (
-            !plan.includes("reading_exa_fallback") ||
+            !initial.continueReading &&
             !qualifiesForExaFallback(initial.dispatchOutcome, initial.code)
         )
             return initial;
-        await authority.check();
-        if (Date.now() >= authority.deadlineAt)
-            return commonRefusals.unavailable("execution_deadline");
     }
-    if (
-        plan.includes("exa_contents") ||
-        plan.includes("reading_exa_fallback")
-    ) {
-        const step = plan.includes("reading_exa_fallback")
-            ? "reading_exa_fallback"
-            : "exa_contents";
+    if (Date.now() >= authority.deadlineAt)
+        return bestReading
+            ? { kind: "observed", value: bestReading }
+            : commonRefusals.unavailable("execution_deadline");
+    if (!bestReading) await authority.check();
+
+    type Continuation = ReadingOutcome<DocumentReading> | { kind: "skipped" };
+
+    const readContinuation = async (
+        step: "reading_firecrawl" | "reading_exa_fallback",
+    ): Promise<Continuation> => {
+        if (step === "reading_firecrawl") {
+            // An administrator choice or a missing key skips the step without a call or a failed receipt.
+            if (
+                settings.webPageReader.fallback !== "firecrawl" ||
+                !firecrawlClient
+            )
+                return { kind: "skipped" };
+            const access = settings.webPageReader.firecrawlAccess;
+            const proxy = access === "basic" ? "basic" : "auto";
+            const resolved = await resolvePublicReadingUrl(url, authority);
+            if (resolved.kind === "unavailable") return resolved;
+            // Our wait ends after Firecrawl's own timeout, so its answer and cost arrive.
+            const scrapeTimeoutMs = Math.min(
+                DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
+                authority.deadlineAt - Date.now() - IO_SETTLEMENT_GRACE_MS,
+            );
+            if (scrapeTimeoutMs <= 0)
+                return commonRefusals.unavailable("execution_deadline");
+            return authority.attempt(
+                step,
+                {
+                    url,
+                    hashInput: readingStepInput(step, { url }),
+                    timeoutMs: scrapeTimeoutMs + IO_SETTLEMENT_GRACE_MS,
+                },
+                async (
+                    signal,
+                    observeDispatch,
+                    telemetry,
+                ): Promise<DocumentReading> => {
+                    await authority.check();
+                    signal.throwIfAborted();
+                    telemetry.usage = {
+                        firecrawl: { requestedAccess: access },
+                    };
+                    let page: FirecrawlScrapedPage;
+                    try {
+                        page = await firecrawlClient.scrapePage(url, {
+                            proxy,
+                            timeoutMs: scrapeTimeoutMs,
+                            signal,
+                            observeDispatch,
+                        });
+                    } catch (error) {
+                        if (error instanceof FirecrawlPageError) {
+                            telemetry.errorCode = error.errorCode;
+                            telemetry.httpStatus = error.httpStatus;
+                            telemetry.retryAfterAt = error.retryAfterAt;
+                            telemetry.usage = {
+                                firecrawl: {
+                                    requestedAccess: access,
+                                    creditsUsed: error.creditsUsed,
+                                    proxyUsed: error.proxyUsed,
+                                },
+                            };
+                        }
+                        throw error;
+                    }
+                    telemetry.httpStatus = page.statusCode;
+                    if (page.warning)
+                        telemetry.diagnostic = rejectedOutputDiagnostic(
+                            "firecrawl_warning",
+                            page.warning,
+                        );
+                    telemetry.usage = {
+                        firecrawl: {
+                            requestedAccess: access,
+                            creditsUsed: page.creditsUsed,
+                            proxyUsed: page.proxyUsed,
+                        },
+                    };
+                    // A returned final URL is used only after the same public-address validation,
+                    // and only for another host: a site's protection can alter the path on its own host.
+                    let readingUrl = url;
+                    if (page.finalUrl && page.finalUrl !== url) {
+                        const destination = await resolveReadingDestination(
+                            page.finalUrl,
+                            signal,
+                        );
+                        if (
+                            new URL(destination.canonicalUrl).hostname !==
+                            new URL(url).hostname
+                        )
+                            readingUrl = destination.canonicalUrl;
+                    }
+                    const reading = htmlPageReading(
+                        page.rawHtml,
+                        readingUrl,
+                        "firecrawl",
+                        copiedDateEvidence,
+                        {
+                            examinePublicationTags: true,
+                            reportedPartial: page.partial,
+                        },
+                    );
+                    if (reading.representationCompleteness === "partial")
+                        telemetry.textCut = true;
+                    return reading;
+                },
+            );
+        }
+
         const client = configuredExaContentsClient();
         if (!client) return commonRefusals.unavailable("missing_configuration");
         const resolved = await resolvePublicReadingUrl(url, authority);
         if (resolved.kind === "unavailable") return resolved;
-        const exaUrl = step === "exa_contents" ? resolved.value : url;
-        const result = await authority.attempt(
+        return authority.attempt(
             step,
             {
-                url: exaUrl,
-                hashInput: readingStepInput(step, { url: exaUrl }),
+                url,
+                hashInput: readingStepInput(step, { url }),
                 timeoutMs: DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
             },
             async (
@@ -1111,11 +1497,48 @@ export async function readDocument(
                         }
                         return { shouldExecute: true };
                     },
-                }).retrieveText(exaUrl);
-                return exaDocumentReading(exaUrl, contents, copiedDateEvidence);
+                }).retrieveText(url);
+                return exaDocumentReading(url, contents, copiedDateEvidence);
             },
         );
-        return result;
+    };
+
+    // One place decides the order: each fallback runs after a qualifying failure
+    // or a cut text, and an uncut success ends the sequence.
+    for (const step of ["reading_firecrawl", "reading_exa_fallback"] as const) {
+        if (!plan.includes(step)) continue;
+        if (bestReading && bestReading.representationCompleteness !== "partial")
+            break;
+        if (!bestReading && !lastFailure) break;
+        let outcome: Continuation;
+        try {
+            outcome = await readContinuation(step);
+        } catch (error) {
+            // A refused Firecrawl step always leaves the later reader a chance;
+            // a refused Exa read keeps an already obtained text.
+            if (!isFallbackAllowanceRefusal(error)) throw error;
+            if (step === "reading_exa_fallback" && !bestReading) throw error;
+            lastFailure = {
+                kind: "unavailable",
+                code:
+                    executionFailureCode(error) ??
+                    preparationFailureCode(error) ??
+                    "retrieval_unavailable",
+            };
+            continue;
+        }
+        if (outcome.kind === "skipped") continue;
+        if (outcome.kind === "unavailable") {
+            if (isStoppingFailure(outcome.code)) return outcome;
+            lastFailure = outcome;
+            continue;
+        }
+        bestReading = keepLongestReading(bestReading, outcome.value);
+        if (outcome.value.representationCompleteness !== "partial") break;
     }
-    return documentaryRefusals.unavailable("source_read_unavailable");
+    if (bestReading) return complete(bestReading);
+    return (
+        lastFailure ??
+        documentaryRefusals.unavailable("source_read_unavailable")
+    );
 }

@@ -6,7 +6,7 @@ import { LOCAL_PUBLICATION_GUARD_TIMEOUT_MS } from "../convex/resourcePolicy.ts"
 
 export type DeploymentReadinessEntry = {
     capability: string;
-    status: "ready" | "blocked";
+    status: "ready" | "blocked" | "skipped";
     cause: string | null;
     variables: Array<string>;
     missingVariables: Array<string>;
@@ -18,6 +18,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
     sources_mission: "Source preparation",
     documentary_qualification: "Documentary qualification",
     source_previews: "Document previews",
+    firecrawl_reader: "Firecrawl page reader",
 };
 
 /** One terminal line per capability, for the local-development summary. */
@@ -32,7 +33,7 @@ export function formatDeploymentReadinessSummary(
             entry.missingVariables.length > 0
                 ? ` (set ${entry.missingVariables.join(", ")})`
                 : "";
-        return `${label}: blocked (${detail})${missing}`;
+        return `${label}: ${entry.status} (${detail})${missing}`;
     });
 }
 

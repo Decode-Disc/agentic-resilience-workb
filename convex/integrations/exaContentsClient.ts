@@ -23,13 +23,27 @@ const contentsResponseSchema = z.looseObject({
                 .string()
                 .nullish()
                 .transform((value) => value ?? undefined),
+            author: z
+                .string()
+                .nullish()
+                .transform((value) => value ?? undefined),
             text: z.string().optional(),
         }),
     ),
     searchTime: z.number().optional(),
     costDollars: z.looseObject({ total: z.number() }).optional(),
     requestId: z.string().optional(),
-    statuses: z.array(z.looseObject({ status: z.string() })).optional(),
+    statuses: z
+        .array(
+            z.looseObject({
+                status: z.string(),
+                source: z
+                    .string()
+                    .nullish()
+                    .transform((value) => value ?? undefined),
+            }),
+        )
+        .optional(),
 });
 
 // exa-js 2.16 does not expose a per-request signal. Keep its getContents

@@ -245,6 +245,8 @@ test.each([
     const { dispatchSourcesOperation } = await import(
         "@/__tests__/setup/sources-mission"
     );
+    // With Exa configured, a frozen reading still asks for no publication date.
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
     const f = await fixture(method);
     const prep = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     const need = prep?.sourcesMission?.needs[0];

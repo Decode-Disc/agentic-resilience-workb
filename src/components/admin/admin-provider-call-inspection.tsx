@@ -8,6 +8,10 @@ import { ProviderStatusBadge } from "@/components/admin/admin-status-badge";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+    formatProviderCredits,
+    providerCostState,
+} from "@/lib/presentation/admin";
+import {
     providerDispatchLabel,
     providerErrorLabel,
     providerOperationLabel,
@@ -35,6 +39,7 @@ export function AdminProviderCallInspection({
         );
     if (call === null)
         return <p>This provider attempt is no longer available.</p>;
+    const cost = providerCostState(call);
     return (
         <div className="space-y-4 text-sm">
             <section className="space-y-2">
@@ -90,9 +95,11 @@ export function AdminProviderCallInspection({
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
                     <dt className="text-muted-foreground">Reported cost</dt>
                     <dd>
-                        {call.reportedCost !== undefined
-                            ? String(call.reportedCost)
-                            : "Not reported"}
+                        {cost.kind === "credits"
+                            ? formatProviderCredits(cost.credits)
+                            : call.reportedCost !== undefined
+                              ? String(call.reportedCost)
+                              : "Not reported"}
                     </dd>
                     <dt className="text-muted-foreground">Retry after</dt>
                     <dd>

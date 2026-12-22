@@ -1,10 +1,16 @@
 import { internal } from "@convex/_generated/api";
+import {
+    boundedPageDeclarations,
+    observedMetadataSize,
+} from "@convex/domain/sourcesContracts";
 import * as normalization from "@convex/integrations/evidenceNormalization";
+import { MAX_CAPTURE_OBSERVED_METADATA_BYTES } from "@convex/resourcePolicy";
 import { getDocumentSize } from "convex/values";
 import { assert, expect, test } from "vitest";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
-test("capture finalization refuses oversized destination metadata and preserves exact bounded destinations", async () => {
+/** One uploaded capture that `finalize` can commit, with the identity it requires. */
+async function uploadedCapture() {
     const f = await seedCapturedSources();
     const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
     assert(
@@ -16,6 +22,26 @@ test("capture finalization refuses oversized destination metadata and preserves 
             capture.retrievedAt !== undefined,
     );
     await f.t.run((ctx) => ctx.db.patch(f.captureId, { status: "uploaded" }));
+    return {
+        f,
+        capture,
+        args: {
+            preparationId: f.preparationId,
+            captureId: f.captureId,
+            contentHash: capture.contentHash,
+            byteCount: capture.byteCount,
+            resolvedUrl: capture.resolvedUrl,
+            retrievalVersion: capture.retrievalVersion,
+            normalizerVersion: capture.normalizerVersion,
+            retrievedAt: capture.retrievedAt,
+            readingCompleteness: capture.readingCompleteness,
+            omittedPassageCount: capture.omittedPassageCount ?? 0,
+        },
+    };
+}
+
+test("capture finalization refuses oversized destination metadata and preserves exact bounded destinations", async () => {
+    const { f, args } = await uploadedCapture();
     const urls = Array.from(
         { length: 64 },
         (_, i) => `https://example.com/${i}/${"a".repeat(1990)}`,
@@ -26,18 +52,6 @@ test("capture finalization refuses oversized destination metadata and preserves 
             .join("\n"),
         "https://example.com",
     );
-    const args = {
-        preparationId: f.preparationId,
-        captureId: f.captureId,
-        contentHash: capture.contentHash,
-        byteCount: capture.byteCount,
-        resolvedUrl: capture.resolvedUrl,
-        retrievalVersion: capture.retrievalVersion,
-        normalizerVersion: capture.normalizerVersion,
-        retrievedAt: capture.retrievedAt,
-        readingCompleteness: capture.readingCompleteness,
-        omittedPassageCount: capture.omittedPassageCount ?? 0,
-    };
     await expect(
         f.t.mutation(internal.sourceCaptures.finalize, {
             dateEvidence: [],
@@ -61,6 +75,35 @@ test("capture finalization refuses oversized destination metadata and preserves 
     expect(retained?.observedDestinations?.map((link) => link.url)).toEqual(
         urls,
     );
+});
+
+test("bounded page declarations account exactly within the finalize metadata bound", async () => {
+    const { f, args } = await uploadedCapture();
+    const total = 4000;
+    const declarations = Array.from({ length: total }, (_, index) => ({
+        kind: "author" as const,
+        value: `Author ${index} ${"x".repeat(40)}`,
+        origin: "meta author",
+    }));
+
+    const bounded = boundedPageDeclarations(true, declarations, []);
+
+    expect(bounded.items.length).toBeGreaterThan(0);
+    expect(bounded.omittedCount).toBeGreaterThan(0);
+    expect(bounded.items.length + bounded.omittedCount).toBe(total);
+    expect(bounded.items).toEqual(declarations.slice(0, bounded.items.length));
+    expect(observedMetadataSize([], bounded)).toBeLessThanOrEqual(
+        MAX_CAPTURE_OBSERVED_METADATA_BYTES,
+    );
+    await f.t.mutation(internal.sourceCaptures.finalize, {
+        dateEvidence: [],
+        ...args,
+        pageDeclarations: bounded,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.captureId))).toMatchObject({
+        status: "committed",
+        pageDeclarations: bounded,
+    });
 });
 
 test.each([

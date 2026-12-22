@@ -1,5 +1,6 @@
 "use node";
 
+import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import { companySnapshotValidator } from "@convex/domain/validators";
 import { configuredExaWebsiteSearch } from "@convex/integrations/exaSdkSearch";
 import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
@@ -13,10 +14,7 @@ import {
     WEBSITE_RESOLVER_VERSION,
     type WebsiteSource,
 } from "@convex/integrations/websiteResolver";
-import {
-    lookupWikidataWebsite,
-    WIKIDATA_USER_AGENT,
-} from "@convex/integrations/wikidata";
+import { lookupWikidataWebsite } from "@convex/integrations/wikidata";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { refreshCompanyFilings } from "@convex/secFilingIndexActions";
 import { getAuthUserId } from "@convex-dev/auth/server";
@@ -313,7 +311,7 @@ async function resolveWikidataWebsiteForCompany(
         const outcome = await withWebsiteTimeout(
             lookupWikidataWebsite(company.cik, {
                 fetch: (url, init) => fetch(url, init),
-                userAgent: WIKIDATA_USER_AGENT,
+                userAgent: PUBLIC_READER_USER_AGENT,
                 signal: AbortSignal.timeout(WEBSITE_TIMEOUT_MS),
             }),
         );

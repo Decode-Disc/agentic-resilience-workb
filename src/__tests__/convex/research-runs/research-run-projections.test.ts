@@ -113,6 +113,18 @@ test("projects only the current visitor runs with canonical company data", async
                 createdAt,
             });
         }
+        // A missing publication date is not a failure the analyst is told about.
+        for (const createdAt of [10, 60]) {
+            await ctx.db.insert("providerCalls", {
+                runId,
+                service: "exa",
+                operation: "read_publication_date",
+                operationKey: `date-failure-${createdAt}`,
+                status: "failed",
+                attempt: 1,
+                createdAt,
+            });
+        }
         for (let index = 0; index < 80; index++) {
             await ctx.db.insert("providerCalls", {
                 runId,

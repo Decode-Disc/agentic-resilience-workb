@@ -10,17 +10,23 @@ import {
     MAX_EXA_TEXT_CHARACTERS,
 } from "@convex/resourcePolicy";
 
+const utcMidnight = /T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:00)$/;
+
+/** Every Exa publication date. Exa writes a day it knows as UTC midnight, which establishes no time of day. */
 export function exaPublicationDate(
     raw: string | undefined,
     operation: "search" | "contents",
-) {
-    return raw
-        ? providerDateEvidence(raw, "publication", {
-              kind: "metadata",
-              label: `Exa ${operation} publishedDate`,
-              raw,
-          })
-        : undefined;
+    labelDetail = "",
+): DateEvidence | undefined {
+    if (!raw) return undefined;
+    const date = providerDateEvidence(raw, "publication", {
+        kind: "metadata",
+        label: `Exa ${operation} publishedDate${labelDetail}`,
+        raw,
+    });
+    return date && utcMidnight.test(date.value)
+        ? { ...date, value: date.value.slice(0, 10), precision: "day" }
+        : date;
 }
 
 export type ExaSearchResult = {
@@ -48,12 +54,14 @@ export type ExaContentsClient = {
             url: string;
             title?: string | null;
             publishedDate?: string;
+            author?: string;
             text?: string;
         }>;
         searchTime?: number;
         costDollars?: { total: number };
         requestId?: string;
-        statuses?: Array<{ status: string }>;
+        /** `source` is `crawled` for a live fetch and `cached` otherwise. */
+        statuses?: Array<{ status: string; source?: string }>;
     }>;
 };
 
@@ -265,6 +273,7 @@ export function createExaContentsAdapter(
         text: string;
         providerReference?: string;
         publishedDate?: string;
+        author?: string;
         title?: string;
         searchTime?: number;
         costDollars?: number;
@@ -358,6 +367,7 @@ export function createExaContentsAdapter(
                     return {
                         text: rawResultText,
                         publishedDate: result.publishedDate,
+                        author: result.author,
                         providerReference: result.id,
                         title: result.title ?? undefined,
                         searchTime: response.searchTime,

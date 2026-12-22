@@ -2,6 +2,7 @@ import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
+    DEFAULT_WEB_PAGE_READER,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
     nodeActionGenerationDeadline,
@@ -13,13 +14,14 @@ import {
 import type { GenericDatabaseReader } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import {
-    isAnalystReadingStep,
     isSourceReadingOperation,
+    isWebPageReadingStep,
     qualifiesForExaFallback,
     type ReadingTarget,
     readingPlan,
     readingTransports,
     sourcesReadingInputHash,
+    webPageReadingUrl,
 } from "./documentReadingPlan";
 import { isExecutableQualificationVersion } from "./sourceQualificationVersions";
 import {
@@ -303,6 +305,7 @@ type PreparationAttemptPlan = {
     errorCode?: string;
     retryAt?: number;
     dispatchOutcome?: Infer<typeof preparationDispatchOutcomeValidator>;
+    continueReading?: boolean;
 };
 
 type PreparationRetry = Pick<
@@ -336,7 +339,26 @@ export function nextPreparationAttempt(
             ? { errorCode: "attempt_history_limit_reached" }
             : { attempt: 1 };
     const kind = preparationFailureClass(last);
-    if (kind === "succeeded") return { errorCode: "result_already_recorded" };
+    if (kind === "succeeded") {
+        // A cut direct text succeeded; its recorded fallback can continue without reading it again.
+        if (last.stepKey === "reading_direct" && last.textCut === true)
+            return {
+                errorCode: "result_already_recorded",
+                continueReading: true,
+            };
+        return { errorCode: "result_already_recorded" };
+    }
+    // Firecrawl is dispatched once per reading: a call that may still answer is waited for, never made again.
+    if (last.stepKey === "reading_firecrawl")
+        return mayStillAnswer(last, now)
+            ? {
+                  errorCode: "attempt_outcome_unknown",
+                  retryAt: last.leaseExpiresAt,
+              }
+            : {
+                  errorCode: last.errorCode ?? "attempt_outcome_unknown",
+                  dispatchOutcome: last.dispatchOutcome,
+              };
     if (
         last.stepKey === "reading_direct" &&
         qualifiesForExaFallback(last.dispatchOutcome, last.errorCode)
@@ -445,7 +467,11 @@ export async function readPreparationReadingPlan(
         const { operation, service } = readingTransports[step];
         const inputHash =
             captureInputHash &&
-            sourcesReadingInputHash(step, target.url, captureInputHash);
+            sourcesReadingInputHash(
+                step,
+                webPageReadingUrl(target.url),
+                captureInputHash,
+            );
         const history = await readPreparationAttemptHistory(db, {
             runId: source.runId,
             sourceId: source._id,
@@ -456,20 +482,42 @@ export async function readPreparationReadingPlan(
             (call) =>
                 call.sourceId === source._id &&
                 call.service === service &&
-                (isAnalystReadingStep(step)
+                (isWebPageReadingStep(step)
                     ? call.stepKey === step
-                    : !isAnalystReadingStep(call.stepKey)),
+                    : !isWebPageReadingStep(call.stepKey)),
         );
         const latestHash = inputHash ?? stepCalls[0]?.inputHash;
         const calls = stepCalls.filter(
             (call) =>
                 call.inputHash === latestHash ||
-                (!call.inputHash && !isAnalystReadingStep(step)),
+                (!call.inputHash && !isWebPageReadingStep(step)),
         );
         const plan = nextPreparationAttempt(calls, preparation, now);
-        if (step === "reading_direct" && plan.dispatchOutcome) {
+        if (
+            step === "reading_direct" &&
+            (plan.dispatchOutcome || plan.continueReading)
+        ) {
             priorCalls.push(...calls);
             continue;
+        }
+        if (step === "reading_firecrawl") {
+            // A disabled reader is skipped, so the next reader's own plan governs.
+            const row = await db
+                .query("deploymentSettings")
+                .withIndex("by_key", (q) => q.eq("key", "global"))
+                .unique();
+            const enabled =
+                (row?.webPageReader ?? DEFAULT_WEB_PAGE_READER).fallback ===
+                "firecrawl";
+            // A settled Firecrawl attempt is never repeated: a cut success continues to Exa,
+            // a failure or unknown outcome also continues, and only an uncut success ends the read.
+            const latest = calls[0];
+            const uncutSuccess =
+                latest?.status === "succeeded" && latest.textCut !== true;
+            if (!uncutSuccess && (!enabled || plan.attempt === undefined)) {
+                priorCalls.push(...calls);
+                continue;
+            }
         }
         return { calls: [...calls, ...priorCalls], plan };
     }

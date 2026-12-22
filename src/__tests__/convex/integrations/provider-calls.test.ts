@@ -4,6 +4,7 @@ import type { ActionCtx } from "@convex/_generated/server";
 import {
     filingIndexInputHash,
     readingStepIdentity,
+    sourcesReadingInputHash,
 } from "@convex/domain/documentReadingPlan";
 import schema from "@convex/schema";
 import {
@@ -461,7 +462,7 @@ test.each([
                 sourceId,
                 captureId: capture._id,
             },
-            service === "sec" ? "sec_filing_read" : "exa_contents",
+            service === "sec" ? "sec_filing_read" : "reading_direct",
             capture.requestedUrl,
         ),
         runId,
@@ -470,7 +471,14 @@ test.each([
         preparationId,
         executionGeneration: 3,
         workflowVersion: preparation.workflowVersion,
-        inputHash: capture.requestInputHash,
+        inputHash:
+            service === "sec"
+                ? capture.requestInputHash
+                : sourcesReadingInputHash(
+                      "reading_direct",
+                      capture.requestedUrl,
+                      capture.requestInputHash,
+                  ),
     };
     const admit = (attempt: number) =>
         t.mutation(internal.providerCalls.recordAttempt, {

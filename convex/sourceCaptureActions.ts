@@ -2,7 +2,9 @@
 
 import {
     framingReadingAuthority,
+    type ReadingAuthority,
     readDocument,
+    requestPublicationDate,
     sourcesReadingAuthority,
 } from "@convex/documentReading";
 import { storedReadingTarget } from "@convex/domain/documentaryAccess";
@@ -29,6 +31,7 @@ import {
     modelSourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
+import { boundedPageDeclarations } from "@convex/domain/sourcesContracts";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     executionError as executionFailure,
@@ -77,6 +80,8 @@ type CaptureResult = {
     contentHash?: string;
     reasonCode?: string;
     document?: AcquiredDocument;
+    /** Run once the mission holds the capture, so an interruption cannot cost it. */
+    dateDocument?: () => Promise<AcquiredDocument>;
 };
 
 // Stays exported: the generated fullApi type infers registered functions from this module's exports, and unexporting it breaks typecheck across its consumers.
@@ -226,6 +231,13 @@ export async function capturePreparedSource(
                 : normalizeExaText(representation).normalizedText;
         if (!normalizedText)
             throw sourcePreparationError("retrieval_unavailable");
+        const pageDeclarations = read.pageDeclarations
+            ? boundedPageDeclarations(
+                  read.pageDeclarations.pageExamined,
+                  read.pageDeclarations.items,
+                  observedDestinations ?? [],
+              )
+            : undefined;
         if (replay && replayDocument)
             await ctx.runQuery(internal.qualificationSourceReplay.read, {
                 runId: capture.runId,
@@ -271,11 +283,20 @@ export async function capturePreparedSource(
                     form: source.secForm ?? null,
                 },
                 observedDestinations,
+                pageDeclarations,
             },
         );
         return {
             status,
             document,
+            dateDocument: () =>
+                dateSavedDocument(
+                    ctx,
+                    readerAuthority,
+                    read.webPageUrl,
+                    document,
+                    owner,
+                ),
             sourceCaptureId: capture._id,
             contentHash: normalized.contentHash,
         };
@@ -299,6 +320,44 @@ export async function capturePreparedSource(
             ...(captureId ? { sourceCaptureId: captureId } : {}),
             reasonCode,
         };
+    }
+}
+
+/**
+ * Asks for the date of a document that is already saved, so that nothing here
+ * can cost the document: a date not obtained or not recorded stays unknown.
+ */
+async function dateSavedDocument(
+    ctx: ActionCtx,
+    authority: ReadingAuthority,
+    webPageUrl: string | undefined,
+    document: AcquiredDocument,
+    owner: {
+        captureId: Id<"sourceCaptures">;
+        operationRequestId: Id<"agentOperationRequests">;
+    },
+): Promise<AcquiredDocument> {
+    // The saved source may already hold a date from a search or an earlier reading.
+    if (!webPageUrl || document.dates.publication.status !== "unknown")
+        return document;
+    try {
+        const dateEvidence = await requestPublicationDate(
+            authority,
+            webPageUrl,
+        );
+        if (!dateEvidence) return document;
+        return await ctx.runMutation(
+            internal.sourceCaptures.appendPublicationDate,
+            { ...owner, dateEvidence },
+        );
+    } catch (error) {
+        console.warn("publication_date_not_recorded", {
+            code:
+                preparationFailureCode(error) ??
+                executionFailureCode(error) ??
+                "unclassified",
+        });
+        return document;
     }
 }
 
@@ -499,6 +558,7 @@ export const acquireDocument = internalAction({
                     ...scheduledArgs,
                     captureId: result.sourceCaptureId,
                 });
+                const dated = await result.dateDocument?.();
                 const { capture, indexed, document } = await ctx.runQuery(
                     internal.sourceCaptures.acquiredDocumentaryCapture,
                     {
@@ -509,7 +569,7 @@ export const acquireDocument = internalAction({
                 return documentaryCaptureOutcome(
                     args.requestId,
                     capture,
-                    result.document ?? document,
+                    dated ?? document,
                     indexed,
                 );
             }
@@ -568,16 +628,17 @@ export const acquireDocument = internalAction({
                 operationRequestId: args.requestId,
             };
             let unattached: Id<"_storage"> | undefined;
+            const deadlineAt = Math.min(
+                authority.deadlineAt,
+                nodeActionGenerationDeadline(Date.now()),
+            );
             try {
                 const acquisition = await readFramingDocument(
                     ctx,
                     args,
                     authority,
                     reference,
-                    Math.min(
-                        authority.deadlineAt,
-                        nodeActionGenerationDeadline(Date.now()),
-                    ),
+                    deadlineAt,
                 );
                 if (acquisition.kind === "unavailable") {
                     await ctx.runMutation(
@@ -638,21 +699,34 @@ export const acquireDocument = internalAction({
                     retrievalVersion: acquisition.value.retrievalVersion,
                     normalizerVersion: capture.normalizerVersion,
                     retrievedAt: Date.now(),
+                    ...(acquisition.value.pageDeclarations
+                        ? {
+                              pageDeclarations: boundedPageDeclarations(
+                                  acquisition.value.pageDeclarations
+                                      .pageExamined,
+                                  acquisition.value.pageDeclarations.items,
+                                  [],
+                              ),
+                          }
+                        : {}),
+                };
+                let saved: {
+                    capture: Doc<"sourceCaptures">;
+                    document: AcquiredDocument;
+                    indexed?: boolean;
                 };
                 try {
-                    const committedDocument = await ctx.runMutation(
-                        internal.sourceCaptures.finalize,
-                        {
-                            ...owner,
-                            ...recorded,
-                            dateEvidence: observedDateEvidence,
-                        },
-                    );
-                    return documentaryCaptureOutcome(
-                        args.requestId,
-                        { ...capture, ...recorded },
-                        committedDocument,
-                    );
+                    saved = {
+                        capture: { ...capture, ...recorded },
+                        document: await ctx.runMutation(
+                            internal.sourceCaptures.finalize,
+                            {
+                                ...owner,
+                                ...recorded,
+                                dateEvidence: observedDateEvidence,
+                            },
+                        ),
+                    };
                 } catch (error) {
                     if (
                         executionFailureCode(error) ||
@@ -664,21 +738,28 @@ export const acquireDocument = internalAction({
                         args,
                     );
                     if (replay.capture.status !== "committed") throw error;
-                    const {
-                        capture: committed,
-                        document,
-                        indexed,
-                    } = await ctx.runQuery(
+                    saved = await ctx.runQuery(
                         internal.sourceCaptures.acquiredDocumentaryCapture,
                         { ...args, captureId: replay.capture._id },
                     );
-                    return documentaryCaptureOutcome(
-                        args.requestId,
-                        committed,
-                        document,
-                        indexed,
-                    );
                 }
+                return documentaryCaptureOutcome(
+                    args.requestId,
+                    saved.capture,
+                    await dateSavedDocument(
+                        ctx,
+                        framingReadingAuthority(
+                            ctx,
+                            args,
+                            authority,
+                            deadlineAt,
+                        ),
+                        acquisition.value.webPageUrl,
+                        saved.document,
+                        owner,
+                    ),
+                    saved.indexed,
+                );
             } catch (error) {
                 if (unattached)
                     await ctx.runMutation(

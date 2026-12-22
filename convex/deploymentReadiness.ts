@@ -1,7 +1,9 @@
 import { v } from "convex/values";
 import { internalQuery, type QueryCtx, query } from "./_generated/server";
 import { requireAdmin } from "./administrationAuthority";
+import { readEffectiveDeploymentSettings } from "./deploymentSettingsEffective";
 import { isExaConfigured } from "./integrations/exaConfiguration";
+import { isFirecrawlConfigured } from "./integrations/firecrawlConfiguration";
 import { isOpenRouterConfigured } from "./integrations/openRouterConfiguration";
 import {
     missingPreviewVariables,
@@ -10,12 +12,18 @@ import {
 import { secIdentityConfigured } from "./integrations/sec";
 import { findAdmittedVisitor } from "./runWorkspace";
 
-const capabilityValidator = v.union(
+const analystCapabilityValidator = v.union(
     v.literal("workbench_agent"),
     v.literal("public_context_search"),
     v.literal("sources_mission"),
     v.literal("documentary_qualification"),
     v.literal("source_previews"),
+);
+
+/** The optional fallback page reader is administrator-only: Exa keeps reading pages without it. */
+const capabilityValidator = v.union(
+    ...analystCapabilityValidator.members,
+    v.literal("firecrawl_reader"),
 );
 
 const causeValidator = v.union(
@@ -24,11 +32,16 @@ const causeValidator = v.union(
     v.literal("missing_search_key"),
     v.literal("missing_sec_identity"),
     v.literal("missing_preview_service"),
+    v.literal("missing_reader_key"),
 );
 
 const readinessEntryValidator = v.object({
     capability: capabilityValidator,
-    status: v.union(v.literal("ready"), v.literal("blocked")),
+    status: v.union(
+        v.literal("ready"),
+        v.literal("blocked"),
+        v.literal("skipped"),
+    ),
     cause: v.union(causeValidator, v.null()),
     variables: v.array(v.string()),
     missingVariables: v.array(v.string()),
@@ -39,17 +52,20 @@ type Capability =
     | "public_context_search"
     | "sources_mission"
     | "documentary_qualification"
-    | "source_previews";
+    | "source_previews"
+    | "firecrawl_reader";
 type Cause =
     | "paid_work_off"
     | "missing_model_key"
     | "missing_search_key"
     | "missing_sec_identity"
-    | "missing_preview_service";
+    | "missing_preview_service"
+    | "missing_reader_key";
 
 const MODEL_VARIABLE = "OPENROUTER_API_KEY";
 const SEARCH_VARIABLE = "EXA_API_KEY";
 const SEC_VARIABLE = "SEC_USER_AGENT";
+const FIRECRAWL_VARIABLE = "FIRECRAWL_API_KEY";
 
 /**
  * Capability readiness derived from the refusal sites that gate each capability:
@@ -65,7 +81,9 @@ const SEC_VARIABLE = "SEC_USER_AGENT";
  * missing SEC identity (`convex/integrations/sec.ts`). Paid work comes from the
  * `paidWorkControls` row (an absent row means enabled). The preview service is
  * gated only by its own coordinates
- * (`convex/integrations/previewConfiguration.ts`).
+ * (`convex/integrations/previewConfiguration.ts`). The Firecrawl reader is listed
+ * only when selected; without its key it is skipped and Exa reads instead
+ * (`convex/documentReading.ts`), so it never blocks another capability.
  */
 async function evaluateReadiness(ctx: QueryCtx) {
     const paidWork = await ctx.db
@@ -107,6 +125,23 @@ async function evaluateReadiness(ctx: QueryCtx) {
     const missingSec = secConfigured ? [] : [SEC_VARIABLE];
     const missingPreview = missingPreviewVariables();
 
+    const { webPageReader } = await readEffectiveDeploymentSettings(ctx);
+    const firecrawlConfigured = isFirecrawlConfigured();
+    const firecrawlReader = {
+        ...entry(
+            "firecrawl_reader",
+            [FIRECRAWL_VARIABLE],
+            firecrawlConfigured ? [] : [FIRECRAWL_VARIABLE],
+            paidCause,
+        ),
+        ...(paidCause === null && !firecrawlConfigured
+            ? {
+                  status: "skipped" as const,
+                  cause: "missing_reader_key" as const,
+              }
+            : {}),
+    };
+
     return [
         entry(
             "workbench_agent",
@@ -138,6 +173,7 @@ async function evaluateReadiness(ctx: QueryCtx) {
             missingPreview,
             previewConfigured ? null : "missing_preview_service",
         ),
+        ...(webPageReader.fallback === "firecrawl" ? [firecrawlReader] : []),
     ];
 }
 
@@ -158,17 +194,18 @@ export const analyst = query({
     args: {},
     returns: v.array(
         v.object({
-            capability: capabilityValidator,
+            capability: analystCapabilityValidator,
             status: v.union(v.literal("ready"), v.literal("blocked")),
         }),
     ),
     handler: async (ctx) => {
         if (!(await findAdmittedVisitor(ctx))) return [];
         const readiness = await evaluateReadiness(ctx);
-        return readiness.map(({ capability, status }) => ({
-            capability,
-            status,
-        }));
+        return readiness.flatMap(({ capability, status }) =>
+            capability === "firecrawl_reader" || status === "skipped"
+                ? []
+                : [{ capability, status }],
+        );
     },
 });
 

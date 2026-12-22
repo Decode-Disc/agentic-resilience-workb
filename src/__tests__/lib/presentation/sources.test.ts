@@ -107,7 +107,7 @@ test("an available representation with unknown completeness remains a captured d
     const saved = row({ sourceId: "saved", reading: "unknown" });
     expect(sourcesMatrixRow(saved)).toMatchObject({
         reading: "unknown",
-        readingLabel: "Completeness unverified",
+        readingLabel: "May be incomplete",
         missing: false,
     });
     expect(
