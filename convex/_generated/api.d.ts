@@ -240,6 +240,8 @@ import type * as integrations_piMission from "../integrations/piMission.js";
 import type * as integrations_piModelAdapter from "../integrations/piModelAdapter.js";
 import type * as integrations_piModelProfiles from "../integrations/piModelProfiles.js";
 import type * as integrations_piNativeInput from "../integrations/piNativeInput.js";
+import type * as integrations_piRetainedOperations from "../integrations/piRetainedOperations.js";
+import type * as integrations_piSlice from "../integrations/piSlice.js";
 import type * as integrations_piStorage from "../integrations/piStorage.js";
 import type * as integrations_piToolArguments from "../integrations/piToolArguments.js";
 import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
@@ -557,6 +559,8 @@ declare const fullApi: ApiFromModules<{
   "integrations/piModelAdapter": typeof integrations_piModelAdapter;
   "integrations/piModelProfiles": typeof integrations_piModelProfiles;
   "integrations/piNativeInput": typeof integrations_piNativeInput;
+  "integrations/piRetainedOperations": typeof integrations_piRetainedOperations;
+  "integrations/piSlice": typeof integrations_piSlice;
   "integrations/piStorage": typeof integrations_piStorage;
   "integrations/piToolArguments": typeof integrations_piToolArguments;
   "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;

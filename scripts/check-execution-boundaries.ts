@@ -237,9 +237,11 @@ const FUNCTION_OWNERS: Record<string, readonly string[]> = {
         "convex/providerCalls.ts",
         "convex/sources/preparationModel.ts",
     ],
-    "execution.operations.executeLocal": ["convex/integrations/piMission.ts"],
+    "execution.operations.executeLocal": [
+        "convex/integrations/piRetainedOperations.ts",
+    ],
     "execution.operations.settleLocalRollback": [
-        "convex/integrations/piMission.ts",
+        "convex/integrations/piRetainedOperations.ts",
     ],
     "execution.operations.settleDispatchFailure": ["operations"],
     "execution.progress.adoptProgress": ["operations"],
