@@ -13,19 +13,21 @@ import {
     workspaceDockActionClass,
 } from "@/components/workspace/workspace-dock";
 import { useMediaQuery } from "@/hooks/use-responsive";
-import { documentaryContributionTerms } from "@/lib/presentation/sources";
-import { IllustrativeInventorySheet } from "./inventory-sheet-fixture";
 import {
-    annualReport,
-    defaultMatrixFilters,
-    filterIllustrativeSources,
-    illustrativeSources,
-    type MatrixFilterValues,
-    matrixFilters,
+    filterSourcesRows,
+    type SourcesFilterValues,
+    sortSourcesRows,
+    sourceKindSummaries,
+    sourcesMatrixFilters,
+    sourcesMatrixRow,
+} from "@/lib/presentation/sources";
+import { workspaceSections } from "@/lib/workspace/navigation";
+import { IllustrativeInventorySheet } from "./inventory-sheet-fixture";
+import { dossierOverview, dossierRows } from "./sources-dossier-fixture";
+import {
+    illustrativeSource,
     readerQuestionTexts,
     readerSourceGroups,
-    selectedSources,
-    totalSources,
 } from "./sources-fixture-data";
 
 // The document matrix is the Documents landing; the preparation result lives in Progress.
@@ -37,14 +39,6 @@ function notify(message: string) {
         new CustomEvent("workbench-example-action", { detail: message }),
     );
 }
-
-const unavailableSections = [
-    [
-        "Investigation",
-        "Question-led investigation is not available in this preview.",
-    ],
-    ["Synthesis", "Synthesis is not available in this preview."],
-] as const;
 
 /** Illustrative stand-in for the router-bound workspace navigation, using the same dock. */
 function PreviewSectionNavigation({
@@ -59,27 +53,22 @@ function PreviewSectionNavigation({
         <WorkspaceDock
             compact={narrow}
             actions={inventory}
-            sections={[
-                {
-                    key: "overview",
-                    label: "Progress",
-                    current: false,
-                    render: <button type="button" onClick={onOpenProgress} />,
-                },
-                {
-                    key: "sources",
-                    label: "Documents",
-                    current: true,
-                    render: <button type="button" />,
-                },
-                ...unavailableSections.map(([label, reason]) => ({
-                    key: label.toLowerCase() as "investigation" | "synthesis",
-                    label,
-                    current: false,
-                    unavailable: reason,
-                    render: <button type="button" />,
-                })),
-            ]}
+            sections={workspaceSections.map((section) => ({
+                key: section.key,
+                label: section.label,
+                current: section.key === "sources",
+                unavailable: section.unavailable,
+                render: (
+                    <button
+                        type="button"
+                        onClick={
+                            section.key === "overview"
+                                ? onOpenProgress
+                                : undefined
+                        }
+                    />
+                ),
+            }))}
         />
     );
 }
@@ -99,13 +88,11 @@ export function SourcesScreenPreview({
     const [focusConflict, setFocusConflict] = useState(false);
     const [selectedId, setSelectedId] = useState("10-k");
     const [query, setQuery] = useState("");
-    const [filters, setFilters] =
-        useState<MatrixFilterValues>(defaultMatrixFilters);
+    // The table follows the workspace's own rules for order, filters and wording.
+    const [chosen, setChosen] = useState<SourcesFilterValues>({});
     const [inventoryOpen, setInventoryOpen] = useState(false);
     const dockFocus = useRef<HTMLElement | null>(null);
-    const source =
-        illustrativeSources.find((item) => item.id === selectedId) ??
-        annualReport;
+    const source = illustrativeSource(selectedId);
     // Opening a chosen source starts it in the drawer on narrow screens, as in the workspace.
     const [openedSource, setOpenedSource] = useState(false);
     const openSource = (id: string) => {
@@ -155,25 +142,31 @@ export function SourcesScreenPreview({
                 {name === "matrix" ? (
                     <SourcesMatrixScreen
                         frame={frame}
-                        rows={filterIllustrativeSources(query, filters)}
-                        contributionTerms={documentaryContributionTerms}
-                        total={totalSources}
+                        kinds={sourceKindSummaries(dossierRows)}
+                        rows={filterSourcesRows(
+                            sortSourcesRows(dossierRows),
+                            query,
+                            chosen,
+                            dossierOverview,
+                        ).map((row) => sourcesMatrixRow(row, dossierOverview))}
+                        total={dossierRows.length}
                         currentId={selectedId}
                         query={query}
                         onQueryChange={setQuery}
-                        filters={matrixFilters.map((filter) => ({
-                            ...filter,
-                            value: filters[filter.id],
-                        }))}
+                        filters={sourcesMatrixFilters(
+                            dossierOverview,
+                            dossierRows,
+                            chosen,
+                        )}
                         onFilterChange={(filterId, optionId) =>
-                            setFilters((current) => ({
+                            setChosen((current) => ({
                                 ...current,
                                 [filterId]: optionId,
                             }))
                         }
                         onClearFilters={() => {
                             setQuery("");
-                            setFilters(defaultMatrixFilters);
+                            setChosen({});
                         }}
                         onOpenSource={openSource}
                     />
@@ -196,8 +189,8 @@ export function SourcesScreenPreview({
                             setSelectedId(id);
                             setFocusConflict(true);
                         }}
-                        summary={`${selectedSources} selected`}
-                        matrixLabel={`All ${totalSources} in the matrix`}
+                        summary={`${dossierRows.filter(({ membership }) => membership === "retained").length} retained`}
+                        matrixLabel={`All ${dossierRows.length} in the matrix`}
                         onOpenMatrix={() => onNavigate("matrix")}
                         document={{
                             title: source.title,

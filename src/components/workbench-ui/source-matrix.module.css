@@ -14,7 +14,7 @@
     --sticky-surface:
         linear-gradient(var(--surface-glass), var(--surface-glass)),
         var(--background);
-    width: max(100%, 1100px);
+    width: max(100%, 900px);
     @apply table-fixed border-separate border-spacing-0 text-[13px] text-left;
 }
 .table th,
@@ -40,44 +40,15 @@
     box-shadow: 8px 0 12px -10px
         color-mix(in oklab, var(--foreground) 35%, transparent);
 }
-.group th {
-    @apply pt-[14px] pb-[0] [font-weight:inherit];
-}
-.groupLabel {
-    @apply block pb-[8px];
-    border-bottom: 1px solid
-        color-mix(in oklab, var(--foreground) 12%, transparent);
-}
-.group th[data-use] .groupLabel {
-    @apply text-accent-foreground;
-    border-bottom-color: color-mix(
-        in oklab,
-        var(--brand-purple) 40%,
-        transparent
-    );
-}
 .columns th {
-    @apply pt-[10px] pb-[10px] text-[12.5px] font-normal text-muted-foreground;
+    @apply py-[14px] text-[12.5px] font-normal text-muted-foreground;
 }
-/* Reading and Contribution carry the matrix: Reading in a faint band, Contribution a step stronger, so the two groups separate without a rule. */
-.group th:nth-child(2),
-.columns th:nth-child(2),
-.row td:nth-child(2) {
-    background: color-mix(in oklab, var(--brand-purple) 2.5%, transparent);
+/* Contributions carry the matrix, so their column alone is tinted, always fainter than the current row. */
+.table [data-column="contributions"] {
+    background: color-mix(in oklab, var(--brand-purple) 3%, transparent);
 }
-.group th:nth-child(3),
-.columns th:nth-child(3),
-.columns th:nth-child(4),
-.row td:nth-child(3),
-.row td:nth-child(4) {
-    background: color-mix(in oklab, var(--brand-purple) 6%, transparent);
-}
-.row:hover td:nth-child(2) {
+.row:hover [data-column="contributions"] {
     background: color-mix(in oklab, var(--brand-purple) 5%, transparent);
-}
-.row:hover td:nth-child(3),
-.row:hover td:nth-child(4) {
-    background: color-mix(in oklab, var(--brand-purple) 9%, transparent);
 }
 .row {
     @apply cursor-pointer;
@@ -85,7 +56,7 @@
 .row td {
     border-top: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
 }
-.row:hover td {
+.row:hover td:not([data-column="contributions"]) {
     @apply bg-foreground/[2.5%] bg-none;
 }
 .row:hover td:first-child {
@@ -97,21 +68,17 @@
         var(--sticky-surface);
 }
 .row[data-current] {
-    background: linear-gradient(
-        90deg,
-        color-mix(in oklab, var(--brand-purple) 10%, transparent),
-        color-mix(in oklab, var(--brand-purple) 3%, transparent)
-    );
+    background: color-mix(in oklab, var(--brand-purple) 12%, transparent);
 }
 .row[data-current] td:first-child {
     background:
         linear-gradient(
-            color-mix(in oklab, var(--brand-purple) 10%, transparent),
-            color-mix(in oklab, var(--brand-purple) 10%, transparent)
+            color-mix(in oklab, var(--brand-purple) 12%, transparent),
+            color-mix(in oklab, var(--brand-purple) 12%, transparent)
         ),
         var(--sticky-surface);
 }
-.row[data-current] td:not(:first-child) {
+.table .row[data-current] td:not(:first-child) {
     @apply bg-none bg-transparent;
 }
 .row[data-current] td {
@@ -145,71 +112,41 @@
 .row[data-quiet] .doc:not([data-missing]) {
     @apply opacity-[0.6];
 }
+.meta {
+    @apply wrap-anywhere;
+}
 .small {
     @apply text-[12.5px] leading-[17px] text-muted-foreground;
 }
-.reading {
-    @apply flex items-center gap-[8px] text-[13px];
+.origin {
+    @apply text-[12.5px] leading-[17px] wrap-anywhere;
 }
-.reading[data-state="unavailable"] {
+.row[data-quiet] .origin {
     @apply text-muted-foreground;
 }
 .contributions {
-    @apply flex items-center gap-[10px];
+    @apply flex flex-col gap-[4px] pr-[12px];
+}
+.summary {
+    @apply flex flex-wrap items-center gap-x-[8px] gap-y-[2px] text-[13px];
 }
 .count {
-    @apply w-[22px] shrink-0 text-[14px] font-medium;
+    @apply font-medium;
 }
 .count[data-empty] {
-    @apply text-muted-foreground;
+    @apply text-muted-foreground font-normal;
 }
-.legend {
-    @apply py-[12px] px-[24px];
-    border-top: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
-    @apply bg-foreground/[2.5%] bg-none flex flex-wrap items-center gap-y-[8px] gap-x-[18px] text-[12.5px] text-muted-foreground;
+.kinds {
+    @apply inline-flex items-center gap-[5px] text-muted-foreground;
 }
-.legendItem {
-    @apply inline-flex items-center gap-[6px];
+.statement {
+    @apply line-clamp-2 text-[12.5px] leading-[18px] text-muted-foreground;
 }
-.legendNote {
-    @apply ml-auto;
+.questions {
+    @apply flex flex-wrap items-baseline gap-x-[8px] gap-y-[4px] text-[12.5px];
 }
 .empty {
     @apply py-[32px] px-[24px];
-}
-.columnHead {
-    @apply inline-flex items-center gap-[4px];
-}
-.help {
-    all: unset;
-    @apply inline-flex items-center justify-center w-[20px] h-[20px] radius-6 text-muted-foreground/70;
-    cursor: help;
-}
-.help:hover,
-.help:focus-visible {
-    @apply text-foreground bg-foreground/6 bg-none;
-}
-.help:focus-visible {
-    outline: 2px solid var(--ring);
-    @apply outline-offset-[1px];
-}
-.relationship {
-    @apply text-foreground opacity-[0.78];
-}
-.barTrigger {
-    all: unset;
-    @apply inline-flex py-[8px] px-0 radius-4;
-    cursor: help;
-}
-.barTrigger:focus-visible {
-    outline: 2px solid var(--ring);
-    @apply outline-offset-[2px];
-}
-.breakdown {
-    @apply flex flex-col gap-[4px];
-}
-.breakdown > span {
-    @apply inline-flex items-center gap-[8px];
 }
 .scrollHint {
     @apply m-[0] py-[8px] px-[24px] flex items-center justify-end gap-[4px] text-[12px] text-muted-foreground;
@@ -219,37 +156,56 @@
     @apply py-[10px] px-[24px] flex items-center justify-between flex-wrap gap-y-[8px] gap-x-[16px];
     border-top: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
 }
+/* Below this width each document is a card: title and selection first, then source, contributions and questions. */
 @media (max-width: 767px) {
-    .table {
-        width: 1000px;
+    .scroll {
+        @apply overflow-visible;
     }
-    .table col:first-child {
-        width: 152px;
+    .table,
+    .table tbody {
+        @apply block w-[100%];
     }
-    .table th:first-child,
-    .table td:first-child {
-        @apply pl-[16px];
+    .table colgroup {
+        @apply hidden;
+    }
+    /* Headers stay available to assistive technology. */
+    .head {
+        @apply sr-only;
+    }
+    .table .row {
+        @apply grid grid-cols-[minmax(0,_1fr)_auto] gap-x-[12px] gap-y-[8px] px-[16px] py-[14px];
+        border-top: 1px solid
+            color-mix(in oklab, var(--foreground) 8%, transparent);
+    }
+    .table .row:first-child {
+        border-top: 0;
+    }
+    .table .row td,
+    .table .row td:first-child,
+    .table .row:hover td {
+        @apply static block col-span-2 min-w-[0] p-[0] border-0 bg-transparent bg-none;
+        box-shadow: none;
+    }
+    .table .row td[data-column="document"] {
+        @apply col-span-1 col-start-1 row-start-1;
+    }
+    .table .row td[data-column="selection"] {
+        @apply col-span-1 col-start-2 row-start-1 justify-self-end text-right max-w-[40vw];
+    }
+    .table .row td[data-empty] {
+        @apply sr-only;
+    }
+    .table .row[data-current] td {
+        @apply border-0;
     }
     .doc {
         @apply hidden;
     }
-    /* A cut producer label would hide whether it was confirmed, so only the details are clamped. */
-    .relationship {
-        @apply block wrap-anywhere;
+    .contributions {
+        @apply pr-[0];
     }
-    .separator {
-        @apply hidden;
-    }
-    .details {
-        @apply line-clamp-2;
-    }
-    .legend,
-    .scrollHint,
     .footer {
         @apply px-[16px];
-    }
-    .legendNote {
-        @apply ml-0;
     }
 }
 /* Rows of a new page or filter result arrive top to bottom, within 150ms of each other. */

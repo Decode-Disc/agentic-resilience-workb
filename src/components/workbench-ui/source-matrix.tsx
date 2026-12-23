@@ -1,54 +1,49 @@
-import { InformationCircleIcon } from "@hugeicons/core-free-icons";
+// biome-ignore-all lint/a11y/noRedundantRoles: cards on narrow screens change these elements' display, which drops native table semantics.
 import {
     type CSSProperties,
+    type MouseEvent,
     type ReactNode,
     useCallback,
-    useId,
     useRef,
     useState,
 } from "react";
-import Icon from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import {
-    ClassDistributionBar,
-    type DistributionSegmentKind,
-} from "./class-distribution-bar";
-import {
-    ClaimGlyph,
-    type ClaimTone,
-    claimCountLabel,
-    ReadingGlyph,
-    type ReadingState,
-    readingLabels,
-    WorkbenchIcon,
-} from "./glyphs";
-import { HelpTip } from "./help-tip";
+import { ClaimGlyph, WorkbenchIcon } from "./glyphs";
+import { QuestionTag } from "./question-tag";
 import styles from "./source-matrix.module.css";
+
+export interface SourceMatrixAlert {
+    id: string;
+    tone: "counter" | "unknown" | "dashed";
+    label: string;
+}
 
 export interface SourceMatrixRow {
     id: string;
-    /** Short document tag such as 10-K or CALL. */
+    /** Short document tag such as 10-K or NEWS. */
     docType: string;
     title: string;
+    /** Host, document type, date, who added it, and an incomplete capture when there is one. */
     meta: string;
-    /** Authorship relative to the company, shown before the source's origin. */
-    relationship: string;
-    reading: ReadingState;
-    readingLabel?: string;
-    /** Absent when no contribution could be assessed. */
+    /** The kind of document, its source and whether its origin was confirmed; absent while unknown. */
+    origin?: string;
+    /** Absent when the document was not evaluated. */
     contributions?: {
         count: number;
-        /** `label` replaces the claim-class wording with a counted phrase, such as "2 forecasts". */
-        segments?: readonly {
-            kind: ClaimTone;
-            count: number;
-            label?: string;
-        }[];
-        note?: string;
+        /** Counted documentary kinds, such as "6 asserted facts · 4 attributed arguments"; shown only without alerts. */
+        kinds?: string;
+        /** Conflict, not established, unchecked or limited use; empty when there is none. */
+        alerts: readonly SourceMatrixAlert[];
+        /** One contribution in the agent's wording: never a quotation, never shown with quotation marks. */
+        statement?: string;
     };
+    /** Why there is no contribution, such as "Text saved, not evaluated." */
     emptyContributionsLabel?: string;
-    restriction?: string;
-    control?: ReactNode;
+    /** The framed questions this document helps answer. */
+    questions: readonly { id: string; label: string; text: string }[];
+    /** Serves needs shared by every question, so no question tag can say it. */
+    commonContext?: boolean;
     selection: ReactNode;
     /** Mutes a source that is outside the usable set. */
     quiet?: boolean;
@@ -61,73 +56,42 @@ export interface SourceMatrixProps {
     rows: readonly SourceMatrixRow[];
     currentId?: string;
     onOpen: (id: string) => void;
-    /** Upper bound shared by every contribution bar so rows stay comparable. */
-    contributionScale?: number;
-    note?: ReactNode;
     empty?: ReactNode;
     /** Closes the panel, typically with pagination; stays inside the frame so it is not lost under its shadow. */
     footer?: ReactNode;
-    /** Replaces the claim-class wording of the contributions column help and legend. */
-    contributionTerms?: { help: string; legend: string };
-    availabilityHelp?: string;
 }
 
 const columns = [
-    [
-        "Document",
-        undefined,
-        "The captured document, who authored it and where it comes from.",
-    ],
-    [
-        "Availability",
-        172,
-        "How much of the document was actually read: in full, partially or not at all.",
-    ],
-    [
-        "Contributions",
-        176,
-        "Assertions this document contributes, by claim class. Every bar uses the same scale, so rows compare.",
-    ],
-    [
-        "Restriction",
-        220,
-        "Limits on how this document's material may be used in the analysis.",
-    ],
-    [
-        "Control",
-        150,
-        "What checking this document against other documents found.",
-    ],
-    [
-        "Selection",
-        130,
-        "Whether this document is used for the questions, kept as context, excluded or still pending.",
-    ],
+    ["document", "Document", "38%"],
+    ["contributions", "Contributions", undefined],
+    ["questions", "Helps answer", 120],
+    ["selection", "Selection", 140],
 ] as const;
 const dash = "—";
 
-/** Every supplied source with what was read and what it contributes; membership, reading and use stay separate. */
+/** Every supplied source with who produced it, what it contributes and which questions it helps answer. */
 export function SourceMatrix({
     caption,
     rows,
     currentId,
     onOpen,
-    contributionScale = Math.max(
-        1,
-        ...rows.map((row) => row.contributions?.count ?? 0),
-    ),
-    note,
     empty,
     footer,
-    contributionTerms,
-    availabilityHelp,
 }: SourceMatrixProps) {
-    const helpId = useId();
     const { hiddenColumns, scrolled, scrollRef, onScroll } =
         useHorizontalScroll();
     // Rows that replace the first set (a page turn or a filter) arrive; the first set appears at once.
     const rowsKey = rows.map((row) => row.id).join("|");
     const firstRowsKey = useRef(rowsKey);
+    // Controls inside a row, and the popups they portal outside it, keep their own action.
+    const openRow = (event: MouseEvent<HTMLTableRowElement>, id: string) => {
+        const target = event.target as Element;
+        if (
+            event.currentTarget.contains(target) &&
+            !target.closest("button, a")
+        )
+            onOpen(id);
+    };
     return (
         <div className={cn("wb-glass wb-focal", styles.panel)}>
             <div
@@ -136,96 +100,44 @@ export function SourceMatrix({
                 onScroll={onScroll}
                 data-more={hiddenColumns || undefined}
                 data-scrolled={scrolled || undefined}>
-                <table className={styles.table}>
+                <table className={styles.table} role="table">
                     <caption className="sr-only">{caption}</caption>
                     <colgroup>
-                        {columns.map(([label, width]) => (
-                            <col key={label} style={{ width }} />
+                        {columns.map(([key, , width]) => (
+                            <col key={key} style={{ width }} />
                         ))}
                     </colgroup>
-                    <thead>
-                        <tr className={styles.group}>
-                            {(
-                                [
-                                    ["Identity", 1],
-                                    ["Reading", 1],
-                                    ["Contribution", 2],
-                                    ["Use", 2],
-                                ] as const
-                            ).map(([label, span]) => (
+                    <thead className={styles.head} role="rowgroup">
+                        <tr className={styles.columns} role="row">
+                            {columns.map(([key, label]) => (
                                 <th
-                                    key={label}
-                                    colSpan={span}
-                                    scope="colgroup"
-                                    data-use={label === "Use" || undefined}>
-                                    <span
-                                        className={cn(
-                                            "wb-label",
-                                            styles.groupLabel,
-                                        )}>
-                                        {label}
-                                    </span>
+                                    key={key}
+                                    scope="col"
+                                    role="columnheader"
+                                    data-column={key}>
+                                    {label}
                                 </th>
                             ))}
-                        </tr>
-                        <tr className={styles.columns}>
-                            {columns.map(([label, , defaultHelp]) => {
-                                const help =
-                                    label === "Contributions" &&
-                                    contributionTerms
-                                        ? contributionTerms.help
-                                        : label === "Availability" &&
-                                            availabilityHelp
-                                          ? availabilityHelp
-                                          : defaultHelp;
-                                return (
-                                    <th key={label} scope="col">
-                                        <span className={styles.columnHead}>
-                                            {label}
-                                            <HelpTip
-                                                trigger={
-                                                    <button
-                                                        type="button"
-                                                        className={styles.help}
-                                                        aria-label={`About ${label}`}
-                                                        aria-describedby={`${helpId}-${label}`}>
-                                                        <Icon
-                                                            iconNode={
-                                                                InformationCircleIcon
-                                                            }
-                                                            size={13}
-                                                        />
-                                                    </button>
-                                                }>
-                                                {help}
-                                            </HelpTip>
-                                            <span
-                                                id={`${helpId}-${label}`}
-                                                className="sr-only">
-                                                {help}
-                                            </span>
-                                        </span>
-                                    </th>
-                                );
-                            })}
                         </tr>
                     </thead>
                     <tbody
                         key={rowsKey}
+                        role="rowgroup"
                         data-arriving={
                             rowsKey !== firstRowsKey.current || undefined
                         }>
                         {rows.map((row, position) => (
                             <tr
                                 key={row.id}
+                                role="row"
                                 className={styles.row}
                                 style={{ "--row": position } as CSSProperties}
                                 data-current={row.id === currentId || undefined}
                                 data-quiet={
                                     row.quiet || row.missing || undefined
                                 }
-                                onClick={() => onOpen(row.id)}>
-                                <td>
+                                onClick={(event) => openRow(event, row.id)}>
+                                <td role="cell" data-column="document">
                                     <span className={styles.source}>
                                         <span
                                             className={cn(
@@ -248,64 +160,43 @@ export function SourceMatrix({
                                                         ? "true"
                                                         : undefined
                                                 }
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    onOpen(row.id);
-                                                }}>
+                                                onClick={() => onOpen(row.id)}>
                                                 {row.title}
                                             </button>
+                                            {row.origin && (
+                                                <span className={styles.origin}>
+                                                    {row.origin}
+                                                </span>
+                                            )}
                                             <span
                                                 className={cn(
                                                     "wb-meta",
                                                     styles.meta,
                                                 )}>
-                                                <span
-                                                    className={
-                                                        styles.relationship
-                                                    }>
-                                                    {row.relationship}
-                                                </span>
-                                                <span
-                                                    className={
-                                                        styles.separator
-                                                    }>
-                                                    {" · "}
-                                                </span>
-                                                <span
-                                                    className={styles.details}>
-                                                    {row.meta}
-                                                </span>
+                                                {row.meta}
                                             </span>
                                         </span>
                                     </span>
                                 </td>
-                                <td>
-                                    <span
-                                        className={styles.reading}
-                                        data-state={row.reading}>
-                                        <ReadingGlyph state={row.reading} />
-                                        {row.readingLabel ??
-                                            readingLabels[row.reading]}
-                                    </span>
-                                </td>
-                                <td>
+                                <td role="cell" data-column="contributions">
                                     <Contributions
-                                        emptyLabel={row.emptyContributionsLabel}
                                         value={row.contributions}
-                                        scale={contributionScale}
+                                        emptyLabel={row.emptyContributionsLabel}
                                     />
                                 </td>
-                                <td className={styles.small}>
-                                    {row.restriction ?? dash}
+                                <td
+                                    role="cell"
+                                    data-column="questions"
+                                    data-empty={
+                                        (!row.questions.length &&
+                                            !row.commonContext) ||
+                                        undefined
+                                    }>
+                                    <Questions row={row} />
                                 </td>
-                                <td>
-                                    {row.control ?? (
-                                        <span className={styles.small}>
-                                            {dash}
-                                        </span>
-                                    )}
+                                <td role="cell" data-column="selection">
+                                    {row.selection}
                                 </td>
-                                <td>{row.selection}</td>
                             </tr>
                         ))}
                     </tbody>
@@ -320,32 +211,68 @@ export function SourceMatrix({
             {rows.length === 0 && empty && (
                 <div className={styles.empty}>{empty}</div>
             )}
-            <div className={styles.legend}>
-                {(["full", "partial", "unknown", "unavailable"] as const).map(
-                    (state) => (
-                        <span key={state} className={styles.legendItem}>
-                            <ReadingGlyph state={state} size={12} />
-                            {readingLabels[state]}
-                        </span>
-                    ),
-                )}
-                <span className={styles.legendItem}>
-                    <ClassDistributionBar
-                        width={40}
-                        segments={[
-                            { kind: "fact", count: 1 },
-                            { kind: "inference", count: 1 },
-                            { kind: "hypothesis", count: 1 },
-                            { kind: "counter", count: 1 },
-                        ]}
-                    />
-                    {contributionTerms?.legend ??
-                        "contributions by claim class"}
-                </span>
-                {note && <span className={styles.legendNote}>{note}</span>}
-            </div>
             {footer && <div className={styles.footer}>{footer}</div>}
         </div>
+    );
+}
+
+function Contributions({
+    value,
+    emptyLabel,
+}: {
+    value: SourceMatrixRow["contributions"];
+    emptyLabel?: string;
+}) {
+    if (!value)
+        return <span className={styles.small}>{emptyLabel ?? dash}</span>;
+    return (
+        <span className={styles.contributions}>
+            <span className={styles.summary}>
+                <span
+                    className={styles.count}
+                    data-empty={!value.count || undefined}>
+                    {value.count
+                        ? `${value.count} ${value.count === 1 ? "contribution" : "contributions"}`
+                        : "No contribution"}
+                </span>
+                {value.alerts.map((alert) => (
+                    <Badge key={alert.id} tone={alert.tone}>
+                        {alert.tone === "counter" && (
+                            <ClaimGlyph kind="counter" />
+                        )}
+                        {alert.label}
+                    </Badge>
+                ))}
+                {!value.alerts.length && value.kinds && (
+                    <span className={styles.kinds}>
+                        <WorkbenchIcon name="check" size={11} strokeWidth={2} />
+                        {value.kinds}
+                    </span>
+                )}
+            </span>
+            {value.statement && (
+                <span className={styles.statement}>{value.statement}</span>
+            )}
+        </span>
+    );
+}
+
+function Questions({ row }: { row: SourceMatrixRow }) {
+    if (!row.questions.length && !row.commonContext)
+        return <span className={styles.small}>{dash}</span>;
+    return (
+        <span className={styles.questions}>
+            {row.questions.map((question) => (
+                <QuestionTag
+                    key={question.id}
+                    label={question.label}
+                    question={question.text}
+                />
+            ))}
+            {row.commonContext && (
+                <span className={styles.small}>Common context</span>
+            )}
+        </span>
     );
 }
 
@@ -375,74 +302,4 @@ function useHorizontalScroll() {
         onScroll: (event: { currentTarget: HTMLElement }) =>
             measure(event.currentTarget),
     };
-}
-
-function segmentLabel(
-    segment: NonNullable<
-        NonNullable<SourceMatrixRow["contributions"]>["segments"]
-    >[number],
-) {
-    return segment.label ?? claimCountLabel(segment.kind, segment.count);
-}
-
-function Contributions({
-    value,
-    scale,
-    emptyLabel,
-}: {
-    value: SourceMatrixRow["contributions"];
-    scale: number;
-    emptyLabel?: string;
-}) {
-    if (!value)
-        return <span className={styles.small}>{emptyLabel ?? dash}</span>;
-    const used = value.segments?.reduce((sum, s) => sum + s.count, 0) ?? 0;
-    const segments: { kind: DistributionSegmentKind; count: number }[] = [
-        ...(value.segments ?? []),
-        { kind: "remaining", count: Math.max(0, scale - used) },
-    ];
-    const label = [
-        `${value.count} contributions`,
-        value.segments
-            ?.filter((segment) => segment.count > 0)
-            .map(segmentLabel)
-            .join(", "),
-    ]
-        .filter(Boolean)
-        .join(": ");
-    return (
-        <span className={styles.contributions}>
-            <span
-                className={styles.count}
-                data-empty={!value.count || undefined}>
-                {value.count}
-            </span>
-            {value.segments?.length ? (
-                <HelpTip
-                    trigger={
-                        <button
-                            type="button"
-                            aria-label={label}
-                            className={styles.barTrigger}
-                            onClick={(event) => event.stopPropagation()}>
-                            <ClassDistributionBar
-                                width={92}
-                                segments={segments}
-                            />
-                        </button>
-                    }>
-                    <span className={styles.breakdown}>
-                        {value.segments.map((segment) => (
-                            <span key={segment.label ?? segment.kind}>
-                                <ClaimGlyph kind={segment.kind} colored />
-                                {segmentLabel(segment)}
-                            </span>
-                        ))}
-                    </span>
-                </HelpTip>
-            ) : (
-                value.note && <span className={styles.small}>{value.note}</span>
-            )}
-        </span>
-    );
 }

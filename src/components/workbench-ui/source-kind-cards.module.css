@@ -1,0 +1,55 @@
+@reference "../../styles.css";
+
+.cards {
+    @apply grid grid-cols-3 gap-[10px] m-[0] p-[0] list-none;
+}
+.toggle {
+    @apply hidden;
+}
+.card {
+    @apply flex flex-col gap-[6px] radius-18 px-[18px] py-[14px] text-[13px] leading-[19px] text-foreground;
+}
+.head {
+    @apply flex items-baseline justify-between gap-[8px] text-[12.5px] text-muted-foreground;
+}
+.label {
+    @apply text-[14px] font-medium text-foreground;
+}
+.retained {
+    @apply flex items-baseline gap-[6px];
+}
+.retained b {
+    @apply text-[20px] leading-[26px] font-medium tabular-nums;
+}
+.retained b[data-none] {
+    @apply text-destructive;
+}
+.quiet {
+    @apply text-[12.5px] text-muted-foreground;
+}
+@media (max-width: 767px) {
+    .toggle {
+        all: unset;
+        @apply box-border flex items-center gap-[8px] w-[100%] min-h-[44px] text-[13.5px] font-medium cursor-pointer;
+    }
+    .toggle:focus-visible {
+        outline: 2px solid var(--ring);
+        @apply radius-10;
+    }
+    .toggle svg {
+        @apply ml-auto text-muted-foreground;
+        rotate: 90deg;
+    }
+    .toggle[aria-expanded="true"] svg {
+        rotate: -90deg;
+    }
+    .cards {
+        @apply grid-cols-1 gap-[6px];
+    }
+    .cards:not([data-open]) {
+        @apply hidden;
+    }
+    .card {
+        @apply radius-14 gap-[2px] px-[14px] py-[10px];
+    }
+}

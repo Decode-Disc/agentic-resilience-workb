@@ -351,7 +351,7 @@ test("the Progress Sources result accounts for every search result and names con
         screen.getByText(
             (_, element) =>
                 element?.tagName === "SPAN" &&
-                element.textContent === "4 not captured",
+                element.textContent === "4 not read",
         ),
     ).toBeTruthy();
     expect(
@@ -427,7 +427,7 @@ test("the Progress Sources result lists the documents found but not read", () =>
     );
     expect(within(list).queryByText(/no date|unknown|n\/a/i)).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Open documents not captured" }),
+        screen.getByRole("button", { name: "Open documents not read" }),
     );
     expect(onOpenUnreadDocuments).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).not.toMatch(
@@ -465,11 +465,11 @@ test("the found-not-read action is omitted when the route supplies no library ca
     renderPreparation({ onOpenUnreadDocuments: undefined });
     fireEvent.click(screen.getByRole("button", { name: /Found, not read.*3/ }));
     expect(
-        screen.queryByRole("button", { name: "Open documents not captured" }),
+        screen.queryByRole("button", { name: "Open documents not read" }),
     ).toBeNull();
 });
 
-test("the matrix keeps reading, documentary contributions and selection separate", () => {
+test("the matrix keeps the producer, documentary contributions, questions and selection separate", () => {
     const { onSearchChange } = renderSources({
         search: { sourcesView: "matrix" },
     });
@@ -479,24 +479,14 @@ test("the matrix keeps reading, documentary contributions and selection separate
         .closest("tr");
     expect(annual).not.toBeNull();
     const row = within(annual as HTMLElement);
-    expect(row.getByText("Complete capture")).toBeTruthy();
-    expect(
-        row.getByRole("button", {
-            name: "2 contributions: 1 asserted fact, 1 attributed argument",
-        }),
-    ).toBeTruthy();
-    expect(row.getByText("1 for inspection only")).toBeTruthy();
+    expect(row.getByText("SEC filing")).toBeTruthy();
+    expect(row.getByText("2 contributions")).toBeTruthy();
+    expect(row.getByText("1 contradicted")).toBeTruthy();
     expect(row.getByText("Pending")).toBeTruthy();
-    // Served needs are listed from the matrix itself, without opening the document.
-    const serves = row.getByRole("button", {
-        name: "Serves 1 need: Q1",
-    });
-    fireEvent.click(serves);
+    // A question is read from the matrix itself, without opening the document.
+    fireEvent.click(row.getByRole("button", { name: /^Q1: / }));
     expect(onSearchChange).not.toHaveBeenCalled();
-    expect(
-        screen.getByText("Where the platform sits in the claims workflow"),
-    ).toBeTruthy();
-    expect(screen.getByText("Capturing")).toBeTruthy();
+    expect(screen.getByText("Capture under way.")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(rawValues);
     fireEvent.change(
         screen.getByRole("searchbox", { name: "Search documents" }),
@@ -884,6 +874,10 @@ test("captured-only row does not imply qualification", () => {
     convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
         {
             ...captured,
+            capture: {
+                captureId: "capture-1" as Id<"sourceCaptures">,
+                contentHash: "hash",
+            },
             membership: "not_retained",
             contributions: null,
             qualification: { status: "not_recorded" },
@@ -891,11 +885,13 @@ test("captured-only row does not imply qualification", () => {
     ]);
     renderSources({ search: { sourcesView: "matrix" } });
     expect(
-        within(screen.getByRole("table")).getByText("Complete capture"),
+        screen.getByText("Text saved, not evaluated. No contribution yet."),
     ).toBeTruthy();
-    expect(screen.getByText("Not retained")).toBeTruthy();
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("Not evaluated")).toBeTruthy();
+    expect(table.queryByText("Not retained")).toBeNull();
     expect(screen.queryByText("No qualification recorded")).toBeNull();
-    expect(screen.queryByText(/nothing usable|0 contributions/)).toBeNull();
+    expect(table.queryByText(/nothing usable|0 contributions/)).toBeNull();
 });
 
 test("a captured document without a recorded evaluation reads Not evaluated and filters apart from Not retained", () => {
@@ -918,9 +914,11 @@ test("a captured document without a recorded evaluation reads Not evaluated and 
     expect(within(table).getByText("Not evaluated")).toBeTruthy();
     expect(within(table).queryByText("Not retained")).toBeNull();
     expect(within(table).queryByText("No qualification recorded")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
+    fireEvent.click(
+        screen.getByRole("button", { name: /^Selection.*Not evaluated$/ }),
+    );
     expect(
-        screen.getByRole("menuitemradio", { name: "Not evaluated" }),
+        screen.getByRole("menuitemradio", { name: /^Not evaluated/ }),
     ).toBeTruthy();
     cleanup();
     renderSources({ search: { sourcesView: "matrix", use: "not_retained" } });
@@ -942,6 +940,12 @@ test("supported attribution-only use stays visible without an additional restric
                 total: 1,
                 supported: 1,
                 conflict: 0,
+                kinds: {
+                    asserted_fact: 1,
+                    attributed_argument: 0,
+                    forecast: 0,
+                    context: 0,
+                },
                 inspectionOnly: 0,
                 restricted: 0,
                 effectiveUses: {
@@ -954,10 +958,10 @@ test("supported attribution-only use stays visible without an additional restric
         },
     ]);
     renderSources({ search: { sourcesView: "matrix" } });
-    expect(screen.getByText("1 attribution only")).toBeTruthy();
+    expect(screen.getByText("Some limited in use")).toBeTruthy();
 });
 
-test("conflict leaves every effective-use restriction and the retained capture distinction visible", () => {
+test("a contradiction and the retained capture distinction stay visible together", () => {
     const captured = rows[0];
     assert(captured);
     convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
@@ -996,12 +1000,7 @@ test("conflict leaves every effective-use restriction and the retained capture d
         },
     ]);
     renderSources({ search: { sourcesView: "matrix" } });
-    expect(screen.getByText("Conflict 1")).toBeTruthy();
-    expect(
-        screen.getByText(
-            /1 for inspection only.*1 attribution only.*1 context only/,
-        ),
-    ).toBeTruthy();
+    expect(screen.getByText("1 contradicted")).toBeTruthy();
     expect(screen.getByText("Retained from another capture")).toBeTruthy();
 });
 
@@ -1861,4 +1860,38 @@ test("the reader links the page found and keeps the naming passage behind a butt
         expect(screen.queryByText(/a tool was described/)).toBeNull(),
     );
     await waitFor(() => expect(document.activeElement).toBe(open));
+});
+
+test("the question filter in the URL narrows the matrix to the documents that help answer it", () => {
+    const [question] = overview.questions;
+    assert(question);
+    renderSources({ search: { question: question.id } });
+    expect(
+        screen.getByRole("button", { name: "Form 10-K · FY2025" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Industry blog post")).toBeNull();
+});
+
+test("the source cards inform while the source filter in the URL narrows the matrix", () => {
+    renderSources({ search: { kind: "regulatory" } });
+    const cards = screen.getByRole("list", {
+        name: "Documents by kind of source",
+    });
+    expect(within(cards).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(cards).queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Industry blog post")).toBeNull();
+});
+
+test("clearing the filters restores every document", () => {
+    const { onSearchChange } = renderSources({
+        search: { q: "annual", check: "conflict" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onSearchChange).toHaveBeenCalledWith({
+        q: undefined,
+        kind: undefined,
+        check: undefined,
+        question: undefined,
+        use: undefined,
+    });
 });

@@ -1,8 +1,8 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
 
 test("the document matrix leads to a selected source in the reader and back", async ({
     page,
@@ -123,95 +123,117 @@ test("the Sources result's needs stay readable on a phone", async ({
     expect(await page.evaluate(documentFitsViewport)).toBe(true);
 });
 
-test("matrix filter menus, removable filters and the empty state stay coherent", async ({
+test("matrix filters combine, show their choice and clear together", async ({
     page,
 }) => {
     await page.goto("/?layout=sources&screen=matrix&theme=light");
     const count = page.getByRole("status").filter({ hasText: "documents" });
-    await expect(count).toHaveText("38 of 38 documents");
-    await page.getByRole("button", { name: "Reading", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Partial" }).click();
-    await expect(count).toHaveText("5 of 38 documents");
-    await expect(
-        page.getByRole("button", { name: "Investor day 2025" }),
-    ).toBeVisible();
-
+    await expect(count).toHaveText("13 of 13 documents");
     await page
-        .getByRole("button", { name: "Remove filter Reading: Partial" })
+        .getByRole("button", { name: "Helps answer", exact: true })
         .click();
-    await expect(count).toHaveText("38 of 38 documents");
-
-    await page.getByRole("button", { name: "Selection", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Excluded" }).click();
     await page
-        .getByRole("searchbox", { name: "Search documents" })
-        .fill("patent");
-    await expect(count).toHaveText("0 of 38 documents");
+        .getByRole("menuitemradio", {
+            name: /^Q2 · What would make an insurer/,
+        })
+        .click();
+    await expect(count).toHaveText("3 of 13 documents");
+    // An applied question is named by its short label.
+    await expect(
+        page.getByRole("button", { name: /^Helps answer.*Q2$/ }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "To check", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /^Contradicted/ }).click();
+    await expect(count).toHaveText("1 of 13 documents");
+    await expect(
+        page.getByRole("button", { name: "Q2 2025 earnings call" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(count).toHaveText("13 of 13 documents");
+    await expect(
+        page.getByRole("button", { name: "Clear filters" }),
+    ).toHaveCount(0);
+
+    const search = page.getByRole("searchbox", { name: "Search documents" });
+    await search.fill("nothing like this");
     await expect(page.getByText("No document matches")).toBeVisible();
     await page.getByRole("button", { name: "Show all documents" }).click();
-    await expect(count).toHaveText("38 of 38 documents");
-    await expect(
-        page.getByRole("searchbox", { name: "Search documents" }),
-    ).toHaveValue("");
-    await expect(
-        page.getByRole("button", { name: /Remove filter/ }),
-    ).toHaveCount(0);
+    await expect(count).toHaveText("13 of 13 documents");
+    await expect(search).toHaveValue("");
 });
 
-test("matrix explains its columns and documentary contribution kinds", async ({
+test("the source filter narrows to a group, then to a finer source", async ({
     page,
 }) => {
     await page.goto("/?layout=sources&screen=matrix&theme=light");
-    await expect(
-        page.getByRole("button", { name: "About Contributions" }),
-    ).toHaveAccessibleDescription(
-        /by documentary kind: asserted facts, attributed arguments, forecasts and context/,
-    );
-    const help = page.getByRole("button", { name: "About Availability" });
-    await expect(help).toHaveAccessibleDescription(
-        /whether the stored copy is complete/,
-    );
-    await help.hover();
-    await expect(
-        page
-            .getByRole("dialog")
-            .filter({ hasText: "whether the stored copy is complete" }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", {
-            name: "18 contributions: 12 asserted facts, 4 attributed arguments, 2 forecasts",
-        }),
-    ).toBeVisible();
+    const count = page.getByRole("status").filter({ hasText: "documents" });
+    await page.getByRole("button", { name: "Source", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const group = page.getByRole("menuitem", {
+        name: /^News and other sources/,
+    });
+    await expect(group).toBeVisible();
+    await group.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.getByRole("menuitemradio", { name: /^All/ }).last().click();
+    await expect(count).toHaveText("6 of 13 documents");
+
+    // The keyboard reaches the finer sources through the submenu.
+    await page.getByRole("button", { name: /^Source.*News and other/ }).focus();
+    await page.keyboard.press("Enter");
+    await group.focus();
+    await page.keyboard.press("ArrowRight");
+    const news = page.getByRole("menuitemradio", { name: /^News/ });
+    await expect(news).toBeVisible();
+    await news.focus();
+    await page.keyboard.press("Enter");
+    await expect(count).toHaveText("3 of 13 documents");
+    await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
-test("Sources shows an available capture with unverified completeness on desktop and mobile", async ({
+test("a question tag explains itself without opening the document", async ({
     page,
 }) => {
-    for (const viewport of [
-        { width: 1440, height: 900 },
-        { width: 390, height: 844 },
+    await page.goto("/?layout=sources&screen=matrix&theme=light");
+    await page
+        .getByRole("row")
+        .filter({ hasText: "Form 10-K · FY2025" })
+        .getByRole("button", { name: /^Q1:/ })
+        .click();
+    const tip = page
+        .getByRole("dialog")
+        .filter({ hasText: "Who decides where a damaged car is repaired?" });
+    await expect(tip).toBeVisible();
+    await tip.click();
+    await expect(page).toHaveURL(/screen=matrix/);
+});
+
+test("every document field stays readable as a table on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/?layout=sources&screen=matrix&theme=light");
+    const table = page.getByRole("table", { name: "Document matrix" });
+    await expect(table.getByRole("columnheader")).toHaveText([
+        "Document",
+        "Contributions",
+        "Helps answer",
+        "Selection",
+    ]);
+    const row = table.getByRole("row").filter({ hasText: "Investor day 2025" });
+    await expect(row.getByRole("cell")).toHaveCount(4);
+    for (const field of [
+        row.getByRole("button", { name: "Investor day 2025" }),
+        row.getByText("Company statement"),
+        row.getByText(/Excerpt only/),
+        row.getByText("3 contributions"),
+        row.getByRole("button", { name: /^Q2:/ }),
+        row.getByText("Retained", { exact: true }),
     ]) {
-        await page.setViewportSize(viewport);
-        await page.goto("/?layout=sources&screen=matrix&theme=light");
-        await page
-            .getByRole("searchbox", { name: "Search documents" })
-            .fill("Industry overview");
-        const row = page
-            .getByRole("row")
-            .filter({ hasText: "Industry overview · reused" });
-        await expect(
-            row.getByText("May be incomplete", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            row.getByRole("button", {
-                name: "2 contributions: 2 context statements",
-            }),
-        ).toBeVisible();
-        await row
-            .getByRole("button", { name: "Industry overview · reused" })
-            .click();
-        await expect(page).toHaveURL(/screen=reader/);
+        await field.scrollIntoViewIfNeeded();
+        await expect(field).toBeInViewport({ ratio: 1 });
     }
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
 });
 
 test("matrix pages through every source and keeps the current source in view", async ({
@@ -220,39 +242,55 @@ test("matrix pages through every source and keeps the current source in view", a
     await page.goto("/?layout=sources&screen=matrix&theme=light");
     const table = page.getByRole("table", { name: "Document matrix" });
     await expect(table.locator("tbody tr")).toHaveCount(10);
-    await expect(page.getByText("1–10 of 38")).toBeVisible();
+    await expect(page.getByText("1–10 of 13")).toBeVisible();
     const pages = page.getByRole("navigation", {
         name: "Document matrix pages",
     });
     await pages.getByRole("button", { name: "Go to next page" }).click();
-    await expect(page.getByText("11–20 of 38")).toBeVisible();
-    await page
-        .getByRole("button", { name: "Trade press · repair networks" })
-        .click();
+    await expect(page.getByText("11–13 of 13")).toBeVisible();
+    const opened = page.getByRole("button", {
+        name: "Survey of independent repair shops",
+    });
+    await opened.click();
     await expect(page).toHaveURL(/screen=reader/);
     await page.goBack();
-    await expect(page.getByText("11–20 of 38")).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Trade press · repair networks" }),
-    ).toHaveAttribute("aria-current", "true");
+    await expect(page.getByText("11–13 of 13")).toBeVisible();
+    await expect(opened).toHaveAttribute("aria-current", "true");
 });
 
 test.describe("on a touch screen", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-    test("matrix explanations open with a tap", async ({ page }) => {
+    test("the source cards stay folded until asked for", async ({ page }) => {
         await page.goto("/?layout=sources&screen=matrix&theme=light");
-        await page.getByRole("button", { name: "About Availability" }).tap();
+        const cards = page.getByRole("list", {
+            name: "Documents by kind of source",
+        });
+        await expect(cards).toBeHidden();
+        const toggle = page.getByRole("button", { name: /^Sources consulted/ });
+        await expect(toggle).toContainText("5 of 13 retained");
+        await toggle.tap();
+        await expect(cards).toBeVisible();
+        await toggle.tap();
+        await expect(cards).toBeHidden();
+    });
+
+    test("a finer source opens beside its group within the screen", async ({
+        page,
+    }) => {
+        await page.goto("/?layout=sources&screen=matrix&theme=light");
+        await page.getByRole("button", { name: "Source", exact: true }).tap();
+        await page
+            .getByRole("menuitem", { name: /^News and other sources/ })
+            .tap();
+        const unknown = page.getByRole("menuitemradio", {
+            name: /^Producer not known/,
+        });
+        await expect(unknown).toBeInViewport({ ratio: 1 });
+        await unknown.tap();
         await expect(
-            page.getByRole("dialog").filter({
-                hasText: "whether the stored copy is complete",
-            }),
-        ).toBeVisible();
-        await page.keyboard.press("Escape");
-        await page.getByRole("button", { name: /^18 contributions/ }).tap();
-        await expect(
-            page.getByRole("dialog").filter({ hasText: "12 asserted facts" }),
-        ).toBeVisible();
+            page.getByRole("status").filter({ hasText: "documents" }),
+        ).toHaveText("3 of 13 documents");
     });
 
     test("needs map marks explain themselves with a tap", async ({ page }) => {

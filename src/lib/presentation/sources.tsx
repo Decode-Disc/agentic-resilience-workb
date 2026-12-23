@@ -4,6 +4,7 @@ import { documentaryExplanation } from "@convex/domain/sourcesContracts";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
 import { Badge } from "@/components/ui/badge";
+import type { FilterMenuOption } from "@/components/ui/filter-menu";
 import type { DocumentaryNeed } from "@/components/workbench-ui/documentary-needs";
 import {
     ClaimGlyph,
@@ -11,8 +12,11 @@ import {
     readingLabels as captureReadingLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
-import { HelpTip } from "@/components/workbench-ui/help-tip";
-import type { SourceMatrixRow } from "@/components/workbench-ui/source-matrix";
+import type { SourceKindSummary } from "@/components/workbench-ui/source-kind-cards";
+import type {
+    SourceMatrixAlert,
+    SourceMatrixRow,
+} from "@/components/workbench-ui/source-matrix";
 import type {
     ReaderContribution,
     ReaderObservedLink,
@@ -29,13 +33,15 @@ import {
     coveragePresetOptions,
 } from "@/lib/presentation/research-copy";
 import {
-    matchesProducerFilter,
-    producerFilterOptions,
+    documentOrigin,
+    matchesSource,
     producerGroupsFound,
     producerLabel,
     producerName,
     producerTag,
     readerProducer,
+    sourceChoices,
+    sourceKinds,
     sourceTypeLabel,
 } from "@/lib/presentation/source-producer";
 import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
@@ -44,6 +50,8 @@ import { workspaceSections } from "@/lib/workspace/navigation";
 type Overview = NonNullable<
     FunctionReturnType<typeof api.sourcesWorkspace.overview>
 >;
+/** What the document table reads of the overview. */
+type MatrixOverview = Pick<Overview, "questions" | "needs">;
 export type SourcesRow = NonNullable<
     FunctionReturnType<typeof api.sourcesWorkspace.listSources>
 >[number];
@@ -227,16 +235,11 @@ const kindOrder: readonly ContributionKind[] = [
     "context",
 ];
 
-export const documentaryContributionTerms = {
-    help: "What this document contributes, by documentary kind: asserted facts, attributed arguments, forecasts and context. Every bar uses the same scale, so rows compare.",
-    legend: "contributions by documentary kind",
-};
-
 /** Capture completeness, not agent reading; mirrors the library's reading labels. */
 const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
-    not_captured: "Not captured",
+    not_captured: "Not read",
 };
 
 function plural(count: number, [one, many]: readonly [string, string]) {
@@ -264,17 +267,6 @@ function unreadDateLabel(value?: number) {
           }).format(value);
 }
 
-function rowMeta(row: SourcesRow) {
-    return [
-        row.host,
-        sourceTypeLabel(row),
-        dateLabel(row.publishedAt),
-        row.analystSupplied ? addedByAnalystLabel : undefined,
-    ]
-        .filter(Boolean)
-        .join(" · ");
-}
-
 function readingState(reading: SourcesRow["reading"]) {
     return reading === "full" || reading === "partial" || reading === "unknown"
         ? reading
@@ -282,18 +274,27 @@ function readingState(reading: SourcesRow["reading"]) {
 }
 
 /** How one source's selection reads; Context is a retained source whose usable contributions are context only. */
-type SourceSelectionState = SourcesRow["membership"] | "not_evaluated";
+type SourceSelectionState =
+    | SourcesRow["membership"]
+    | "not_evaluated"
+    | "not_read"
+    | "unreadable";
 
 /**
- * How one source's selection reads. A saved capture with no recorded
- * evaluation was never judged, so it is not shown as a rejected document.
+ * How one source's selection reads. A document left out without a capture was
+ * never read, one whose capture failed could not be, and a saved capture with no
+ * recorded evaluation was never judged, so none is shown as a rejected document.
  */
 function sourceSelectionState(
-    row: Pick<SourcesRow, "membership" | "capture" | "qualification">,
+    row: Pick<
+        SourcesRow,
+        "membership" | "capture" | "qualification" | "reading"
+    >,
 ): SourceSelectionState {
-    return row.membership === "not_retained" &&
-        row.capture !== null &&
-        row.qualification.status === "not_recorded"
+    if (row.membership !== "not_retained") return row.membership;
+    if (row.capture === null)
+        return row.reading === "unavailable" ? "unreadable" : "not_read";
+    return row.qualification.status === "not_recorded"
         ? "not_evaluated"
         : row.membership;
 }
@@ -304,6 +305,8 @@ const selectionLabels: Record<SourceSelectionState, string> = {
     not_retained: "Not retained",
     pending: "Pending",
     not_evaluated: "Not evaluated",
+    not_read: "Not read",
+    unreadable: "Could not be read",
 };
 
 function membershipBadge(row: SourcesRow) {
@@ -319,122 +322,169 @@ function membershipBadge(row: SourcesRow) {
     return <Badge tone={tone}>{selectionLabels[state]}</Badge>;
 }
 
-function controlBadge(tally: NonNullable<SourcesRow["contributions"]>) {
-    if (tally.conflict)
-        return (
-            <Badge tone="counter">
-                <ClaimGlyph kind="counter" />
-                Conflict {tally.conflict}
-            </Badge>
-        );
-    if (tally.notEstablished)
-        return <Badge tone="unknown">Not established</Badge>;
-    if (tally.unchecked) return <Badge tone="dashed">Unchecked</Badge>;
-    return tally.total ? (
-        <Badge tone="ink">
-            <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-            Supported
-        </Badge>
-    ) : undefined;
+/** The framed questions in order, each with the label every Sources surface gives it. */
+function framedQuestions(overview: MatrixOverview | null | undefined) {
+    return (overview?.questions ?? []).map(({ id, text }, index) => ({
+        id,
+        label: `Q${index + 1}`,
+        text,
+    }));
 }
 
-function restrictionText(row: SourcesRow) {
-    const tally = row.contributions;
-    if (!tally) return undefined;
-    return (
-        [
-            tally.effectiveUses.blocked
-                ? `${tally.effectiveUses.blocked} for inspection only`
-                : null,
-            tally.effectiveUses.attributed_argument_only
-                ? `${tally.effectiveUses.attributed_argument_only} attribution only`
-                : null,
-            tally.effectiveUses.context_only
-                ? `${tally.effectiveUses.context_only} context only`
-                : null,
-            tally.restricted ? `${tally.restricted} with narrowed use` : null,
-        ]
-            .filter(Boolean)
-            .join(" · ") || undefined
-    );
-}
-
-/** A counted documentary kind, using claim tones only for visual presentation. */
-export function documentaryContributionSegment(
-    kind: ContributionKind,
-    count: number,
+/** The questions a document helps answer, through the needs it serves. */
+function servedQuestions(
+    overview: MatrixOverview | null | undefined,
+    sourceId: SourcesRow["sourceId"],
 ) {
+    const served = (overview?.needs ?? []).filter((need) =>
+        need.sourceIds.includes(sourceId),
+    );
+    const ids = new Set(served.flatMap((need) => need.questionIds));
     return {
-        kind: documentaryKinds[kind].tone,
-        count,
-        label: plural(count, documentaryKinds[kind].counted),
+        questions: framedQuestions(overview).filter(({ id }) => ids.has(id)),
+        commonContext: served.some((need) => !need.questionIds.length),
     };
 }
 
-/** Each need a document serves, with the question labels or common context that introduce it. */
-function servedNeeds(
-    overview: Overview | null | undefined,
-    sourceId: SourcesRow["sourceId"],
-) {
-    const labels = questionLabels(overview);
-    return (overview?.needs ?? [])
-        .filter((need) => need.sourceIds.includes(sourceId))
-        .map((need) => ({
-            id: need.id,
-            information: need.information,
-            labels: need.questionIds.length
-                ? need.questionIds.map(
-                      (questionId) => labels.get(questionId) ?? questionId,
-                  )
-                : ["Common context"],
-        }));
+/** The one statement a row shows, withheld when it carries internal detail. */
+function displayedStatement(row: SourcesRow) {
+    return documentaryCommentary(documentaryExplanation(row.leadStatement));
 }
 
-/** Words an empty contributions cell; only a captured document still being prepared says so. */
+/** What an analyst must notice in a document's contributions, most serious first. */
+function contributionAlerts(
+    tally: NonNullable<SourcesRow["contributions"]>,
+): SourceMatrixAlert[] {
+    const { attributed_argument_only: attributed, context_only: context } =
+        tally.effectiveUses;
+    // Arguments and context already say their own use; only a narrower use is a limit.
+    const limited =
+        tally.restricted > 0 ||
+        attributed > tally.kinds.attributed_argument ||
+        context > tally.kinds.context;
+    const alerts = [
+        [
+            "conflict",
+            "counter",
+            tally.conflict,
+            `${tally.conflict} contradicted`,
+        ],
+        [
+            "not_established",
+            "unknown",
+            tally.notEstablished,
+            `${tally.notEstablished} not confirmed by the text`,
+        ],
+        [
+            "unchecked",
+            "dashed",
+            tally.unchecked,
+            `${tally.unchecked} not checked`,
+        ],
+        ["limited_use", "dashed", Number(limited), "Some limited in use"],
+    ] as const;
+    return alerts.flatMap(([id, tone, count, label]) =>
+        count > 0 ? [{ id, tone, label }] : [],
+    );
+}
+
+/** How a document states what it contributes; stating something as fact never makes it one. */
+const statedAs: Record<ContributionKind, string> = {
+    asserted_fact: "stated as fact",
+    attributed_argument: "attributed to someone",
+    forecast: "stated as forecast",
+    context: "given as context",
+};
+
+function statedSummary({
+    kinds,
+    total,
+    supported,
+}: NonNullable<SourcesRow["contributions"]>) {
+    const present = kindOrder.filter((kind) => kinds[kind] > 0);
+    return [
+        ...present.map((kind) =>
+            present.length === 1
+                ? `All ${statedAs[kind]}`
+                : `${kinds[kind]} ${statedAs[kind]}`,
+        ),
+        ...(total > 0 && supported === total ? ["match the text"] : []),
+    ].join(" · ");
+}
+
+function matrixContributions(
+    row: SourcesRow,
+): SourceMatrixRow["contributions"] {
+    const tally = row.contributions;
+    if (!tally) return undefined;
+    const kinds = statedSummary(tally);
+    const statement = displayedStatement(row);
+    return {
+        count: tally.total,
+        ...(kinds ? { kinds } : {}),
+        alerts: contributionAlerts(tally),
+        ...(statement ? { statement } : {}),
+    };
+}
+
+/** Why a document has no contribution. */
 function emptyContributionsLabel(row: SourcesRow) {
-    if (row.qualification.status === "recorded") return undefined;
-    return row.capture !== null && sourceSelectionState(row) === "pending"
-        ? "Not evaluated yet"
-        : undefined;
+    if (row.contributions) return undefined;
+    if (row.reading === "unavailable")
+        return "The capture failed. Only the title and link are known.";
+    if (row.reading === "capturing") return "Capture under way.";
+    return row.capture === null
+        ? "Never read. Only the title and link are known."
+        : "Text saved, not evaluated. No contribution yet.";
 }
 
-/** One matrix row; inclusion, reading, contribution and control remain separate columns. */
+/** Where the document comes from, and how much of it was captured when not all. */
+function matrixMeta(row: SourcesRow) {
+    const limit =
+        row.reading === "partial" ||
+        row.reading === "unknown" ||
+        row.reading === "capturing"
+            ? readingLabels[row.reading]
+            : undefined;
+    // The origin line names the kind of document; only a filing's own kind adds to it.
+    return [
+        row.host,
+        row.filingKind ? sourceTypeLabel(row) : undefined,
+        dateLabel(row.publishedAt),
+        row.analystSupplied ? addedByAnalystLabel : undefined,
+        limit,
+    ]
+        .filter(Boolean)
+        .join(" · ");
+}
+
 export function sourcesMatrixRow(
     row: SourcesRow,
-    overview?: Overview | null,
+    overview: MatrixOverview,
 ): SourceMatrixRow {
-    const tally = row.contributions;
     const selection = sourceSelectionState(row);
-    const served = servedNeeds(overview, row.sourceId);
-    const serves = served.length
-        ? plural(served.length, ["need", "needs"])
-        : "";
+    const { questions, commonContext } = servedQuestions(
+        overview,
+        row.sourceId,
+    );
     return {
         id: row.sourceId,
         docType: producerTag(row),
         title: row.title,
-        meta: rowMeta(row),
-        relationship: producerLabel(row),
-        reading: readingState(row.reading),
-        readingLabel: readingLabels[row.reading],
-        missing: readingState(row.reading) === "unavailable",
-        quiet: selection === "not_retained" || selection === "excluded",
-        contributions: tally
-            ? {
-                  count: tally.total,
-                  segments: kindOrder
-                      .filter((kind) => tally.kinds[kind] > 0)
-                      .map((kind) =>
-                          documentaryContributionSegment(
-                              kind,
-                              tally.kinds[kind],
-                          ),
-                      ),
-              }
-            : undefined,
+        meta: matrixMeta(row),
+        origin: documentOrigin(row),
+        contributions: matrixContributions(row),
         emptyContributionsLabel: emptyContributionsLabel(row),
-        restriction: restrictionText(row),
-        control: tally ? controlBadge(tally) : undefined,
+        questions,
+        ...(commonContext ? { commonContext } : {}),
+        missing: readingState(row.reading) === "unavailable",
+        quiet: [
+            "not_evaluated",
+            "not_read",
+            "unreadable",
+            "not_retained",
+            "excluded",
+        ].includes(selection),
         selection: (
             <>
                 {membershipBadge(row)}
@@ -442,127 +492,231 @@ export function sourcesMatrixRow(
                 row.capture?.captureId !== row.retainedSnapshot.captureId ? (
                     <span>Retained from another capture</span>
                 ) : null}
-                {served.length ? (
-                    <HelpTip
-                        trigger={
-                            <button
-                                type="button"
-                                className="mt-[3px] block w-fit cursor-help text-left text-[12px] leading-[16px] text-muted-foreground underline decoration-dotted underline-offset-[3px] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                aria-label={`Serves ${serves}: ${[
-                                    ...new Set(
-                                        served.flatMap((need) => need.labels),
-                                    ),
-                                ].join(", ")}`}
-                                onClick={(event) => event.stopPropagation()}>
-                                Serves {serves}
-                            </button>
-                        }>
-                        <span className="flex flex-col gap-[10px]">
-                            {served.map((need) => (
-                                <span
-                                    key={need.id}
-                                    className="flex flex-col gap-[2px]">
-                                    <b>{need.labels.join(", ")}</b>
-                                    <span className="line-clamp-2">
-                                        {need.information}
-                                    </span>
-                                </span>
-                            ))}
-                        </span>
-                    </HelpTip>
-                ) : null}
             </>
         ),
     };
 }
 
-export const sourcesMatrixFilters = [
-    {
-        id: "kind",
-        label: "Source kind",
-        options: [{ id: "all", label: "All kinds" }, ...producerFilterOptions],
-    },
-    {
-        id: "reading",
-        label: "Capture",
-        options: [
-            { id: "any", label: "Any capture" },
-            { id: "full", label: "Complete" },
-            { id: "partial", label: captureReadingLabels.partial },
-            { id: "unknown", label: captureReadingLabels.unknown },
-            { id: "unread", label: "Not captured" },
-        ],
-    },
-    {
-        id: "use",
-        label: "Selection",
-        options: [
-            { id: "any", label: "Any selection" },
-            { id: "retained", label: "Retained" },
-            { id: "context", label: "Context" },
-            { id: "not_evaluated", label: "Not evaluated" },
-            { id: "not_retained", label: "Not retained" },
-            { id: "excluded", label: "Excluded" },
-            { id: "pending", label: "Pending" },
-        ],
-    },
-] as const satisfies readonly Omit<SourcesMatrixFilter, "value">[];
-
-export type SourcesFilterId = (typeof sourcesMatrixFilters)[number]["id"];
-export type SourcesFilterValues = Record<SourcesFilterId, string>;
-const defaultSourcesFilters: SourcesFilterValues = {
-    kind: "all",
-    reading: "any",
-    use: "any",
-};
-
-/** Restores only known filter options; anything else falls back to no filtering. */
-export function sourcesFilterValues(
-    values: Partial<Record<SourcesFilterId, string>>,
-): SourcesFilterValues {
-    const result = { ...defaultSourcesFilters };
-    for (const filter of sourcesMatrixFilters) {
-        const value = values[filter.id];
-        if (filter.options.some((option) => option.id === value))
-            result[filter.id] = value as string;
-    }
-    return result;
+/** How each kind of source was consulted: every document found is either retained or counted in `left`. */
+export function sourceKindSummaries(
+    rows: readonly SourcesRow[],
+): SourceKindSummary[] {
+    return sourceKinds.map(({ id, label }) => {
+        const found = rows.filter((row) => matchesSource(row, id));
+        const inState = (state: SourceSelectionState) =>
+            found.filter((row) => sourceSelectionState(row) === state);
+        const retained = inState("retained");
+        const undecided =
+            inState("pending").length + inState("not_evaluated").length;
+        const left = (
+            [
+                "pending",
+                "not_evaluated",
+                "not_read",
+                "unreadable",
+                "not_retained",
+                "excluded",
+            ] as const
+        ).flatMap((state) => {
+            const count = inState(state).length;
+            return count
+                ? [`${count} ${selectionLabels[state].toLowerCase()}`]
+                : [];
+        });
+        return {
+            id,
+            label,
+            found: found.length,
+            retained: retained.length,
+            contributions: retained.reduce(
+                (sum, row) => sum + (row.contributions?.total ?? 0),
+                0,
+            ),
+            ...(found.length && !retained.length && !undecided
+                ? { noneRetained: true }
+                : {}),
+            ...(left.length ? { left: left.join(" · ") } : {}),
+        };
+    });
 }
 
-/** Filters the bounded dossier collection; the query and filters never change saved state. */
+type FilterChoice = Pick<
+    FilterMenuOption,
+    "id" | "label" | "short" | "nested"
+> & {
+    matches: (row: SourcesRow) => boolean;
+};
+export type SourcesFilterId = "check" | "kind" | "use" | "question";
+export type SourcesFilterValues = Partial<Record<SourcesFilterId, string>>;
+
+const anyOption = "any";
+
+/** What an analyst should verify before relying on a document. */
+const checkChoices: readonly FilterChoice[] = [
+    ...(
+        [
+            ["conflict", "Contradicted"],
+            ["not_established", "Not confirmed by the text"],
+            ["unchecked", "Not checked"],
+            ["limited_use", "Limited in use"],
+        ] as const
+    ).map(([id, label]) => ({
+        id,
+        label,
+        matches: ({ contributions }: SourcesRow) =>
+            contributions !== null &&
+            contributionAlerts(contributions).some((alert) => alert.id === id),
+    })),
+    {
+        id: "origin",
+        label: "Origin not confirmed",
+        matches: ({ producer }) =>
+            producer.state === "stated" &&
+            producer.check.state === "not_confirmed",
+    },
+    {
+        id: "partial",
+        label: "Incomplete text",
+        matches: ({ reading }) => reading === "partial",
+    },
+];
+
+const useChoices: readonly FilterChoice[] = (
+    [
+        "retained",
+        "context",
+        "pending",
+        "not_evaluated",
+        "not_read",
+        "unreadable",
+        "not_retained",
+        "excluded",
+    ] as const
+).map((id) => ({
+    id,
+    label: id === "context" ? "Context" : selectionLabels[id],
+    matches: (row) => {
+        const state = sourceSelectionState(row);
+        return state === "retained" && row.contextOnly
+            ? id === "context"
+            : id === state;
+    },
+}));
+
+const kindChoices: readonly FilterChoice[] = sourceChoices.map((choice) => ({
+    ...choice,
+    matches: (row) => matchesSource(row, choice.id),
+}));
+
+/** Each matrix filter with every choice it knows, in the order an analyst needs them: trust, sources, use, questions. */
+function filterDefinitions(overview: MatrixOverview): readonly {
+    id: SourcesFilterId;
+    label: string;
+    any: string;
+    choices: readonly FilterChoice[];
+}[] {
+    return [
+        {
+            id: "check",
+            label: "To check",
+            any: "Any document",
+            choices: checkChoices,
+        },
+        {
+            id: "kind",
+            label: "Source",
+            any: "Any source",
+            choices: kindChoices,
+        },
+        {
+            id: "use",
+            label: "Selection",
+            any: "Any selection",
+            choices: useChoices,
+        },
+        {
+            id: "question",
+            label: "Helps answer",
+            any: "Any question",
+            choices: [
+                ...framedQuestions(overview).map(({ id, label, text }) => ({
+                    id,
+                    label: `${label} · ${text}`,
+                    short: label,
+                    matches: (row: SourcesRow) =>
+                        servedQuestions(overview, row.sourceId).questions.some(
+                            (question) => question.id === id,
+                        ),
+                })),
+                {
+                    id: "common_context",
+                    label: "Common context",
+                    matches: (row: SourcesRow) =>
+                        servedQuestions(overview, row.sourceId).commonContext,
+                },
+            ],
+        },
+    ];
+}
+
+/**
+ * The matrix filters worth showing: a choice appears with its count when it
+ * keeps some documents, and a filter when a choice narrows the table. An
+ * applied choice always stays. Each filter's first option clears it.
+ */
+export function sourcesMatrixFilters(
+    overview: MatrixOverview,
+    rows: readonly SourcesRow[],
+    values: SourcesFilterValues,
+): SourcesMatrixFilter[] {
+    return filterDefinitions(overview).flatMap(
+        ({ id, label, any, choices }) => {
+            let groupCount = 0;
+            const options = choices.flatMap(({ matches, ...choice }) => {
+                const count = rows.filter(matches).length;
+                if (!choice.nested) groupCount = count;
+                const repeatsGroup = choice.nested && count === groupCount;
+                return choice.id === values[id] || (count && !repeatsGroup)
+                    ? [{ ...choice, count }]
+                    : [];
+            });
+            const applied = options.some((option) => option.id === values[id]);
+            return applied || options.some(({ count }) => count < rows.length)
+                ? [
+                      {
+                          id,
+                          label,
+                          options: [{ id: anyOption, label: any }, ...options],
+                          value: applied
+                              ? (values[id] ?? anyOption)
+                              : anyOption,
+                      },
+                  ]
+                : [];
+        },
+    );
+}
+
+/** Filters the bounded dossier collection, ignoring unknown choices; the query and filters never change saved state. */
 export function filterSourcesRows(
     rows: readonly SourcesRow[],
     query: string,
-    filters: SourcesFilterValues,
+    values: SourcesFilterValues,
+    overview: MatrixOverview,
 ) {
     const text = query.trim().toLocaleLowerCase("en");
-    return rows.filter((row) => {
-        if (
-            text &&
-            !`${row.title} ${row.url} ${sourceTypeLabel(row) ?? ""} ${producerName(row)}`
-                .toLocaleLowerCase("en")
-                .includes(text)
-        )
-            return false;
-        const kind = filters.kind;
-        if (kind !== "all" && !matchesProducerFilter(row, kind)) return false;
-        const reading = filters.reading;
-        if (
-            reading !== "any" &&
-            (reading === "unread"
-                ? readingState(row.reading) !== "unavailable"
-                : row.reading !== reading)
-        )
-            return false;
-        const use = filters.use;
-        if (use === "any") return true;
-        const selection = sourceSelectionState(row);
-        if (use === "context")
-            return selection === "retained" && row.contextOnly;
-        if (use === "retained")
-            return selection === "retained" && !row.contextOnly;
-        return selection === use;
-    });
+    const applied = filterDefinitions(overview).flatMap(
+        ({ id, choices }) =>
+            choices.find((choice) => choice.id === values[id]) ?? [],
+    );
+    return rows.filter(
+        (row) =>
+            (!text ||
+                `${row.title} ${row.url} ${sourceTypeLabel(row) ?? ""} ${producerName(row)} ${displayedStatement(row) ?? ""}`
+                    .toLocaleLowerCase("en")
+                    .includes(text)) &&
+            applied.every((choice) => choice.matches(row)),
+    );
 }
 
 /** Retained material first, then work still under way, then sources outside the prepared set. */
@@ -570,11 +724,13 @@ const selectionRank: Record<SourceSelectionState, number> = {
     retained: 0,
     pending: 1,
     not_evaluated: 2,
-    not_retained: 3,
-    excluded: 4,
+    not_read: 3,
+    unreadable: 4,
+    not_retained: 5,
+    excluded: 6,
 };
 
-/** Contribution count first, then retained before pending, not evaluated, not retained and excluded, then title. */
+/** Contribution count first, then retained before pending, not evaluated, not read, unreadable, not retained and excluded, then title. */
 export function sortSourcesRows(rows: readonly SourcesRow[]) {
     return [...rows].sort(
         (a, b) =>
@@ -608,6 +764,8 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
             ["retained", "Retained"],
             ["pending", "Being prepared"],
             ["not_evaluated", "Not evaluated"],
+            ["not_read", "Not read"],
+            ["unreadable", "Could not be read"],
             ["not_retained", "Not retained"],
             ["excluded", "Excluded"],
         ] as const
@@ -624,10 +782,7 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
 
 function questionLabels(overview: Overview | null | undefined) {
     return new Map(
-        overview?.questions.map((question, index) => [
-            question.id,
-            `Q${index + 1}`,
-        ]) ?? [],
+        framedQuestions(overview).map(({ id, label }) => [id, label]),
     );
 }
 
@@ -723,11 +878,7 @@ export function sourcesPreparationView(
     const selectionCount = (selection: SourceSelectionState) =>
         rows.filter((row) => sourceSelectionState(row) === selection).length;
     const notEvaluated = selectionCount("not_evaluated");
-    const capturedNotRetained = rows.filter(
-        (row) =>
-            sourceSelectionState(row) === "not_retained" &&
-            row.capture !== null,
-    ).length;
+    const capturedNotRetained = selectionCount("not_retained");
     const stopReasons = overview.stopReasons;
     const settlementNotes = new Set(overview.settlementNotes);
     // A complete handoff can retain a stop; its title would then claim work was unfinished.
@@ -1359,7 +1510,7 @@ export function sourceFollowUpDraft(
     kind: "check" | "challenge",
     row: Pick<
         SourcesRow,
-        "title" | "url" | "membership" | "capture" | "qualification"
+        "title" | "url" | "membership" | "capture" | "qualification" | "reading"
     >,
 ) {
     return kind === "check"

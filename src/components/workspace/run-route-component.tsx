@@ -177,7 +177,7 @@ export function RunRouteComponent({
                                 params: { runId },
                                 search: {
                                     section: "sources",
-                                    reading: "unread",
+                                    use: "not_read",
                                 },
                             })
                         }
