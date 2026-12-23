@@ -775,9 +775,8 @@ test("a source the analyst rejected during the pause is not read again", async (
 });
 
 /** A dossier whose agent read a page and may follow the link it shows. */
-async function pageShowingLink() {
+async function pageShowingLink(linked = "https://example.org/annex") {
     const f = await framedReading();
-    const linked = "https://example.org/annex";
     simulatePublisher(
         () =>
             new Response(`<p>${text}</p><a href="${linked}">Annex</a>`, {
@@ -836,6 +835,43 @@ test("resuming research reads a failed link again after the reading that showed 
     assert(result?.kind === "success", JSON.stringify(result));
     expect(JSON.parse(result.valueJson)).toMatchObject({
         canonicalUrl: f.linked,
+    });
+    expect(others).toEqual([]);
+});
+
+test("resuming research retries the known filing document that a copy link was read as", async () => {
+    const filing = "/1373715/000137371526000001/annex.htm";
+    const known = `https://investors.example.com${filing}`;
+    const f = await pageShowingLink(`https://mirror.example.com${filing}`);
+    await f.t.run(({ db }) =>
+        db.insert("sources", {
+            dateEvidence: [],
+            runId: f.runId,
+            canonicalUrl: known,
+            title: "Annex",
+            origin: "exa",
+            category: "search_result",
+            createdAt: 2,
+        }),
+    );
+    const exa = exaAfter(2, serviceUnavailable);
+    simulatePublisher((target) =>
+        target === known ? new Response(null, { status: 403 }) : page(),
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, await f.requestLink("read-link")),
+    ).toMatchObject({ kind: "unavailable" });
+    exa.mockImplementation(async () =>
+        Response.json({
+            results: [{ id: "annex", url: known, text, publishedDate }],
+        }),
+    );
+
+    const [result, ...others] = await f.pauseAndResume();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson)).toMatchObject({
+        canonicalUrl: known,
     });
     expect(others).toEqual([]);
 });

@@ -379,6 +379,7 @@ export const reserve = internalMutation({
                     executionGeneration: args.expectedGeneration,
                     operationKey: `observed:${request._id}`,
                     foundByRequestId: request._id,
+                    addressesFixed: true,
                     searchResults: [
                         {
                             canonicalUrl: url,

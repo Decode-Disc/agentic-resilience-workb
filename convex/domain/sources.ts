@@ -40,6 +40,7 @@ import {
     controlledDocumentaryUses,
     documentaryFindingFor,
 } from "./documentaryUsePolicy";
+import { filingDocumentIdentity } from "./framingUrls";
 import { readResearchContext } from "./researchContext";
 import {
     type CoveragePreset,
@@ -48,6 +49,7 @@ import {
 import type { ResearchState } from "./researchStateContracts";
 import {
     captureAvailability,
+    readingFailed,
     type SourceCaptureAvailability,
 } from "./sourceCaptureState";
 import { sha256Hex, stableStringify } from "./sourcePassages";
@@ -2024,6 +2026,49 @@ function isUnreadSearchResult(row: {
     );
 }
 
+/**
+ * Drops the never-opened rows that name a filing document another row already
+ * lists: one that was read or retained, or the preferred unopened copy (SEC,
+ * then analyst-supplied, then by address). A failed reading hides nothing, and
+ * what the analyst supplied or excluded stays.
+ */
+export function withoutDocumentCopies<
+    Row extends Parameters<typeof isUnreadSearchResult>[0] & {
+        url: string;
+        origin: Doc<"sources">["origin"];
+    },
+>(rows: readonly Row[], readElsewhere: readonly string[] = []): Row[] {
+    const covered = new Set(readElsewhere.map(filingDocumentIdentity));
+    const unopened = new Map<string, Row[]>();
+    for (const row of rows) {
+        const identity = filingDocumentIdentity(row.url);
+        if (!identity) continue;
+        if (row.membership !== "retained" && row.reading === "not_captured")
+            unopened.set(identity, [...(unopened.get(identity) ?? []), row]);
+        else if (
+            row.membership === "retained" ||
+            (!readingFailed(row.reading) && row.reading !== "capturing")
+        )
+            covered.add(identity);
+    }
+    const rank = (row: Row) =>
+        (row.origin === "sec" ? 0 : 2) + (row.analystSupplied ? 0 : 1);
+    const copies = new Set<Row>();
+    for (const [identity, group] of unopened) {
+        const [preferred] = [...group].sort(
+            (a, b) => rank(a) - rank(b) || a.url.localeCompare(b.url),
+        );
+        for (const row of group)
+            if (
+                !row.analystSupplied &&
+                row.membership !== "excluded" &&
+                (covered.has(identity) || row !== preferred)
+            )
+                copies.add(row);
+    }
+    return rows.filter((row) => !copies.has(row));
+}
+
 /** Selects the dossier rows found but not read, in dossier order; computed on read and never stored. */
 export function unreadSearchResultRows<
     Row extends Parameters<typeof isUnreadSearchResult>[0],
@@ -2101,23 +2146,30 @@ export async function readUnreadSearchResults(
     // These documents can never be unread; skipping them avoids reading their captures again.
     const remaining = sources.filter(
         (source) =>
-            !latestCommitted.has(source._id) &&
-            !retained.has(source._id) &&
-            !hasAnalystSourceProvenance(source),
+            !latestCommitted.has(source._id) && !retained.has(source._id),
     );
     const rows = await Promise.all(
-        remaining.map((source) =>
-            projectDossierSource(
+        remaining.map(async (source) => ({
+            ...(await projectDossierSource(
                 reads,
                 preparation,
                 source,
                 controlled,
                 latest,
-            ),
-        ),
+            )),
+            origin: source.origin,
+        })),
     );
     const bySource = new Map(remaining.map((source) => [source._id, source]));
-    return unreadSearchResultRows(rows).map(({ sourceId }) => {
+    const readElsewhere = sources
+        .filter(
+            (source) =>
+                latestCommitted.has(source._id) || retained.has(source._id),
+        )
+        .map((source) => source.canonicalUrl);
+    return unreadSearchResultRows(
+        withoutDocumentCopies(rows, readElsewhere),
+    ).map(({ sourceId }) => {
         const source = bySource.get(sourceId);
         if (!source) throw executionError("source_not_owned");
         return {

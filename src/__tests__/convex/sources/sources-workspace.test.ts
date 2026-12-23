@@ -1,7 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
+import type { MutationCtx } from "@convex/_generated/server";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { completeSources } from "@convex/domain/sources";
+import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -1174,6 +1176,192 @@ test("the overview lists documents found but never read, separately from every n
     ]);
     // notCaptured counts every never-captured document: the unread, analyst-supplied and excluded ones.
     expect(overview.reading.notCaptured).toBe(3);
+});
+
+const secCopy = {
+    read: "https://www.sec.gov/Archives/edgar/data/1528396/000152839626000046/gwre-20260731.htm",
+    mirror: "https://d1f19qmytqk9eo.cloudfront.net/edgar0105/2026/09/11/1528396/000152839626000046/document/gwre-20260731.htm",
+    exhibit:
+        "https://d1f19qmytqk9eo.cloudfront.net/edgar0105/2026/09/11/1528396/000152839626000046/document/example-ex991.htm",
+    padded: "https://investors.example.com/filings/0001528396/0001528396-26-000046/gwre-20260731.htm",
+    otherAccession:
+        "https://d1f19qmytqk9eo.cloudfront.net/edgar0105/2025/09/11/1528396/000152839625000046/document/gwre-20260731.htm",
+};
+
+function addFoundSource(
+    ctx: MutationCtx,
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+    canonicalUrl: string,
+    origin: Doc<"sources">["origin"] = "exa",
+) {
+    return ctx.db.insert("sources", {
+        dateEvidence: [],
+        runId: f.runId,
+        canonicalUrl,
+        title: canonicalUrl,
+        origin,
+        category: "regulatory",
+        createdAt: 2,
+    });
+}
+
+async function tableUrls(f: Awaited<ReturnType<typeof seedCapturedSources>>) {
+    const rows = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.listSources, { runId: f.runId });
+    assert(rows);
+    return rows.map((row) => row.url);
+}
+
+async function handedOffUrls(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
+    await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    gap: gapDeclaration("No controlled contribution."),
+                    unperformed: [],
+                    workRequestIds: [f.readRequestId],
+                },
+            ],
+        }),
+    );
+    const owner = f.t.withIdentity({ subject: f.userId });
+    const [overview, table, partner] = await Promise.all([
+        owner.query(api.sourcesWorkspace.overview, { runId: f.runId }),
+        owner.query(api.sourcesWorkspace.listSources, { runId: f.runId }),
+        f.t.run(async (ctx) => {
+            const run = await ctx.db.get(f.runId);
+            assert(run);
+            const facts = await readWorkbenchFacts(ctx, run);
+            assert(facts.kind === "ready");
+            return facts.context.documentaryPreparation as {
+                unreadSearchResults: { url: string }[];
+            };
+        }),
+    ]);
+    assert(overview && table);
+    return {
+        overview,
+        table: table.map((row) => row.url),
+        unread: overview.unreadSearchResults.map((row) => row.url),
+        partner: partner.unreadSearchResults.map((row) => row.url),
+    };
+}
+
+test.each([
+    "admitted by the preparation",
+    "captured outside it",
+])("a copy of a filing document read at the SEC address (%s) is not listed again", async (capture) => {
+    const f = await seedCapturedSources();
+    const mirrorId = await f.t.run(async (ctx) => {
+        const readId =
+            capture === "admitted by the preparation"
+                ? f.sourceId
+                : (await cloneFixtureCapture(ctx, f, "sec-read")).sourceId;
+        await ctx.db.patch(readId, {
+            canonicalUrl: secCopy.read,
+            origin: "sec",
+        });
+        const id = await addFoundSource(ctx, f, secCopy.mirror);
+        await addFoundSource(ctx, f, secCopy.exhibit);
+        await addFoundSource(ctx, f, secCopy.otherAccession);
+        return id;
+    });
+
+    const listed = await handedOffUrls(f);
+    const others = [secCopy.otherAccession, secCopy.exhibit];
+    expect(listed.unread).toEqual(others);
+    expect(listed.partner).toEqual(others);
+    expect(listed.table).not.toContain(secCopy.mirror);
+    expect(listed.table).toEqual(
+        expect.arrayContaining([secCopy.read, ...others]),
+    );
+    expect(listed.overview.collect.searchResults).toBe(listed.table.length);
+    expect(listed.overview.reading.notCaptured).toBe(2);
+    await expect(
+        f.t
+            .withIdentity({ subject: f.userId })
+            .query(api.sourcesWorkspace.getSource, {
+                runId: f.runId,
+                sourceId: mirrorId,
+            }),
+    ).resolves.toMatchObject({
+        source: { url: secCopy.mirror, origin: "exa" },
+    });
+});
+
+test.each([
+    ["SEC first", [secCopy.read, secCopy.mirror]],
+    ["copy first", [secCopy.padded, secCopy.read]],
+])("a filing document never opened is listed once, at its SEC address (%s)", async (_order, urls) => {
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        for (const url of urls)
+            await addFoundSource(
+                ctx,
+                f,
+                url,
+                url === secCopy.read ? "sec" : "exa",
+            );
+    });
+
+    const copy = urls.find((url) => url !== secCopy.read);
+    expect(await tableUrls(f)).not.toContain(copy);
+    const listed = await handedOffUrls(f);
+    expect(listed.unread).toEqual([secCopy.read]);
+    expect(listed.partner).toEqual([secCopy.read]);
+    expect(listed.table).not.toContain(copy);
+});
+
+test.each([
+    ["a public copy", secCopy.mirror, "exa", false],
+    ["the SEC address", secCopy.read, "sec", true],
+] as const)("a supplied filing address stays beside %s only when that is the SEC one", async (_other, url, origin, listedToo) => {
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        await addFoundSource(ctx, f, url, origin);
+        await addFoundSource(ctx, f, secCopy.padded, "analyst_url");
+    });
+
+    const table = await tableUrls(f);
+    expect(table).toContain(secCopy.padded);
+    expect(table.includes(url)).toBe(listedToo);
+    const listed = await handedOffUrls(f);
+    expect(listed.unread).toEqual(listedToo ? [url] : []);
+    expect(listed.partner).toEqual(listed.unread);
+});
+
+test("a filing document whose SEC reading failed keeps its copy listed", async () => {
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        const sourceId = await addFoundSource(ctx, f, secCopy.read, "sec");
+        await ctx.db.insert("sourceCaptures", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId,
+            executionGeneration: 3,
+            captureKey: "failed-sec-reading",
+            requestInputHash: "failed-sec-reading-input",
+            status: "unavailable",
+            requestedUrl: secCopy.read,
+            normalizerVersion: "test-v1",
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        await addFoundSource(ctx, f, secCopy.mirror);
+    });
+
+    const listed = await handedOffUrls(f);
+    expect(listed.unread).toEqual([secCopy.mirror]);
+    expect(listed.partner).toEqual([secCopy.mirror]);
+    expect(listed.table).toEqual(
+        expect.arrayContaining([secCopy.read, secCopy.mirror]),
+    );
 });
 
 test("source rows expose the reconciled timestamp without SEC fetch or capture provenance", async () => {

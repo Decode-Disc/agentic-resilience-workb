@@ -66,6 +66,11 @@ export type SourceCaptureAvailability = Infer<
     typeof sourceCaptureAvailabilityValidator
 >;
 
+/** Every attempt to read the document ended without a representation. */
+export function readingFailed(availability: SourceCaptureAvailability) {
+    return availability === "unavailable";
+}
+
 /** Availability describes the saved representation, not whether an agent consulted it. */
 export function captureAvailability(
     state: Awaited<ReturnType<typeof sourceCaptureState>>,

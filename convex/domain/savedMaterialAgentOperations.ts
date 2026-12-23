@@ -64,12 +64,17 @@ export const acquireDocumentOperation: NamedAgentOperation<
     identity: operationReuseIdentity,
     retryUnavailable: sourcesAcquisitionRetry,
     scheduledAction: internal.sourceCaptureActions.acquireDocument,
-    async pin(ctx, mission, input) {
+    async pin(ctx, mission, input, _runId, admitted) {
         if (input.kind !== "acquire_document")
             return commonRefusals.unavailable("operation_not_allowed");
         const { pin } =
             mission.definitionId === "sources_v1"
-                ? await resolveSourcesAcquisition(ctx, mission, input.reference)
+                ? await resolveSourcesAcquisition(
+                      ctx,
+                      mission,
+                      input.reference,
+                      admitted,
+                  )
                 : await resolveFramingAcquisition(
                       ctx,
                       mission,

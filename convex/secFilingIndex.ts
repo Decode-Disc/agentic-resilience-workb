@@ -17,6 +17,7 @@ import {
     readingStepIdentity,
 } from "@convex/domain/documentReadingPlan";
 import {
+    canonicalSecAccession,
     secSubmissionsFileUrl,
     secSubmissionsUrl,
 } from "@convex/domain/secUrls";
@@ -41,10 +42,7 @@ import type {
     providerAttemptValidator,
     recordAttemptResultValidator,
 } from "@convex/execution/providerReceiptValidators";
-import {
-    canonicalSecAccession,
-    secSubmissionsFileIdentity,
-} from "@convex/integrations/sec";
+import { secSubmissionsFileIdentity } from "@convex/integrations/sec";
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
