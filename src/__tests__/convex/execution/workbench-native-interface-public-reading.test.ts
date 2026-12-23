@@ -105,8 +105,6 @@ test.each([
     expect(offeredTools[0]).toContain("consult_run_state");
     for (const name of ["search_public_context", "acquire_document"])
         expect(offeredTools[0]?.includes(name)).toBe(!launched);
-    expect(offeredTools[0]).not.toContain("read_public_context");
-    expect(offeredTools[0]).not.toContain("verify_public_context");
     expect(state.method).toContain(
         launched
             ? "Consult relevant dossier material"
@@ -164,8 +162,6 @@ test("public discovery lets Workbench inspect dated search results and reformula
                         tool.function.name,
                 );
                 expect(tools).toContain("search_public_context");
-                expect(tools).not.toContain("verify_public_context");
-                expect(tools).not.toContain("read_public_context");
                 const currentGeneration = generation++;
                 if (currentGeneration === 0)
                     return toolReply("search_public_context", {

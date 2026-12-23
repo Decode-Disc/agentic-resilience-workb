@@ -86,7 +86,6 @@ async function framingArrival(entry: Arrival, readings = 2) {
     const f = await enqueueLookup(
         entry === "search" ? "issuer page" : url,
         readings,
-        "search_public_context",
     );
     let reference = url;
     if (entry === "search") {

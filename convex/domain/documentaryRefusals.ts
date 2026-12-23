@@ -99,12 +99,6 @@ export const documentaryRefusals = defineRefusalCatalog({
         diagnostic:
             "Select an index present in the observed search results. No document was read.",
     },
-    source_continuation_invalid: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "Use a continuation from an observed reading of this exact target, or omit continuation to begin a newly authorized reading. No continuation was read.",
-    },
     passage_unavailable: {
         defaultKind: "unavailable",
         nature: "permanent_for_reference",
@@ -294,12 +288,6 @@ export const documentaryRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "No discovery was performed. Supply a valid discovery query within the tool limits; this refusal cannot establish a documentary gap.",
-    },
-    documentary_import_in_progress: {
-        defaultKind: "unavailable",
-        nature: "temporary",
-        diagnostic:
-            "The retained document is already being imported into documentary storage, so no passage was obtained yet. Retry after fresh context or continue with other authorized material.",
     },
     source_index_unavailable: {
         defaultKind: "unavailable",

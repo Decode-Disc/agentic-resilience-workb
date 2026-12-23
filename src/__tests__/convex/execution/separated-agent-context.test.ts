@@ -545,7 +545,6 @@ test("all maximum-need accounting defects fit one correction without omitting af
 test("directed framing selects the current method and refuses retired definitions", () => {
     const directed = getAgentDefinition("workbench_v1");
     expect(directed.operations).toHaveProperty("search_public_context");
-    expect(directed.operations).not.toHaveProperty("verify_public_context");
     expect(() =>
         getAgentDefinition("workbench_v1", currentVersions.workbench_v1 + 1),
     ).toThrow("definition_version_conflict");

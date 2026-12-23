@@ -1,4 +1,4 @@
-import { api, internal } from "@convex/_generated/api";
+import { internal } from "@convex/_generated/api";
 import { assert } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
@@ -7,12 +7,7 @@ import { seedWorkbench } from "@/__tests__/setup/workbench";
 export async function enqueueLookup(
     query: string,
     readings = 1,
-    kind:
-        | "verify_public_context"
-        | "search_public_context"
-        | "read_public_context" = "verify_public_context",
     originalText?: string,
-    _version?: number,
     preset:
         | "balanced"
         | "first_party_depth"
@@ -30,7 +25,7 @@ export async function enqueueLookup(
         false,
         {
             publicContextBudget: {
-                searches: kind === "search_public_context" ? 5 : 1,
+                searches: 5,
                 readings,
             },
         },
@@ -59,21 +54,12 @@ export async function enqueueLookup(
             missionId: active.missionId,
             expectedGeneration: 1,
             cause: "public-context-lookup",
-            input:
-                kind === "read_public_context"
-                    ? {
-                          kind,
-                          messageId: message._id,
-                          target: { kind: "supplied", url: query },
-                      }
-                    : {
-                          kind,
-                          messageId: message._id,
-                          query,
-                          ...(kind === "search_public_context" && focus
-                              ? { focus }
-                              : {}),
-                      },
+            input: {
+                kind: "search_public_context",
+                messageId: message._id,
+                query,
+                ...(focus ? { focus } : {}),
+            },
         },
     );
     return {
@@ -100,35 +86,4 @@ export function providerReceipts(f: Pick<Lookup, "t" | "runId">) {
             .withIndex("by_run", (q) => q.eq("runId", f.runId))
             .collect(),
     );
-}
-
-export async function adoptLookup(f: Lookup) {
-    const lookupRequestId = f.requestId;
-    const before = await f.client.query(api.framing.get, { runId: f.runId });
-    assert(before);
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 1,
-            cause: "save-supplied-sec-event",
-            input: {
-                kind: "adjust_framing",
-                expectedRevision: before.revision,
-                messageId: f.messageId,
-                eventBasisRequired: true,
-                content: { scope: "April 2025 licensing event", questions: [] },
-                eventBasis: {
-                    kind: "public",
-                    label: "April 2025 licensing event",
-                    lookupRequestId,
-                    referenceIndexes: [0],
-                },
-            },
-        },
-    );
-    return dispatchFixtureOperation(f.t, {
-        requestId,
-        expectedGeneration: 1,
-    });
 }

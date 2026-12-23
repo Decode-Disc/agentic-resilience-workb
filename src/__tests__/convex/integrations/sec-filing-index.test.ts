@@ -236,7 +236,7 @@ function dispatchedUrls() {
 
 test("scheduled acquisition can download the index without a Pi writer lease", async () => {
     simulateSec();
-    const f = await enqueueLookup(secFiling, 1, "search_public_context");
+    const f = await enqueueLookup(secFiling, 1);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -725,7 +725,7 @@ test("dossier purge removes the SEC receipt and preserves the fetch and indexed 
 
 test("a second dossier keeps its date provenance after the fetching dossier is purged", async () => {
     simulateSec();
-    const reading = await enqueueLookup(secFiling, 1, "search_public_context");
+    const reading = await enqueueLookup(secFiling, 1);
     const { t } = reading;
     const { preflightId } = await createAdmittedPreflight(t);
     const { runId } = await seedHistoricalResearch(t, {

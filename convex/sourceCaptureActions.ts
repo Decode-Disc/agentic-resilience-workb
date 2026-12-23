@@ -12,7 +12,6 @@ import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
-    recordedDocumentDate,
     secReportSourceForReading,
     textDateEvidence,
     unionDateEvidence,
@@ -43,7 +42,6 @@ import {
 } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
 import { executeScheduledOperation } from "@convex/execution/operations";
-import { verifyRetainedText } from "@convex/execution/retainedText";
 import {
     EXA_NORMALIZER_VERSION,
     extractObservedDestinations,
@@ -374,130 +372,6 @@ type SuppliedReference = NonNullable<
     >["suppliedReference"]
 >;
 
-export const importRetainedDocument = internalAction({
-    args: {
-        requestId: v.id("agentOperationRequests"),
-        expectedGeneration: v.number(),
-    },
-    returns: v.union(
-        v.object({
-            status: v.literal("ready"),
-            captureId: v.id("sourceCaptures"),
-        }),
-        v.object({ status: v.literal("unavailable"), reason: v.string() }),
-    ),
-    async handler(
-        ctx,
-        args,
-    ): Promise<
-        | { status: "ready"; captureId: Id<"sourceCaptures"> }
-        | { status: "unavailable"; reason: string }
-    > {
-        const reservation = await ctx.runMutation(
-            internal.sourceCaptures.reserveRetainedImport,
-            args,
-        );
-        if (reservation.status === "unavailable") return reservation;
-        const capture = reservation.capture;
-        const register = async () => {
-            await ctx.runMutation(
-                internal.sourcesMission.retainImportedCapture,
-                {
-                    ...args,
-                    captureId: capture._id,
-                },
-            );
-            return { status: "ready" as const, captureId: capture._id };
-        };
-        if (reservation.status === "ready") return register();
-        if (
-            !capture.retainedImport ||
-            !capture.contentHash ||
-            !capture.document ||
-            !capture.representationCompleteness
-        )
-            throw executionFailure("capture_identity_conflict");
-        const owner = {
-            captureId: capture._id,
-            operationRequestId: args.requestId,
-            attemptRevision: capture.retainedImport.attemptRevision,
-        };
-        const identity = {
-            contentHash: capture.contentHash,
-            characters: reservation.characters,
-            sizeBytes: reservation.sizeBytes,
-        };
-        let unattached: Id<"_storage"> | undefined;
-        let finalizing = false;
-        try {
-            if (capture.storageId) {
-                const blob = await ctx.storage.get(capture.storageId);
-                if (!blob || blob.size !== identity.sizeBytes)
-                    throw executionFailure("capture_corrupt");
-                verifyRetainedText(
-                    identity,
-                    new TextDecoder("utf-8", { ignoreBOM: true }).decode(
-                        await blob.arrayBuffer(),
-                    ),
-                );
-            } else {
-                const parts = [];
-                for (let index = 0; index < reservation.fragments; index++) {
-                    const part = await ctx.runQuery(
-                        internal.sourceCaptures.readRetainedImportPart,
-                        { ...owner, index },
-                    );
-                    parts.push(part);
-                }
-                const text = verifyRetainedText(identity, parts.join(""));
-                unattached = await ctx.storage.store(
-                    new Blob([text], { type: "text/plain; charset=utf-8" }),
-                );
-                await ctx.runMutation(internal.sourceCaptures.attachStorage, {
-                    ...owner,
-                    storageId: unattached,
-                });
-                unattached = undefined;
-            }
-            finalizing = true;
-            await ctx.runMutation(internal.sourceCaptures.finalize, {
-                ...owner,
-                contentHash: identity.contentHash,
-                byteCount: identity.sizeBytes,
-                resolvedUrl: capture.requestedUrl,
-                document: capture.document,
-                dateEvidence: reservation.observedDateEvidence,
-                displayedDateEvidence: reservation.displayedDateEvidence,
-                representationCompleteness: capture.representationCompleteness,
-                normalizerVersion: capture.normalizerVersion,
-                retrievedAt: capture.retrievedAt,
-            });
-        } catch (error) {
-            if (finalizing) {
-                const replay = await ctx.runMutation(
-                    internal.sourceCaptures.reserveRetainedImport,
-                    args,
-                );
-                if (replay.status === "ready") return register();
-            }
-            if (unattached)
-                await ctx.runMutation(
-                    internal.evidenceArtifacts.deleteUnreferencedArtifact,
-                    { storageId: unattached },
-                );
-            const code =
-                preparationFailureCode(error) ?? executionFailureCode(error);
-            await ctx.runMutation(internal.sourceCaptures.markUnavailable, {
-                ...owner,
-                failureCode: code ?? "documentary_import_failed",
-            });
-            if (!code) throw error;
-            return { status: "unavailable", reason: code };
-        }
-        return register();
-    },
-});
-
 export const acquireDocument = internalAction({
     args: scheduledOperationArgs,
     returns: v.union(operationOutcomeValidator, v.null()),
@@ -821,7 +695,7 @@ function documentaryCaptureOutcome(
     );
 }
 
-export async function readFramingDocument(
+async function readFramingDocument(
     ctx: ActionCtx,
     args: DocumentaryProviderRequest,
     authority: FunctionReturnType<
@@ -872,24 +746,7 @@ export async function readFramingDocument(
                             }
                           : {}),
                   }
-                : {
-                      copiedDateEvidence: reference.publishedDate
-                          ? [reference.publishedDate]
-                          : reference.confirmedSec &&
-                              reference.publishedAt !== undefined
-                            ? [
-                                  recordedDocumentDate(
-                                      "publication",
-                                      reference.publishedAt,
-                                      {
-                                          kind: "metadata",
-                                          label: "publishedAt",
-                                          raw: String(reference.publishedAt),
-                                      },
-                                  ),
-                              ]
-                            : [],
-                  }),
+                : {}),
         },
     );
     if (result.kind === "unavailable")
@@ -904,17 +761,6 @@ export async function readFramingDocument(
             ...result.value,
             entry,
             dateEvidence: result.value.evidence,
-            publishedAt: frozen
-                ? publication
-                    ? Date.parse(publication.value)
-                    : undefined
-                : reference.confirmedSec
-                  ? result.value.evidence[0]
-                      ? Date.parse(result.value.evidence[0].value)
-                      : undefined
-                  : result.value.url === reference.url
-                    ? reference.publishedAt
-                    : undefined,
         },
     };
 }

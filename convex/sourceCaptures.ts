@@ -1,21 +1,13 @@
 import {
-    activeDocumentaryCaptureOwner,
-    documentaryMaterialContext,
     requireFramingAcquisitionRequest,
     requireSourcesAcquisitionRequest,
     storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import {
-    dateEvidenceKey,
     dateEvidenceValidator,
-    flattenDateEvidence,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
 import { retainedSecReadingUrl } from "@convex/domain/documentReadingPlan";
-import {
-    requireDocumentaryMaterialRequest,
-    retainedDocumentRoot,
-} from "@convex/domain/savedMaterial";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
@@ -33,12 +25,9 @@ import {
     pageDeclarationsValidator,
 } from "@convex/domain/sourcesContracts";
 import { replacementTitle } from "@convex/domain/sourceTitle";
-import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
-import { operationObservationFragment } from "@convex/execution/retainedText";
 import { readSourcesReplay } from "@convex/qualificationSourceReplay";
-import { requirePublicContextRequest } from "@convex/workbenchPublicContext";
 import { getDocumentSize, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -77,7 +66,6 @@ const scheduledCaptureRequest = {
 const captureWriteOwner = {
     preparationId: v.optional(v.id("sourceSelectionProposalRebuilds")),
     operationRequestId: v.optional(v.id("agentOperationRequests")),
-    attemptRevision: v.optional(v.number()),
 };
 
 function matchesCaptureWriter(
@@ -85,12 +73,10 @@ function matchesCaptureWriter(
     owner: {
         preparationId?: Id<"sourceSelectionProposalRebuilds">;
         operationRequestId?: Id<"agentOperationRequests">;
-        attemptRevision?: number;
     },
 ): capture is Doc<"sourceCaptures"> {
     return (
         !!capture &&
-        capture.retainedImport?.attemptRevision === owner.attemptRevision &&
         (owner.operationRequestId !== undefined
             ? owner.preparationId === undefined &&
               capture.operationRequestId === owner.operationRequestId
@@ -108,22 +94,6 @@ async function requireCaptureWriter(
     if (!matchesCaptureWriter(capture, owner))
         throw sourcePreparationError("capture_missing");
     if (owner.operationRequestId) {
-        if (capture.retainedImport) {
-            const selected = await requireRetainedImport(ctx, {
-                requestId: owner.operationRequestId,
-                expectedGeneration: capture.executionGeneration,
-            });
-            if (
-                selected.runId !== capture.runId ||
-                selected.retained.rootOperationId !==
-                    capture.retainedImport.rootOperationId ||
-                selected.retained.captureKey !== capture.captureKey ||
-                selected.retained.contentHash !== capture.contentHash ||
-                selected.retained.canonicalUrl !== capture.requestedUrl
-            )
-                throw executionError("capture_identity_changed");
-            return capture;
-        }
         const request = await ctx.db.get(owner.operationRequestId);
         const target = capture.preparationId
             ? await requireSourcesAcquisitionRequest(
@@ -161,268 +131,6 @@ async function requireCaptureWriter(
     }
     return capture;
 }
-
-const RETAINED_TEXT_IMPORT_VERSION = "retained-public-text-v1";
-
-async function verifiedImportStorage(
-    ctx: QueryCtx,
-    storageId: Id<"_storage"> | undefined,
-    contentHash: string | undefined,
-    sizeBytes: number | undefined,
-) {
-    if (!storageId || !contentHash || sizeBytes === undefined) return undefined;
-    const storage = await ctx.db.system.get("_storage", storageId);
-    if (storage?.size !== sizeBytes) return undefined;
-    const hash = Array.from(atob(storage.sha256), (byte) =>
-        byte.charCodeAt(0).toString(16).padStart(2, "0"),
-    ).join("");
-    return hash === contentHash ? storageId : undefined;
-}
-
-async function requireRetainedImport(
-    ctx: QueryCtx,
-    args: {
-        requestId: Id<"agentOperationRequests">;
-        expectedGeneration: number;
-    },
-) {
-    const request = await ctx.db.get(args.requestId);
-    if (request?.input.kind === "read_public_context") {
-        const authority = await requirePublicContextRequest(
-            ctx,
-            args.requestId,
-            args.expectedGeneration,
-        );
-        const previous = authority.retainedRead;
-        if (!previous?.document || !previous.range)
-            throw executionError("source_continuation_invalid");
-        const frame = await documentaryMaterialContext(ctx, authority.mission);
-        const root = await ctx.db.get(previous.document.readId);
-        const refusal = framingObservationRefusal(root, {
-            ...request,
-            messageId: request.input.messageId,
-        });
-        if (refusal) throw executionError(refusal);
-        const retained = await retainedDocumentRoot(
-            ctx,
-            frame,
-            root,
-            "continuation",
-        );
-        if (
-            !retained ||
-            retained.contentHash !== previous.document.contentHash ||
-            retained.characters !== previous.document.characters
-        )
-            throw executionError("retained_text_invalid");
-        return {
-            retained,
-            runId: frame.run._id,
-            corpusRevisionId: frame.corpusRevisionId,
-            continuationOffset: previous.range.end,
-        };
-    }
-    const selected = await requireDocumentaryMaterialRequest(ctx, args);
-    if (!("retained" in selected))
-        throw executionError("source_reference_not_observed");
-    return {
-        retained: selected.retained,
-        runId: selected.runId,
-        corpusRevisionId: selected.corpusRevisionId,
-        preparationId:
-            selected.pin.scope.kind === "sources"
-                ? selected.pin.scope.preparationId
-                : undefined,
-    };
-}
-
-export const retainedContinuationCapture = internalQuery({
-    args: { ...scheduledCaptureRequest, captureId: v.id("sourceCaptures") },
-    returns: v.object({
-        capture: schema
-            .doc("sourceCaptures")
-            .extend({ contentHash: v.string() }),
-        rootId: v.id("agentOperationRequests"),
-        start: v.number(),
-        characters: v.number(),
-    }),
-    async handler(ctx, args) {
-        const selected = await requireRetainedImport(ctx, args);
-        const { retained, continuationOffset } = selected;
-        const capture = await ctx.db.get(args.captureId);
-        if (
-            continuationOffset === undefined ||
-            capture?.runId !== selected.runId ||
-            capture.retainedImport?.rootOperationId !==
-                retained.rootOperationId ||
-            capture.captureKey !== retained.captureKey ||
-            capture.contentHash !== retained.contentHash ||
-            capture.status !== "committed"
-        )
-            throw executionError("capture_identity_changed");
-        return {
-            capture: { ...capture, contentHash: retained.contentHash },
-            rootId: retained.rootOperationId,
-            start: continuationOffset,
-            characters: retained.characters,
-        };
-    },
-});
-
-export const reserveRetainedImport = internalMutation({
-    args: scheduledCaptureRequest,
-    returns: v.union(
-        v.object({ status: v.literal("unavailable"), reason: v.string() }),
-        v.object({
-            status: v.literal("ready"),
-            capture: schema.doc("sourceCaptures"),
-        }),
-        v.object({
-            status: v.literal("claimed"),
-            capture: schema.doc("sourceCaptures"),
-            characters: v.number(),
-            sizeBytes: v.number(),
-            fragments: v.number(),
-            observedDateEvidence: v.array(dateEvidenceValidator),
-            displayedDateEvidence: v.array(dateEvidenceValidator),
-        }),
-    ),
-    async handler(ctx, args) {
-        const selected = await requireRetainedImport(ctx, args);
-        const root = selected.retained;
-        const existing = await ctx.db
-            .query("sourceCaptures")
-            .withIndex("by_capture_key", (q) =>
-                q.eq("captureKey", root.captureKey),
-            )
-            .unique();
-        if (
-            existing &&
-            (existing.runId !== selected.runId ||
-                existing.retainedImport?.rootOperationId !==
-                    root.rootOperationId ||
-                existing.requestedUrl !== root.canonicalUrl ||
-                existing.contentHash !== root.contentHash)
-        )
-            throw executionError("capture_identity_changed");
-        if (existing?.status === "committed")
-            return { status: "ready" as const, capture: existing };
-        if (existing && (await activeDocumentaryCaptureOwner(ctx, existing)))
-            return {
-                status: "unavailable" as const,
-                reason: "documentary_import_in_progress",
-            };
-        if (
-            !existing?.sourceId &&
-            !root.sourceId &&
-            (
-                await readSourceCandidateCapacity(
-                    ctx.db,
-                    selected.runId,
-                    "before_sources",
-                )
-            ).remaining === 0
-        )
-            throw executionError("source_search_result_limit");
-        const sourceId =
-            existing?.sourceId ??
-            root.sourceId ??
-            (await ctx.db.insert("sources", {
-                runId: selected.runId,
-                canonicalUrl: root.canonicalUrl,
-                title: root.document.title,
-                origin: root.origin,
-                secAccessionNumber: root.sec?.accession,
-                secPrimaryDocument: root.sec?.primaryDocument,
-                category: root.category,
-                dateEvidence: [],
-                createdAt: Date.now(),
-            }));
-        const storageId = await verifiedImportStorage(
-            ctx,
-            existing?.storageId,
-            root.contentHash,
-            root.sizeBytes,
-        );
-        const values = {
-            protocol: "documentary_v1" as const,
-            operationRequestId: args.requestId,
-            retainedImport: {
-                rootOperationId: root.rootOperationId,
-                attemptRevision:
-                    (existing?.retainedImport?.attemptRevision ?? 0) + 1,
-            },
-            runId: selected.runId,
-            corpusRevisionId: selected.corpusRevisionId,
-            preparationId: selected.preparationId,
-            sourceId,
-            executionGeneration: args.expectedGeneration,
-            captureKey: root.captureKey,
-            requestInputHash: root.contentHash,
-            status: storageId ? ("uploaded" as const) : ("reserved" as const),
-            storageId,
-            requestedUrl: root.canonicalUrl,
-            contentHash: root.contentHash,
-            byteCount: root.sizeBytes,
-            normalizerVersion: RETAINED_TEXT_IMPORT_VERSION,
-            representationCompleteness: root.representationCompleteness,
-            document: { title: root.document.title, form: root.document.form },
-            retrievedAt: root.retrievedAt,
-            updatedAt: Date.now(),
-        };
-        let captureId = existing?._id;
-        if (captureId)
-            await ctx.db.patch(captureId, {
-                ...values,
-                reconciledAt: undefined,
-                failureCode: undefined,
-            });
-        else
-            captureId = await ctx.db.insert("sourceCaptures", {
-                ...values,
-                createdAt: Date.now(),
-            });
-        const capture = await ctx.db.get(captureId);
-        if (!capture) throw executionError("capture_missing");
-        return {
-            status: "claimed" as const,
-            capture,
-            characters: root.characters,
-            sizeBytes: root.sizeBytes,
-            fragments: root.fragments,
-            observedDateEvidence: root.observedDateEvidence,
-            displayedDateEvidence: flattenDateEvidence(root.document.dates),
-        };
-    },
-});
-
-export const readRetainedImportPart = internalQuery({
-    args: {
-        ...captureWriteOwner,
-        captureId: v.id("sourceCaptures"),
-        index: v.number(),
-    },
-    returns: v.string(),
-    async handler(ctx, args) {
-        const capture = await requireCaptureWriter(
-            ctx,
-            await ctx.db.get(args.captureId),
-            args,
-        );
-        if (
-            !capture.retainedImport ||
-            capture.status === "committed" ||
-            !capture.contentHash
-        )
-            throw executionError("capture_identity_changed");
-        return operationObservationFragment(
-            ctx,
-            capture.retainedImport.rootOperationId,
-            args.index,
-            capture.contentHash,
-        );
-    },
-});
 
 /** Bind a source and reserve its capture in one transaction under the admitted URL pin. */
 export const reserveFramingUpload = internalMutation({
@@ -1031,7 +739,6 @@ export const finalize = internalMutation({
         /** The title the read page states, replacing only an address title. */
         pageTitle: v.optional(v.string()),
         dateEvidence: v.array(dateEvidenceValidator),
-        displayedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         ...captureWriteOwner,
         captureId: v.id("sourceCaptures"),
         contentHash: v.string(),
@@ -1070,24 +777,8 @@ export const finalize = internalMutation({
             )
                 throw sourcePreparationError("sources_replay_not_authorized");
         }
-        if (capture.retainedImport) {
-            if (
-                args.contentHash !== capture.contentHash ||
-                args.byteCount !== capture.byteCount ||
-                args.resolvedUrl !== capture.requestedUrl ||
-                args.retrievalVersion !== undefined ||
-                args.retrievedAt !== capture.retrievedAt ||
-                !(await verifiedImportStorage(
-                    ctx,
-                    capture.storageId,
-                    args.contentHash,
-                    args.byteCount,
-                ))
-            )
-                throw sourcePreparationError("capture_invalid");
-        } else if (!args.retrievalVersion || args.retrievedAt === undefined) {
+        if (!args.retrievalVersion || args.retrievedAt === undefined)
             throw sourcePreparationError("capture_invalid");
-        }
         if (
             capture.status !== "uploaded" ||
             !capture.storageId ||
@@ -1115,47 +806,19 @@ export const finalize = internalMutation({
                 args.observedDestinations ?? [],
                 args.pageDeclarations,
             ) > MAX_CAPTURE_OBSERVED_METADATA_BYTES ||
-            !captureDateEvidenceFits(
-                args.dateEvidence,
-                args.displayedDateEvidence,
-            )
+            !captureDateEvidenceFits(args.dateEvidence)
         )
             throw sourcePreparationError("capture_invalid");
         const {
             preparationId: _preparationId,
             operationRequestId: _operationRequestId,
-            attemptRevision: _attemptRevision,
             captureId: _captureId,
             dateEvidence,
-            displayedDateEvidence,
             pageTitle,
             ...metadata
         } = args;
-        let stored = source.dateEvidence;
-        if (capture.retainedImport && displayedDateEvidence) {
-            const observed = new Set(
-                dateEvidence.map(({ captureId: _captureId, ...item }) =>
-                    dateEvidenceKey(item),
-                ),
-            );
-            const recorded = new Set(stored.map(dateEvidenceKey));
-            const displayed = displayedDateEvidence.flatMap(
-                ({ captureId, ...item }) => {
-                    if (
-                        observed.has(dateEvidenceKey(item)) ||
-                        (captureId &&
-                            recorded.has(
-                                dateEvidenceKey({ ...item, captureId }),
-                            ))
-                    )
-                        return [];
-                    return [item];
-                },
-            );
-            stored = unionDateEvidence(stored, displayed);
-        }
         const saved = await appendCaptureDates(ctx, source, {
-            stored,
+            stored: source.dateEvidence,
             added: dateEvidence,
             captureId: capture._id,
             document: args.document,

@@ -56,15 +56,10 @@ export function modelSourceDocumentMetadata({
 }
 
 /** Check capture metadata before serialization and again before persistence. */
-export function captureDateEvidenceFits(
-    dateEvidence: DateEvidence[],
-    displayedDateEvidence: DateEvidence[] = [],
-) {
+export function captureDateEvidenceFits(dateEvidence: DateEvidence[]) {
     return (
         dateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
-        displayedDateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
-        getDocumentSize({ dateEvidence, displayedDateEvidence }) <=
-            CONVEX_MAX_DOCUMENT_BYTES
+        getDocumentSize({ dateEvidence }) <= CONVEX_MAX_DOCUMENT_BYTES
     );
 }
 

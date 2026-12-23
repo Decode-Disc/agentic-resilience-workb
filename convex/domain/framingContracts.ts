@@ -1,12 +1,14 @@
 import { type Infer, v } from "convex/values";
-import {
-    analystEvent,
-    noEvent,
-    openFramingActivity,
-    provisionalOpenEvent,
-    publicEvent,
-    publicReadEvent,
-} from "./framingBasisContracts";
+
+const noEvent = v.object({ kind: v.literal("none") });
+const analystEvent = v.object({
+    kind: v.literal("analyst"),
+    excerpt: v.string(),
+});
+const openFramingActivity = v.object({
+    kind: v.literal("open"),
+    activityExcerpt: v.optional(v.string()),
+});
 
 export const framingCitationPolicy = v.object({
     revision: v.number(),
@@ -18,7 +20,7 @@ export const DEFAULT_FRAMING_CITATION_POLICY = {
 } as const;
 
 /** Adopted displayed passages cited by a public basis; the only v14 condition basis. */
-export const adoptedDocumentaryBasis = v.object({
+const adoptedDocumentaryBasis = v.object({
     kind: v.literal("public"),
     references: v.array(v.string()),
 });
@@ -56,7 +58,7 @@ export function isMinimalAttributedOpenInput(
     );
 }
 /** v10-v13 per-question conditions: an analyst excerpt or adopted references. */
-const documentaryOpenEvent = openFramingActivity.extend({
+export const supportedProvisionalOpenEvent = openFramingActivity.extend({
     conditions: v.optional(
         v.array(
             v.object({
@@ -67,11 +69,6 @@ const documentaryOpenEvent = openFramingActivity.extend({
         ),
     ),
 });
-export const supportedProvisionalOpenEvent = v.union(
-    provisionalOpenEvent,
-    documentaryOpenEvent,
-);
-
 export const uncertainOpenInput = openFramingActivity.extend({
     eventPhrase: v.string(),
     commonQuestionIds: v.array(v.string()),
@@ -91,8 +88,6 @@ export const framingEventBasisInput = v.union(
     attributedOpenEventInput,
     supportedProvisionalOpenEvent,
     analystEvent,
-    publicEvent,
-    publicReadEvent,
     documentaryPublicEvent,
 );
 export const unresolvedEventInput = v.object({
@@ -148,17 +143,7 @@ export const framingEventBasis = v.union(
         messageId: v.id("agentMessageDeliveries"),
         clarifiedRevisionId: v.optional(v.id("framingRevisions")),
     }),
-    publicEvent,
-    publicReadEvent,
     documentaryPublicEvent,
-);
-
-const savedCitationReference = v.union(
-    v.string(),
-    v.object({
-        lookupRequestId: v.id("agentOperationRequests"),
-        index: v.number(),
-    }),
 );
 
 export const framingRevisionResult = v.object({
@@ -175,7 +160,7 @@ export const legacyFramingWriteReceipt = framingRevisionResult.extend({
     ),
     publicCitations: v.union(
         v.object({
-            event: v.array(savedCitationReference),
+            event: v.array(v.string()),
             candidates: v.array(
                 v.object({
                     candidateId: v.string(),
@@ -184,11 +169,11 @@ export const legacyFramingWriteReceipt = framingRevisionResult.extend({
             ),
         }),
         v.object({
-            event: v.array(savedCitationReference),
+            event: v.array(v.string()),
             conditions: v.array(
                 v.object({
                     questionId: v.string(),
-                    references: v.array(savedCitationReference),
+                    references: v.array(v.string()),
                 }),
             ),
         }),

@@ -4,17 +4,12 @@ import {
     appendRetainedText,
     finalizeRetainedTextStream,
     retainedTextParts,
-    stageOperationObservation,
     stageRetainedText,
 } from "@convex/execution/retainedText";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { DOSSIER_PURGE_BATCH } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { insertAgentMission } from "@/__tests__/setup/agent-mission";
-import {
-    recordDocumentaryRead,
-    seedCapturedSources,
-} from "@/__tests__/setup/sources-mission";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -76,21 +71,24 @@ test("a research dossier purge removes its owned records and stored captures, re
             status: "completed",
             createdAt: 1,
         });
-        const content = "Keep the other dossier’s retained observation";
-        const { manifest } = retainedTextParts(content);
-        await stageOperationObservation(ctx, requestId, {
-            ...manifest,
-            index: 0,
-            content,
+        const invocationId = await ctx.db.insert("agentInvocations", {
+            runId,
+            generation: 4,
+            definitionVersion: 1,
+            taskKey: "unrelated-output",
+            status: "returned",
+            provenance: "simulation",
+            inputJson: "{}",
+            createdAt: 1,
         });
-        const text = await ctx.db
-            .query("retainedTexts")
-            .withIndex("by_key", (q) =>
-                q.eq("key", `operation:${requestId}:observation`),
-            )
-            .unique();
-        assert(text);
-        return { runId, sourceId, requestId, textId: text._id, content };
+        const content = "Keep the other dossier’s retained output";
+        const { manifest } = retainedTextParts(content);
+        const textId = await stageRetainedText(
+            ctx,
+            `${invocationId}:raw_output`,
+            { ...manifest, index: 0, content },
+        );
+        return { runId, sourceId, requestId, textId, content };
     });
 
     const result = await f.t.action(
@@ -164,49 +162,6 @@ test("only analyst research dossiers can be purged", async () => {
         }),
     ).rejects.toThrow("Only analyst research dossiers can be purged");
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).not.toBeNull();
-});
-
-test("purging a dossier removes the retained text owned by its operation requests", async () => {
-    const f = await seedCapturedSources();
-    const { operationId, textId } = await f.t.run(async (ctx) => {
-        const operationId = await recordDocumentaryRead(ctx, {
-            runId: f.runId,
-            missionId: f.missionId,
-            captureId: f.captureId,
-            evidence: [],
-        });
-        const retained = retainedTextParts(
-            "Retained evidence with a second page. ".repeat(5000),
-        );
-        for (const [index, content] of retained.parts.entries())
-            await stageOperationObservation(ctx, operationId, {
-                ...retained.manifest,
-                index,
-                content,
-            });
-        const text = await ctx.db
-            .query("retainedTexts")
-            .withIndex("by_key", (q) =>
-                q.eq("key", `operation:${operationId}:observation`),
-            )
-            .unique();
-        if (!text) throw new Error("fixture retained text");
-        return { operationId, textId: text._id };
-    });
-    await f.t.action(internal.dossierPurge.purgeResearchDossiers, {
-        runIds: [f.runId],
-        reason: "Remove operation-owned retained evidence",
-    });
-    await f.t.run(async (ctx) => {
-        expect(await ctx.db.get(operationId)).toBeNull();
-        expect(await ctx.db.get(textId)).toBeNull();
-        expect(
-            await ctx.db
-                .query("retainedTextFragments")
-                .withIndex("by_text_and_index", (q) => q.eq("textId", textId))
-                .first(),
-        ).toBeNull();
-    });
 });
 
 test("purging an invocation removes its private diagnostic fragments and preserves shared immutable text", async () => {
@@ -723,7 +678,7 @@ test("a purge fences an idle framing turn immediately and restores its quota onl
     });
 });
 
-test("purge finishes a maximum-size retained observation within transaction limits", async () => {
+test("purge finishes a maximum-size retained output within transaction limits", async () => {
     const { t, runId } = await seedWorkbench(
         false,
         undefined,
@@ -734,45 +689,24 @@ test("purge finishes a maximum-size retained observation within transaction limi
         "balanced",
         true,
     );
-    const operationId = await t.run(async (ctx) => {
-        const run = await ctx.db.get(runId);
-        assert(run?.ownerVisitorId && run.activeCorpusRevisionId);
-        const corpusRevisionId = run.activeCorpusRevisionId;
-        const missionId = await insertAgentMission(ctx, {
+    const invocationId = await t.run((ctx) =>
+        ctx.db.insert("agentInvocations", {
             runId,
-            ownerVisitorId: run.ownerVisitorId,
-            definitionId: "saved_material_inspection_v1",
-            scope: {
-                kind: "saved_material_inspection_v1",
-                corpusRevisionId,
-            },
-            state: {
-                kind: "saved_material_inspection_v1",
-                inspectedCaptureIds: [],
-            },
-            requestKey: "fixture-observation-mission",
-            objectiveKey: `saved-material:${corpusRevisionId}`,
-            generation: run.executionGeneration,
-        });
-        return ctx.db.insert("agentOperationRequests", {
-            protocolVersion: 3,
-            missionId,
-            runId,
-            actor: "system",
-            cause: "old-public-observation",
-            logicalKey: "old-public-observation",
-            input: { kind: "consult_run_state" },
-            operationVersion: 1,
-            expectedGeneration: 1,
-            status: "completed",
+            generation: 1,
+            definitionVersion: 1,
+            taskKey: "maximum-size-output",
+            status: "returned",
+            provenance: "simulation",
+            inputJson: "{}",
             createdAt: 1,
-        });
-    });
+        }),
+    );
+    const key = `${invocationId}:raw_output`;
     const retained = retainedTextParts(`${"界".repeat(5592405)}x`);
     expect(retained.manifest.sizeBytes).toBe(16 * 1024 * 1024);
     for (const [index, content] of retained.parts.entries())
         await t.run((ctx) =>
-            stageOperationObservation(ctx, operationId, {
+            stageRetainedText(ctx, key, {
                 ...retained.manifest,
                 index,
                 content,
@@ -781,9 +715,7 @@ test("purge finishes a maximum-size retained observation within transaction limi
     const textId = await t.run(async (ctx) => {
         const stored = await ctx.db
             .query("retainedTexts")
-            .withIndex("by_key", (q) =>
-                q.eq("key", `operation:${operationId}:observation`),
-            )
+            .withIndex("by_key", (q) => q.eq("key", key))
             .unique();
         assert(stored);
         return stored._id;
@@ -793,7 +725,7 @@ test("purge finishes a maximum-size retained observation within transaction limi
     const firstBatch = await t.run(async (ctx) => {
         const more = await ctx.runMutation(internal.dossierPurge.purgeStep, {
             runId,
-            step: "agentOperationRequests",
+            step: "agentInvocations",
         });
         return { more, metrics: await ctx.meta.getTransactionMetrics() };
     });
@@ -806,7 +738,7 @@ test("purge finishes a maximum-size retained observation within transaction limi
     });
     await t.run(async (ctx) => {
         expect(await ctx.db.get(runId)).toBeNull();
-        expect(await ctx.db.get(operationId)).toBeNull();
+        expect(await ctx.db.get(invocationId)).toBeNull();
         expect(await ctx.db.get(textId)).toBeNull();
         expect(
             await ctx.db

@@ -2,26 +2,12 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "@convex/_generated/server";
 import {
-    canonicalFramingUrl,
     documentaryCaptureAvailable,
     documentaryCaptureRejectedSource,
     documentaryMaterialContext,
-    framingMessageUrls,
-    readingEntry,
-    retainedDocumentAvailable,
-    retainedDocumentSourceRejected,
-    storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
-import {
-    documentDatesAtUrl,
-    flattenDateEvidence,
-    recordedDocumentDate,
-} from "@convex/domain/documentDates";
-import {
-    originForReadingEntry,
-    readingStepIdentity,
-} from "@convex/domain/documentReadingPlan";
+import { framingMessageUrls } from "@convex/domain/framingUrls";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import {
     acquireDocumentResult,
@@ -43,12 +29,9 @@ import {
     readCaptureIndexState,
 } from "@convex/domain/sourceRetrievalPolicy";
 import type { SourceReviewReads } from "@convex/domain/sourceReviewReads";
-import { framingSourceCategory } from "@convex/domain/sourceSelectionPolicy";
 import {
-    adoptedPublicRead,
     explicitResearchCommand,
     framingObservationRefusal,
-    observedPublicRead,
 } from "@convex/domain/workbenchContracts";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import { commonRefusals } from "@convex/execution/commonRefusals";
@@ -57,11 +40,7 @@ import {
     type OperationObservationOutcome,
     operationHasStarted,
 } from "@convex/execution/executionProtocol";
-import { operationObservationManifest } from "@convex/execution/retainedText";
-import {
-    MAX_NORMALIZED_ARTIFACT_BYTES,
-    MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES as MAX_SEARCH_RESULT_BYTES,
-} from "@convex/resourcePolicy";
+import { MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES as MAX_SEARCH_RESULT_BYTES } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 
@@ -83,183 +62,14 @@ export const referencedReadExtent = v.union(
 
 type DocumentaryView = Awaited<ReturnType<typeof documentaryMaterialContext>>;
 
-const retainedDocumentCaptureKey = (
-    rootOperationId: Id<"agentOperationRequests">,
-    contentHash: string,
-) => `retained-document:${rootOperationId}:${contentHash}`;
-
-export async function retainedDocumentRoot(
-    ctx: QueryCtx,
-    view: Omit<DocumentaryView, "instructions">,
-    root: Doc<"agentOperationRequests"> | null,
-    use: "observed" | "continuation" = "observed",
-) {
-    if (root?.runId !== view.run._id || root.pin?.kind !== "framing_revision")
-        return null;
-    const result =
-        use === "continuation"
-            ? adoptedPublicRead(root)
-            : observedPublicRead(root);
-    const record = result?.document;
-    if (!record || record.readId !== root._id || !result.reference) return null;
-    const canonicalUrl = canonicalFramingUrl(result.reference.url);
-    if (!canonicalUrl) return null;
-    const access = await retainedDocumentAvailable(ctx, view, canonicalUrl);
-    if (!access) return null;
-    const manifest = await operationObservationManifest(ctx, root._id);
-    if (
-        !manifest ||
-        manifest.contentHash !== record.contentHash ||
-        manifest.characters !== record.characters ||
-        manifest.sizeBytes < 1 ||
-        manifest.sizeBytes > MAX_NORMALIZED_ARTIFACT_BYTES
-    )
-        throw executionError("retained_text_invalid");
-    const cik = view.run.companySnapshot?.cik ?? "";
-    const provenance =
-        root.input.kind === "read_public_context" &&
-        root.input.target.kind === "supplied"
-            ? "analyst"
-            : "exa_search_result";
-    const entry = readingEntry(canonicalUrl, cik, provenance);
-    const origin: Doc<"sources">["origin"] =
-        access.source?.origin ?? originForReadingEntry(entry);
-    const sec = storedReadingTarget({ canonicalUrl, origin }, cik).sec;
-    const displayedDates =
-        documentDatesAtUrl(manifest.documentDates, canonicalUrl) ??
-        result.reference.dates;
-    const dateEvidence = flattenDateEvidence(displayedDates);
-    if (!displayedDates) {
-        const publishedAt = Date.parse(result.reference.publishedAt ?? "");
-        if (origin !== "sec" && Number.isFinite(publishedAt)) {
-            dateEvidence.push(
-                recordedDocumentDate("publication", publishedAt, {
-                    kind: "metadata",
-                    label: "publishedAt",
-                    raw: String(publishedAt),
-                }),
-            );
-        }
-        const eventAt = Date.parse(result.reference.eventAt ?? "");
-        if (Number.isFinite(eventAt)) {
-            dateEvidence.push(
-                recordedDocumentDate("event", eventAt, {
-                    kind: "metadata",
-                    label: "eventAt",
-                    raw: result.reference.eventAt ?? "",
-                }),
-            );
-        }
-    }
-    const document = documentMetadata({
-        title: access.source?.title ?? result.reference.publisher,
-        secForm: access.source?.secForm,
-        dateEvidence,
-    });
-    const readingSteps = [
-        "reading_exa_fallback",
-        "reading_firecrawl",
-        "reading_direct",
-        "exa_contents_batch",
-        "sec_filing_read",
-    ] as const;
-    const succeededReceipts = new Map<
-        (typeof readingSteps)[number],
-        Doc<"providerCalls">
-    >();
-    for (const step of readingSteps) {
-        const identity = readingStepIdentity({ requestId: root._id }, step);
-        const receipt = await ctx.db
-            .query("providerCalls")
-            .withIndex("by_operation_key", (q) =>
-                q.eq("operationKey", identity.operationKey),
-            )
-            .first();
-        if (
-            receipt?.status === "succeeded" &&
-            receipt.operationRequestId === root._id &&
-            receipt.operation === identity.operation &&
-            receipt.completedAt !== undefined
-        )
-            succeededReceipts.set(step, receipt);
-    }
-    // The completeness of the kept text narrows its reader: only Exa yields
-    // "unknown", an uncut page's own HTML yields "complete", and a kept cut
-    // text is "partial" for the last reader that succeeded.
-    const attributionOrder =
-        record.acquisitionCompleteness === "unknown" &&
-        succeededReceipts.has("reading_exa_fallback")
-            ? ([
-                  "reading_exa_fallback",
-                  "reading_firecrawl",
-                  "reading_direct",
-              ] as const)
-            : record.acquisitionCompleteness === "complete" &&
-                succeededReceipts.has("reading_firecrawl")
-              ? ([
-                    "reading_firecrawl",
-                    "reading_direct",
-                    "reading_exa_fallback",
-                ] as const)
-              : record.acquisitionCompleteness === "partial"
-                ? ([
-                      "reading_direct",
-                      "reading_firecrawl",
-                      "reading_exa_fallback",
-                  ] as const)
-                : readingSteps;
-    const retrievedAt = attributionOrder
-        .map((step) => succeededReceipts.get(step)?.completedAt)
-        .find((completedAt) => completedAt !== undefined);
-    return {
-        rootOperationId: root._id,
-        canonicalUrl,
-        contentHash: manifest.contentHash,
-        sizeBytes: manifest.sizeBytes,
-        characters: manifest.characters,
-        fragments: manifest.fragmentHashes.length,
-        representationCompleteness: record.acquisitionCompleteness,
-        retrievedAt,
-        document,
-        observedDateEvidence: manifest.observedDateEvidence ?? [],
-        origin,
-        category: framingSourceCategory(origin, provenance),
-        sec,
-        sourceId: access.source?._id,
-        captureKey: retainedDocumentCaptureKey(root._id, manifest.contentHash),
-    };
-}
-
-async function retainedCapture(ctx: Pick<QueryCtx, "db">, captureKey: string) {
-    return ctx.db
-        .query("sourceCaptures")
-        .withIndex("by_capture_key", (q) => q.eq("captureKey", captureKey))
-        .unique();
-}
-
 export async function resolveDocumentaryPinCapture(
     ctx: Pick<QueryCtx, "db">,
     target: Infer<typeof documentaryPin>["target"],
 ) {
     if (target.kind === "acquisition") return null;
-    const capture =
-        target.kind === "capture"
-            ? await ctx.db.get(target.captureId)
-            : await retainedCapture(
-                  ctx,
-                  retainedDocumentCaptureKey(
-                      target.rootOperationId,
-                      target.contentHash,
-                  ),
-              );
-    if (capture?.contentHash !== target.contentHash) return null;
-    return (
-        target.kind === "capture"
-            ? capture.sourceId === target.sourceId
-            : capture.retainedImport?.rootOperationId ===
-                  target.rootOperationId &&
-              capture.requestedUrl === target.canonicalUrl
-    )
+    const capture = await ctx.db.get(target.captureId);
+    return capture?.contentHash === target.contentHash &&
+        capture.sourceId === target.sourceId
         ? capture
         : null;
 }
@@ -288,7 +98,7 @@ export async function documentaryInventory(
                 "documentary_material_unavailable",
             ].includes(executionFailureCode(error) ?? "")
         )
-            return { materials: [], analystUrls: [], unavailableMaterials: [] };
+            return { materials: [], analystUrls: [] };
         throw error;
     }
     const instructions =
@@ -411,87 +221,8 @@ export async function documentaryInventory(
                   ],
         });
     }
-    const retainedMaterials = [];
-    const unavailableMaterials = new Map<
-        string,
-        {
-            canonicalUrl: string;
-            contentHash: string;
-            reason: "retained_text_invalid" | "retained_text_incomplete";
-        }
-    >();
-    if (frame.scope.kind !== "inspection") {
-        for await (const request of ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_run_and_input_kind", (q) =>
-                q
-                    .eq("runId", frame.run._id)
-                    .eq("input.kind", "read_public_context")
-                    .eq("input.continuation", undefined),
-            )) {
-            let root: Awaited<ReturnType<typeof retainedDocumentRoot>>;
-            try {
-                root = await retainedDocumentRoot(ctx, frame, request);
-            } catch (error) {
-                const reason = executionFailureCode(error);
-                if (
-                    reason !== "retained_text_invalid" &&
-                    reason !== "retained_text_incomplete"
-                )
-                    throw error;
-                const observation = observedPublicRead(request);
-                const canonicalUrl =
-                    observation?.reference &&
-                    canonicalFramingUrl(observation.reference.url);
-                const contentHash = observation?.document?.contentHash;
-                if (!canonicalUrl || !contentHash) throw error;
-                unavailableMaterials.set(request._id, {
-                    canonicalUrl,
-                    contentHash,
-                    reason,
-                });
-                continue;
-            }
-            if (!root) continue;
-            const imported = await retainedCapture(ctx, root.captureKey);
-            if (
-                imported?.status === "committed" &&
-                materials.some((item) => item.captureId === imported._id)
-            )
-                continue;
-            retainedMaterials.push({
-                canonicalUrl: root.canonicalUrl,
-                contentHash: root.contentHash,
-                document: modelSourceDocumentMetadata(root.document),
-                representationCompleteness: root.representationCompleteness,
-                retrievedAt: root.retrievedAt ?? null,
-                readingReferences: instructions
-                    ? messages.map(({ messageId }) => ({
-                          messageId,
-                          reference: documentaryReference({
-                              issuer: "retained_document",
-                              rootOperationId: root.rootOperationId,
-                              conversationCause: {
-                                  messageId,
-                                  instructionVersion:
-                                      instructions.instructionVersion,
-                              },
-                          }),
-                      }))
-                    : [
-                          {
-                              reference: documentaryReference({
-                                  issuer: "retained_document",
-                                  rootOperationId: root.rootOperationId,
-                              }),
-                          },
-                      ],
-            });
-        }
-    }
     return {
-        materials: [...materials, ...retainedMaterials],
-        unavailableMaterials: [...unavailableMaterials.values()],
+        materials,
         analystUrls:
             frame.scope.kind === "framing"
                 ? messages.flatMap((message) =>
@@ -695,28 +426,6 @@ async function hasSavedMaterialInScope(
                 return true;
         }
     }
-    if (frame.scope.kind !== "inspection") {
-        for await (const request of ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_run_and_input_kind", (q) =>
-                q
-                    .eq("runId", frame.run._id)
-                    .eq("input.kind", "read_public_context")
-                    .eq("input.continuation", undefined),
-            )) {
-            try {
-                if (await retainedDocumentRoot(ctx, frame, request))
-                    return true;
-            } catch (error) {
-                const reason = executionFailureCode(error);
-                if (
-                    reason !== "retained_text_invalid" &&
-                    reason !== "retained_text_incomplete"
-                )
-                    throw error;
-            }
-        }
-    }
     return false;
 }
 
@@ -739,69 +448,6 @@ export async function resolveDocumentaryMaterialReference(
 ) {
     const frame = await documentaryMaterialContext(ctx, mission);
     const ref = parseDocumentaryReference(input.reference);
-    if (ref?.issuer === "retained_document") {
-        const scope = scopeForReference(frame, ref.conversationCause);
-        const rootId = ctx.db.normalizeId(
-            "agentOperationRequests",
-            ref.rootOperationId,
-        );
-        const rootRequest = rootId ? await ctx.db.get(rootId) : null;
-        const root = rootRequest
-            ? await retainedDocumentRoot(ctx, frame, rootRequest)
-            : null;
-        if (!root) {
-            const observation = rootRequest
-                ? observedPublicRead(rootRequest)
-                : null;
-            const canonicalUrl =
-                observation?.reference &&
-                canonicalFramingUrl(observation.reference.url);
-            if (
-                rootRequest?.runId === frame.run._id &&
-                rootRequest.pin?.kind === "framing_revision" &&
-                canonicalUrl &&
-                (await retainedDocumentSourceRejected(ctx, frame, canonicalUrl))
-            )
-                throw executionError("source_not_approved");
-            throw await referenceNotObservedError(ctx, frame);
-        }
-        const existing = await retainedCapture(ctx, root.captureKey);
-        const source = existing && (await ctx.db.get(existing.sourceId));
-        const capture =
-            source?.runId === frame.run._id &&
-            existing?.status === "committed" &&
-            existing.contentHash === root.contentHash &&
-            existing.runId === frame.run._id &&
-            existing.requestedUrl === root.canonicalUrl &&
-            existing.retainedImport?.rootOperationId === root.rootOperationId &&
-            existing.document &&
-            existing.representationCompleteness
-                ? {
-                      ...existing,
-                      contentHash: existing.contentHash,
-                      document: documentMetadata(source, existing),
-                      representationCompleteness:
-                          existing.representationCompleteness,
-                  }
-                : undefined;
-        return {
-            capture,
-            retained: root,
-            runId: frame.run._id,
-            corpusRevisionId: frame.corpusRevisionId,
-            extent: { kind: "beginning" as const },
-            pin: {
-                kind: "documentary_v1" as const,
-                scope,
-                target: {
-                    kind: "retained_document" as const,
-                    rootOperationId: root.rootOperationId,
-                    canonicalUrl: root.canonicalUrl,
-                    contentHash: root.contentHash,
-                },
-            },
-        };
-    }
     if (ref?.issuer === "capture") {
         const captureId = ctx.db.normalizeId("sourceCaptures", ref.captureId);
         if (!captureId) throw await referenceNotObservedError(ctx, frame);
@@ -928,21 +574,6 @@ export async function executeReferencedMaterialOperation(
             requestId: args.requestId,
             expectedGeneration: args.expectedGeneration,
         };
-        if (
-            parseDocumentaryReference(args.input.reference)?.issuer ===
-            "retained_document"
-        ) {
-            const imported = await ctx.runAction(
-                internal.sourceCaptureActions.importRetainedDocument,
-                authority,
-            );
-            if (imported.status === "unavailable")
-                return documentaryRefusals.has(imported.reason)
-                    ? documentaryRefusals.unavailable(imported.reason)
-                    : commonRefusals.has(imported.reason)
-                      ? commonRefusals.unavailable(imported.reason)
-                      : documentaryRefusals.unavailable("capture_unavailable");
-        }
         const { capture, mayAcquireObservedDestinations } = await ctx.runQuery(
             internal.sourceRetrieval.documentaryCaptureForOperation,
             authority,

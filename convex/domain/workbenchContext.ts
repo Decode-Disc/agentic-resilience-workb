@@ -177,22 +177,13 @@ export async function readWorkbenchFacts(
         ...(documentaryInventory
             ? { analystDocumentReferences: documentaryInventory.analystUrls }
             : {}),
-        ...(documentaryInventory?.unavailableMaterials.length
-            ? {
-                  unavailableDocumentaryMaterials:
-                      documentaryInventory.unavailableMaterials,
-              }
-            : {}),
         availableMaterials:
             documentaryInventory?.materials.map((material) => ({
                 ...material,
-                documentaryState:
-                    material.captureId && material.sourceId
-                        ? documentaryState(material.sourceId, {
-                              captureId: material.captureId,
-                              contentHash: material.contentHash,
-                          })
-                        : null,
+                documentaryState: documentaryState(material.sourceId, {
+                    captureId: material.captureId,
+                    contentHash: material.contentHash,
+                }),
             })) ??
             availableMaterials.map((material) => ({
                 ...material,
@@ -233,12 +224,6 @@ export async function readWorkbenchFacts(
         framing: context.framing,
         research: context.research,
         materials: context.availableMaterials,
-        ...(context.unavailableDocumentaryMaterials
-            ? {
-                  unavailableDocumentaryMaterials:
-                      context.unavailableDocumentaryMaterials,
-              }
-            : {}),
         preparation: context.documentaryPreparation ?? null,
         corpusRevisionId: run.activeCorpusRevisionId ?? null,
         captureIds: preparation?.sourcesMission?.captureIds ?? [],

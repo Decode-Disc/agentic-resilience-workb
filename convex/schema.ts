@@ -569,12 +569,6 @@ export default defineSchema({
         document: v.optional(storedCaptureDocumentValidator),
         protocol: v.optional(v.literal("documentary_v1")),
         operationRequestId: v.optional(v.id("agentOperationRequests")),
-        retainedImport: v.optional(
-            v.object({
-                rootOperationId: v.id("agentOperationRequests"),
-                attemptRevision: v.number(),
-            }),
-        ),
         qualificationInputPolicy: v.optional(
             v.literal(SOURCE_QUALIFICATION_INPUT_POLICY),
         ),

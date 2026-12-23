@@ -58,7 +58,6 @@ import {
     createExaContentsAdapter,
     ExaContentsError,
     exaPublicationDate,
-    readExaContentsResult,
 } from "@convex/integrations/exa";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
@@ -140,7 +139,6 @@ export async function observeFramingDocumentaryProvider<T>(
         observeDispatch: ObserveProviderDispatch,
         telemetry: AdapterTelemetry,
     ) => Promise<FramingProviderObservation<T>>,
-    batchUrls?: string[],
 ) {
     const authority = await ctx.runQuery(
         internal.workbenchPublicContext.forExecution,
@@ -176,7 +174,6 @@ export async function observeFramingDocumentaryProvider<T>(
     try {
         admitted = await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
-            batchUrls,
             status: "started",
             piLease,
         });
@@ -289,9 +286,10 @@ type ReadDispatch<T> = (
 ) => Promise<T>;
 
 type TransportInput = {
+    url: string;
     hashInput: unknown;
     timeoutMs: number;
-} & ({ url: string; batchUrls?: never } | { url?: never; batchUrls: string[] });
+};
 
 export type ReadingAuthority = {
     deadlineAt: number;
@@ -305,7 +303,6 @@ export type ReadingAuthority = {
 };
 
 type DocumentTarget = ReadingTarget & {
-    copiedDateEvidence?: DateEvidence[];
     retainResolvedUrl?: (url: string) => Promise<void>;
     storedSourceUrl?: string;
     frozenDocument?: {
@@ -315,14 +312,6 @@ type DocumentTarget = ReadingTarget & {
         evidence?: DateEvidence[];
         normalizerVersion: string;
     };
-};
-
-type DocumentBatchTarget = {
-    entry: "exa_batch";
-    searchResults: ReadonlyArray<{
-        canonicalUrl: string;
-        publishedDate?: DateEvidence;
-    }>;
 };
 
 export type DocumentReading = {
@@ -337,7 +326,6 @@ export type DocumentReading = {
     observedDestinations?: ReturnType<typeof extractObservedDestinations>;
     pageDeclarations?: { pageExamined: boolean; items: PageDeclaration[] };
     evidence: DateEvidence[];
-    copiedDateEvidence: DateEvidence[];
     /** Set for a read web page: the URL whose publication date may be requested. */
     webPageUrl?: string;
 };
@@ -404,7 +392,6 @@ export function framingReadingAuthority(
                         diagnostic: telemetry.diagnostic,
                     };
                 },
-                input.batchUrls,
             );
             return outcome.kind === "unavailable"
                 ? { ...outcome, dispatchOutcome }
@@ -460,10 +447,6 @@ export function sourcesReadingAuthority(
             input: TransportInput,
             dispatch: ReadDispatch<T>,
         ): Promise<ReadingOutcome<T>> {
-            if (input.url === undefined)
-                return documentaryRefusals.unavailable(
-                    "attempt_identity_conflict",
-                );
             const reading = readingStepIdentity(scope, step, input.url);
             const inputHash = sourcesReadingInputHash(
                 step,
@@ -788,7 +771,6 @@ function exaDocumentReading(
         textLimitReached?: boolean;
         title?: string | null;
     },
-    copiedDateEvidence: DateEvidence[],
 ): DocumentReading {
     const publication = exaPublicationDate(contents.publishedDate, "contents");
     const author = contents.author?.trim();
@@ -818,7 +800,6 @@ function exaDocumentReading(
                 : [],
         },
         evidence: publication ? [publication] : [],
-        copiedDateEvidence,
     };
 }
 
@@ -830,7 +811,6 @@ function htmlPageReading(
     html: string,
     url: string,
     channel: "direct" | "firecrawl",
-    copiedDateEvidence: DateEvidence[],
     options: {
         examinePublicationTags: boolean;
         reportedPartial?: boolean;
@@ -860,7 +840,6 @@ function htmlPageReading(
         evidence: options.examinePublicationTags
             ? htmlPublicationEvidence(html)
             : [],
-        copiedDateEvidence,
     };
 }
 
@@ -955,97 +934,6 @@ export async function validateDocumentarySearchResults<
     return { kind: "observed", value: validated.searchResults };
 }
 
-async function readExaBatch(
-    authority: ReadingAuthority,
-    target: DocumentBatchTarget,
-): Promise<ReadingOutcome<ReadingOutcome<DocumentReading>[]>> {
-    const client = configuredExaContentsClient();
-    if (!client) return commonRefusals.unavailable("missing_configuration");
-    await authority.check();
-    const validated = await validateDocumentarySearchResults(
-        target.searchResults,
-        authority.deadlineAt,
-    );
-    if (validated.kind === "unavailable") return validated;
-    const dateEvidenceByUrl = new Map<string, DateEvidence[]>();
-    for (const { canonicalUrl, publishedDate } of validated.value)
-        if (!dateEvidenceByUrl.has(canonicalUrl))
-            dateEvidenceByUrl.set(
-                canonicalUrl,
-                publishedDate ? [publishedDate] : [],
-            );
-    if (!dateEvidenceByUrl.size) return { kind: "observed", value: [] };
-
-    const [step] = readingPlan(target);
-    if (step !== "exa_contents_batch")
-        return documentaryRefusals.unavailable("attempt_identity_conflict");
-    const input = readingStepInput(step, {
-        urls: [...dateEvidenceByUrl.keys()],
-    });
-    const result = await authority.attempt(
-        step,
-        {
-            batchUrls: input.urls,
-            hashInput: input,
-            timeoutMs: DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
-        },
-        async (signal, observeDispatch, telemetry) => {
-            let response: Awaited<ReturnType<typeof client.getContents>>;
-            try {
-                response = await client.getContents(input.urls, input.options, {
-                    signal,
-                    observeDispatch,
-                });
-            } catch (error) {
-                if (error instanceof DiscoveryRequestError) {
-                    telemetry.httpStatus = error.httpStatus;
-                    telemetry.retryAfterAt = error.retryAfterAt;
-                } else if (error instanceof ExaContentsError) {
-                    telemetry.retryAfterAt = error.retryAfterAt;
-                    const status = /^http_(\d+)$/u.exec(error.errorCode);
-                    if (status) telemetry.httpStatus = Number(status[1]);
-                }
-                throw error;
-            }
-            telemetry.reportedCost = response.costDollars?.total;
-            return Array.from(
-                dateEvidenceByUrl,
-                ([
-                    url,
-                    copiedDateEvidence,
-                ]): ReadingOutcome<DocumentReading> => {
-                    try {
-                        const contents = readExaContentsResult(
-                            response.results,
-                            url,
-                        );
-                        return {
-                            kind: "observed",
-                            value: exaDocumentReading(
-                                url,
-                                {
-                                    ...contents,
-                                    textLimitReached:
-                                        contents.text.length >=
-                                        input.options.text.maxCharacters,
-                                },
-                                copiedDateEvidence,
-                            ),
-                        };
-                    } catch (error) {
-                        if (!(error instanceof ExaContentsError)) throw error;
-                        return {
-                            kind: "unavailable" as const,
-                            code: error.errorCode,
-                        };
-                    }
-                },
-            );
-        },
-    );
-    return result;
-}
-
 /** Refusals that leave a cut direct text usable: allowance, qualification budget or paid-work limits of the fallback. */
 const fallbackAllowanceCodes = new Set([
     // requireFramingProviderAllowance (convex/workbenchPublicContext.ts)
@@ -1076,22 +964,8 @@ function isStoppingFailure(code: string | undefined) {
 export async function readDocument(
     ctx: ActionCtx,
     authority: ReadingAuthority,
-    target: DocumentBatchTarget,
-): Promise<ReadingOutcome<ReadingOutcome<DocumentReading>[]>>;
-export async function readDocument(
-    ctx: ActionCtx,
-    authority: ReadingAuthority,
     target: DocumentTarget,
-): Promise<ReadingOutcome<DocumentReading>>;
-export async function readDocument(
-    ctx: ActionCtx,
-    authority: ReadingAuthority,
-    target: DocumentTarget | DocumentBatchTarget,
-): Promise<
-    ReadingOutcome<DocumentReading | ReadingOutcome<DocumentReading>[]>
-> {
-    if (target.entry === "exa_batch") return readExaBatch(authority, target);
-    const copiedDateEvidence = target.copiedDateEvidence ?? [];
+): Promise<ReadingOutcome<DocumentReading>> {
     const plan = readingPlan(target);
     // Every public web page is read at one URL, whether supplied or discovered.
     let url = plan.includes("reading_direct")
@@ -1122,7 +996,6 @@ export async function readDocument(
                 retrievalVersion: frozen.version,
                 representationCompleteness: frozen.completeness,
                 evidence: frozen.evidence ?? [],
-                copiedDateEvidence,
                 observedDestinations: extractObservedDestinations(
                     frozen.text,
                     url,
@@ -1244,7 +1117,6 @@ export async function readDocument(
                     retrievalVersion: SEC_RETRIEVAL_VERSION,
                     normalizerVersion: SEC_NORMALIZER_VERSION,
                     evidence: filingDate ? [filingDate] : [],
-                    copiedDateEvidence,
                     observedDestinations: extractObservedDestinations(
                         html,
                         resolvedUrl,
@@ -1310,13 +1182,9 @@ export async function readDocument(
                 page.mediaType === "text/html" ||
                 page.mediaType === "application/xhtml+xml"
             ) {
-                const reading = htmlPageReading(
-                    page.text,
-                    page.url,
-                    "direct",
-                    copiedDateEvidence,
-                    { examinePublicationTags },
-                );
+                const reading = htmlPageReading(page.text, page.url, "direct", {
+                    examinePublicationTags,
+                });
                 if (reading.representationCompleteness === "partial")
                     telemetry.textCut = true;
                 return reading;
@@ -1341,7 +1209,6 @@ export async function readDocument(
                 evidence: examinePublicationTags
                     ? htmlPublicationEvidence(page.text)
                     : [],
-                copiedDateEvidence,
             };
         },
     );
@@ -1458,7 +1325,6 @@ export async function readDocument(
                         page.rawHtml,
                         readingUrl,
                         "firecrawl",
-                        copiedDateEvidence,
                         {
                             examinePublicationTags: true,
                             reportedPartial: page.partial,
@@ -1505,7 +1371,7 @@ export async function readDocument(
                         return { shouldExecute: true };
                     },
                 }).retrieveText(url);
-                return exaDocumentReading(url, contents, copiedDateEvidence);
+                return exaDocumentReading(url, contents);
             },
         );
     };

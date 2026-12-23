@@ -1,10 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     dateEvidenceValidator,
-    documentDatesAtUrl,
     modelDateEvidenceValidator,
-    modelDocumentDatesValidator,
-    unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import { approvalActionValidator } from "@convex/execution/approvalContracts";
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
@@ -226,53 +223,10 @@ export const publicContextAllowanceValidator = v.object({
     searches: v.number(),
     readings: v.number(),
 });
-export const publicContextInput = v.object({
+export const publicSearchInput = v.object({
     messageId: v.id("agentMessageDeliveries"),
     query: v.string(),
-});
-export const publicSearchInput = publicContextInput.extend({
     focus: v.optional(discoveryFocus),
-});
-export const publicReadInput = v.object({
-    continuation: v.optional(v.id("agentOperationRequests")),
-    messageId: v.id("agentMessageDeliveries"),
-    target: v.union(
-        v.object({
-            kind: v.literal("searchResult"),
-            searchId: v.id("agentOperationRequests"),
-            index: v.number(),
-        }),
-        v.object({ kind: v.literal("supplied"), url: v.string() }),
-    ),
-});
-export const publicReadResultValidator = v.object({
-    replayCorpusHash: v.optional(v.string()),
-    document: v.optional(
-        v.object({
-            readId: v.id("agentOperationRequests"),
-            contentHash: v.string(),
-            characters: v.number(),
-            acquisitionCompleteness: v.union(
-                v.literal("complete"),
-                v.literal("partial"),
-                v.literal("unknown"),
-            ),
-        }),
-    ),
-    range: v.optional(v.object({ start: v.number(), end: v.number() })),
-    continuation: v.optional(v.id("agentOperationRequests")),
-    readId: v.id("agentOperationRequests"),
-    status: v.union(v.literal("observed"), v.literal("inconclusive")),
-    reference: v.optional(
-        v.object({
-            url: v.string(),
-            publisher: v.string(),
-            excerpt: v.string(),
-            publishedAt: v.optional(v.string()),
-            eventAt: v.optional(v.string()),
-            dates: v.optional(modelDocumentDatesValidator),
-        }),
-    ),
 });
 const publicSearchResultItem = v.object({
     url: v.string(),
@@ -326,19 +280,6 @@ export const publicSearchOutcomeValidator = v.union(
     referencedPublicSearchResultValidator,
     publicSearchResultValidator,
 );
-export const publicContextResultValidator = v.object({
-    status: v.union(v.literal("observed"), v.literal("inconclusive")),
-    references: v.array(
-        v.object({
-            url: v.string(),
-            publisher: v.string(),
-            excerpt: v.string(),
-            publishedAt: v.optional(v.number()),
-            eventAt: v.optional(v.number()),
-            dates: v.optional(modelDocumentDatesValidator),
-        }),
-    ),
-});
 /** Retained documentary authority survives agent draft saves, but not a new instruction. */
 export function framingObservationRefusal(
     observation: Doc<"agentOperationRequests"> | null,
@@ -384,81 +325,6 @@ export function framingObservationRefusal(
     return undefined;
 }
 
-/** Only an adopted reading can be used as provenance. */
-export function observedPublicContext(
-    request: Doc<"agentOperationRequests"> | null,
-) {
-    if (
-        request?.input.kind !== "verify_public_context" ||
-        request.status !== "completed" ||
-        request.adoptedAt === undefined ||
-        request.adoptionRefusalCode ||
-        request.outcome?.kind !== "success"
-    )
-        return undefined;
-    const result: unknown = JSON.parse(request.outcome.valueJson);
-    if (!validate(publicContextResultValidator, result)) return undefined;
-    for (const reference of result.references) {
-        const dates = documentDatesAtUrl(reference.dates, reference.url);
-        if (dates && reference.dates !== dates) {
-            reference.dates = dates;
-            reference.eventAt = unambiguousDocumentTime(dates.event);
-        }
-    }
-    return result;
-}
-
-export function adoptedPublicRead(
-    request: Doc<"agentOperationRequests"> | null,
-) {
-    if (
-        request?.input.kind !== "read_public_context" ||
-        request.status !== "completed" ||
-        request.adoptedAt === undefined ||
-        request.adoptionRefusalCode ||
-        request.outcome?.kind !== "success"
-    )
-        return undefined;
-    const value: unknown = JSON.parse(request.outcome.valueJson);
-    if (
-        !validate(publicReadResultValidator, value) ||
-        value.readId !== request._id
-    )
-        return undefined;
-    const reference = value.reference;
-    if (reference) {
-        const dates = documentDatesAtUrl(reference.dates, reference.url);
-        if (dates && dates !== reference.dates) {
-            reference.dates = dates;
-            const eventAt = unambiguousDocumentTime(dates.event);
-            reference.eventAt =
-                eventAt === undefined
-                    ? undefined
-                    : new Date(eventAt).toISOString();
-        }
-    }
-    return value;
-}
-
-/** Only an adopted, nonblank reading can support a public framing association. */
-export function observedPublicRead(
-    request: Doc<"agentOperationRequests"> | null,
-) {
-    const value = adoptedPublicRead(request);
-    return value?.status === "observed" && value.reference?.excerpt.trim()
-        ? value
-        : undefined;
-}
-
-export const retainedPublicReadPage = v.object({
-    readId: v.id("agentOperationRequests"),
-    contentHash: v.string(),
-    characters: v.number(),
-    start: v.number(),
-    end: v.number(),
-    excerpt: v.string(),
-});
-
 export const workbenchSchemas = {
     id: v.literal("workbench_v1"),
     scope: workbenchScopeValidator,
@@ -471,16 +337,8 @@ export const workbenchSchemas = {
     }),
     operation: v.union(
         v.object({
-            kind: v.literal("read_public_context"),
-            ...publicReadInput.fields,
-        }),
-        v.object({
             kind: v.literal("search_public_context"),
             ...publicSearchInput.fields,
-        }),
-        v.object({
-            kind: v.literal("verify_public_context"),
-            ...publicContextInput.fields,
         }),
         v.object({
             kind: v.literal("consult_prepared_material"),

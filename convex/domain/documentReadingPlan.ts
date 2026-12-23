@@ -2,11 +2,7 @@ import { canonicalFramingUrl } from "@convex/domain/framingUrls";
 import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 
-import {
-    MAX_EXA_TEXT_CHARACTERS,
-    MAX_OPERATION_RESULT_BYTES,
-    SOURCES_MAX_EVIDENCE_REFERENCES,
-} from "@convex/resourcePolicy";
+import { MAX_EXA_TEXT_CHARACTERS } from "@convex/resourcePolicy";
 
 export type ReadingEntry = "sec_filing" | "exa_search_result" | "analyst_page";
 
@@ -21,7 +17,6 @@ export type ReadingStep =
     | "index_lookup"
     | "index_download_on_miss"
     | "sec_filing_read"
-    | "exa_contents_batch"
     | WebPageReadingStep
     | typeof publicationDateStep;
 
@@ -89,9 +84,9 @@ export function readingEntryForOrigin(origin: (typeof origins)[ReadingEntry]) {
 
 /** Shared by execution and provider admission. Frozen material never needs a provider. */
 export function readingPlan(
-    target: Pick<ReadingTarget, "entry" | "frozen"> | { entry: "exa_batch" },
+    target: Pick<ReadingTarget, "entry" | "frozen">,
 ): readonly ReadingStep[] {
-    if ("frozen" in target && target.frozen) return [];
+    if (target.frozen) return [];
     switch (target.entry) {
         case "sec_filing":
             return [
@@ -106,8 +101,6 @@ export function readingPlan(
                 "reading_firecrawl",
                 "reading_exa_fallback",
             ];
-        case "exa_batch":
-            return ["exa_contents_batch"];
     }
 }
 
@@ -116,11 +109,6 @@ const exaReadOptions = {
 };
 /** Only a freshly fetched copy can know more than the reading already made. */
 const exaDateOptions = { ...exaReadOptions, maxAgeHours: 0 };
-
-// Leave room for JSON escaping and reference metadata in the shared result.
-export const framingContextExcerptCharacters = Math.floor(
-    MAX_OPERATION_RESULT_BYTES / (8 * SOURCES_MAX_EVIDENCE_REFERENCES),
-);
 
 export function isWebPageReadingStep(
     step: string | undefined,
@@ -132,19 +120,13 @@ export function isWebPageReadingStep(
     );
 }
 
-type SingleReadingStep = Exclude<ReadingTransportStep, "exa_contents_batch">;
-
 /** Canonical input stored in provider receipt hashes. */
-export function readingStepInput(
-    step: "exa_contents_batch",
-    target: { urls: string[] },
-): { urls: string[]; options: typeof exaReadOptions };
 export function readingStepInput(
     step: typeof publicationDateStep,
     target: { url: string },
 ): { urls: string[]; options: typeof exaDateOptions };
 export function readingStepInput(
-    step: SingleReadingStep,
+    step: ReadingTransportStep,
     target: Pick<ReadingTarget, "url" | "sec">,
 ):
     | string
@@ -154,15 +136,8 @@ export function readingStepInput(
     | undefined;
 export function readingStepInput(
     step: ReadingTransportStep,
-    target: Pick<ReadingTarget, "url" | "sec"> | { urls: string[] },
+    target: Pick<ReadingTarget, "url" | "sec">,
 ) {
-    if ("urls" in target)
-        return {
-            urls: target.urls,
-            options: {
-                text: { maxCharacters: framingContextExcerptCharacters },
-            },
-        };
     const { url, sec } = target;
     switch (step) {
         case "reading_direct":
@@ -183,20 +158,12 @@ export function readingStepInput(
     }
 }
 
-const exaContentsTransport = {
-    service: "exa",
-    operation: "get_contents",
-    framingStep: "framing_context_read",
-} as const;
-
 export const readingTransports = {
     sec_filing_read: {
         service: "sec",
         operation: "retrieve_filing_html",
         framingStep: "sec_filing",
     },
-    // Query verifications and earlier single reads used this ledger identity before batch reads had their own plan step.
-    exa_contents_batch: exaContentsTransport,
     reading_direct: {
         service: "url_metadata",
         operation: "retrieve_public_document",
