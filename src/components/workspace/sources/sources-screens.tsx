@@ -1,5 +1,4 @@
 import {
-    ArrowDown01Icon,
     Cancel01Icon,
     LinkSquare02Icon,
     Search01Icon,
@@ -25,19 +24,13 @@ import {
 } from "@/components/ui/collapsible";
 import { Drawer, DrawerClose, DrawerContent } from "@/components/ui/drawer";
 import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuRadioGroup,
-    DropdownMenuRadioItem,
-    DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
     Empty,
     EmptyContent,
     EmptyDescription,
     EmptyHeader,
     EmptyTitle,
 } from "@/components/ui/empty";
+import { FilterMenu, type FilterMenuOption } from "@/components/ui/filter-menu";
 import {
     InputGroup,
     InputGroupAddon,
@@ -57,8 +50,11 @@ import {
 } from "@/components/workbench-ui/glyphs";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
 import {
+    SourceKindCards,
+    type SourceKindSummary,
+} from "@/components/workbench-ui/source-kind-cards";
+import {
     SourceMatrix,
-    type SourceMatrixProps,
     type SourceMatrixRow,
 } from "@/components/workbench-ui/source-matrix";
 import {
@@ -196,7 +192,7 @@ const roleBadges = {
     ),
     unused: <Badge tone="unknown">Not retained</Badge>,
     notEvaluated: <Badge tone="dashed">Not evaluated</Badge>,
-    notCaptured: <Badge tone="dashed">Not captured</Badge>,
+    notCaptured: <Badge tone="dashed">Not read</Badge>,
     excluded: <Badge tone="unknown">Excluded</Badge>,
 };
 const check = <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />;
@@ -213,7 +209,7 @@ export function SourcesPreparationResult({
     view: SourcesPreparationView;
     /** Opens one of a need's documents in the reader. */
     onOpenSource?: (sourceId: string, needId: string) => void;
-    /** Opens the document library on the documents that were not captured. */
+    /** Opens the document library on the documents found but not read. */
     onOpenUnreadDocuments?: () => void;
     runOpen?: boolean;
     onRunOpenChange?: (open: boolean) => void;
@@ -360,7 +356,7 @@ function FoundNotRead({
                     size="sm"
                     className={styles.unreadAction}
                     onClick={onOpenLibrary}>
-                    Open documents not captured
+                    Open documents not read
                 </Button>
             )}
         </QuietDisclosure>
@@ -545,7 +541,7 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                         )}
                         {(reading.notCaptured ?? 0) > 0 && (
                             <span>
-                                <b>{reading.notCaptured}</b> not captured
+                                <b>{reading.notCaptured}</b> not read
                             </span>
                         )}
                     </span>
@@ -636,16 +632,17 @@ function StageArrow() {
 
 /** A single-choice filter; the first option means no filtering. */
 export interface SourcesMatrixFilter {
-    id: string;
+    id: "check" | "kind" | "use" | "question";
     label: string;
-    options: readonly { id: string; label: string }[];
+    options: readonly FilterMenuOption[];
     value: string;
 }
 
-/** Every source with its reading, contribution and use; filtering is controlled by the consumer. */
+/** Every source with its producer, contributions and selection; filtering is controlled by the consumer. */
 export function SourcesMatrixScreen({
     frame,
     trail,
+    kinds,
     rows,
     total,
     currentId,
@@ -658,10 +655,11 @@ export function SourcesMatrixScreen({
     pageSize = 10,
     headingActions,
     notices,
-    contributionTerms,
 }: {
     frame: SourcesScreenFrame;
     trail?: readonly SourcesTrailStep[];
+    /** Every document by kind of source, whatever the filters; a card sets the `kind` filter. */
+    kinds: readonly SourceKindSummary[];
     rows: readonly SourceMatrixRow[];
     total: number;
     currentId?: string;
@@ -675,7 +673,6 @@ export function SourcesMatrixScreen({
     /** Placed beside the search, such as adding a source link. */
     headingActions?: ReactNode;
     notices?: ReactNode;
-    contributionTerms?: SourceMatrixProps["contributionTerms"];
 }) {
     const { page, pageCount, pageItems, setPage } = usePagination({
         items: rows,
@@ -691,12 +688,9 @@ export function SourcesMatrixScreen({
     }, [rows, currentId, pageSize, setPage]);
     const firstShown = rows.length ? (page - 1) * pageSize + 1 : 0;
     const lastShown = (page - 1) * pageSize + pageItems.length;
-    const activeFilters = filters.flatMap((filter) => {
-        const option = filter.options.find((item) => item.id === filter.value);
-        return option && option.id !== filter.options[0]?.id
-            ? [{ filter, option }]
-            : [];
-    });
+    const filtered = filters.some(
+        (filter) => filter.value !== filter.options[0]?.id,
+    );
     return (
         <SourcesWorkspaceFrame
             {...frame}
@@ -713,7 +707,7 @@ export function SourcesMatrixScreen({
                         <InputGroupInput
                             type="search"
                             aria-label="Search documents"
-                            placeholder="Search documents or passages"
+                            placeholder="Search documents or contributions"
                             value={query}
                             onChange={(event) =>
                                 onQueryChange(event.target.value)
@@ -723,81 +717,18 @@ export function SourcesMatrixScreen({
                 </span>
             }>
             {notices}
+            <SourceKindCards kinds={kinds} />
             <div className={styles.filters}>
-                {filters.map((filter) => {
-                    const [unfiltered] = filter.options;
-                    const active = filter.options.find(
-                        (option) =>
-                            option.id === filter.value &&
-                            option.id !== unfiltered?.id,
-                    );
-                    return (
-                        <DropdownMenu key={filter.id}>
-                            <DropdownMenuTrigger
-                                render={
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        className={styles.filterTrigger}
-                                        data-active={active ? "" : undefined}
-                                        aria-label={filter.label}
-                                    />
-                                }>
-                                {filter.label}
-                                {active && (
-                                    <span className={styles.filterValue}>
-                                        {active.label}
-                                    </span>
-                                )}
-                                <Icon iconNode={ArrowDown01Icon} size={14} />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                                align="start"
-                                sideOffset={6}
-                                className={styles.filterMenu}>
-                                <DropdownMenuRadioGroup
-                                    value={filter.value}
-                                    onValueChange={(option) =>
-                                        onFilterChange(filter.id, option)
-                                    }>
-                                    {filter.options.map((option) => (
-                                        <DropdownMenuRadioItem
-                                            key={option.id}
-                                            value={option.id}
-                                            closeOnClick>
-                                            {option.label}
-                                        </DropdownMenuRadioItem>
-                                    ))}
-                                </DropdownMenuRadioGroup>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    );
-                })}
-                <span className={cn("wb-meta", styles.count)} role="status">
-                    {rows.length} of {total} documents
-                </span>
-            </div>
-            {activeFilters.length > 0 && (
-                <div className={styles.activeFilters}>
-                    {activeFilters.map(({ filter, option }) => (
-                        <button
-                            key={filter.id}
-                            type="button"
-                            className={styles.activeFilter}
-                            aria-label={`Remove filter ${filter.label}: ${option.label}`}
-                            onClick={() =>
-                                onFilterChange(
-                                    filter.id,
-                                    filter.options[0]?.id ?? filter.value,
-                                )
-                            }>
-                            <span className={styles.activeFilterName}>
-                                {filter.label}
-                            </span>
-                            {option.label}
-                            <Icon iconNode={Cancel01Icon} size={12} />
-                        </button>
-                    ))}
+                {filters.map((filter) => (
+                    <FilterMenu
+                        key={filter.id}
+                        label={filter.label}
+                        options={filter.options}
+                        value={filter.value}
+                        onChange={(option) => onFilterChange(filter.id, option)}
+                    />
+                ))}
+                {filtered && (
                     <Button
                         variant="link"
                         size="sm"
@@ -805,17 +736,16 @@ export function SourcesMatrixScreen({
                         onClick={onClearFilters}>
                         Clear filters
                     </Button>
-                </div>
-            )}
+                )}
+                <span className={cn("wb-meta", styles.count)} role="status">
+                    {rows.length} of {total} documents
+                </span>
+            </div>
             <SourceMatrix
                 caption="Document matrix"
                 rows={pageItems}
                 currentId={currentId}
                 onOpen={onOpenSource}
-                availabilityHelp="Whether a document was captured, and whether the stored copy is complete. Reading and qualification are tracked separately."
-                contributionTerms={contributionTerms}
-                contributionScale={18}
-                note="Included, read, contributing and usable are four separate facts."
                 empty={
                     <Empty>
                         <EmptyHeader>

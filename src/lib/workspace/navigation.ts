@@ -16,7 +16,7 @@ export type WorkspaceSearch = {
     detail?: "timeline" | "framing";
     subsection?: WorkspaceSubsection;
     inventory?: 1;
-    /** Sources screen; absent means the preparation overview. */
+    /** Sources screen; absent means the document matrix. */
     sourcesView?: "matrix" | "reader";
     /** The source open in the reader. */
     source?: string;
@@ -27,7 +27,8 @@ export type WorkspaceSearch = {
     /** Matrix search and filters, restored on refresh and history. */
     q?: string;
     kind?: string;
-    reading?: string;
+    check?: string;
+    question?: string;
     use?: string;
 };
 
@@ -108,7 +109,8 @@ export function workspaceSearch(
             "need",
             "q",
             "kind",
-            "reading",
+            "check",
+            "question",
             "use",
         ] as const) {
             const value = search[key];
@@ -127,7 +129,8 @@ const sourcesLocationKeys = [
     "focus",
     "q",
     "kind",
-    "reading",
+    "check",
+    "question",
     "use",
 ] as const;
 export type SourcesLocation = Pick<

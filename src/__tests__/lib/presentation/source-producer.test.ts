@@ -6,11 +6,18 @@ import { overview, run } from "@/__tests__/setup/sources-workspace-fixtures";
 import {
     filterSourcesRows,
     type SourcesRow,
-    sourcesFilterValues,
+    sourceKindSummaries,
     sourcesMatrixRow,
     sourcesPreparationView,
     sourcesReaderDocument,
 } from "@/lib/presentation/sources";
+
+const matrixRow = (source: SourcesRow) => sourcesMatrixRow(source, overview);
+const filterKind = (
+    list: readonly SourcesRow[],
+    kind: string | undefined,
+    query = "",
+) => filterSourcesRows(list, query, { kind }, overview);
 
 type Producer = SourcesRow["producer"];
 type Check = Extract<Producer, { state: "stated" }>["check"];
@@ -74,22 +81,41 @@ const confirmed: Check = {
 
 describe("row label", () => {
     test.each([
-        [{ state: "official", owner: "regulator" }, "Regulatory filing"],
-        [{ state: "official", owner: "company" }, "Company-authored"],
-        [stated(confirmed), "Harbor Ledger · origin confirmed"],
+        [
+            { state: "official", owner: "regulator" },
+            "Regulatory filing",
+            "SEC filing",
+        ],
+        [
+            { state: "official", owner: "company" },
+            "Company-authored",
+            "Company statement",
+        ],
+        [
+            stated(confirmed),
+            "Harbor Ledger · origin confirmed",
+            "News report · Harbor Ledger · origin confirmed",
+        ],
         [
             stated({ state: "not_confirmed", reason: "ambiguous_name" }),
             "Harbor Ledger · origin not confirmed",
+            "News report · Harbor Ledger · origin not confirmed",
         ],
         [
             stated({ state: "pending" }),
             "Harbor Ledger · origin not checked yet",
+            "News report · Harbor Ledger · origin not checked yet",
         ],
-        [{ state: "not_established" }, "Producer not established"],
-        [{ state: "not_stated" }, "Producer not stated"],
-        [{ state: "not_examined" }, "Producer not examined"],
-    ] satisfies [Producer, string][])("reads %o", (producer, label) => {
-        expect(sourcesMatrixRow(row({ producer })).relationship).toBe(label);
+        // The table says nothing of an unknown producer; the open document does.
+        [{ state: "not_established" }, "Producer not established", undefined],
+        [{ state: "not_stated" }, "Producer not stated", undefined],
+        [{ state: "not_examined" }, "Producer not known yet", undefined],
+    ] satisfies [
+        Producer,
+        string,
+        string | undefined,
+    ][])("reads %o", (producer, label, origin) => {
+        expect(matrixRow(row({ producer })).origin).toBe(origin);
         expect(reader(producer).contributionLabel).toContain(label);
     });
 
@@ -99,8 +125,10 @@ describe("row label", () => {
             origin: "analyst_url",
             producer: stated(confirmed),
         });
-        const matrix = sourcesMatrixRow(added);
-        expect(matrix.relationship).toBe("Harbor Ledger · origin confirmed");
+        const matrix = matrixRow(added);
+        expect(matrix.origin).toBe(
+            "News report · Harbor Ledger · origin confirmed",
+        );
         expect(matrix.meta).toContain("Added by analyst");
         const open = sourcesReaderDocument(readingOf(added), overview);
         expect(open.contributionLabel).toContain(
@@ -212,8 +240,8 @@ describe("reader", () => {
             check: { state: "not_confirmed", reason: "ambiguous_name" },
         });
         const article = named("the Harbor Department");
-        expect(sourcesMatrixRow(row({ producer: article })).relationship).toBe(
-            "The Harbor Department · origin not confirmed",
+        expect(matrixRow(row({ producer: article })).origin).toBe(
+            "Public body · The Harbor Department · origin not confirmed",
         );
         const open = reader(article, "Said the Harbor Department.").producer;
         expect(open?.line).toBe(
@@ -230,9 +258,9 @@ describe("reader", () => {
                 check: { state: "not_confirmed", reason: "search_not_run" },
             }).producer?.line,
         ).toBe("The Harbor Department's site was not searched.");
-        expect(
-            sourcesMatrixRow(row({ producer: named("eHarbor") })).relationship,
-        ).toBe("eHarbor · origin not confirmed");
+        expect(matrixRow(row({ producer: named("eHarbor") })).origin).toContain(
+            "· eHarbor ·",
+        );
     });
 
     test("adds only the passage while a check is pending", () => {
@@ -410,10 +438,8 @@ describe("groups", () => {
     const rows = groups.map(([, , entry]) => entry);
 
     test.each(groups)("files %s with the %s tag", (group, tag, entry) => {
-        expect(sourcesMatrixRow(entry).docType).toBe(tag);
-        expect(
-            filterSourcesRows(rows, "", sourcesFilterValues({ kind: group })),
-        ).toContain(entry);
+        expect(matrixRow(entry).docType).toBe(tag);
+        expect(filterKind(rows, group)).toContain(entry);
     });
 
     test("each filter keeps only its group", () => {
@@ -425,12 +451,22 @@ describe("groups", () => {
             "public_body",
             "other",
             "unknown",
-        ].map(
-            (kind) =>
-                filterSourcesRows(rows, "", sourcesFilterValues({ kind }))
-                    .length,
-        );
+        ].map((kind) => filterKind(rows, kind).length);
         expect(sizes).toEqual([1, 2, 1, 1, 1, 2, 3]);
+    });
+
+    test("the three source kinds split a dossier without overlap", () => {
+        const kinds = ["regulatory", "company", "news_and_other"];
+        expect(kinds.map((kind) => filterKind(rows, kind).length)).toEqual([
+            1, 2, 8,
+        ]);
+        expect(
+            sourceKindSummaries(rows).map(({ id, found }) => [id, found]),
+        ).toEqual([
+            ["regulatory", 1],
+            ["company", 2],
+            ["news_and_other", 8],
+        ]);
     });
 
     test("the preparation overview lists the groups found, and who added documents", () => {
@@ -450,17 +486,14 @@ describe("groups", () => {
     });
 
     test("search finds a producer's name", () => {
-        expect(
-            filterSourcesRows(rows, "harbor ledger", sourcesFilterValues({}))
-                .length,
-        ).toBe(6);
+        expect(filterKind(rows, undefined, "harbor ledger").length).toBe(6);
     });
 
     test("nothing calls a document independent from its site or nature", () => {
         const text = JSON.stringify(
             rows.map((entry) => {
-                const matrix = sourcesMatrixRow(entry);
-                return [matrix.meta, matrix.relationship, matrix.docType];
+                const matrix = matrixRow(entry);
+                return [matrix.meta, matrix.origin, matrix.docType];
             }),
         );
         expect(text).not.toMatch(/independent/i);

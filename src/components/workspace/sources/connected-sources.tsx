@@ -12,13 +12,11 @@ import {
     type SourcesScreenFrame,
 } from "@/components/workspace/sources/sources-screens";
 import {
-    documentaryContributionTerms,
     filterSourcesRows,
-    type SourcesFilterId,
     type SourcesRow,
     sortSourcesRows,
     sourceFollowUpDraft,
-    sourcesFilterValues,
+    sourceKindSummaries,
     sourcesMatrixFilters,
     sourcesMatrixRow,
     sourcesPreparationView,
@@ -86,7 +84,7 @@ export function ProgressSourcesResult({
     run: Run;
     /** Opens a need's document in the Sources reader. */
     onOpenSource: (sourceId: string, needId: string) => void;
-    /** Opens the document library on the documents that were not captured. */
+    /** Opens the document library on the documents found but not read. */
     onOpenUnreadDocuments?: () => void;
 }) {
     return (
@@ -256,31 +254,30 @@ function SourcesContent({
                 />
             );
     }
-    const filters = sourcesFilterValues(search);
+    const matrixFilters = sourcesMatrixFilters(overview, rows, search);
     return (
         <SourcesMatrixScreen
             frame={frame}
+            kinds={sourceKindSummaries(rows)}
             rows={filterSourcesRows(
                 sortSourcesRows(rows),
                 search.q ?? "",
-                filters,
+                search,
+                overview,
             ).map((row) => sourcesMatrixRow(row, overview))}
             total={rows.length}
             currentId={search.source}
             query={search.q ?? ""}
             onQueryChange={(q) => onSearchChange({ q: q || undefined }, true)}
-            filters={sourcesMatrixFilters.map((filter) => ({
-                ...filter,
-                value: filters[filter.id],
-            }))}
+            filters={matrixFilters}
             onFilterChange={(filterId, optionId) => {
-                const filter = sourcesMatrixFilters.find(
+                const filter = matrixFilters.find(
                     (entry) => entry.id === filterId,
                 );
                 if (!filter) return;
                 onSearchChange({
-                    [filterId as SourcesFilterId]:
-                        optionId === filter.options[0].id
+                    [filter.id]:
+                        optionId === filter.options[0]?.id
                             ? undefined
                             : optionId,
                 });
@@ -289,7 +286,8 @@ function SourcesContent({
                 onSearchChange({
                     q: undefined,
                     kind: undefined,
-                    reading: undefined,
+                    check: undefined,
+                    question: undefined,
                     use: undefined,
                 })
             }
@@ -301,7 +299,6 @@ function SourcesContent({
                     focus: undefined,
                 })
             }
-            contributionTerms={documentaryContributionTerms}
         />
     );
 }
@@ -451,7 +448,7 @@ function SourcesSkeleton({
                         <Skeleton className="h-28 rounded-xl" />
                     </div>
                 </div>
-            ) : view === "matrix" ? (
+            ) : (
                 <>
                     <div className="flex flex-wrap items-end justify-between gap-4">
                         <div className="flex flex-col gap-2">
@@ -460,42 +457,27 @@ function SourcesSkeleton({
                         </div>
                         <Skeleton className="h-10 w-80 max-w-full rounded-xl" />
                     </div>
-                    <div className="flex gap-3">
-                        <Skeleton className="h-8 w-28 rounded-lg" />
+                    <Skeleton className="h-11 rounded-xl md:hidden" />
+                    <div className="hidden grid-cols-3 gap-2.5 md:grid">
+                        <Skeleton className="h-[105px] rounded-2xl" />
+                        <Skeleton className="h-[105px] rounded-2xl" />
+                        <Skeleton className="h-[105px] rounded-2xl" />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
                         <Skeleton className="h-8 w-24 rounded-lg" />
-                        <Skeleton className="h-8 w-28 rounded-lg" />
+                        <Skeleton className="h-8 w-22 rounded-lg" />
+                        <Skeleton className="h-8 w-26 rounded-lg" />
+                        <Skeleton className="h-8 w-32 rounded-lg" />
                     </div>
                     <div className="flex flex-col gap-2 rounded-2xl p-4">
                         {Array.from({ length: 8 }, (_, index) => (
                             <Skeleton
                                 // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
                                 key={index}
-                                className="h-12"
+                                className="h-18"
                             />
                         ))}
                     </div>
-                </>
-            ) : (
-                <>
-                    <div className="flex flex-wrap items-end justify-between gap-6">
-                        <div className="flex max-w-2xl flex-1 flex-col gap-3">
-                            <Skeleton className="h-4 w-36" />
-                            <Skeleton className="h-11 w-full" />
-                            <Skeleton className="h-4 w-4/5" />
-                        </div>
-                        <Skeleton className="h-28 w-96 max-w-full rounded-2xl" />
-                    </div>
-                    <div className="flex flex-col gap-2 rounded-2xl p-5">
-                        <Skeleton className="h-6 w-48" />
-                        {Array.from({ length: 6 }, (_, index) => (
-                            <Skeleton
-                                // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
-                                key={index}
-                                className="h-11"
-                            />
-                        ))}
-                    </div>
-                    <Skeleton className="h-14 rounded-2xl" />
                 </>
             )}
         </div>

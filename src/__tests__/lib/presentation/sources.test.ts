@@ -9,9 +9,12 @@ import {
 } from "@/__tests__/setup/sources-workspace-fixtures";
 import {
     filterSourcesRows,
+    type SourcesFilterValues,
     type SourcesRow,
     sortSourcesRows,
-    sourcesFilterValues,
+    sourceFollowUpDraft,
+    sourceKindSummaries,
+    sourcesMatrixFilters,
     sourcesMatrixRow,
     sourcesPhasePresentation,
     sourcesPreparationView,
@@ -55,6 +58,11 @@ const rows = [
     }),
     row({
         sourceId: "unread",
+        reading: "not_captured",
+        membership: "not_retained",
+    }),
+    row({
+        sourceId: "failed",
         reading: "unavailable",
         membership: "not_retained",
     }),
@@ -69,22 +77,24 @@ const rows = [
         membership: "excluded",
     }),
 ];
-const ids = (
-    values: Partial<Record<"kind" | "reading" | "use", string>>,
+const filterRows = (
+    list: readonly SourcesRow[],
+    values: SourcesFilterValues,
     query = "",
-) =>
-    filterSourcesRows(rows, query, sourcesFilterValues(values)).map(
-        (r) => r.sourceId,
-    );
+    base = overview,
+) => filterSourcesRows(list, query, values, base);
+const ids = (values: SourcesFilterValues, query = "") =>
+    filterRows(rows, values, query).map((r) => r.sourceId);
 
 test("selection filters keep retained, context-only, not retained and excluded apart", () => {
     expect(ids({ use: "retained" })).toEqual(["filing"]);
     expect(ids({ use: "context" })).toEqual(["context"]);
-    expect(ids({ use: "not_retained" })).toEqual(["unread"]);
+    expect(ids({ use: "not_read" })).toEqual(["unread"]);
+    expect(ids({ use: "unreadable" })).toEqual(["failed"]);
+    expect(ids({ use: "not_retained" })).toEqual([]);
     expect(ids({ use: "excluded" })).toEqual(["excluded"]);
     expect(ids({ kind: "company" })).toEqual(["context"]);
     expect(ids({ kind: "news" })).toEqual(["excluded"]);
-    expect(ids({ reading: "unread" })).toEqual(["unread"]);
     expect(ids({}, "FILING")).toEqual(["filing"]);
     expect(ids({ use: "unknown-option" })).toHaveLength(rows.length);
 });
@@ -98,43 +108,376 @@ test("a manually added SEC filing matches both its provenance and its document k
         analystSupplied: true,
     });
     const filings = [manual, ...rows];
-    expect(
-        filterSourcesRows(
-            filings,
-            "",
-            sourcesFilterValues({ kind: "analyst_supplied" }),
-        ),
-    ).toEqual([manual]);
-    expect(
-        filterSourcesRows(
-            filings,
-            "",
-            sourcesFilterValues({ kind: "regulatory" }),
-        ),
-    ).toEqual([manual, rows[0]]);
+    expect(filterRows(filings, { kind: "analyst_supplied" })).toEqual([manual]);
+    expect(filterRows(filings, { kind: "regulatory" })).toEqual([
+        manual,
+        rows[0],
+    ]);
 });
 
-test("an available representation with unknown completeness remains a captured document", () => {
-    const saved = row({ sourceId: "saved", reading: "unknown" });
-    expect(sourcesMatrixRow(saved)).toMatchObject({
-        reading: "unknown",
-        readingLabel: "May be incomplete",
+const capture = {
+    captureId: "capture-1" as Id<"sourceCaptures">,
+    contentHash: "hash",
+};
+const recorded = {
+    status: "recorded" as const,
+    taskId: "task-1" as Id<"aiTaskResults">,
+    version: 1,
+    ...capture,
+};
+
+test("an incomplete capture stays a captured document and says so beside its source", () => {
+    const saved = row({ sourceId: "saved", reading: "unknown", capture });
+    expect(sourcesMatrixRow(saved, overview)).toMatchObject({
         missing: false,
+        meta: expect.stringContaining("May be incomplete"),
     });
     expect(
-        filterSourcesRows(
-            [saved],
-            "",
-            sourcesFilterValues({ reading: "unread" }),
-        ),
-    ).toEqual([]);
+        sourcesMatrixRow(row({ sourceId: "cut", reading: "partial" }), overview)
+            .meta,
+    ).toContain("Excerpt only");
     expect(
-        filterSourcesRows(
-            [saved],
-            "",
-            sourcesFilterValues({ reading: "unknown" }),
-        ),
-    ).toEqual([saved]);
+        sourcesMatrixRow(
+            row({ sourceId: "busy", reading: "capturing" }),
+            overview,
+        ).meta,
+    ).toContain("Capturing");
+    expect(
+        sourcesMatrixRow(row({ sourceId: "full", capture }), overview).meta,
+    ).toBe("example.com");
+    expect(filterRows([saved], { use: "not_read" })).toEqual([]);
+});
+
+const framed = {
+    ...overview,
+    questions: [
+        {
+            id: "q-b",
+            text: "Who controls coordination?",
+            shortLabel: "Control",
+        },
+        { id: "q-a", text: "Where does value accrue?", shortLabel: "Value" },
+    ],
+    needs: [
+        overviewNeed({
+            id: "value",
+            questionIds: ["q-a", "q-b"],
+            sourceIds: ["both" as Id<"sources">],
+        }),
+        overviewNeed({
+            id: "control",
+            questionIds: ["q-b"],
+            sourceIds: ["both" as Id<"sources">],
+        }),
+        overviewNeed({
+            id: "segments",
+            sourceIds: ["common" as Id<"sources">],
+        }),
+    ],
+};
+
+test("a row names each framed question it helps answer once, in question order", () => {
+    expect(sourcesMatrixRow(row({ sourceId: "both" }), framed)).toMatchObject({
+        questions: [
+            { id: "q-b", label: "Q1", text: "Who controls coordination?" },
+            { id: "q-a", label: "Q2", text: "Where does value accrue?" },
+        ],
+    });
+    expect(
+        sourcesMatrixRow(row({ sourceId: "both" }), framed).commonContext,
+    ).toBeUndefined();
+    expect(sourcesMatrixRow(row({ sourceId: "common" }), framed)).toMatchObject(
+        { questions: [], commonContext: true },
+    );
+});
+
+const optionsOf = (
+    list: readonly SourcesRow[],
+    id: string,
+    values: SourcesFilterValues = {},
+) =>
+    sourcesMatrixFilters(framed, list, values)
+        .find((filter) => filter.id === id)
+        ?.options.map(({ label, count }) => [label, count]);
+
+test("the question filter names each framed question and finds the documents serving it", () => {
+    const served = [row({ sourceId: "both" }), row({ sourceId: "common" })];
+    expect(optionsOf(served, "question")).toEqual([
+        ["Any question", undefined],
+        ["Q1 · Who controls coordination?", 1],
+        ["Q2 · Where does value accrue?", 1],
+        ["Common context", 1],
+    ]);
+    const found = (question: string) =>
+        filterRows(served, { question }, "", framed).map((r) => r.sourceId);
+    expect(found("q-a")).toEqual(["both"]);
+    expect(found("common_context")).toEqual(["common"]);
+    expect(found("gone")).toEqual(["both", "common"]);
+});
+
+test("filters offer only the choices found in the dossier, with their document count", () => {
+    expect(optionsOf(rows, "use")).toEqual([
+        ["Any selection", undefined],
+        ["Retained", 1],
+        ["Context", 1],
+        ["Not read", 1],
+        ["Could not be read", 1],
+        ["Excluded", 1],
+    ]);
+    expect(optionsOf(rows, "kind")).toEqual([
+        ["Any source", undefined],
+        ["SEC filings", 1],
+        ["Company statements", 1],
+        ["News and other sources", 3],
+        ["News", 1],
+        ["Producer not known", 2],
+    ]);
+});
+
+test("a filter that cannot narrow the table is left out, unless it is applied", () => {
+    const unread = rows.filter(({ sourceId }) => sourceId === "unread");
+    expect(sourcesMatrixFilters(framed, unread, {})).toEqual([]);
+    expect(
+        sourcesMatrixFilters(framed, unread, { use: "retained" }),
+    ).toMatchObject([
+        {
+            id: "use",
+            value: "retained",
+            options: [{ id: "any" }, { id: "retained", count: 0 }, {}],
+        },
+    ]);
+    expect(
+        sourcesMatrixFilters(framed, rows, { use: "gone" }).find(
+            ({ id }) => id === "use",
+        )?.value,
+    ).toBe("any");
+});
+
+test("a source group that repeats its kind is not listed twice", () => {
+    expect(
+        optionsOf(
+            rows.filter(({ sourceId }) => sourceId !== "excluded"),
+            "kind",
+        )?.map(([label]) => label),
+    ).toEqual([
+        "Any source",
+        "SEC filings",
+        "Company statements",
+        "News and other sources",
+    ]);
+});
+
+test("the documents to check are found by what an analyst must verify", () => {
+    const checked = [
+        row({ sourceId: "sound", contributions: tallied(2) }),
+        row({
+            sourceId: "contradicted",
+            contributions: { ...tallied(2), conflict: 1 },
+        }),
+        row({
+            sourceId: "unsupported",
+            contributions: { ...tallied(2), notEstablished: 1 },
+        }),
+        row({
+            sourceId: "unchecked",
+            contributions: { ...tallied(2), unchecked: 1 },
+        }),
+        row({
+            sourceId: "limited",
+            contributions: { ...tallied(2), restricted: 1 },
+        }),
+        row({
+            sourceId: "republished",
+            producer: {
+                state: "stated",
+                name: "Harbor Ledger",
+                nature: "news_organization",
+                check: { state: "not_confirmed", reason: "ambiguous_name" },
+            },
+        }),
+        row({ sourceId: "cut", reading: "partial" }),
+    ];
+    const found = (check: string) =>
+        filterRows(checked, { check }).map(({ sourceId }) => sourceId);
+    expect(
+        [
+            "conflict",
+            "not_established",
+            "unchecked",
+            "limited_use",
+            "origin",
+            "partial",
+        ].map(found),
+    ).toEqual([
+        ["contradicted"],
+        ["unsupported"],
+        ["unchecked"],
+        ["limited"],
+        ["republished"],
+        ["cut"],
+    ]);
+    expect(optionsOf(checked, "check")?.map(([label]) => label)).toEqual([
+        "Any document",
+        "Contradicted",
+        "Not confirmed by the text",
+        "Not checked",
+        "Limited in use",
+        "Origin not confirmed",
+        "Incomplete text",
+    ]);
+});
+
+test("each source kind accounts for every document found", () => {
+    const summaries = sourceKindSummaries([
+        ...rows,
+        row({
+            sourceId: "report",
+            producer: { state: "official", owner: "regulator" },
+            contributions: tallied(4),
+        }),
+        row({
+            sourceId: "left",
+            producer: { state: "official", owner: "regulator" },
+            capture,
+            membership: "not_retained",
+            qualification: recorded,
+            contributions: tallied(3),
+        }),
+    ]);
+    expect(summaries).toEqual([
+        {
+            id: "regulatory",
+            label: "SEC filings",
+            found: 3,
+            retained: 2,
+            contributions: 4,
+            left: "1 not retained",
+        },
+        {
+            id: "company",
+            label: "Company statements",
+            found: 1,
+            retained: 1,
+            contributions: 0,
+        },
+        {
+            id: "news_and_other",
+            label: "News and other sources",
+            found: 3,
+            retained: 0,
+            contributions: 0,
+            noneRetained: true,
+            left: "1 not read · 1 could not be read · 1 excluded",
+        },
+    ]);
+});
+
+test("a source kind still awaiting a decision is not reported as having none retained", () => {
+    const [, company] = sourceKindSummaries([
+        row({
+            sourceId: "waiting",
+            producer: { state: "official", owner: "company" },
+            capture,
+            membership: "pending",
+        }),
+    ]);
+    expect(company).toEqual({
+        id: "company",
+        label: "Company statements",
+        found: 1,
+        retained: 0,
+        contributions: 0,
+        left: "1 pending",
+    });
+});
+
+test("a contributions cell leads with what needs attention and one readable statement", () => {
+    const contributed = row({
+        sourceId: "doc",
+        capture,
+        qualification: recorded,
+        leadStatement: "Two repair networks skip the intake module.",
+        contributions: {
+            ...tallied(10),
+            kinds: {
+                asserted_fact: 6,
+                attributed_argument: 4,
+                forecast: 0,
+                context: 0,
+            },
+            supported: 4,
+            conflict: 1,
+            notEstablished: 2,
+            unchecked: 3,
+            restricted: 5,
+            effectiveUses: {
+                documentary: 6,
+                attributed_argument_only: 0,
+                context_only: 0,
+                blocked: 4,
+            },
+        },
+    });
+    expect(sourcesMatrixRow(contributed, overview).contributions).toEqual({
+        count: 10,
+        kinds: "6 stated as fact · 4 attributed to someone",
+        alerts: [
+            { id: "conflict", tone: "counter", label: "1 contradicted" },
+            {
+                id: "not_established",
+                tone: "unknown",
+                label: "2 not confirmed by the text",
+            },
+            { id: "unchecked", tone: "dashed", label: "3 not checked" },
+            {
+                id: "limited_use",
+                tone: "dashed",
+                label: "Some limited in use",
+            },
+        ],
+        statement: "Two repair networks skip the intake module.",
+    });
+    expect(
+        filterRows([contributed], {}, "intake module").map((r) => r.sourceId),
+    ).toEqual(["doc"]);
+
+    const internal = row({
+        ...contributed,
+        sourceId: "doc",
+        leadStatement: "The check returned invalid_output for passage_3.",
+    });
+    expect(
+        sourcesMatrixRow(internal, overview).contributions?.statement,
+    ).toBeUndefined();
+    expect(filterRows([internal], {}, "invalid_output")).toEqual([]);
+
+    const empty = sourcesMatrixRow(
+        row({ sourceId: "empty", capture, contributions: tallied(0) }),
+        overview,
+    );
+    expect(empty.contributions).toEqual({ count: 0, alerts: [] });
+    expect(empty.emptyContributionsLabel).toBeUndefined();
+});
+
+test.each([
+    [
+        { reading: "not_captured" },
+        "Never read. Only the title and link are known.",
+    ],
+    [
+        { reading: "unavailable" },
+        "The capture failed. Only the title and link are known.",
+    ],
+    [{ reading: "capturing" }, "Capture under way."],
+    [
+        { reading: "full", capture },
+        "Text saved, not evaluated. No contribution yet.",
+    ],
+] as const)("without contributions, %o says why", (patch, label) => {
+    expect(
+        sourcesMatrixRow(row({ sourceId: "doc", ...patch }), overview)
+            .emptyContributionsLabel,
+    ).toBe(label);
 });
 
 test("Sources locations survive the URL only within the Sources section", () => {
@@ -145,6 +488,7 @@ test("Sources locations survive the URL only within the Sources section", () => 
             source: "abc",
             q: "filing",
             use: "context",
+            check: "conflict",
         }),
     ).toEqual({
         section: "sources",
@@ -152,6 +496,7 @@ test("Sources locations survive the URL only within the Sources section", () => 
         source: "abc",
         q: "filing",
         use: "context",
+        check: "conflict",
     });
     expect(
         workspaceSearch({ section: "overview", sourcesView: "matrix", q: "x" }),
@@ -440,17 +785,6 @@ test("a complete handoff shows no stop notice while a blocked one does", () => {
 });
 
 test("a captured row without a recorded evaluation is not evaluated, not not retained", () => {
-    const capture = {
-        captureId: "capture-1" as Id<"sourceCaptures">,
-        contentHash: "hash",
-    };
-    const qualification = {
-        status: "recorded" as const,
-        taskId: "task-1" as Id<"aiTaskResults">,
-        version: 1,
-        captureId: capture.captureId,
-        contentHash: capture.contentHash,
-    };
     const unevaluated = row({
         sourceId: "unevaluated",
         membership: "not_retained",
@@ -460,7 +794,7 @@ test("a captured row without a recorded evaluation is not evaluated, not not ret
         sourceId: "rejected",
         membership: "not_retained",
         capture,
-        qualification,
+        qualification: recorded,
     });
     const neverCaptured = row({
         sourceId: "unread",
@@ -468,31 +802,26 @@ test("a captured row without a recorded evaluation is not evaluated, not not ret
     });
     const all = [unevaluated, rejected, neverCaptured];
     const filtered = (use: string) =>
-        filterSourcesRows(all, "", sourcesFilterValues({ use })).map(
-            (entry) => entry.sourceId,
-        );
+        filterRows(all, { use }).map((entry) => entry.sourceId);
     expect(filtered("not_evaluated")).toEqual(["unevaluated"]);
-    expect(filtered("not_retained")).toEqual(["rejected", "unread"]);
-    expect(
-        sourcesMatrixRow(unevaluated).emptyContributionsLabel,
-    ).toBeUndefined();
-    expect(
-        sourcesMatrixRow(neverCaptured).emptyContributionsLabel,
-    ).toBeUndefined();
-    expect(
-        sourcesMatrixRow(
-            row({ sourceId: "pending", membership: "pending", capture }),
-        ).emptyContributionsLabel,
-    ).toBe("Not evaluated yet");
+    expect(filtered("not_retained")).toEqual(["rejected"]);
+    expect(filtered("not_read")).toEqual(["unread"]);
     expect(sourcesReaderGroups(all).map((group) => group.label)).toEqual([
         "Not evaluated",
+        "Not read",
         "Not retained",
     ]);
     expect(
-        sortSourcesRows([neverCaptured, unevaluated]).map(
+        sortSourcesRows([rejected, neverCaptured, unevaluated]).map(
             (entry) => entry.sourceId,
         ),
-    ).toEqual(["unevaluated", "unread"]);
+    ).toEqual(["unevaluated", "unread", "rejected"]);
+    expect(sourceFollowUpDraft("challenge", neverCaptured)).toContain(
+        "currently not read",
+    );
+    expect(all.map((entry) => sourcesMatrixRow(entry, overview).quiet)).toEqual(
+        [true, true, true],
+    );
 });
 
 test("the preparation summary states needs without material and no prepared incompleteness", () => {

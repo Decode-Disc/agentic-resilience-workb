@@ -79,7 +79,8 @@ async function qualifyWithConflict(
     )[] = ["documentary_conflict"],
     permittedUse:
         | "attributed_argument_only"
-        | "context_only" = "attributed_argument_only",
+        | "context_only"
+        | "documentary" = "attributed_argument_only",
 ) {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     await installModel(
@@ -164,7 +165,10 @@ async function qualifyWithConflict(
                         period: "undated",
                         modality: "publisher statement",
                         attribution: "ServiceNow",
-                        kind: "attributed_argument" as const,
+                        kind:
+                            permittedUse === "documentary"
+                                ? ("asserted_fact" as const)
+                                : ("attributed_argument" as const),
                         evidence: [
                             {
                                 readRequestId: f.readRequestId,
@@ -388,6 +392,12 @@ test("a library row keeps the qualification of its current capture when a newer 
                 contentHash: "second-capture-content-hash",
                 version: qualification.output.version + 1,
                 controlTaskId: secondControlId,
+                contributions: qualification.output.contributions.map(
+                    (contribution) => ({
+                        ...contribution,
+                        statement: "Stated only by the uncommitted capture.",
+                    }),
+                ),
             },
         });
         await ctx.db.patch(f.preparationId, {
@@ -408,7 +418,44 @@ test("a library row keeps the qualification of its current capture when a newer 
             taskId: qualified.qualificationId,
         },
         contributions: { total: 1 },
+        leadStatement: "The publisher describes workflow software scope 0.",
     });
+});
+
+async function leadStatementOf(f: Fixture) {
+    const rows = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.listSources, { runId: f.runId });
+    return rows?.find((row) => row.sourceId === f.sourceId)?.leadStatement;
+}
+
+test("a source row leads with its conflicting contribution, ahead of earlier recorded ones", async () => {
+    const f = await seedCapturedSources();
+    await qualifyWithConflict(
+        f,
+        ["supported", "documentary_conflict", "documentary_conflict"],
+        "documentary",
+    );
+    expect(await leadStatementOf(f)).toBe(
+        "The publisher describes workflow software scope 1.",
+    );
+});
+
+test("without a conflict, a source row leads with a contribution open to documentary use", async () => {
+    const f = await seedCapturedSources();
+    await qualifyWithConflict(
+        f,
+        ["not_established", "supported"],
+        "documentary",
+    );
+    expect(await leadStatementOf(f)).toBe(
+        "The publisher describes workflow software scope 1.",
+    );
+});
+
+test("a source row without a recorded evaluation states nothing", async () => {
+    const f = await seedCapturedSources();
+    expect(await leadStatementOf(f)).toBeUndefined();
 });
 
 test("an issuer-only coordination gap on a prepared need reaches the workspace as its stated limitation", async () => {

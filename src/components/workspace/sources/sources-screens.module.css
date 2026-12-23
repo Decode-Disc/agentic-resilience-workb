@@ -35,57 +35,7 @@
     @apply text-[14px];
 }
 .filters {
-    @apply flex items-center flex-wrap gap-y-[10px] gap-x-[14px];
-}
-.filterTrigger {
-    @apply h-[34px] radius-11 gap-[6px] pt-0 pr-[10px] pb-0 pl-[12px] text-[13px] font-medium;
-}
-.filterTrigger[data-active] {
-    @apply border-brand-purple/45;
-    background: color-mix(in oklab, var(--brand-purple) 7%, var(--card));
-}
-.filterValue {
-    @apply text-accent-foreground;
-}
-.filterValue::before {
-    content: "·";
-    @apply mr-[6px] text-muted-foreground;
-}
-.filterMenu {
-    @apply min-w-[180px];
-}
-.activeFilters {
-    @apply flex items-center flex-wrap gap-[8px] mt-[-8px];
-}
-.activeFilter {
-    all: unset;
-    @apply inline-flex items-center gap-[6px] h-[28px] pt-0 pr-[8px] pb-0 pl-[10px] rounded-full text-[12.5px] font-medium;
-    background: color-mix(in oklab, var(--brand-purple) 9%, var(--card));
-    box-shadow: inset 0 0 0 1px
-        color-mix(in oklab, var(--brand-purple) 28%, transparent);
-    @apply cursor-pointer;
-}
-/* A newly applied filter appears in place rather than shifting the row abruptly. */
-@media (prefers-reduced-motion: no-preference) {
-    .activeFilter {
-        transition:
-            opacity 0.18s var(--wb-ease-arrive),
-            scale 0.18s var(--wb-ease-arrive);
-        @starting-style {
-            opacity: 0;
-            scale: 0.92;
-        }
-    }
-}
-.activeFilter:hover {
-    background: color-mix(in oklab, var(--brand-purple) 14%, var(--card));
-}
-.activeFilter:focus-visible {
-    outline: 2px solid var(--ring);
-    @apply outline-offset-[1px];
-}
-.activeFilterName {
-    @apply text-muted-foreground font-normal;
+    @apply flex items-center flex-wrap gap-[8px];
 }
 .clearFilters {
     @apply h-[28px] py-0 px-[4px] text-[12.5px];
@@ -245,11 +195,9 @@
     }
 }
 @media (max-width: 760px) {
+    .matrixActions,
     .search {
         @apply w-[100%];
-    }
-    .count {
-        @apply ml-[0] basis-[100%];
     }
     .flow .stageArrow {
         @apply hidden;

@@ -1,19 +1,16 @@
-import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
-    SourceMatrixRow,
+    ReadingState,
     SourceReaderListItem,
 } from "@/components/workbench-ui";
-import { ClaimGlyph, WorkbenchIcon } from "@/components/workbench-ui/glyphs";
+import { ClaimGlyph } from "@/components/workbench-ui/glyphs";
 import type { SourcesPreparationView } from "@/components/workspace/sources/sources-screens";
-import {
-    documentaryContributionSegment,
-    documentaryKinds,
-} from "@/lib/presentation/sources";
+import { documentaryKinds, sourcesMatrixRow } from "@/lib/presentation/sources";
 import { readerContributions, readerPages } from "./fixture-data";
+import { dossierOverview, dossierRows } from "./sources-dossier-fixture";
 
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
@@ -225,25 +222,11 @@ export const preparationView: SourcesPreparationView = {
     ],
 };
 
-const supported = (
-    <Badge tone="ink">
-        <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-        Supported
-    </Badge>
-);
-const notEstablished = <Badge tone="unknown">Not established</Badge>;
-const selection = {
-    selected: <Badge tone="accent">Selected</Badge>,
-    context: <Badge tone="ink">Context</Badge>,
-    pending: <Badge tone="dashed">Pending</Badge>,
-    excluded: <Badge tone="unknown">Excluded</Badge>,
-};
-
-export type SourceKind = "filings" | "calls" | "investor" | "third-party";
-export type SourceSelection = keyof typeof selection;
-export interface IllustrativeSource extends SourceMatrixRow {
-    kind?: SourceKind;
-    use: SourceSelection;
+export interface IllustrativeSource {
+    id: string;
+    docType: string;
+    title: string;
+    reading: ReadingState;
     document: {
         meta: string;
         pages: readonly ReaderPage[];
@@ -254,12 +237,36 @@ export interface IllustrativeSource extends SourceMatrixRow {
     };
 }
 
-const row = (
-    source: Omit<IllustrativeSource, "selection"> & { selection?: ReactNode },
-): IllustrativeSource => ({
-    ...source,
-    selection: source.selection ?? selection[source.use],
-});
+/** Full question text by label, for every place the screens show Q1, Q2… */
+export const readerQuestionTexts: Readonly<Record<string, string>> = {
+    Q1: "Does CCC control coordination?",
+    Q2: "Is its operational context durable?",
+    Q3: "Could core platforms replace it?",
+    Q4: "Could an agent bypass it?",
+};
+
+function source({
+    meta,
+    reading = "full",
+    document,
+    ...spec
+}: Pick<IllustrativeSource, "id" | "docType" | "title"> & {
+    meta: string;
+    reading?: ReadingState;
+    document?: Partial<IllustrativeSource["document"]>;
+}): IllustrativeSource {
+    return {
+        ...spec,
+        reading,
+        document: {
+            meta,
+            pages: [],
+            contributionLabel: `${meta} · ${spec.title}`,
+            contributions: [],
+            ...document,
+        },
+    };
+}
 
 const annualContributionLabels: Readonly<Record<string, string>> = {
     p3: documentaryKinds.asserted_fact.label,
@@ -267,25 +274,11 @@ const annualContributionLabels: Readonly<Record<string, string>> = {
     p5: documentaryKinds.forecast.label,
 };
 
-const annualReport = row({
+const annualReport = source({
     id: "10-k",
-    kind: "filings",
-    use: "selected",
     docType: "10-K",
     title: "Form 10-K · FY2025",
     meta: "sec.gov · annual report · FY2025",
-    relationship: "Company-authored",
-    reading: "full",
-    contributions: {
-        count: 18,
-        segments: [
-            documentaryContributionSegment("asserted_fact", 12),
-            documentaryContributionSegment("attributed_argument", 4),
-            documentaryContributionSegment("forecast", 2),
-        ],
-    },
-    restriction: "Outlook kept as projection",
-    control: supported,
     document: {
         meta: "sec.gov · capture v1 · complete capture · 142 pages",
         pages: readerPages.map((page) =>
@@ -338,479 +331,14 @@ const annualReport = row({
     },
 });
 
-type Segments = NonNullable<IllustrativeSource["contributions"]>["segments"];
-
-/** The remaining 30 illustrative sources; documents are summarized, not excerpted. */
-function additionalSources(): IllustrativeSource[] {
-    const source = (
-        id: string,
-        kind: SourceKind | undefined,
-        use: SourceSelection,
-        docType: string,
-        title: string,
-        meta: string,
-        relationship: string,
-        reading: IllustrativeSource["reading"],
-        segments: Segments,
-        restriction?: string,
-    ) => {
-        const count = segments?.reduce((sum, s) => sum + s.count, 0) ?? 0;
-        return row({
-            id,
-            kind,
-            use,
-            docType,
-            title,
-            meta,
-            relationship,
-            reading,
-            readingLabel: reading === "partial" ? "Partial" : undefined,
-            contributions:
-                reading === "unavailable"
-                    ? undefined
-                    : count
-                      ? { count, segments }
-                      : { count: 0, note: "nothing usable" },
-            restriction,
-            control: count ? supported : undefined,
-            missing: reading === "unavailable",
-            quiet: use === "excluded",
-            document: {
-                meta: `${meta} · capture v1 · ${reading === "full" ? "complete capture" : reading === "partial" ? "partial capture" : "capture unavailable"}`,
-                pages: [],
-                contributionLabel: `${relationship} · ${title}`,
-                contributions: [],
-            },
-        });
-    };
-    return [
-        source(
-            "10-k-2024",
-            "filings",
-            "selected",
-            "10-K",
-            "Form 10-K · FY2024",
-            "sec.gov · annual report · FY2024",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 9),
-                documentaryContributionSegment("attributed_argument", 2),
-            ],
-            "Earlier period, compared only",
-        ),
-        source(
-            "10-k-2023",
-            "filings",
-            "selected",
-            "10-K",
-            "Form 10-K · FY2023",
-            "sec.gov · annual report · FY2023",
-            "Company-authored",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 6)],
-            "Earlier period, compared only",
-        ),
-        source(
-            "10-q-q1",
-            "filings",
-            "selected",
-            "10-Q",
-            "Form 10-Q · Q1 2025",
-            "sec.gov · quarterly report",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 4),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-        ),
-        source(
-            "10-q-q3-2024",
-            "filings",
-            "selected",
-            "10-Q",
-            "Form 10-Q · Q3 2024",
-            "sec.gov · quarterly report",
-            "Company-authored",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 3)],
-        ),
-        source(
-            "8-k-acquisition",
-            "filings",
-            "selected",
-            "8-K",
-            "Form 8-K · acquisition",
-            "sec.gov · current report",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 2),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-        ),
-        source(
-            "proxy-2025",
-            "filings",
-            "selected",
-            "DEF14A",
-            "Proxy statement · 2025",
-            "sec.gov · proxy",
-            "Company-authored",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 3)],
-            "Governance context only",
-        ),
-        source(
-            "s-1",
-            "filings",
-            "selected",
-            "S-1",
-            "Registration statement · 2021",
-            "sec.gov · listing prospectus",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 5),
-                documentaryContributionSegment("forecast", 1),
-            ],
-            "Period 2021, structural facts only",
-        ),
-        source(
-            "q1-call",
-            "calls",
-            "selected",
-            "CALL",
-            "Q1 2025 earnings call",
-            "investor relations · transcript",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 3),
-                documentaryContributionSegment("attributed_argument", 2),
-            ],
-            "Management statements, attributed",
-        ),
-        source(
-            "q4-call",
-            "calls",
-            "selected",
-            "CALL",
-            "Q4 2024 earnings call",
-            "investor relations · transcript",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 4),
-                documentaryContributionSegment("forecast", 1),
-            ],
-            "Management statements, attributed",
-        ),
-        source(
-            "q3-call",
-            "calls",
-            "selected",
-            "CALL",
-            "Q3 2024 earnings call",
-            "investor relations · transcript",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 2),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-            "Management statements, attributed",
-        ),
-        source(
-            "q2-2024-call",
-            "calls",
-            "selected",
-            "CALL",
-            "Q2 2024 earnings call",
-            "investor relations · transcript",
-            "Company-authored",
-            "partial",
-            [documentaryContributionSegment("asserted_fact", 2)],
-            "Q&A not captured",
-        ),
-        source(
-            "investor-day-2023",
-            "investor",
-            "selected",
-            "DECK",
-            "Investor day 2023",
-            "investor relations · presentation",
-            "Company-authored",
-            "partial",
-            [
-                documentaryContributionSegment("asserted_fact", 2),
-                documentaryContributionSegment("forecast", 2),
-            ],
-            "Absence after slide 22 not established",
-        ),
-        source(
-            "annual-letter",
-            "investor",
-            "selected",
-            "PDF",
-            "Shareholder letter · 2024",
-            "investor relations · letter",
-            "Company-authored",
-            "full",
-            [
-                documentaryContributionSegment("attributed_argument", 2),
-                documentaryContributionSegment("forecast", 1),
-            ],
-            "Management view, attributed",
-        ),
-        source(
-            "impact-report",
-            "investor",
-            "selected",
-            "PDF",
-            "Impact report · 2024",
-            "investor relations · report",
-            "Company-authored",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 2)],
-        ),
-        source(
-            "insurer-association",
-            "third-party",
-            "selected",
-            "PDF",
-            "Insurer association · claims study",
-            "industry body · report",
-            "Third-party",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 3),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-        ),
-        source(
-            "repair-survey",
-            "third-party",
-            "selected",
-            "PDF",
-            "Repair network survey · 2025",
-            "industry body · survey",
-            "Third-party",
-            "partial",
-            [
-                documentaryContributionSegment("asserted_fact", 2),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-            "Methodology appendix not read",
-        ),
-        source(
-            "trade-press-2",
-            "third-party",
-            "selected",
-            "PRESS",
-            "Trade press · insurer platforms",
-            "industry publication · article",
-            "Third-party",
-            "full",
-            [documentaryContributionSegment("attributed_argument", 2)],
-            "Argument checked against filings",
-        ),
-        source(
-            "peer-annual",
-            "third-party",
-            "selected",
-            "PDF",
-            "Peer platform · annual report",
-            "peer company · annual report",
-            "Third-party",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 3),
-                documentaryContributionSegment("attributed_argument", 2),
-            ],
-            "Peer claims, not about the company",
-        ),
-        source(
-            "regulator-bulletin",
-            "third-party",
-            "selected",
-            "REG",
-            "Regulator bulletin · claims data",
-            "state regulator · bulletin",
-            "Regulator",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 2)],
-        ),
-        source(
-            "case-study",
-            "third-party",
-            "selected",
-            "WEB",
-            "Insurer case study · routing",
-            "insurer site · case study",
-            "Third-party",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 1),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-            "Single insurer, not representative",
-        ),
-        source(
-            "conference-talk",
-            "third-party",
-            "selected",
-            "VIDEO",
-            "Industry conference talk · 2025",
-            "conference · transcript",
-            "Third-party",
-            "partial",
-            [documentaryContributionSegment("attributed_argument", 1)],
-            "Transcript ends at minute 18",
-        ),
-        source(
-            "trade-press-3",
-            "third-party",
-            "selected",
-            "PRESS",
-            "Trade press · repair costs",
-            "industry publication · article",
-            "Third-party",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 1),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-        ),
-        source(
-            "standards-body",
-            "third-party",
-            "selected",
-            "PDF",
-            "Data standards body · overview",
-            "standards body · specification",
-            "Third-party",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 2)],
-            "Describes standards, not adoption",
-        ),
-        source(
-            "insurer-10-k",
-            "third-party",
-            "selected",
-            "10-K",
-            "Insurer customer · Form 10-K",
-            "sec.gov · customer annual report",
-            "Third-party",
-            "full",
-            [
-                documentaryContributionSegment("asserted_fact", 2),
-                documentaryContributionSegment("attributed_argument", 1),
-            ],
-        ),
-        source(
-            "blog",
-            undefined,
-            "context",
-            "WEB",
-            "Company blog · product update",
-            "company site · article",
-            "Company-authored",
-            "full",
-            [],
-            "Marketing, not used as evidence",
-        ),
-        source(
-            "docs-index",
-            undefined,
-            "context",
-            "WEB",
-            "Product documentation · index",
-            "company site · index page",
-            "Company-authored",
-            "full",
-            [],
-            "Linked pages not read",
-        ),
-        source(
-            "academic-paper",
-            undefined,
-            "pending",
-            "PDF",
-            "Academic paper · claims platforms",
-            "journal · article",
-            "Third-party",
-            "unavailable",
-            undefined,
-            "Paywalled, not irrelevance",
-        ),
-        source(
-            "press-release-2019",
-            "investor",
-            "excluded",
-            "PR",
-            "Press release · 2019",
-            "investor relations · release",
-            "Company-authored",
-            "full",
-            [documentaryContributionSegment("asserted_fact", 1)],
-            "Period 2019, superseded",
-        ),
-        source(
-            "mirror",
-            "filings",
-            "excluded",
-            "10-K",
-            "Mirror copy of the FY2025 annual report",
-            "third-party mirror · duplicate",
-            "Company-authored",
-            "full",
-            [],
-            "Duplicate of an existing capture",
-        ),
-        source(
-            "opinion-blog",
-            "third-party",
-            "excluded",
-            "WEB",
-            "Opinion blog · platform risk",
-            "personal blog · article",
-            "Third-party",
-            "full",
-            [documentaryContributionSegment("attributed_argument", 1)],
-            "Unattributed assertions",
-        ),
-    ];
-}
-
-/** All 38 illustrative sources; the first eight carry document excerpts. */
-export const illustrativeSources: readonly IllustrativeSource[] = [
+/** The documents of the reader list; a few carry excerpts. */
+const readerSources: readonly IllustrativeSource[] = [
     annualReport,
-    row({
+    source({
         id: "q2-call",
-        kind: "calls",
-        use: "selected",
         docType: "CALL",
         title: "Q2 2025 earnings call",
         meta: "investor relations · transcript",
-        relationship: "Company-authored",
-        reading: "full",
-        contributions: {
-            count: 9,
-            segments: [
-                documentaryContributionSegment("asserted_fact", 5),
-                documentaryContributionSegment("attributed_argument", 3),
-                documentaryContributionSegment("forecast", 1),
-            ],
-        },
-        restriction: "Management statements, attributed",
-        control: (
-            <Badge tone="counter">
-                <ClaimGlyph kind="counter" />
-                Conflict · 10-K p. 8
-            </Badge>
-        ),
         document: {
             meta: "investor relations · capture v1 · complete capture · transcript",
             pages: [
@@ -856,26 +384,12 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
             ],
         },
     }),
-    row({
+    source({
         id: "investor-day",
-        kind: "investor",
-        use: "selected",
         docType: "DECK",
         title: "Investor day 2025",
         meta: "investor relations · presentation",
-        relationship: "Company-authored",
         reading: "partial",
-        readingLabel: "Partial · to slide 40",
-        contributions: {
-            count: 7,
-            segments: [
-                documentaryContributionSegment("asserted_fact", 3),
-                documentaryContributionSegment("attributed_argument", 2),
-                documentaryContributionSegment("forecast", 2),
-            ],
-        },
-        restriction: "Absence after slide 40 not established",
-        control: notEstablished,
         document: {
             meta: "investor relations · capture v1 · partial reading · to slide 40",
             pages: [
@@ -893,118 +407,48 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
                 },
             ],
             contributionLabel: "Company-authored · presentation · 2025",
-            contributions: [],
         },
     }),
-    row({
+    source({
         id: "10-q",
-        kind: "filings",
-        use: "selected",
         docType: "10-Q",
         title: "Form 10-Q · Q2 2025",
         meta: "sec.gov · quarterly report",
-        relationship: "Company-authored",
-        reading: "full",
-        contributions: {
-            count: 6,
-            segments: [documentaryContributionSegment("asserted_fact", 6)],
-        },
-        control: supported,
         document: {
-            meta: "sec.gov · capture v1 · complete capture",
-            pages: [],
             contributionLabel: "Company-authored · quarterly report · Q2 2025",
-            contributions: [],
             originalHref: "https://www.sec.gov/",
         },
     }),
-    row({
+    source({
         id: "integrations",
-        use: "context",
         docType: "WEB",
         title: "Insurer integrations · index page",
         meta: "company site · 6 links observed",
-        relationship: "Company-authored",
-        reading: "full",
-        contributions: { count: 0, note: "links only" },
-        restriction: "Linked pages not read",
         document: {
             meta: "company site · capture v1 · complete capture · links only",
-            pages: [],
             contributionLabel: "Company-authored · index page",
-            contributions: [],
         },
     }),
-    row({
+    source({
         id: "trade-press",
-        kind: "third-party",
-        use: "selected",
         docType: "PRESS",
         title: "Trade press · repair networks",
         meta: "industry publication · article",
-        relationship: "Third-party",
-        reading: "full",
-        contributions: {
-            count: 3,
-            segments: [
-                documentaryContributionSegment("attributed_argument", 3),
-            ],
-        },
-        restriction: "Argument checked against filings",
-        control: supported,
         document: {
-            meta: "industry publication · capture v1 · complete capture",
-            pages: [],
             contributionLabel: "Third-party · article",
-            contributions: [],
         },
     }),
-    row({
-        id: "patent-register",
-        use: "pending",
-        missing: true,
-        docType: "REG",
-        title: "Patent register search",
-        meta: "public register · query",
-        relationship: "Regulator",
-        reading: "unavailable",
-        restriction: "Failed capture, not irrelevance",
-        control: <Badge tone="dashed">Unperformed</Badge>,
-        document: {
-            meta: "public register · capture unavailable",
-            pages: [],
-            contributionLabel: "Regulator · register query",
-            contributions: [],
-        },
-    }),
-    row({
-        id: "industry-overview",
-        kind: "third-party",
-        use: "excluded",
-        quiet: true,
-        docType: "PDF",
-        title: "Industry overview · reused",
-        meta: "earlier dossier · 2022",
-        relationship: "Third-party",
-        reading: "unknown",
-        contributions: {
-            count: 2,
-            segments: [documentaryContributionSegment("context", 2)],
-        },
-        restriction: "Period 2022, not current",
-        control: notEstablished,
-        document: {
-            meta: "earlier dossier · completeness unverified · 2022",
-            pages: [],
-            contributionLabel: "Third-party · industry overview · 2022",
-            contributions: [],
-        },
-    }),
-    ...additionalSources(),
 ];
-export { annualReport };
-export const totalSources = 38;
-export const selectedSources = 29;
+
+/** The document a table row opens; one outside the reader list has no illustrative excerpt. */
+export function illustrativeSource(id: string): IllustrativeSource {
+    const listed = readerSources.find((item) => item.id === id);
+    if (listed) return listed;
+    const row = dossierRows.find((item) => item.sourceId === id);
+    if (!row) return annualReport;
+    const { docType, title, meta } = sourcesMatrixRow(row, dossierOverview);
+    return source({ id, docType, title, meta });
+}
 
 const listItem = (
     id: string,
@@ -1012,25 +456,16 @@ const listItem = (
     title?: string,
     metaTone?: "counter",
 ): SourceReaderListItem => {
-    const source = illustrativeSources.find((item) => item.id === id);
-    if (!source) throw new Error(`Unknown illustrative document ${id}`);
+    const listed = illustrativeSource(id);
     return {
         id,
-        docType: source.docType,
-        title: title ?? source.title,
+        docType: listed.docType,
+        title: title ?? listed.title,
         meta,
         metaTone,
         ...(metaTone === "counter" ? { conflicts: 1 } : {}),
-        reading: source.reading,
+        reading: listed.reading,
     };
-};
-
-/** Full question text by label, for every place the reader shows Q1, Q2… */
-export const readerQuestionTexts: Readonly<Record<string, string>> = {
-    Q1: "Does CCC control coordination?",
-    Q2: "Is its operational context durable?",
-    Q3: "Could core platforms replace it?",
-    Q4: "Could an agent bypass it?",
 };
 
 export const readerSourceGroups = [
@@ -1067,70 +502,3 @@ export const readerSourceGroups = [
         ],
     },
 ];
-
-export const matrixFilters = [
-    {
-        id: "kind",
-        label: "Source kind",
-        options: [
-            { id: "all", label: "All kinds" },
-            { id: "filings", label: "Filings" },
-            { id: "calls", label: "Calls" },
-            { id: "investor", label: "Investor" },
-            { id: "third-party", label: "Third-party" },
-        ],
-    },
-    {
-        id: "reading",
-        label: "Reading",
-        options: [
-            { id: "any", label: "Any capture" },
-            { id: "partial", label: "Partial" },
-            { id: "unavailable", label: "Unavailable" },
-        ],
-    },
-    {
-        id: "use",
-        label: "Selection",
-        options: [
-            { id: "any", label: "Any selection" },
-            { id: "selected", label: "Selected" },
-            { id: "context", label: "Context" },
-            { id: "excluded", label: "Excluded" },
-        ],
-    },
-] as const;
-export type MatrixFilterValues = Record<
-    (typeof matrixFilters)[number]["id"],
-    string
->;
-export const defaultMatrixFilters: MatrixFilterValues = {
-    kind: "all",
-    reading: "any",
-    use: "any",
-};
-
-/** Illustrative filtering of the fixture rows; a connected consumer filters persisted sources. */
-export function filterIllustrativeSources(
-    query: string,
-    filters: MatrixFilterValues,
-) {
-    const needle = query.trim().toLowerCase();
-    // Same order as the live matrix: most contributions first.
-    return [...illustrativeSources]
-        .sort(
-            (a, b) =>
-                (b.contributions?.count ?? 0) - (a.contributions?.count ?? 0),
-        )
-        .filter(
-            (source) =>
-                (filters.kind === "all" || source.kind === filters.kind) &&
-                (filters.reading === "any" ||
-                    source.reading === filters.reading) &&
-                (filters.use === "any" || source.use === filters.use) &&
-                (!needle ||
-                    `${source.docType} ${source.title} ${source.meta} ${source.restriction ?? ""}`
-                        .toLowerCase()
-                        .includes(needle)),
-        );
-}

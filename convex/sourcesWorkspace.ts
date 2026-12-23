@@ -73,7 +73,7 @@ import {
     requireWorkspaceRun,
 } from "@convex/runWorkspace";
 import schema from "@convex/schema";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 
 const preparationStatus =
     schema.tables.sourceSelectionProposalRebuilds.validator.fields.status;
@@ -185,6 +185,8 @@ const sourceRowValidator = v.object({
     producer: sourceProducerValidator,
     reading: readingValidator,
     ...sourceDocumentStateValidator.fields,
+    /** One contribution of the row's recorded qualification: a conflict first, then documentary use. */
+    leadStatement: v.optional(v.string()),
 });
 
 export const readerValidator = v.object({
@@ -331,6 +333,26 @@ async function statedProducer(
         : undefined;
 }
 
+function leadStatement(
+    controlled: Parameters<typeof latestSourceQualifications>[0],
+    recorded: Infer<typeof sourceDocumentStateValidator>["qualification"],
+) {
+    if (recorded.status !== "recorded") return {};
+    const contributions =
+        controlled.find(
+            (qualification) =>
+                qualification.taskId === recorded.taskId &&
+                qualification.version === recorded.version,
+        )?.contributions ?? [];
+    const lead =
+        contributions.find(
+            (item) => item.finding?.conclusion === "documentary_conflict",
+        ) ??
+        contributions.find((item) => item.permittedUse === "documentary") ??
+        contributions[0];
+    return lead ? { leadStatement: lead.statement } : {};
+}
+
 async function sourceRows(
     ctx: QueryCtx,
     context: NonNullable<Awaited<ReturnType<typeof missionContext>>>,
@@ -360,14 +382,16 @@ async function sourceRows(
     return Promise.all(
         records.map(async (source) => {
             const taskId = qualifications.get(source._id)?.taskId;
+            const projected = await projectDossierSource(
+                reads,
+                preparation,
+                source,
+                controlled,
+                qualifications,
+            );
             return {
-                ...(await projectDossierSource(
-                    reads,
-                    preparation,
-                    source,
-                    controlled,
-                    qualifications,
-                )),
+                ...projected,
+                ...leadStatement(controlled, projected.qualification),
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
                 ...(source.secForm
@@ -771,12 +795,31 @@ async function sourceReader(
             : null,
         reads: context.reads,
     });
+    const displayed = projectSourceDocumentState({
+        preparationId: preparation._id,
+        sourceId: args.sourceId,
+        capture: capture
+            ? {
+                  captureId: capture._id,
+                  contentHash: capture.contentHash ?? null,
+              }
+            : null,
+        result: preparation.sourcesMission?.result,
+        decision:
+            qualification?.sourceDecision ??
+            (await context.reads.decision(
+                preparation.corpusRevisionId,
+                args.sourceId,
+            )),
+        qualifications: controlled,
+    });
+    const { leadStatement: _listed, ...listed } = row;
     return {
         ...(producer?.state === "stated"
             ? { producerPassage: producer.evidence.quotation }
             : {}),
         source: {
-            ...row,
+            ...listed,
             reading: captureAvailability(
                 capture
                     ? {
@@ -786,24 +829,8 @@ async function sourceReader(
                       }
                     : state,
             ),
-            ...projectSourceDocumentState({
-                preparationId: preparation._id,
-                sourceId: args.sourceId,
-                capture: capture
-                    ? {
-                          captureId: capture._id,
-                          contentHash: capture.contentHash ?? null,
-                      }
-                    : null,
-                result: preparation.sourcesMission?.result,
-                decision:
-                    qualification?.sourceDecision ??
-                    (await context.reads.decision(
-                        preparation.corpusRevisionId,
-                        args.sourceId,
-                    )),
-                qualifications: controlled,
-            }),
+            ...displayed,
+            ...leadStatement(controlled, displayed.qualification),
         },
         capture: capture
             ? {

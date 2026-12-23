@@ -21,8 +21,8 @@ type ExcerptPart = NonNullable<ReaderProducer["passage"]>["parts"][number];
  */
 const producerGroups = {
     regulatory: { label: "SEC filings", type: "SEC filing", tag: "DOC" },
-    company: { label: "Company", type: "Company document", tag: "CO" },
-    news: { label: "News", type: "News", tag: "NEWS" },
+    company: { label: "Company", type: "Company statement", tag: "CO" },
+    news: { label: "News", type: "News report", tag: "NEWS" },
     research: {
         label: "Research and analysis",
         type: "Research or analysis",
@@ -94,39 +94,76 @@ export function producerLabel({ producer }: Pick<Row, "producer">) {
         case "not_stated":
             return "Producer not stated";
         case "not_examined":
-            return "Producer not examined";
+            return "Producer not known yet";
     }
+}
+
+/** The kind of document, who produced it, and whether its origin was confirmed; nothing while unknown. */
+export function documentOrigin(row: Grouped) {
+    const type = producerGroups[producerGroup(row)].type;
+    if (!type) return undefined;
+    return row.producer.state === "stated"
+        ? `${type} · ${producerLabel(row)}`
+        : type;
 }
 
 export function producerName({ producer }: Pick<Row, "producer">) {
     return producer.state === "stated" ? producer.name : "";
 }
 
-export const producerFilterOptions = [
+const producerOptions = [
     ...groupOrder.map((group) => ({
-        id: group,
-        label: producerGroups[group].label,
+        id: group as string,
+        label: producerGroups[group].label as string,
     })),
     { id: "analyst_supplied", label: addedByAnalystLabel },
 ];
 
-export function matchesProducerFilter(
+/**
+ * Three kinds of source that split a dossier without overlap: filings, the
+ * company's own documents, and everything else, unknown sources included.
+ */
+export const sourceKinds = [
+    { id: "regulatory", label: producerGroups.regulatory.label },
+    { id: "company", label: "Company statements" },
+    { id: "news_and_other", label: "News and other sources" },
+];
+
+/** Whether a document belongs to a source kind or to one of the finer source options. */
+export function matchesSource(
     row: Grouped & Pick<Row, "analystSupplied">,
-    filter: string,
+    id: string,
 ) {
-    return filter === "analyst_supplied"
-        ? row.analystSupplied
-        : producerGroup(row) === filter;
+    const group = producerGroup(row);
+    switch (id) {
+        case "analyst_supplied":
+            return row.analystSupplied;
+        case "news_and_other":
+            return group !== "regulatory" && group !== "company";
+        default:
+            return group === id;
+    }
 }
 
 /** The groups present in a dossier, then who added documents, in filter order. */
 export function producerGroupsFound(
     rows: readonly (Grouped & Pick<Row, "analystSupplied">)[],
 ) {
-    return producerFilterOptions.filter(({ id }) =>
-        rows.some((row) => matchesProducerFilter(row, id)),
+    return producerOptions.filter(({ id }) =>
+        rows.some((row) => matchesSource(row, id)),
     );
 }
+
+/** Every source an analyst can narrow to: the kinds, the finer groups inside the last one, then who added documents. */
+export const sourceChoices = [
+    ...sourceKinds.map((kind) => ({ ...kind, nested: false })),
+    ...producerOptions
+        .filter(({ id }) => !sourceKinds.some((kind) => kind.id === id))
+        .map((option) => ({
+            ...option,
+            nested: option.id !== "analyst_supplied",
+        })),
+];
 
 type Confirmed = Extract<Check, { state: "confirmed" }>;
 type Unconfirmed = Extract<Check, { state: "not_confirmed" }>;
