@@ -66,6 +66,7 @@ import type * as domain_hashing from "../domain/hashing.js";
 import type * as domain_invitationCodes from "../domain/invitationCodes.js";
 import type * as domain_manualSourceIntake from "../domain/manualSourceIntake.js";
 import type * as domain_preparedAnalystWording from "../domain/preparedAnalystWording.js";
+import type * as domain_preparedNeed from "../domain/preparedNeed.js";
 import type * as domain_previewCache from "../domain/previewCache.js";
 import type * as domain_producerCheckOperations from "../domain/producerCheckOperations.js";
 import type * as domain_producerConfirmation from "../domain/producerConfirmation.js";
@@ -390,6 +391,7 @@ declare const fullApi: ApiFromModules<{
   "domain/invitationCodes": typeof domain_invitationCodes;
   "domain/manualSourceIntake": typeof domain_manualSourceIntake;
   "domain/preparedAnalystWording": typeof domain_preparedAnalystWording;
+  "domain/preparedNeed": typeof domain_preparedNeed;
   "domain/previewCache": typeof domain_previewCache;
   "domain/producerCheckOperations": typeof domain_producerCheckOperations;
   "domain/producerConfirmation": typeof domain_producerConfirmation;
