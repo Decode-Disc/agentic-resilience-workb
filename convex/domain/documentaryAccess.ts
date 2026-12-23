@@ -18,9 +18,14 @@ import {
     type ReadingTarget,
     readingEntryForOrigin,
 } from "@convex/domain/documentReadingPlan";
+import {
+    copiedFilingDocument,
+    sourceStandingFor,
+} from "@convex/domain/filingCopies";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { addressTitle } from "@convex/domain/sourceTitle";
+import type { OperationPin } from "@convex/execution/agentDefinition";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
@@ -28,6 +33,7 @@ import { operationHasStarted } from "@convex/execution/executionProtocol";
 import { missionScope } from "@convex/execution/missionData";
 import { captureNormalizerVersion } from "@convex/integrations/evidenceNormalization";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
+import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import { validate } from "convex-helpers/validators";
 import { mergeRunCompanyMetadata } from "./companyMetadata";
 import { SEC_RETRIEVAL_VERSION } from "./evidenceArtifacts";
@@ -111,6 +117,8 @@ export async function resolveSourcesAcquisition(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
     token: string,
+    /** The pin of the admitted request: the address it fixed is read, whatever the dossier holds since. */
+    admitted?: OperationPin,
 ) {
     const scope = missionScope(mission);
     if (scope.kind !== "sources_v1")
@@ -189,15 +197,43 @@ export async function resolveSourcesAcquisition(
             result.captureId,
             reference.index,
         );
-        observed = destination;
+        const fixedUrl =
+            admitted?.kind === "documentary_v1" &&
+            admitted.target.kind === "acquisition"
+                ? admitted.target.canonicalUrl
+                : undefined;
         source = await ctx.db
             .query("sources")
             .withIndex("by_run_and_url", (q) =>
                 q
                     .eq("runId", state.run._id)
-                    .eq("canonicalUrl", destination.url),
+                    .eq("canonicalUrl", fixedUrl ?? destination.url),
             )
             .unique();
+        const identity = copiedFilingDocument(destination.url);
+        if (!source && !fixedUrl && identity)
+            source =
+                (await sourceStandingFor(
+                    ctx.db,
+                    {
+                        runId: state.run._id,
+                        corpusRevisionId: state.revision._id,
+                    },
+                    identity,
+                    await ctx.db
+                        .query("sources")
+                        .withIndex("by_run_and_url", (q) =>
+                            q.eq("runId", state.run._id),
+                        )
+                        .take(
+                            sourceDossierCandidateLimit(
+                                state.run.sourcePreparationId,
+                            ),
+                        ),
+                )) ?? null;
+        // A known source standing for the linked copy is read at its own address.
+        if (!source || source.canonicalUrl === destination.url)
+            observed = destination;
     }
     if (
         (!observed && source?.runId !== state.run._id) ||
@@ -319,6 +355,7 @@ export async function requireSourcesAcquisitionRequest(
         ctx,
         mission,
         request.input.reference,
+        request.pin,
     );
     if (
         request.runId !== target.run._id ||

@@ -49,6 +49,7 @@ import {
 import type { ResearchState } from "./researchStateContracts";
 import {
     captureAvailability,
+    readingFailed,
     type SourceCaptureAvailability,
 } from "./sourceCaptureState";
 import { sha256Hex, stableStringify } from "./sourcePassages";
@@ -2042,13 +2043,13 @@ export function withoutDocumentCopies<
     for (const row of rows) {
         const identity = filingDocumentIdentity(row.url);
         if (!identity) continue;
-        if (
+        if (row.membership !== "retained" && row.reading === "not_captured")
+            unopened.set(identity, [...(unopened.get(identity) ?? []), row]);
+        else if (
             row.membership === "retained" ||
-            ["full", "partial", "unknown"].includes(row.reading)
+            (!readingFailed(row.reading) && row.reading !== "capturing")
         )
             covered.add(identity);
-        else if (row.reading === "not_captured")
-            unopened.set(identity, [...(unopened.get(identity) ?? []), row]);
     }
     const rank = (row: Row) =>
         (row.origin === "sec" ? 0 : 2) + (row.analystSupplied ? 0 : 1);

@@ -1,5 +1,5 @@
 import { internal } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     readingEntry,
     storedReadingTarget,
@@ -30,12 +30,14 @@ import {
     mergeRunCompanyMetadata,
     normalizedCik,
 } from "./domain/companyMetadata";
+import { copiedFilingDocument, sourceStandingFor } from "./domain/filingCopies";
 import { readSourceCandidateCapacity } from "./domain/sourceCandidateCapacity";
 import {
     assertPreparationExecutionFence,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
+import { sourceDossierCandidateLimit } from "./resourceLimits";
 
 const searchResultValidator = v.object({
     canonicalUrl: v.string(),
@@ -67,6 +69,8 @@ export const persistSearchResults = internalMutation({
         executionGeneration: v.number(),
         operationKey: v.string(),
         operationEpoch: v.optional(v.number()),
+        /** The caller fixed the addresses it reads when it admitted its request, so no other source may stand for them. */
+        addressesFixed: v.optional(v.boolean()),
         /** The operation request whose search first added these documents, when a request owns the call. */
         foundByRequestId: v.optional(v.id("agentOperationRequests")),
         searchResults: v.array(searchResultValidator),
@@ -220,6 +224,20 @@ export const persistSearchResults = internalMutation({
         const listedUrls = new Set<string>();
         const documents: Infer<typeof persistedSearchDocumentValidator>[] = [];
         const now = Date.now();
+        let dossier: Doc<"sources">[] | undefined;
+        const listKnown = (
+            source: Doc<"sources">,
+            status: "new" | "already_known",
+        ) => {
+            if (listedUrls.has(source.canonicalUrl)) return;
+            listedUrls.add(source.canonicalUrl);
+            documents.push({
+                sourceId: source._id,
+                status,
+                url: source.canonicalUrl,
+                ...modelSourceDocumentMetadata(documentMetadata(source)),
+            });
+        };
         for (const {
             publishedAt: _publishedAt,
             publishedDate,
@@ -242,31 +260,13 @@ export const persistSearchResults = internalMutation({
                     await ctx.db.patch(existing._id, {
                         dateEvidence: mergedDateEvidence,
                     });
-                if (!listedUrls.has(existing.canonicalUrl)) {
-                    listedUrls.add(existing.canonicalUrl);
-                    documents.push({
-                        sourceId: existing._id,
-                        status:
-                            args.foundByRequestId &&
-                            existing.foundByRequestId === args.foundByRequestId
-                                ? "new"
-                                : "already_known",
-                        url: existing.canonicalUrl,
-                        ...modelSourceDocumentMetadata(
-                            documentMetadata({
-                                ...existing,
-                                dateEvidence: mergedDateEvidence,
-                            }),
-                        ),
-                    });
-                }
-                continue;
-            }
-            if (inserted >= remaining) {
-                if (!notAddedUrls.has(searchResult.canonicalUrl)) {
-                    notAddedUrls.add(searchResult.canonicalUrl);
-                    notAdded += 1;
-                }
+                listKnown(
+                    { ...existing, dateEvidence: mergedDateEvidence },
+                    args.foundByRequestId &&
+                        existing.foundByRequestId === args.foundByRequestId
+                        ? "new"
+                        : "already_known",
+                );
                 continue;
             }
             const origin =
@@ -278,6 +278,35 @@ export const persistSearchResults = internalMutation({
                 ) === "sec_filing"
                     ? "sec"
                     : searchResult.origin;
+            const identity =
+                origin === "sec" || args.addressesFixed
+                    ? undefined
+                    : copiedFilingDocument(searchResult.canonicalUrl);
+            if (identity) {
+                dossier ??= await ctx.db
+                    .query("sources")
+                    .withIndex("by_run_and_url", (query) =>
+                        query.eq("runId", run._id),
+                    )
+                    .take(sourceDossierCandidateLimit(run.sourcePreparationId));
+                const known = await sourceStandingFor(
+                    ctx.db,
+                    { runId: run._id, corpusRevisionId: revision._id },
+                    identity,
+                    dossier,
+                );
+                if (known) {
+                    listKnown(known, "already_known");
+                    continue;
+                }
+            }
+            if (inserted >= remaining) {
+                if (!notAddedUrls.has(searchResult.canonicalUrl)) {
+                    notAddedUrls.add(searchResult.canonicalUrl);
+                    notAdded += 1;
+                }
+                continue;
+            }
             const sec = company
                 ? storedReadingTarget({ ...searchResult, origin }, company.cik)
                       .sec
@@ -314,6 +343,10 @@ export const persistSearchResults = internalMutation({
                 decisionOccurredAt: now,
             });
             inserted += 1;
+            if (dossier) {
+                const added = await ctx.db.get(sourceId);
+                if (added) dossier.push(added);
+            }
             if (!listedUrls.has(searchResult.canonicalUrl)) {
                 listedUrls.add(searchResult.canonicalUrl);
                 documents.push({
