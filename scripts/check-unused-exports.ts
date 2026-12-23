@@ -39,7 +39,6 @@ const TEST_ONLY_ALLOWLIST = new Set<string>([
     "convex/domain/evidencePolicy.ts:POLICY_RULE_IDS",
     "convex/domain/showcaseManifest.ts:clearShowcaseManifests",
     "convex/domain/sources.ts:sourcesReadingReferenceWindow",
-    "convex/domain/workbenchContracts.ts:unresolvedAdjustFramingInput",
     "convex/execution/agentCatalog.ts:assertOperationContract",
     "convex/execution/agentCatalog.ts:bindAgentDefinition",
     "convex/execution/agentSkills.ts:skillPackage",

@@ -1,5 +1,5 @@
 import { framingModelInputs } from "@convex/domain/framingModelSchema";
-import { unresolvedAdjustFramingInput } from "@convex/domain/workbenchContracts";
+import { adjustFramingInput } from "@convex/domain/workbenchContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { agentOperationInputSchema } from "@convex/integrations/modelInput";
@@ -152,7 +152,7 @@ test("initial and established v21 framing projections bind one active message an
             };
             expect(tool.inputZodSchema.safeParse(input).success).toBe(true);
             expect(
-                validate(unresolvedAdjustFramingInput, {
+                validate(adjustFramingInput, {
                     content: input.content,
                     eventBasis: candidate,
                     expectedRevision: 1,
@@ -182,7 +182,7 @@ test("initial and established v21 framing projections bind one active message an
                     },
                 });
         }
-    const canonical = unresolvedAdjustFramingInput.omit("expectedRevision");
+    const canonical = adjustFramingInput.omit("expectedRevision");
     assert("json" in canonical);
     expect(
         framingModelInputs.established.multiple.inputValidator.omit(

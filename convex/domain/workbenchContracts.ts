@@ -10,8 +10,6 @@ import { validate } from "convex-helpers/validators";
 import {
     framingContentValidator,
     framingEventBasisInput,
-    legacyFramingContentValidator,
-    unresolvedBasisInput,
 } from "./framingContracts";
 import { sourceCoverageRoleValidator as coverageRoleValidator } from "./sourceCoverageRole";
 import { discoveryFocus } from "./sourcesContracts";
@@ -130,13 +128,8 @@ export function explicitResearchCommand(
 
 export const adjustFramingInput = v.object({
     expectedRevision: v.number(),
-    content: legacyFramingContentValidator,
-    eventBasis: v.optional(framingEventBasisInput),
-});
-export const unresolvedAdjustFramingInput = v.object({
-    ...adjustFramingInput.fields,
     content: framingContentValidator,
-    eventBasis: v.optional(unresolvedBasisInput),
+    eventBasis: v.optional(framingEventBasisInput),
 });
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),
@@ -347,12 +340,6 @@ export const workbenchSchemas = {
         v.object({
             kind: v.literal("check_response_coherence"),
             ...responseReviewInput.fields,
-        }),
-        v.object({
-            kind: v.literal("adjust_framing"),
-            ...unresolvedAdjustFramingInput.fields,
-            eventBasisRequired: v.optional(v.literal(true)),
-            messageId: v.optional(v.id("agentMessageDeliveries")),
         }),
         v.object({
             kind: v.literal("adjust_framing"),

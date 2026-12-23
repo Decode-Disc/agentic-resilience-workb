@@ -18,12 +18,9 @@ import {
     uncertaintySentence,
 } from "./framingCondition";
 import type {
-    attributedOpenEventInput,
     framingCitationPolicy,
     framingContentValidator,
     framingWriteReceipt,
-    supportedProvisionalOpenEvent,
-    uncertainOpenInput,
     unresolvedEventInput,
 } from "./framingContracts";
 import { framingWriteState } from "./framingContracts";
@@ -359,48 +356,28 @@ function framingBasisRefusal(
     return executionError("framing_event_basis_invalid", [{ path, expected }]);
 }
 
-type OpenRevisionBasis = Extract<
+type UnresolvedRevisionBasis = Extract<
     NonNullable<Doc<"framingRevisions">["eventBasis"]>,
     { kind: "open" | "unresolved_event" }
 >;
 
 /**
- * Validates the activity anchor shared by provisional and attributed framing.
- * `carryForward` requires an established open program to supply its saved
- * anchor when the write omits one; the historical provisional path leaves it
- * absent instead of requiring a stored anchor.
+ * Validates the activity anchor of an unresolved event. A write that omits it on
+ * an unchanged established scope takes the saved anchor.
  */
-function requireActivityAnchor(input: {
-    activityExcerpt: string | undefined;
-    content: Infer<typeof framingContentValidator>;
-    current: Doc<"framingRevisions">;
-    original: string;
-    previous: OpenRevisionBasis | undefined;
-    carryForward: true;
-}): string;
-function requireActivityAnchor(input: {
-    activityExcerpt: string | undefined;
-    content: Infer<typeof framingContentValidator>;
-    current: Doc<"framingRevisions">;
-    original: string;
-    previous: OpenRevisionBasis | undefined;
-    carryForward: false;
-}): string | undefined;
 function requireActivityAnchor({
     activityExcerpt,
     content,
     current,
     original,
     previous,
-    carryForward,
 }: {
     activityExcerpt: string | undefined;
     content: Infer<typeof framingContentValidator>;
     current: Doc<"framingRevisions">;
     original: string;
-    previous: OpenRevisionBasis | undefined;
-    carryForward: boolean;
-}): string | undefined {
+    previous: UnresolvedRevisionBasis | undefined;
+}): string {
     const scope = content.scope;
     const unchangedScope = current.content.scope === scope;
     let resolved = activityExcerpt;
@@ -418,7 +395,6 @@ function requireActivityAnchor({
         }
         if (!unchangedScope)
             throw framingBasisRefusal("content.scope", CHANGED_SCOPE_COPY);
-        if (!carryForward) return undefined;
         if (!previous?.activityExcerpt?.trim())
             throw framingBasisRefusal(
                 "eventBasis.activityExcerpt",
@@ -437,388 +413,6 @@ function requireActivityAnchor({
     if (!scope.includes(resolved))
         throw framingBasisRefusal("content.scope", SCOPE_INCLUDES_EXCERPT_COPY);
     return resolved;
-}
-
-/** Validates the activity anchor and each question's conditional association, then renders each condition once. */
-export async function prepareProvisionalFraming(
-    ctx: QueryCtx,
-    args: FramingWriteAuthority & {
-        basis: Infer<typeof supportedProvisionalOpenEvent>;
-        content: Infer<typeof framingContentValidator>;
-    },
-) {
-    const { basis, content, current, mission, messageId } = args;
-    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
-    const previous =
-        current.eventBasis?.kind === "open" &&
-        !isCandidateOpenEvent(current.eventBasis)
-            ? current.eventBasis
-            : undefined;
-    const scope = content.scope;
-    requireActivityAnchor({
-        activityExcerpt: basis.activityExcerpt,
-        content,
-        current,
-        original,
-        previous,
-        carryForward: false,
-    });
-    const conditions = basis.conditions ?? [];
-    if (
-        new Set(conditions.map((condition) => condition.questionId)).size !==
-        conditions.length
-    )
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis.conditions",
-                expected:
-                    "Associate at most one condition with each questionId.",
-            },
-        ]);
-    if (
-        new Set(content.questions.map((question) => question.id)).size !==
-        content.questions.length
-    )
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "content.questions",
-                expected: "Use a distinct id for each question.",
-            },
-        ]);
-    const questions = content.questions.map((question) => {
-        const old = previous?.conditions?.find(
-            (item) => item.questionId === question.id,
-        );
-        const incoming = conditions.find(
-            (item) => item.questionId === question.id,
-        );
-        const oldPrefix = old ? `If ${old.hypothesis}, ` : undefined;
-        const text =
-            oldPrefix &&
-            old?.hypothesis !== incoming?.hypothesis &&
-            question.text.startsWith(oldPrefix)
-                ? question.text.slice(oldPrefix.length)
-                : question.text;
-        return { ...question, text };
-    });
-    for (const [index, condition] of conditions.entries()) {
-        const question = questions.find(
-            (item) => item.id === condition.questionId,
-        );
-        if (!question)
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: `eventBasis.conditions[${index}].questionId`,
-                    expected: "Refer to an id present in content.questions.",
-                },
-            ]);
-        if (!condition.hypothesis.trim())
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: `eventBasis.conditions[${index}].hypothesis`,
-                    expected:
-                        "Supply a nonblank hypothesis or remove this condition.",
-                },
-            ]);
-        const prefix = `If ${condition.hypothesis}, `;
-        const canonicalText = question.text.startsWith(prefix)
-            ? question.text
-            : `${prefix}${question.text}`;
-        const oldCondition = previous?.conditions?.find(
-            (item) => item.questionId === question.id,
-        );
-        const oldQuestion = current.content.questions.find(
-            (item) => item.id === question.id,
-        );
-        const inherited =
-            current.content.scope === scope &&
-            oldQuestion?.text === canonicalText &&
-            oldCondition?.hypothesis === condition.hypothesis &&
-            stableStringify(oldCondition.basis) ===
-                stableStringify(condition.basis);
-        if (!inherited) {
-            if (condition.basis.kind === "analyst") {
-                if (
-                    !condition.basis.excerpt.trim() ||
-                    !original.includes(condition.basis.excerpt)
-                )
-                    throw executionError("framing_event_basis_invalid", [
-                        {
-                            path: `eventBasis.conditions[${index}].basis.excerpt`,
-                            expected:
-                                "Use a nonblank exact excerpt from the active analyst message; do not attribute an invented hypothesis to the analyst.",
-                        },
-                    ]);
-            } else {
-                await requireFreshDocumentaryReferences(
-                    ctx,
-                    args,
-                    condition.basis.references,
-                    `eventBasis.conditions[${index}].basis.references`,
-                );
-            }
-        }
-        question.text = canonicalText;
-    }
-    return { content: { ...content, scope, questions }, basis };
-}
-
-/** Validates the v14 question partition, carries or checks the activity anchor, and unfolds grouped conditions. */
-export async function prepareAttributedFraming(
-    ctx: QueryCtx,
-    args: FramingWriteAuthority & {
-        basis: Infer<typeof attributedOpenEventInput>;
-        content: Infer<typeof framingContentValidator>;
-    },
-) {
-    const { basis, content, current, mission, messageId } = args;
-    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
-    const previous =
-        current.eventBasis?.kind === "open" &&
-        !isCandidateOpenEvent(current.eventBasis)
-            ? current.eventBasis
-            : undefined;
-    const scope = content.scope;
-    const activityExcerpt = requireActivityAnchor({
-        activityExcerpt: basis.activityExcerpt,
-        content,
-        current,
-        original,
-        previous,
-        carryForward: true,
-    });
-    const unchangedScope = current.content.scope === scope;
-    const questionIds = content.questions.map((question) => question.id);
-    if (new Set(questionIds).size !== questionIds.length)
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "content.questions",
-                expected: "Use a distinct id for each question.",
-            },
-        ]);
-    const commonQuestionIds = basis.commonQuestionIds;
-    const conditions = basis.conditions;
-    if (commonQuestionIds === undefined)
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis.commonQuestionIds",
-                expected:
-                    "Classify every question in content.questions as common or conditional. commonQuestionIds is required on an open write; use [] when every question is conditional.",
-            },
-        ]);
-    if (conditions === undefined)
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis.conditions",
-                expected:
-                    "Classify every question in content.questions as common or conditional. conditions is required on an open write; use [] when every question is common.",
-            },
-        ]);
-    // An ID appears exactly once across commonQuestionIds and one condition group.
-    const assigned = new Set<string>();
-    const classify = (id: string, path: string) => {
-        if (!questionIds.includes(id))
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path,
-                    expected: "Refer to an id present in content.questions.",
-                },
-            ]);
-        if (assigned.has(id))
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path,
-                    expected:
-                        "Assign each question exactly once across commonQuestionIds and one condition group.",
-                },
-            ]);
-        assigned.add(id);
-    };
-    for (const [index, questionId] of commonQuestionIds.entries())
-        classify(questionId, `eventBasis.commonQuestionIds[${index}]`);
-    for (const [groupIndex, condition] of conditions.entries()) {
-        if (!condition.questionIds.length)
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: `eventBasis.conditions[${groupIndex}].questionIds`,
-                    expected:
-                        "Associate at least one question with this condition, or remove the condition.",
-                },
-            ]);
-        for (const [index, questionId] of condition.questionIds.entries())
-            classify(
-                questionId,
-                `eventBasis.conditions[${groupIndex}].questionIds[${index}]`,
-            );
-        if (!condition.hypothesis.trim())
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: `eventBasis.conditions[${groupIndex}].hypothesis`,
-                    expected:
-                        "Supply a nonblank hypothesis or remove this condition.",
-                },
-            ]);
-    }
-    const unclassified = questionIds.filter((id) => !assigned.has(id));
-    if (unclassified.length)
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis.conditions",
-                expected: `Classify every question in content.questions as common or conditional. Unclassified: ${unclassified.join(", ")}.`,
-            },
-        ]);
-    for (const [groupIndex, condition] of conditions.entries()) {
-        const needsFresh = condition.questionIds.some((questionId) => {
-            const stored = previous?.conditions?.find(
-                (item) => item.questionId === questionId,
-            );
-            const oldQuestion = current.content.questions.find(
-                (item) => item.id === questionId,
-            );
-            const newQuestion = content.questions.find(
-                (item) => item.id === questionId,
-            );
-            return (
-                !unchangedScope ||
-                oldQuestion?.text !== newQuestion?.text ||
-                stored?.hypothesis !== condition.hypothesis ||
-                stableStringify(stored?.basis) !==
-                    stableStringify(condition.basis)
-            );
-        });
-        if (!needsFresh) continue;
-        await requireFreshDocumentaryReferences(
-            ctx,
-            args,
-            condition.basis.references,
-            `eventBasis.conditions[${groupIndex}].basis.references`,
-        );
-    }
-    return {
-        content,
-        basis: {
-            kind: "open" as const,
-            activityExcerpt,
-            conditions: conditions.flatMap(
-                ({ questionIds: members, hypothesis, basis: conditionBasis }) =>
-                    members.map((questionId) => ({
-                        questionId,
-                        hypothesis,
-                        basis: conditionBasis,
-                    })),
-            ),
-        } satisfies Extract<
-            NonNullable<Doc<"framingRevisions">["eventBasis"]>,
-            { kind: "open" }
-        >,
-    };
-}
-
-export async function prepareUncertainFraming(
-    ctx: QueryCtx,
-    args: FramingWriteAuthority & {
-        basis: Infer<typeof uncertainOpenInput>;
-        content: Infer<typeof framingContentValidator>;
-    },
-) {
-    const { basis, content, current, mission, messageId } = args;
-    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
-    const previous = isCandidateOpenEvent(current.eventBasis)
-        ? current.eventBasis
-        : undefined;
-    const activityExcerpt = requireActivityAnchor({
-        activityExcerpt: basis.activityExcerpt,
-        content,
-        current,
-        original,
-        previous,
-        carryForward: true,
-    });
-    const phrase = basis.eventPhrase;
-    if (
-        !phrase.trim() ||
-        (phrase !== previous?.eventPhrase && !original.includes(phrase))
-    )
-        throw framingBasisRefusal(
-            "eventBasis.eventPhrase",
-            "Quote the unresolved event phrase verbatim from the active analyst message.",
-        );
-    const unassigned = new Set(content.questions.map((q) => q.id));
-    function assign(id: string, path: string) {
-        if (!unassigned.delete(id))
-            throw framingBasisRefusal(
-                path,
-                "Assign a known question id exactly once.",
-            );
-    }
-    for (const [i, id] of basis.commonQuestionIds.entries())
-        assign(id, `eventBasis.commonQuestionIds[${i}]`);
-    const ids = new Set<string>();
-    const candidates = [];
-    for (const [i, candidate] of basis.candidates.entries()) {
-        const path = `eventBasis.candidates[${i}]`;
-        if (!candidate.id.trim() || ids.has(candidate.id))
-            throw framingBasisRefusal(
-                `${path}.id`,
-                "Use a distinct nonblank candidate id.",
-            );
-        ids.add(candidate.id);
-        if (
-            !candidate.label.trim() ||
-            candidate.label.toLowerCase().includes(phrase.toLowerCase())
-        )
-            throw framingBasisRefusal(
-                `${path}.label`,
-                "Name the specific event without repeating the ambiguous phrase.",
-            );
-        for (const [j, id] of candidate.questionIds.entries())
-            assign(id, `${path}.questionIds[${j}]`);
-        const stored = {
-            id: candidate.id,
-            label: candidate.label,
-            questionIds: candidate.questionIds,
-            references: candidate.basis.references,
-        };
-        const old = previous?.candidates.find((c) => c.id === candidate.id);
-        if (
-            !old ||
-            current.content.scope !== content.scope ||
-            previous?.eventPhrase !== phrase ||
-            stableStringify(old) !== stableStringify(stored) ||
-            candidate.questionIds.some(
-                (id) =>
-                    current.content.questions.find((q) => q.id === id)?.text !==
-                    content.questions.find((q) => q.id === id)?.text,
-            )
-        )
-            await requireFreshDocumentaryReferences(
-                ctx,
-                args,
-                stored.references,
-                `${path}.basis.references`,
-            );
-        candidates.push(stored);
-    }
-    if (unassigned.size)
-        throw framingBasisRefusal(
-            "eventBasis.commonQuestionIds",
-            "Assign every question to the common questions or one candidate.",
-        );
-    const names = [phrase, ...candidates.map((c) => c.label)].map((value) =>
-        value.toLowerCase(),
-    );
-    for (const [i, q] of content.questions.entries())
-        if (names.some((name) => q.rationale.toLowerCase().includes(name)))
-            throw framingBasisRefusal(
-                `content.questions[${i}].rationale`,
-                "Explain the economic stake without restating the event.",
-            );
-    return {
-        kind: "open" as const,
-        activityExcerpt,
-        eventPhrase: phrase,
-        candidates,
-    };
 }
 
 /** Resolve independent v20 repairs before adopting any part of the program. */
@@ -854,7 +448,6 @@ export async function prepareUnresolvedFraming(
             current,
             original,
             previous,
-            carryForward: true,
         });
     } catch (error) {
         collect(error);

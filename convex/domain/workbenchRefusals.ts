@@ -44,12 +44,6 @@ export const workbenchRefusals = defineRefusalCatalog({
         diagnostic:
             "The observation belongs to earlier instructions or a different active message. Discover or read evidence under the current authorized request before using it.",
     },
-    framing_open_preserve_program: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The existing research program remains saved. Ask which event the analyst means before proposing a change that depends on it.",
-    },
     framing_read_only: {
         defaultKind: "refused",
         nature: "permanent",
