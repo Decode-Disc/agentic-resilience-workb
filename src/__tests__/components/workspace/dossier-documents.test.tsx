@@ -103,7 +103,7 @@ test("groups saved and unread documents with their counts and capture limits", (
     expect(entries(/^Found, not read · 3$/)).toEqual([
         "Annual filingfiling.example",
         "Pending pagepending.example · Capturing",
-        "Removed pagegone.example · Unavailable",
+        "Removed pagegone.example · Could not be read",
     ]);
     expect(screen.queryByRole("button", { name: /^Annual filing/ })).toBeNull();
     const original = screen.getByRole("link", {

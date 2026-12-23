@@ -523,9 +523,9 @@ test.each([
 });
 
 test.each([
-    "capturing",
-    "unavailable",
-] as const)("the reader preserves %s acquisition metadata without a saved capture", (status) => {
+    ["capturing", "capturing"],
+    ["unavailable", "could not be read"],
+] as const)("the reader preserves %s acquisition metadata without a saved capture", (status, label) => {
     convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
         ...reading,
         source: { ...reading.source, reading: status, capture: null },
@@ -536,9 +536,9 @@ test.each([
     });
     renderSources({ search: { sourcesView: "reader", source: sourceId } });
     expect(
-        screen.getAllByText(new RegExp(`sec.gov · ${status}`)).length,
+        screen.getAllByText(new RegExp(`sec.gov · ${label}`)).length,
     ).toBeGreaterThan(0);
-    expect(screen.queryByText(/sec.gov · not captured/)).toBeNull();
+    expect(screen.queryByText(/sec.gov · not read/)).toBeNull();
 });
 
 test("the reader shows effective use apart from the reported one and hands a follow-up to Workbench", () => {

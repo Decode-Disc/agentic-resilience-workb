@@ -240,6 +240,7 @@ export const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
+    unavailable: "Could not be read",
 };
 
 function plural(count: number, [one, many]: readonly [string, string]) {

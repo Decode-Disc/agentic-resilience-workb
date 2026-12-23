@@ -1509,29 +1509,31 @@ export function ConversationContext({
                             <header className="chat-context-section-heading">
                                 <h2>Documents</h2>
                                 {sourcesHelp && (
-                                    <HelpTip
-                                        trigger={
-                                            <button
-                                                type="button"
-                                                className="chat-context-help"
-                                                aria-label="About documents"
-                                                aria-describedby={
-                                                    sourcesHelpId
-                                                }>
-                                                <Icon
-                                                    iconNode={
-                                                        InformationCircleIcon
-                                                    }
-                                                    size={13}
-                                                />
-                                            </button>
-                                        }>
-                                        {sourcesHelp}
-                                    </HelpTip>
+                                    <>
+                                        <HelpTip
+                                            trigger={
+                                                <button
+                                                    type="button"
+                                                    className="chat-context-help"
+                                                    aria-label="About documents"
+                                                    aria-describedby={
+                                                        sourcesHelpId
+                                                    }>
+                                                    <Icon
+                                                        iconNode={
+                                                            InformationCircleIcon
+                                                        }
+                                                        size={13}
+                                                    />
+                                                </button>
+                                            }>
+                                            {sourcesHelp}
+                                        </HelpTip>
+                                        <span id={sourcesHelpId} hidden>
+                                            {sourcesHelp}
+                                        </span>
+                                    </>
                                 )}
-                                <span id={sourcesHelpId} hidden>
-                                    {sourcesHelp}
-                                </span>
                                 <CollapsibleTrigger
                                     render={
                                         <Button variant="ghost" size="xs" />
