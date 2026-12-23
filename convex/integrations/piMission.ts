@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { isTransientProviderHttpStatus } from "@convex/domain/sourcePreparationAuthority";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     agentToolSchemas,
@@ -101,7 +102,6 @@ import {
 import {
     createBoundedModelFetch,
     generationObservation,
-    isTransientProviderStatus,
     readReportedCost,
 } from "./modelTransport";
 import {
@@ -1583,7 +1583,7 @@ export async function runPiMission(
                                   // Pi retries only error text it classifies as transient; the confirmed status decides it here.
                                   errorMessage: isContextOverflow(received)
                                       ? "maximum context length exceeded"
-                                      : isTransientProviderStatus(
+                                      : isTransientProviderHttpStatus(
                                               responseState.httpStatus,
                                           )
                                         ? "model_request_failed: service temporarily unavailable"

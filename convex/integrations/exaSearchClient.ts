@@ -1,4 +1,5 @@
 import {
+    isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
     providerRetryAfterAt,
 } from "@convex/domain/sourcePreparationAuthority";
@@ -59,9 +60,7 @@ export async function fetchExaSearch(
             await response.body?.cancel();
             throw new DiscoveryRequestError(
                 `http_${response.status}`,
-                response.status === 408 ||
-                    response.status === 429 ||
-                    response.status >= 500,
+                isTransientProviderHttpStatus(response.status),
                 retryAfterAt,
                 response.status,
             );

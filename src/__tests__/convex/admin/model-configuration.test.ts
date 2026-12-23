@@ -3,6 +3,7 @@ import {
     INITIAL_MODEL_CATALOG,
     NATIVE_PROFILE_CATALOG,
 } from "@convex/integrations/modelRouting";
+import { MODEL_CATALOG_MAX_RESPONSE_BYTES } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
@@ -353,6 +354,30 @@ test.each([
     ]);
     await admin.action(api.modelConfigurationActions.prepare, input);
     expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("an oversized provider catalogue fails preparation as capacity", async () => {
+    const { admin } = await setup();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(
+            async () =>
+                new Response(
+                    new Uint8Array(MODEL_CATALOG_MAX_RESPONSE_BYTES + 1),
+                ),
+        ),
+    );
+    await admin
+        .action(api.modelConfigurationActions.prepare, {
+            model: "example/model",
+            provider: "test",
+            label: "Model",
+            requestKey: "oversized-catalogue",
+        })
+        .catch(() => undefined);
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0],
+    ).toMatchObject({ status: "failed", failure: "catalog_capacity" });
 });
 
 test("unauthenticated model preparation performs no metadata I/O or writes", async () => {

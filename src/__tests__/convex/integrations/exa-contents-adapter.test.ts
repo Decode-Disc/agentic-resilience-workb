@@ -1,6 +1,7 @@
 import {
     createExaContentsAdapter,
     type ExaContentsClient,
+    ExaContentsError,
 } from "@convex/integrations/exa";
 import { describe, expect, test, vi } from "vitest";
 
@@ -357,42 +358,50 @@ describe("Exa Contents Adapter", () => {
         expect(getContents).toHaveBeenCalledTimes(1);
     });
 
-    test("retries on HTTP 501 and HTTP 505 status codes", async () => {
-        for (const status of [501, 505]) {
-            let calls = 0;
-            const getContents = vi.fn(async () => {
-                calls += 1;
-                if (calls === 1) {
-                    const err: any = new Error(`HTTP ${status} Server Error`);
-                    err.status = status;
-                    throw err;
-                }
-                return {
-                    results: [
-                        {
-                            id: "exa-ok",
-                            url: "https://example.com/retry-status",
-                            text: "Recovered text",
-                        },
-                    ],
-                };
+    test.each([
+        ["typed status", 503, 2],
+        ["typed status", 501, 1],
+        ["typed status", 520, 1],
+        ["Contents error code", 502, 2],
+        ["Contents error code", 501, 1],
+    ])("retries a %s of HTTP %i only when transient", async (kind, status, expectedCalls) => {
+        let calls = 0;
+        const getContents = vi.fn(async () => {
+            calls += 1;
+            if (calls === 1) {
+                if (kind === "Contents error code")
+                    throw new ExaContentsError("failed", `http_${status}`);
+                throw Object.assign(new Error(`HTTP ${status} Server Error`), {
+                    status,
+                });
+            }
+            return {
+                results: [
+                    {
+                        id: "exa-ok",
+                        url: "https://example.com/retry-status",
+                        text: "Recovered text",
+                    },
+                ],
+            };
+        });
+        const adapter = createExaContentsAdapter(
+            { getContents },
+            {
+                recordAttempt: vi.fn(async () => ({ shouldExecute: true })),
+                operationScope: "run:run1:gen:1:source:src1",
+            },
+        );
+
+        const outcome = adapter.retrieveText(
+            "https://example.com/retry-status",
+        );
+        if (expectedCalls === 2)
+            await expect(outcome).resolves.toMatchObject({
+                text: "Recovered text",
             });
-
-            const recordAttempt = vi.fn(async () => ({ shouldExecute: true }));
-            const adapter = createExaContentsAdapter(
-                { getContents },
-                {
-                    recordAttempt,
-                    operationScope: "run:run1:gen:1:source:src1",
-                },
-            );
-
-            const result = await adapter.retrieveText(
-                "https://example.com/retry-status",
-            );
-            expect(result.text).toBe("Recovered text");
-            expect(getContents).toHaveBeenCalledTimes(2);
-        }
+        else await expect(outcome).rejects.toThrow();
+        expect(getContents).toHaveBeenCalledTimes(expectedCalls);
     });
 
     test("rejects an empty result list", async () => {

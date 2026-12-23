@@ -1,7 +1,10 @@
 "use node";
 
 import type { Doc } from "@convex/_generated/dataModel";
-import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
+import {
+    isTransientProviderHttpStatus,
+    providerRetryAfterAt,
+} from "@convex/domain/sourcePreparationAuthority";
 import {
     executionError,
     executionFailureCode,
@@ -69,7 +72,6 @@ export type AttemptDependencies = {
         response: Omit<ProviderResponse, "body">,
     ) => Promise<void> | void;
     beforeDispatch?: AgentGenerationLifecycle["beforeDispatch"];
-    onObservation?: (observation: AgentGenerationObservation) => Promise<void>;
     observeProvider?: AgentGenerationLifecycle["observeProvider"];
 };
 
@@ -183,12 +185,6 @@ type BoundedTransportState = {
     retryAfterAt?: number;
     dispatched?: boolean;
     effectiveMaxOutputTokens?: number;
-    turn?: {
-        startedAt: number;
-        result?: AgentGenerationObservation;
-        observationError?: unknown;
-        generationError?: unknown;
-    };
 };
 
 /** The stream and diagnostic RPCs share dispatch authority; cleanup shares its existing settlement grace. */
@@ -439,8 +435,6 @@ function createBoundedProvider(
                         state.requestBlockCode =
                             executionFailureCode(error) ??
                             "journal_request_unavailable";
-                        if (state.turn)
-                            throw new Error("model_dispatch_refused");
                         throw error;
                     }
                     state.dispatched = true;
@@ -540,113 +534,6 @@ function createRoutedModel(
                 }
                 return { ...params, maxOutputTokens: limit };
             },
-            wrapGenerate: async ({ params, doGenerate }) => {
-                if (state.turn && state.dispatched)
-                    throw new Error("A controlled turn cannot generate twice");
-                state.effectiveMaxOutputTokens = params.maxOutputTokens;
-                let result: Awaited<ReturnType<typeof doGenerate>>;
-                try {
-                    result = await doGenerate();
-                } catch (error) {
-                    if (state.turn) {
-                        state.turn.generationError = error;
-                        throw new Error("model_generation_failed");
-                    }
-                    throw error;
-                }
-                const content: Array<Record<string, string>> = [];
-                for (const part of result.content) {
-                    if (part.type === "text")
-                        content.push({ type: "text", text: part.text });
-                    else if (part.type === "tool-call")
-                        content.push({
-                            type: "tool-call",
-                            toolCallId: part.toolCallId,
-                            toolName: part.toolName,
-                            input: part.input,
-                        });
-                }
-                state.observableReplyJson = JSON.stringify({
-                    version: 1,
-                    content,
-                    finishReason: result.finishReason,
-                });
-                if (state.turn) {
-                    const text = content
-                        .filter((part) => part.type === "text")
-                        .map((part) => part.text)
-                        .join("");
-                    const receipt = createAttemptReceipt(
-                        route,
-                        state,
-                        state.turn.startedAt,
-                        {
-                            ...result,
-                            usage: {
-                                inputTokens: result.usage.inputTokens.total,
-                                outputTokens: result.usage.outputTokens.total,
-                                inputTokenDetails: {
-                                    cacheReadTokens:
-                                        result.usage.inputTokens.cacheRead,
-                                },
-                                outputTokenDetails: {
-                                    reasoningTokens:
-                                        result.usage.outputTokens.reasoning,
-                                },
-                            },
-                        },
-                    );
-                    const observation = generationObservation(receipt, {
-                        finishReason: result.finishReason.unified,
-                        assistantOutput: text,
-                        requests: content
-                            .filter((part) => part.type === "tool-call")
-                            .map((part) => ({
-                                callId: part.toolCallId ?? "",
-                                name: part.toolName ?? "",
-                                inputJson: part.input ?? "null",
-                            })),
-                    });
-                    state.turn.result = observation;
-                    try {
-                        await dependencies.onObservation?.(observation);
-                    } catch (error) {
-                        state.turn.observationError = error;
-                        throw new Error("model_observation_unconfirmed");
-                    }
-                    // Framework persistence only receives observable parts and whitelisted metadata.
-                    return {
-                        ...result,
-                        content: result.content
-                            .filter(
-                                (part) =>
-                                    part.type === "text" ||
-                                    part.type === "tool-call",
-                            )
-                            .map((part) =>
-                                part.type === "text"
-                                    ? { type: "text" as const, text: part.text }
-                                    : {
-                                          type: "tool-call" as const,
-                                          toolCallId: part.toolCallId,
-                                          toolName: part.toolName,
-                                          input: part.input,
-                                      },
-                            ),
-                        providerMetadata: undefined,
-                        request: undefined,
-                        response: result.response
-                            ? {
-                                  modelId: result.response.modelId,
-                                  id: result.response.id,
-                                  timestamp: result.response.timestamp,
-                              }
-                            : undefined,
-                        usage: { ...result.usage, raw: undefined },
-                    };
-                }
-                return result;
-            },
         },
     });
     // The outer middleware states the response contract before the bounded transport measures capacity.
@@ -704,18 +591,14 @@ function createAttemptReceipt(
     };
 }
 
-/** Confirmed HTTP statuses that admit the provider recovery attempt. */
-export function isTransientProviderStatus(status: number | undefined) {
-    return [408, 429, 500, 502, 503, 504].includes(status ?? 0);
-}
-
 function httpResponseFailure(
     receipt: AttemptReceipt,
     status: number | undefined,
 ): AttemptFailure {
     const access = status === 401 || status === 402 || status === 403;
     const transient =
-        receipt.httpStatus !== undefined && isTransientProviderStatus(status);
+        receipt.httpStatus !== undefined &&
+        isTransientProviderHttpStatus(status);
     return {
         ...receipt,
         status: "failed",

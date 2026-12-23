@@ -8,6 +8,7 @@ import {
     GENERATION_BILLING_MAX_RESPONSE_BYTES,
 } from "@convex/resourcePolicy";
 import { v } from "convex/values";
+import { readBoundedBody } from "./boundedBody";
 
 /** Reads bounded provider accounting independently of model output and mission authority. */
 export const reconcile = internalAction({
@@ -30,7 +31,6 @@ export const reconcile = internalAction({
             const signal = AbortSignal.timeout(
                 GENERATION_BILLING_LOOKUP_TIMEOUT_MS,
             );
-            let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
             try {
                 const url = new URL("https://openrouter.ai/api/v1/generation");
                 url.searchParams.set("id", claim.generationId);
@@ -41,34 +41,23 @@ export const reconcile = internalAction({
                     signal,
                 });
                 httpStatus = response.status;
-                reader = response.body?.getReader();
-                if (!response.ok)
+                if (!response.ok) {
                     reason =
                         response.status === 404 ? "not_found" : "http_error";
-                else {
-                    const chunks: Uint8Array[] = [];
-                    let bytes = 0;
-                    if (reader)
-                        while (true) {
-                            const part = await reader.read();
-                            if (part.done) break;
-                            bytes += part.value.byteLength;
-                            if (bytes > GENERATION_BILLING_MAX_RESPONSE_BYTES) {
-                                reason = "response_too_large";
-                                break;
-                            }
-                            chunks.push(part.value);
-                        }
-                    if (!reason) {
-                        const body = new Uint8Array(bytes);
-                        let offset = 0;
-                        for (const chunk of chunks) {
-                            body.set(chunk, offset);
-                            offset += chunk.byteLength;
-                        }
+                    await response.body?.cancel().catch(() => {});
+                } else {
+                    const body = await readBoundedBody(
+                        response,
+                        GENERATION_BILLING_MAX_RESPONSE_BYTES,
+                    );
+                    if (body.kind === "too_large")
+                        reason = "response_too_large";
+                    else {
                         let value: unknown;
                         try {
-                            value = JSON.parse(new TextDecoder().decode(body));
+                            value = JSON.parse(
+                                body.kind === "text" ? body.text : "",
+                            );
                         } catch {
                             reason = "invalid_response";
                         }
@@ -99,16 +88,6 @@ export const reconcile = internalAction({
                 }
             } catch {
                 reason = signal.aborted ? "timeout" : "transport_error";
-            } finally {
-                if (reader) {
-                    try {
-                        await reader.cancel();
-                    } catch {
-                        reason ??= "transport_error";
-                    } finally {
-                        reader.releaseLock();
-                    }
-                }
             }
         }
         await ctx.runMutation(internal.providerCalls.settleBilling, {

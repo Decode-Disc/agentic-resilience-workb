@@ -969,9 +969,11 @@ test("one immutable authorization admits a lot idempotently and refuses a concur
 });
 
 import { api, internal } from "@convex/_generated/api";
-import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { readWorkbenchQualification } from "@convex/runWorkspace";
-import { installModel } from "@/__tests__/setup/model-configuration";
+import {
+    installModel,
+    WORKBENCH_MODEL_ROUTE,
+} from "@/__tests__/setup/model-configuration";
 
 const bind = makeFunctionReference<
     "mutation",

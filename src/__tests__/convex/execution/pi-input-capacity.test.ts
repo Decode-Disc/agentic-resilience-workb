@@ -34,7 +34,6 @@ import {
     nativeProfileCatalogueRevision,
     SIMULATION_MAX_OUTPUT_TOKENS,
     SIMULATION_MODEL_ROUTE,
-    WORKBENCH_MODEL_ROUTE,
 } from "@convex/integrations/modelRouting";
 import inputProfilesArtifact from "@convex/integrations/piInputProfiles.json";
 import { piToolMetadata } from "@convex/integrations/piMission";
@@ -57,6 +56,7 @@ import {
 import { v } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
+import { WORKBENCH_MODEL_ROUTE } from "@/__tests__/setup/model-configuration";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 
 afterEach(() => {

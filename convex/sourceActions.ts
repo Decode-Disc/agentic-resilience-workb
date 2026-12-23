@@ -19,12 +19,13 @@ import { PUBLIC_READER_USER_AGENT } from "./domain/publicReaderIdentity";
 import { validatePublicSourceUrl } from "./domain/publicSourceUrl";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
 import type { ObserveProviderDispatch } from "./domain/sourcePreparationAuthority";
+import { readBoundedBody } from "./integrations/boundedBody";
 import {
-    SOURCE_CANDIDATE_LIMIT,
     MANUAL_SOURCE_MAX_REDIRECTS as MAX_REDIRECTS,
     MANUAL_SOURCE_METADATA_MAX_BYTES as MAX_RESPONSE_BYTES,
     MANUAL_SOURCE_PREPARATION_TTL_MS as PREPARATION_TTL_MS,
     MANUAL_SOURCE_METADATA_TIMEOUT_MS as REQUEST_TIMEOUT_MS,
+    SOURCE_CANDIDATE_LIMIT,
 } from "./resourcePolicy";
 
 const manualSourceTargetValidator = v.union(
@@ -94,38 +95,6 @@ type ManualSourceResult =
           canonicalUrl: string;
           title: string;
       };
-
-async function readBoundedText(response: Response): Promise<string> {
-    const declaredLength = Number(response.headers.get("content-length"));
-    if (
-        Number.isFinite(declaredLength) &&
-        declaredLength > MAX_RESPONSE_BYTES
-    ) {
-        throw manualSourceIntakeError("response_too_large", { field: "url" });
-    }
-    if (!response.body) {
-        return "";
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let text = "";
-    while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-            break;
-        }
-        bytes += value.byteLength;
-        if (bytes > MAX_RESPONSE_BYTES) {
-            await reader.cancel();
-            throw manualSourceIntakeError("response_too_large", {
-                field: "url",
-            });
-        }
-        text += decoder.decode(value, { stream: true });
-    }
-    return `${text}${decoder.decode()}`;
-}
 
 export async function inspectPublicSourceMetadata(
     rawUrl: string,
@@ -225,7 +194,13 @@ export async function inspectPublicSourceMetadata(
                     new URL(validated.canonicalUrl).hostname,
             };
         }
-        const body = await readBoundedText(response);
+        const read = await readBoundedBody(response, MAX_RESPONSE_BYTES);
+        if (read.kind === "too_large") {
+            throw manualSourceIntakeError("response_too_large", {
+                field: "url",
+            });
+        }
+        const body = read.kind === "text" ? read.text : "";
         const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1];
         return {
             canonicalUrl: validated.canonicalUrl,

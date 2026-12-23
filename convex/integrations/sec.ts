@@ -20,6 +20,7 @@ import {
 } from "@convex/resourcePolicy";
 import { ConvexError } from "convex/values";
 import Fuse from "fuse.js";
+import { readBoundedBody } from "./boundedBody";
 
 type SecDispatchOutcome =
     | Parameters<ObserveProviderDispatch>[0]
@@ -572,52 +573,16 @@ export function parseSubmissionsFile(
 async function readSecBody(
     response: Response,
     maxBytes: number,
-    signal: AbortSignal,
     aborted: Promise<never>,
 ): Promise<string> {
-    const declared = Number(response.headers.get("content-length"));
-    if (declared > maxBytes) {
-        await response.body?.cancel();
+    const body = await readBoundedBody(response, maxBytes, aborted);
+    if (body.kind === "too_large")
         throw new Error(
-            `Document exceeds declared limit of ${maxBytes} bytes (got ${declared})`,
+            body.declaredBytes === undefined
+                ? `Document exceeds limit of ${maxBytes} bytes during streaming`
+                : `Document exceeds declared limit of ${maxBytes} bytes (got ${body.declaredBytes})`,
         );
-    }
-    if (!response.body) return "";
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    try {
-        while (true) {
-            const { done, value } = await Promise.race([
-                reader.read(),
-                aborted,
-            ]);
-            if (done) break;
-            totalBytes += value.byteLength;
-            if (totalBytes > maxBytes) {
-                await reader.cancel();
-                throw new Error(
-                    `Document exceeds limit of ${maxBytes} bytes during streaming`,
-                );
-            }
-            chunks.push(value);
-        }
-    } finally {
-        if (signal.aborted) void reader.cancel(signal.reason).catch(() => {});
-        reader.releaseLock();
-    }
-    const merged = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    const text = new TextDecoder().decode(merged);
-    if (new TextEncoder().encode(text).byteLength > maxBytes)
-        throw new Error(
-            `Document exceeds limit of ${maxBytes} bytes after decoding`,
-        );
-    return text;
+    return body.kind === "text" ? body.text : "";
 }
 
 /**
@@ -722,7 +687,7 @@ export function createSecCompanyResolver(
                 }
                 result = {
                     value: decode(
-                        await readSecBody(response, maxBytes, signal, aborted),
+                        await readSecBody(response, maxBytes, aborted),
                     ),
                 };
             } catch (error) {

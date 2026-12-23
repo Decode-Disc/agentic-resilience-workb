@@ -26,6 +26,7 @@ import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { type ActionCtx, action, internalAction } from "./_generated/server";
+import { readBoundedBody } from "./integrations/boundedBody";
 import {
     INITIAL_MODEL_CATALOG,
     NATIVE_PROFILE_CATALOG,
@@ -59,29 +60,14 @@ async function readMetadata(
         ]),
         headers: { accept: "application/json" },
     });
-    if (!response.ok || !response.body) throw new Error("catalog_unavailable");
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    try {
-        while (true) {
-            const next = await reader.read();
-            if (next.done) break;
-            bytes += next.value.byteLength;
-            if (bytes > MODEL_CATALOG_MAX_RESPONSE_BYTES)
-                throw new Error("catalog_capacity");
-            chunks.push(next.value);
-        }
-    } finally {
-        await reader.cancel();
-    }
-    const body = new Uint8Array(bytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-        body.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder().decode(body));
+    if (!response.ok) throw new Error("catalog_unavailable");
+    const body = await readBoundedBody(
+        response,
+        MODEL_CATALOG_MAX_RESPONSE_BYTES,
+    );
+    if (body.kind === "too_large") throw new Error("catalog_capacity");
+    if (body.kind === "missing") throw new Error("catalog_unavailable");
+    return JSON.parse(body.text);
 }
 function object(value: unknown): Record<string, unknown> {
     if (!value || typeof value !== "object" || Array.isArray(value))
