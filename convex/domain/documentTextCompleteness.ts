@@ -2,8 +2,17 @@ import { MIN_CUT_TEXT_LAST_LINE_CHARACTERS } from "@convex/resourcePolicy";
 
 /** Sentence and clause enders, including their full-width CJK forms. */
 const SENTENCE_END = /[.!?…:;。！？：；]/u;
+/** Enders that close a whole sentence; a colon or semicolon does not. */
+const WHOLE_SENTENCE_END = /[.!?…。！？]/u;
 /** Closing quotes, brackets and trailing Markdown emphasis that may follow an ender. */
 const CLOSING = /["'”’»)\]｝」』】〉》_*~]/u;
+
+/** Whether a text ends on a full sentence, past any closing quotes or brackets. */
+export function endsSentence(text: string): boolean {
+    let end = text.trimEnd();
+    while (CLOSING.test(end.slice(-1))) end = end.slice(0, -1);
+    return WHOLE_SENTENCE_END.test(end.slice(-1));
+}
 
 function lastNonEmptyLine(text: string) {
     const lines = text.split(/\r\n|\r|\n/u);

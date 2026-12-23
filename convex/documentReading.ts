@@ -817,6 +817,9 @@ function htmlPageReading(
     },
 ): DocumentReading {
     const webPage = readWebPage(html);
+    // A page without its article is a failed read, so the next reader is tried.
+    if (webPage.articleText === "absent")
+        throw executionError("source_read_unavailable");
     return {
         url,
         title: webPage.title,
@@ -827,11 +830,14 @@ function htmlPageReading(
             channel === "direct"
                 ? PINNED_PUBLIC_RETRIEVAL_VERSION
                 : FIRECRAWL_RETRIEVAL_VERSION,
-        representationCompleteness: webPageRepresentationCompleteness(
-            webPage.text,
-            channel,
-            options.reportedPartial,
-        ),
+        representationCompleteness:
+            webPage.articleText === "withheld"
+                ? "partial"
+                : webPageRepresentationCompleteness(
+                      webPage.text,
+                      channel,
+                      options.reportedPartial,
+                  ),
         observedDestinations: extractObservedDestinations(html, url),
         pageDeclarations: {
             pageExamined: webPage.pageExamined,

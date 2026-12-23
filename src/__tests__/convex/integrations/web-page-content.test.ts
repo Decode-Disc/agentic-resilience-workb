@@ -838,3 +838,144 @@ describe("readWebPage headline and byline", () => {
         expect(result.title).toBe(headline);
     });
 });
+
+const headline = "Harbour works resume";
+const opening =
+    "The port authority said dredging resumed this week after a pause, and the first berth is due to reopen before spring.";
+const cardSummary =
+    "Orchard growers in the eastern valley reported an early harvest this season, with yields higher than last year, after a mild winter, a dry spring, and steady irrigation from the new reservoir, while cooperatives prepared extra cold storage, hired seasonal pickers, and renegotiated transport contracts with regional hauliers ahead of the peak.";
+const card = `<div><a href="https://news.example/other"><div>Orchards report an early harvest</div><div>${cardSummary}</div><div>Example Gazette</div></a></div>`;
+const signUp = `<form><p>Create a free account to continue reading.</p><label>Email <input type="email"></label><button>Sign up</button></form>`;
+
+function newsArticle(declared: Record<string, unknown>): string {
+    return jsonLdScript({
+        "@type": "NewsArticle",
+        headline,
+        ...declared,
+    });
+}
+
+const restricted = {
+    "@type": "WebPageElement",
+    isAccessibleForFree: "False",
+    cssSelector: ".paywall",
+};
+
+function wallPage(body: string, declared: Record<string, unknown>): string {
+    return htmlPage(
+        `<main>${article(`<h1>${headline}</h1>${body}`)}${signUp}<div class="related">${card.repeat(3)}</div></main>`,
+        newsArticle(declared),
+    );
+}
+
+const locked = { isAccessibleForFree: "False", hasPart: restricted };
+
+describe("readWebPage article text", () => {
+    test("keeps the opening of a registration wall, not a recommendation card", () => {
+        const result = readWebPage(wallPage(`<p>${opening}</p>`, locked));
+
+        expect(result.text).toBe(`# ${headline}\n\n${opening}`);
+        expect(result.articleText).toBe("withheld");
+    });
+
+    test("reports an absent article instead of taking a recommendation card", () => {
+        const result = readWebPage(wallPage("", locked));
+
+        expect(result.text).not.toContain("Orchard");
+        expect(result.text).not.toContain("Create a free account");
+        expect(result.articleText).toBe("absent");
+    });
+
+    const full = `<p>${opening}</p><div class="paywall"><p>The second berth will follow in summer, officials added.</p></div>`;
+    test.each([
+        ["the restricted section is in the text", full, locked, "present"],
+        [
+            "the restricted section is listed in an array",
+            full,
+            {
+                isAccessibleForFree: false,
+                hasPart: [{ isAccessibleForFree: true }, restricted],
+            },
+            "present",
+        ],
+        [
+            "the restricted section holds only a heading and a label",
+            `<p>${opening}</p><div class="paywall"><h2>Read more.</h2><p>Subscribers only:</p></div>`,
+            locked,
+            "withheld",
+        ],
+        [
+            "a boolean false names no restricted section",
+            full,
+            { isAccessibleForFree: false },
+            "withheld",
+        ],
+        [
+            "the schema.org False address names no restricted section",
+            full,
+            { isAccessibleForFree: "https://schema.org/False" },
+            "withheld",
+        ],
+        [
+            "the restricted selector is invalid",
+            full,
+            {
+                isAccessibleForFree: "false",
+                hasPart: { ...restricted, cssSelector: "[[" },
+            },
+            "withheld",
+        ],
+        [
+            "the article is declared free",
+            full,
+            { isAccessibleForFree: "True" },
+            "present",
+        ],
+    ] as const)("%s", (_label, body, declared, expected) => {
+        expect(readWebPage(wallPage(body, declared)).articleText).toBe(
+            expected,
+        );
+    });
+
+    test.each([
+        [
+            "a one-sentence press release declared as an article",
+            htmlPage(
+                article(`<h1>${headline}</h1><p>${opening}</p>`),
+                newsArticle({}),
+            ),
+            "present",
+        ],
+        [
+            "an article whose content is a table",
+            htmlPage(
+                article(
+                    `<h1>${headline}</h1><table><tr><th>Berth</th><th>Reopens</th></tr><tr><td>North</td><td>March</td></tr></table>`,
+                ),
+                newsArticle({}),
+            ),
+            "present",
+        ],
+        [
+            "a list page that declares no article",
+            htmlPage(
+                "<main><h1>Latest</h1><ul><li>Harbour works resume</li><li>Orchards report early</li></ul></main>",
+                jsonLdScript({
+                    "@type": "ItemList",
+                    itemListElement: [{ "@type": "NewsArticle" }],
+                }),
+            ),
+            "present",
+        ],
+        [
+            "an og:type article without a sentence",
+            htmlPage(
+                article(`<h1>${headline}</h1><p>Published:</p>`),
+                '<meta property="og:type" content="article">',
+            ),
+            "absent",
+        ],
+    ] as const)("reads %s", (_label, html, expected) => {
+        expect(readWebPage(html).articleText).toBe(expected);
+    });
+});
