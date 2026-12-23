@@ -91,7 +91,6 @@ import {
     sessionForMission,
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
-import { deleteOperationObservationBatch } from "./retainedText";
 import { missionDocument } from "./tableValidators";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
@@ -121,7 +120,7 @@ export async function hasOutstandingOperations(
     return false;
 }
 
-/** Remove dossier-owned observations before the request that names them. */
+/** Remove one bounded page of dossier-owned operation requests. */
 export async function purgeDossierOperationBatch(
     ctx: MutationCtx,
     runId: Id<"researchRuns">,
@@ -135,16 +134,7 @@ export async function purgeDossierOperationBatch(
             numItems: limit,
             maximumBytesRead: DOSSIER_PURGE_PARENT_SCAN_BYTES,
         });
-    for (const request of requests) {
-        const drained = await deleteOperationObservationBatch(
-            ctx,
-            request._id,
-            limit,
-        );
-        if (drained === false) return true;
-        await ctx.db.delete(request._id);
-        if (drained) return true;
-    }
+    for (const request of requests) await ctx.db.delete(request._id);
     return !isDone;
 }
 

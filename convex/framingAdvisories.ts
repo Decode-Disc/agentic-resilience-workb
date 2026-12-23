@@ -36,7 +36,6 @@ export const competingSearchResultAdvisory = internalQuery({
         const code = "unread_competing_search_results";
         for (const kind of [
             "search_public_context",
-            "read_public_context",
             "acquire_document",
             "read_in_context",
             "adjust_framing",

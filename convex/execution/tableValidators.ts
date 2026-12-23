@@ -1,7 +1,3 @@
-import {
-    dateEvidenceValidator,
-    documentDatesValidator,
-} from "@convex/domain/documentDates";
 import { framingCitationPolicy } from "@convex/domain/framingContracts";
 import {
     preparationModelLimitsValidator,
@@ -213,8 +209,6 @@ export const executionTables = {
         .index("by_lease_until", ["leaseUntil"]),
     retainedTexts: defineTable({
         key: v.string(),
-        documentDates: v.optional(documentDatesValidator),
-        observedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         stream: v.optional(
             v.object({
                 sealed: v.boolean(),

@@ -586,18 +586,13 @@ const phaseInstructions = new Set<string>([
     sourceRequestGuidance,
 ]);
 
-function framingContractCorrections(
-    conditionalExample: string,
-    citedReadings = "readIds",
-) {
-    return [
-        "The initial reply requires a saved program with a nonblank scope and framed questions. If an event remains unresolved, save an open provisional program before clarifying it. Preserve explicit analyst instructions and edits.",
-        "An activityExcerpt must be copied verbatim from the active analyst request and appear verbatim in content.scope. On an initial open write, supply that verbatim activityExcerpt rather than omitting the anchor. Use the refusal's field and expected correction; do not replace the analyst's words with a paraphrase when satisfying that anchor.",
-        `A conditional question distinguishes a possible event or interpretation of the request from the economic effect to investigate. ${conditionalExample}Do not make the hypothesized condition the answer to the question itself. Use an analyst basis only for an event explicitly named in that verbatim excerpt, never for an event found only in search results. A condition hypothesis citing ${citedReadings} may state only actors, dates and mechanisms present in those adopted passages. Keep questions common to all plausible events unconditional; attach conditions only to event-specific inquiries. An authentic passage identifier proves provenance, not relevance.`,
-        "Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search results show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.",
-        "Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.",
-    ] as const;
-}
+const framingContractCorrections = [
+    "The initial reply requires a saved program with a nonblank scope and framed questions. If an event remains unresolved, save an open provisional program before clarifying it. Preserve explicit analyst instructions and edits.",
+    "An activityExcerpt must be copied verbatim from the active analyst request and appear verbatim in content.scope. On an initial open write, supply that verbatim activityExcerpt rather than omitting the anchor. Use the refusal's field and expected correction; do not replace the analyst's words with a paraphrase when satisfying that anchor.",
+    "A conditional question distinguishes a possible event or interpretation of the request from the economic effect to investigate. Do not make the hypothesized condition the answer to the question itself. Use an analyst basis only for an event explicitly named in that verbatim excerpt, never for an event found only in search results. A condition hypothesis citing displayed passage references may state only actors, dates and mechanisms present in those adopted passages. Keep questions common to all plausible events unconditional; attach conditions only to event-specific inquiries. An authentic passage identifier proves provenance, not relevance.",
+    "Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search results show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.",
+    "Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.",
+] as const;
 
 const unconditionalStartAuthority =
     "Only the analyst can click Start research.";
@@ -664,10 +659,7 @@ function framingMethodText(): string {
             replaceRetained(
                 [
                     "Consult workbench-framing for the documentary method. Interpret each analyst message as of receivedAt and follow domain.coverageGuidance. The current reply's citation contract is in domain.framingCitationPolicy. Start research requires the analyst's explicit decision.",
-                    ...framingContractCorrections(
-                        "",
-                        "displayed passage references",
-                    ),
+                    ...framingContractCorrections,
                     ...framingAttributionMethod,
                 ].join("\n"),
                 unconditionalStartDecision,
@@ -676,7 +668,7 @@ function framingMethodText(): string {
             framingAttributionMethod.join("\n"),
             uncertaintyMethod,
         ),
-        framingContractCorrections("", "displayed passage references")[2],
+        framingContractCorrections[2],
         "Keep evidence for each candidate event separate from the analyst's intent.",
     );
     return replaceRetained(

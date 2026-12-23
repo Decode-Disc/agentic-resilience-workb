@@ -343,10 +343,7 @@ test("a documentary read after an unresolved save requires one private chronolog
     // Replay an adopted reading whose wall clock precedes the write but whose journal sequence follows it.
     const addReading = (
         ordinal: number,
-        kind:
-            | "read_public_context"
-            | "acquire_document"
-            | "read_in_context" = "read_public_context",
+        kind: "acquire_document" | "read_in_context" = "acquire_document",
     ) =>
         f.t.run(async (ctx) => {
             const write = await ctx.db.get(id);
@@ -359,49 +356,28 @@ test("a documentary read after an unresolved save requires one private chronolog
             const archived = savedEvidence.operations.find(
                 (op) => op.input.kind === kind,
             );
+            assert(archived?.input.reference && archived.outcome.valueJson);
             assert(write.effect?.pin.kind === "framing_revision");
             const read = await ctx.db.insert("agentOperationRequests", {
                 ...row,
                 logicalKey: `post-save-read-${ordinal}`,
-                ...(kind === "read_public_context"
-                    ? {}
-                    : {
-                          pin: {
-                              kind: "documentary_v1" as const,
-                              scope: {
-                                  kind: "framing" as const,
-                                  cause: {
-                                      messageId: message._id,
-                                      instructionVersion:
-                                          write.instructionVersion ?? 0,
-                                  },
-                                  revisionId: write.effect.pin.revisionId,
-                              },
-                              target: {
-                                  kind: "acquisition" as const,
-                                  canonicalUrl: url,
-                                  requestInputHash: "f".repeat(64),
-                              },
-                          },
-                      }),
-                input:
-                    kind === "acquire_document"
-                        ? {
-                              kind,
-                              reference:
-                                  archived?.input.reference ?? "reference",
-                          }
-                        : kind === "read_in_context"
-                          ? {
-                                kind,
-                                reference:
-                                    archived?.input.reference ?? "reference",
-                            }
-                          : {
-                                kind: "read_public_context",
-                                messageId: message._id,
-                                target: { kind: "supplied", url },
-                            },
+                pin: {
+                    kind: "documentary_v1" as const,
+                    scope: {
+                        kind: "framing" as const,
+                        cause: {
+                            messageId: message._id,
+                            instructionVersion: write.instructionVersion ?? 0,
+                        },
+                        revisionId: write.effect.pin.revisionId,
+                    },
+                    target: {
+                        kind: "acquisition" as const,
+                        canonicalUrl: url,
+                        requestInputHash: "f".repeat(64),
+                    },
+                },
+                input: { kind, reference: archived.input.reference },
                 completedAt: 1,
             });
             const { _id: eventId, _creationTime: creation, ...event } = cause;
@@ -415,17 +391,14 @@ test("a documentary read after an unresolved save requires one private chronolog
                 adoptedAt: 1,
                 outcome: {
                     kind: "success",
+                    // The first reading covers its own document, so later ones change the chronology.
                     valueJson:
-                        archived?.outcome.valueJson ??
-                        JSON.stringify({
-                            readId: read,
-                            status: "observed",
-                            reference: {
-                                url,
-                                publisher: "Issuer",
-                                excerpt: "Release",
-                            },
-                        }),
+                        ordinal === 1
+                            ? JSON.stringify({
+                                  ...JSON.parse(archived.outcome.valueJson),
+                                  canonicalUrl: url,
+                              })
+                            : archived.outcome.valueJson,
                 },
             });
         });

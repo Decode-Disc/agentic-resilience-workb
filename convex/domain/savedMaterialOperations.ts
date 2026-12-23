@@ -90,12 +90,6 @@ const documentaryReferenceValidator = v.union(
     }),
     v.object({
         version: v.literal(2),
-        issuer: v.literal("retained_document"),
-        rootOperationId: v.id("agentOperationRequests"),
-        conversationCause: v.optional(documentaryCause),
-    }),
-    v.object({
-        version: v.literal(2),
         issuer: v.literal("analyst_url"),
         messageId: v.id("agentMessageDeliveries"),
         url: v.string(),
@@ -167,12 +161,6 @@ export const documentaryPin = v.object({
             requestInputHash: v.string(),
         }),
         sourceMaterialReferenceValidator.extend({ kind: v.literal("capture") }),
-        v.object({
-            kind: v.literal("retained_document"),
-            rootOperationId: v.id("agentOperationRequests"),
-            canonicalUrl: v.string(),
-            contentHash: v.string(),
-        }),
     ),
 });
 

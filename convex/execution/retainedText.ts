@@ -5,7 +5,6 @@ import {
     completeCharacterBoundary,
     sha256CheckpointHex,
     sha256Hex,
-    stableStringify,
 } from "@convex/domain/hashing";
 import {
     CONVEX_MAX_ARRAY_VALUES,
@@ -13,7 +12,7 @@ import {
     TEXT_FRAGMENT_CHARACTERS,
 } from "@convex/resourcePolicy";
 import type { PaginationOptions } from "convex/server";
-import { getDocumentSize, type Infer, v } from "convex/values";
+import { getDocumentSize, v } from "convex/values";
 import { executionError } from "./errors";
 export const textManifestValidator = v.object({
     contentHash: v.string(),
@@ -494,100 +493,6 @@ export async function retainedTextRange(
     return parts.join("");
 }
 
-function operationObservationKey(requestId: Id<"agentOperationRequests">) {
-    return `operation:${requestId}:observation`;
-}
-
-function operationObservation(
-    ctx: QueryCtx,
-    requestId: Id<"agentOperationRequests">,
-) {
-    return ctx.db
-        .query("retainedTexts")
-        .withIndex("by_key", (q) =>
-            q.eq("key", operationObservationKey(requestId)),
-        )
-        .unique();
-}
-
-/** Resolve the immutable retained representation without loading its fragments. */
-export async function operationObservationManifest(
-    ctx: QueryCtx,
-    requestId: Id<"agentOperationRequests">,
-) {
-    const stored = await operationObservation(ctx, requestId);
-    return stored ? completeRetainedText(ctx, stored._id) : null;
-}
-
-/** The operation executor supplies writer authority; this owner retains its immutable observation representation. */
-export async function stageOperationObservation(
-    ctx: MutationCtx,
-    requestId: Id<"agentOperationRequests">,
-    fragment: Infer<typeof textFragmentValidator>,
-    dates?: Pick<
-        Doc<"retainedTexts">,
-        "documentDates" | "observedDateEvidence"
-    >,
-) {
-    const textId = await stageRetainedText(
-        ctx,
-        operationObservationKey(requestId),
-        fragment,
-    );
-    if (!dates?.documentDates) return;
-    const text = await completeRetainedText(ctx, textId);
-    if (text.documentDates) {
-        if (
-            stableStringify(text.documentDates) !==
-                stableStringify(dates.documentDates) ||
-            stableStringify(text.observedDateEvidence) !==
-                stableStringify(dates.observedDateEvidence)
-        )
-            throw executionError("retained_text_conflict");
-        return;
-    }
-    requireManifestCapacity({ ...text, ...dates });
-    await ctx.db.patch(textId, dates);
-}
-
-/** Reads only the requested observation range and verifies its retained identity without exposing storage layout. */
-export async function operationObservationRange(
-    ctx: QueryCtx,
-    requestId: Id<"agentOperationRequests">,
-    start: number,
-    length: number,
-    expectedHash?: string,
-) {
-    const text = await operationObservationManifest(ctx, requestId);
-    if (!text) return null;
-    if (expectedHash !== undefined && expectedHash !== text.contentHash)
-        throw executionError("retained_text_invalid");
-    return {
-        contentHash: text.contentHash,
-        characters: text.characters,
-        content: await retainedTextRange(ctx, text, start, length),
-    };
-}
-
-/** Exposes a single verified observation fragment, preserving its original UTF-16 boundaries. */
-export async function operationObservationFragment(
-    ctx: QueryCtx,
-    requestId: Id<"agentOperationRequests">,
-    index: number,
-    expectedHash: string,
-) {
-    const manifest = await operationObservationManifest(ctx, requestId);
-    if (
-        !manifest ||
-        manifest.contentHash !== expectedHash ||
-        !Number.isSafeInteger(index) ||
-        index < 0 ||
-        index >= manifest.fragmentHashes.length
-    )
-        throw executionError("retained_text_invalid");
-    return retainedTextFragment(ctx, manifest, index);
-}
-
 async function diagnosticFragment(
     ctx: QueryCtx,
     textId: Id<"retainedTexts">,
@@ -647,21 +552,4 @@ export async function deleteRetainedTextBatch(
     if (fragments.length) return false;
     await ctx.db.delete(textId);
     return true;
-}
-
-/** Report whether the request had text and whether its final fragment batch was drained. */
-export async function deleteOperationObservationBatch(
-    ctx: MutationCtx,
-    requestId: Id<"agentOperationRequests">,
-    batchSize: number,
-) {
-    const text = await operationObservation(ctx, requestId);
-    return text
-        ? deleteRetainedTextBatch(
-              ctx,
-              text._id,
-              operationObservationKey(requestId),
-              batchSize,
-          )
-        : undefined;
 }

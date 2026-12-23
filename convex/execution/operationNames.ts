@@ -19,8 +19,6 @@ export const ADJUST_FRAMING = "adjust_framing" as const;
 export const CONTROL_RESEARCH = "control_research" as const;
 export const REQUEST_APPROVAL = "request_approval" as const;
 export const TRANSMIT_SOURCE_REQUEST = "transmit_source_request" as const;
-export const VERIFY_PUBLIC_CONTEXT = "verify_public_context" as const;
-export const READ_PUBLIC_CONTEXT = "read_public_context" as const;
 export const SEARCH_PUBLIC_CONTEXT = "search_public_context" as const;
 export const DISCOVER_SOURCES_FOR_NEED = "discover_sources_for_need" as const;
 export const SUBMIT_DOCUMENTARY_QUALIFICATION =
@@ -46,8 +44,6 @@ const OPERATION_NAME_VALUES = [
     CONTROL_RESEARCH,
     REQUEST_APPROVAL,
     TRANSMIT_SOURCE_REQUEST,
-    VERIFY_PUBLIC_CONTEXT,
-    READ_PUBLIC_CONTEXT,
     SEARCH_PUBLIC_CONTEXT,
     DISCOVER_SOURCES_FOR_NEED,
     SUBMIT_DOCUMENTARY_QUALIFICATION,

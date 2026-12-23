@@ -247,14 +247,9 @@ export function admittedDocumentaryReading(
     if (!parsed?.success) throw executionError("documentary_quote_invalid");
     const result = parsed.data;
     const matchesPin =
-        pin.target.kind === "capture"
-            ? pin.target.sourceId === result.sourceId &&
-              pin.target.captureId === result.captureId &&
-              pin.target.contentHash === result.contentHash
-            : pin.target.kind === "retained_document" &&
-              "canonicalUrl" in result &&
-              pin.target.canonicalUrl === result.canonicalUrl &&
-              pin.target.contentHash === result.contentHash;
+        pin.target.sourceId === result.sourceId &&
+        pin.target.captureId === result.captureId &&
+        pin.target.contentHash === result.contentHash;
     if (!data.captureIds.includes(result.captureId)) return null;
     if (!matchesPin) throw executionError("documentary_quote_invalid");
     return {

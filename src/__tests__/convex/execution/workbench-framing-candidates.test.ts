@@ -347,18 +347,17 @@ test("a steered choice supersedes an older message's event authority and links t
         missionId: turn.missionId,
         expectedGeneration: 1,
         cause: "selection-url",
-        input: {
-            kind: "read_public_context",
-            messageId: choiceMessage._id,
-            target: { kind: "supplied", url },
-        },
+        input: { kind: "acquire_document", reference: url },
     });
     expect(
         await dispatchFixtureOperation(t, {
             requestId: read,
             expectedGeneration: 1,
         }),
-    ).toMatchObject({ kind: "refused", code: "operation_not_allowed" });
+    ).toMatchObject({
+        kind: "refused",
+        code: "source_reference_not_observed",
+    });
     const clarify = async (
         message: typeof choiceMessage,
         restore = false,

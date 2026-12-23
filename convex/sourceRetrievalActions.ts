@@ -639,7 +639,7 @@ export async function readVerifiedCaptureText(
     ctx: ActionCtx,
     capture: Pick<
         Doc<"sourceCaptures">,
-        "storageId" | "byteCount" | "contentHash" | "retainedImport"
+        "storageId" | "byteCount" | "contentHash"
     >,
 ): Promise<
     | {
@@ -658,11 +658,7 @@ export async function readVerifiedCaptureText(
         : null;
     if (!blob || blob.size > MAX_NORMALIZED_ARTIFACT_BYTES)
         return { status: "unavailable", reason: "capture_unavailable" };
-    const text = capture.retainedImport
-        ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(
-              await blob.arrayBuffer(),
-          )
-        : await blob.text();
+    const text = await blob.text();
     const contentHash = createHash("sha256").update(text).digest("hex");
     if (contentHash !== capture.contentHash)
         return { status: "unavailable", reason: "capture_corrupt" };

@@ -1165,7 +1165,6 @@ export const documentaryCaptureForOperation = internalQuery({
     async handler(ctx, args) {
         const { capture, corpusRevisionId, extent, input, pin } =
             await requireDocumentaryMaterialRequest(ctx, args);
-        if (!capture) throw sourcePreparationError("capture_unavailable");
         const state = await readCaptureIndexState(
             ctx.db,
             {
@@ -1191,7 +1190,6 @@ export const putDocumentaryBatch = internalMutation({
     returns: v.number(),
     async handler(ctx, args) {
         const { capture } = await requireDocumentaryMaterialRequest(ctx, args);
-        if (!capture) throw sourcePreparationError("capture_unavailable");
         return putCaptureBatch(
             ctx,
             capture,
@@ -1206,7 +1204,6 @@ export const publishDocumentaryIndex = internalMutation({
     returns: v.null(),
     async handler(ctx, args) {
         const { capture } = await requireDocumentaryMaterialRequest(ctx, args);
-        if (!capture) throw sourcePreparationError("capture_unavailable");
         return publishCaptureIndex(
             ctx,
             capture,
@@ -1221,7 +1218,6 @@ export const searchDocumentaryCapture = internalQuery({
     async handler(ctx, args) {
         const { capture, corpusRevisionId, input } =
             await requireDocumentaryMaterialRequest(ctx, args);
-        if (!capture) throw sourcePreparationError("capture_unavailable");
         if (input.kind !== "search_available_material")
             throw sourcePreparationError("retrieval_query_invalid");
         const state = await readCaptureIndexState(

@@ -7,15 +7,9 @@ import {
     executionFailureIssues,
     persistedExecutionError,
 } from "@convex/execution/errors";
-import {
-    READ_IN_CONTEXT,
-    READ_PUBLIC_CONTEXT,
-    VERIFY_PUBLIC_CONTEXT,
-} from "@convex/execution/operationNames";
+import { READ_IN_CONTEXT } from "@convex/execution/operationNames";
 import type { Infer } from "convex/values";
-import { validate } from "convex-helpers/validators";
 import { documentDatesAtUrl, unambiguousDocumentTime } from "./documentDates";
-import { provisionalOpenEvent } from "./framingBasisContracts";
 import {
     candidateQuestionLabel,
     isCandidateOpenEvent,
@@ -32,7 +26,7 @@ import type {
     uncertainOpenInput,
     unresolvedEventInput,
 } from "./framingContracts";
-import { adoptedDocumentaryBasis, framingWriteState } from "./framingContracts";
+import { framingWriteState } from "./framingContracts";
 import {
     displayedDocumentaryPassage,
     resolveDocumentaryPinCapture,
@@ -41,11 +35,7 @@ import { containsDocumentaryReference } from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
 import { hasSourcesLibrary } from "./sourcePreparationAuthority";
 import { findCaptureIndex, shownDatesValid } from "./sourceRetrievalPolicy";
-import {
-    framingObservationRefusal,
-    observedPublicContext,
-    observedPublicRead,
-} from "./workbenchContracts";
+import { framingObservationRefusal } from "./workbenchContracts";
 
 /** Public references belong to the saved basis, outside analyst-facing framing text. */
 export function framingDocumentaryFieldIssues(
@@ -86,18 +76,6 @@ export function savedFramingReceipt(
     revision: Pick<Doc<"framingRevisions">, "eventBasis" | "revision">,
 ): Infer<typeof framingWriteReceipt> {
     const basis = revision.eventBasis;
-    const references = (
-        citation:
-            | ReadingAssociation
-            | Pick<Infer<typeof adoptedDocumentaryBasis>, "references">,
-    ) => {
-        if ("references" in citation) return [...new Set(citation.references)];
-        if ("readIds" in citation) return [...new Set(citation.readIds)];
-        return [...new Set(citation.referenceIndexes)].map((index) => ({
-            lookupRequestId: citation.lookupRequestId,
-            index,
-        }));
-    };
     if (isCandidateOpenEvent(basis))
         return {
             revision: revision.revision,
@@ -114,7 +92,8 @@ export function savedFramingReceipt(
         revision: revision.revision,
         eventBasis: basis?.kind ?? "unspecified",
         publicCitations: {
-            event: basis?.kind === "public" ? references(basis) : [],
+            event:
+                basis?.kind === "public" ? [...new Set(basis.references)] : [],
             conditions:
                 basis?.kind === "open"
                     ? (basis.conditions ?? []).flatMap(
@@ -123,7 +102,9 @@ export function savedFramingReceipt(
                                   ? [
                                         {
                                             questionId,
-                                            references: references(basis),
+                                            references: [
+                                                ...new Set(basis.references),
+                                            ],
                                         },
                                     ]
                                   : [],
@@ -133,13 +114,6 @@ export function savedFramingReceipt(
     };
 }
 
-type LegacyPublicBasis = Exclude<PublicBasis, { references: unknown }>;
-type ReadingAssociation =
-    | Pick<Extract<PublicBasis, { readIds: unknown }>, "readIds">
-    | Pick<
-          Exclude<LegacyPublicBasis, { readIds: unknown }>,
-          "lookupRequestId" | "referenceIndexes"
-      >;
 type FramingWriteAuthority = {
     current: Doc<"framingRevisions">;
     mission: Doc<"agentMissions">;
@@ -277,121 +251,18 @@ async function requireFreshDocumentaryReferences(
     return associations;
 }
 
-async function publicBasisReadings(ctx: QueryCtx, basis: ReadingAssociation) {
-    if ("readIds" in basis) {
-        const requests = await Promise.all(
-            basis.readIds.map((id) => ctx.db.get(id)),
-        );
-        const results = requests.map(observedPublicRead);
-        return {
-            requests,
-            references: results.map((result) =>
-                result?.reference
-                    ? {
-                          ...result.reference,
-                          ...(result.replayCorpusHash
-                              ? { replayCorpusHash: result.replayCorpusHash }
-                              : {}),
-                      }
-                    : undefined,
-            ),
-            valid: results.every(Boolean),
-        };
-    }
-    const request = await ctx.db.get(basis.lookupRequestId);
-    const result = observedPublicContext(request);
-    return {
-        requests: [request],
-        references: basis.referenceIndexes.map(
-            (index) => result?.references[index],
-        ),
-        valid: !!result,
-    };
-}
-
 /** Rehydrates exact adopted passages without reacquisition or current-turn authority for historical associations. */
 export async function framingPublicReferences(
     ctx: QueryCtx,
-    basis: PublicBasis,
+    { references }: Pick<PublicBasis, "references">,
 ) {
-    if ("references" in basis) {
-        const passages = await Promise.all(
-            basis.references.map(async (reference) => {
-                const passage = await displayedDocumentaryPassage(
-                    ctx,
-                    reference,
-                );
-                return passage
-                    ? documentaryAssociation(reference, passage)
-                    : null;
-            }),
-        );
-        return passages.filter((passage) => passage !== null);
-    }
-    const readings = await publicBasisReadings(ctx, basis);
-    return readings.references.flatMap((reference) =>
-        reference ? [reference] : [],
+    const passages = await Promise.all(
+        references.map(async (reference) => {
+            const passage = await displayedDocumentaryPassage(ctx, reference);
+            return passage ? documentaryAssociation(reference, passage) : null;
+        }),
     );
-}
-
-async function requireFreshReadings(
-    ctx: QueryCtx,
-    args: FramingWriteAuthority,
-    basis: ReadingAssociation,
-) {
-    const { request, messageId } = args;
-    const directed = "readIds" in basis;
-    const readings = await publicBasisReadings(ctx, basis);
-    const authorityRefusal = readings.requests
-        .map((reading) =>
-            framingObservationRefusal(reading, { ...request, messageId }),
-        )
-        .find((refusal) => refusal !== undefined);
-    if (
-        !readings.valid ||
-        authorityRefusal ||
-        readings.requests.some(
-            (reading) =>
-                !reading ||
-                reading.input.kind !==
-                    (directed ? READ_PUBLIC_CONTEXT : VERIFY_PUBLIC_CONTEXT),
-        )
-    )
-        throw executionError(
-            authorityRefusal === "framing_observation_stale"
-                ? authorityRefusal
-                : "framing_public_lookup_invalid",
-            [
-                {
-                    path: directed
-                        ? "eventBasis.readIds"
-                        : "eventBasis.lookupRequestId",
-                    expected: directed
-                        ? `The readIds of adopted ${READ_PUBLIC_CONTEXT} passages for this active message and instruction authority.`
-                        : `The requestId of the adopted ${VERIFY_PUBLIC_CONTEXT} result for this active message and instruction authority.`,
-                },
-            ],
-        );
-    const identities = directed ? basis.readIds : basis.referenceIndexes;
-    if (
-        !identities.length ||
-        new Set<string | number>(identities).size !== identities.length ||
-        readings.references.some((reference) => !reference?.excerpt.trim()) ||
-        (!directed &&
-            basis.referenceIndexes.some(
-                (index) => !Number.isSafeInteger(index),
-            ))
-    )
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: directed
-                    ? "eventBasis.readIds"
-                    : "eventBasis.referenceIndexes",
-                expected:
-                    "Select distinct adopted readings with nonblank passages; the reading association must not be empty.",
-            },
-        ]);
-    return readings;
+    return passages.filter((passage) => passage !== null);
 }
 
 /** Fresh associations require the causing message and instruction authority; an unchanged authoritative association can survive a later edit. */
@@ -404,85 +275,44 @@ export async function validateFramingPublicBasis(
         current.content.scope === scope &&
         stableStringify(current.eventBasis) === stableStringify(basis);
     if (inherited) return basis;
-    if ("references" in basis) {
-        const invalidLabel = !basis.label.trim();
-        const labelIssue = {
-            path: "eventBasis.label",
-            expected: "Supply a nonblank event label.",
-        };
+    const invalidLabel = !basis.label.trim();
+    const labelIssue = {
+        path: "eventBasis.label",
+        expected: "Supply a nonblank event label.",
+    };
 
-        let associations: Awaited<
-            ReturnType<typeof requireFreshDocumentaryReferences>
-        >;
-        try {
-            associations = await requireFreshDocumentaryReferences(
-                ctx,
-                args,
-                basis.references,
-                "eventBasis.references",
-            );
-        } catch (error) {
-            const issues = executionFailureIssues(error);
-            if (!invalidLabel || !issues) throw error;
-            throw executionError("framing_event_basis_invalid", [
-                labelIssue,
-                ...issues,
-            ]);
-        }
-        if (invalidLabel)
-            throw executionError("framing_event_basis_invalid", [labelIssue]);
-        if (
-            !associations.some(({ publishedAt, eventAt }) =>
-                [publishedAt, eventAt].some(
-                    (value) => value !== undefined && Number.isFinite(value),
-                ),
-            )
-        )
-            throw executionError("framing_public_reference_undated", [
-                {
-                    path: "eventBasis.references",
-                    expected:
-                        "Include an applicable dated passage, or preserve an open event basis.",
-                },
-            ]);
-        return basis;
-    }
-    if (args.citationPolicy)
+    let associations: Awaited<
+        ReturnType<typeof requireFreshDocumentaryReferences>
+    >;
+    try {
+        associations = await requireFreshDocumentaryReferences(
+            ctx,
+            args,
+            basis.references,
+            "eventBasis.references",
+        );
+    } catch (error) {
+        const issues = executionFailureIssues(error);
+        if (!invalidLabel || !issues) throw error;
         throw executionError("framing_event_basis_invalid", [
+            labelIssue,
+            ...issues,
+        ]);
+    }
+    if (invalidLabel)
+        throw executionError("framing_event_basis_invalid", [labelIssue]);
+    if (
+        !associations.some(({ publishedAt, eventAt }) =>
+            [publishedAt, eventAt].some(
+                (value) => value !== undefined && Number.isFinite(value),
+            ),
+        )
+    )
+        throw executionError("framing_public_reference_undated", [
             {
                 path: "eventBasis.references",
                 expected:
-                    "Use references returned for adopted documentary passages in this turn.",
-            },
-        ]);
-    const directed = "readIds" in basis;
-    if (!directed)
-        throw framingBasisRefusal(
-            `eventBasis.readIds`,
-            "Supply adopted reading IDs for this event.",
-        );
-    const readings = await requireFreshReadings(ctx, args, basis);
-    if (!basis.label.trim())
-        throw framingBasisRefusal(
-            `eventBasis.label`,
-            "Supply a nonblank event label.",
-        );
-    const dated = readings.references.some(
-        (reference) =>
-            reference &&
-            [reference.eventAt, reference.publishedAt].some((date) =>
-                typeof date === "number"
-                    ? Number.isFinite(date)
-                    : typeof date === "string" &&
-                      Number.isFinite(Date.parse(date)),
-            ),
-    );
-    if (!dated)
-        throw executionError("framing_public_reference_undated", [
-            {
-                path: "eventBasis.readIds",
-                expected:
-                    "Include an applicable dated reading, or leave the event open unless the analyst identified it in the active message.",
+                    "Include an applicable dated passage, or preserve an open event basis.",
             },
         ]);
     return basis;
@@ -719,27 +549,12 @@ export async function prepareProvisionalFraming(
                                 "Use a nonblank exact excerpt from the active analyst message; do not attribute an invented hypothesis to the analyst.",
                         },
                     ]);
-            } else if (validate(adoptedDocumentaryBasis, condition.basis)) {
+            } else {
                 await requireFreshDocumentaryReferences(
                     ctx,
                     args,
                     condition.basis.references,
                     `eventBasis.conditions[${index}].basis.references`,
-                );
-            } else if ("readIds" in condition.basis) {
-                if (args.citationPolicy)
-                    throw executionError("framing_event_basis_invalid", [
-                        {
-                            path: `eventBasis.conditions[${index}].basis.references`,
-                            expected:
-                                "Use references returned for adopted documentary passages in this turn.",
-                        },
-                    ]);
-                await requireFreshReadings(ctx, args, condition.basis);
-            } else {
-                throw framingBasisRefusal(
-                    `eventBasis.conditions[${index}].basis`,
-                    "Supply an analyst excerpt or adopted public passages for this condition.",
                 );
             }
         }
@@ -1161,42 +976,16 @@ export async function framingConditionalReferences(
     basis: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
 ) {
     if (!isUnresolvedEvent(basis)) return [];
-    const conditions = isCandidateOpenEvent(basis)
-        ? []
-        : (basis.conditions ?? []);
-    const readIds = [
-        ...new Set(
-            conditions.flatMap((condition) =>
-                condition.basis.kind === "public" &&
-                "readIds" in condition.basis
-                    ? condition.basis.readIds
-                    : [],
-            ),
-        ),
-    ];
-    const readings = await publicBasisReadings(ctx, { readIds });
-    const retained = readIds.flatMap((readId, index) => {
-        const reference = readings.references[index];
-        return reference ? [{ readId, ...reference }] : [];
+    const references = isCandidateOpenEvent(basis)
+        ? basis.candidates.flatMap((candidate) => candidate.references)
+        : (basis.conditions ?? []).flatMap((condition) =>
+              condition.basis.kind === "public"
+                  ? condition.basis.references
+                  : [],
+          );
+    return framingPublicReferences(ctx, {
+        references: [...new Set(references)],
     });
-    const references = [
-        ...new Set(
-            isCandidateOpenEvent(basis)
-                ? basis.candidates.flatMap((candidate) => candidate.references)
-                : conditions.flatMap((condition) =>
-                      validate(adoptedDocumentaryBasis, condition.basis)
-                          ? condition.basis.references
-                          : [],
-                  ),
-        ),
-    ];
-    const displayed = await Promise.all(
-        references.map(async (reference) => {
-            const passage = await displayedDocumentaryPassage(ctx, reference);
-            return passage ? documentaryAssociation(reference, passage) : null;
-        }),
-    );
-    return [...retained, ...displayed.filter((passage) => passage !== null)];
 }
 
 async function citedCapture(ctx: QueryCtx, passage: DisplayedPassage) {
@@ -1398,7 +1187,5 @@ export function framingBasisAfterEdit(
             })),
         };
     if (!basis.conditions) return basis;
-    if (validate(provisionalOpenEvent, basis))
-        return { ...basis, conditions: basis.conditions?.filter(unchanged) };
     return { ...basis, conditions: basis.conditions.filter(unchanged) };
 }

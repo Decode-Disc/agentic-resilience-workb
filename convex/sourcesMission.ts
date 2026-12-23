@@ -1363,36 +1363,6 @@ export const retainCapture = internalMutation({
     },
 });
 
-export const retainImportedCapture = internalMutation({
-    args: {
-        requestId: v.id("agentOperationRequests"),
-        expectedGeneration: v.number(),
-        captureId: v.id("sourceCaptures"),
-    },
-    returns: v.null(),
-    async handler(ctx, args): Promise<null> {
-        const request = await ctx.db.get(args.requestId);
-        if (
-            request?.pin?.kind !== "documentary_v1" ||
-            request.pin.scope.kind !== "sources"
-        )
-            return null;
-        const material = await requireDocumentaryMaterialRequest(ctx, args);
-        if (
-            !("retained" in material) ||
-            material.capture?._id !== args.captureId
-        )
-            throw executionError("capture_identity_conflict");
-        if (material.pin.scope.kind !== "sources") return null;
-        const { preparation, data } = await requireSourcesPreparation(
-            ctx,
-            material.pin.scope.preparationId,
-        );
-        await appendAvailableCapture(ctx, preparation, data, args.captureId);
-        return null;
-    },
-});
-
 import { completeSources } from "@convex/domain/sources";
 import {
     type EventId,
@@ -1795,7 +1765,6 @@ export const inspectCaptureExamination = internalQuery({
         import("convex/values").Infer<typeof captureExaminationValidator> | null
     > => {
         const admitted = await requireDocumentaryMaterialRequest(ctx, args);
-        if (!admitted.mission || !admitted.capture) return null;
         const { run } = await requireDossierAuthority(
             ctx,
             admitted.capture.runId,

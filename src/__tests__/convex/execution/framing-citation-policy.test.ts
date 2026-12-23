@@ -226,3 +226,122 @@ test.each([
             : { kind: "refused", code: "framing_public_lookup_invalid" },
     );
 });
+
+test.each([
+    {
+        citation: "an empty reference list for the event",
+        code: "framing_event_basis_invalid",
+        basis: "public",
+        cited: () => [],
+        steer: false,
+    },
+    {
+        citation: "an empty reference list for a candidate",
+        code: "framing_event_basis_invalid",
+        basis: "candidate",
+        cited: () => [],
+        steer: false,
+    },
+    {
+        citation: "a repeated reference",
+        code: "framing_event_basis_invalid",
+        basis: "public",
+        cited: (reference: string) => [reference, reference],
+        steer: false,
+    },
+    {
+        citation: "a passage read before the analyst steered",
+        code: "framing_observation_stale",
+        basis: "public",
+        cited: (reference: string) => [reference],
+        steer: true,
+    },
+] as const)("a public basis refuses $citation", async ({
+    code,
+    basis,
+    cited,
+    steer,
+}) => {
+    const f = await seedFramingDateCapture();
+    expect(await f.settle(shownPublicationDate())).toMatchObject({
+        kind: "success",
+    });
+    const readId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.active.missionId,
+        expectedGeneration: 1,
+        cause: "read-before-refused-citation",
+        input: {
+            kind: "read_in_context",
+            reference: f.acquisition.readingReference,
+        },
+    });
+    const read = await dispatchFixtureOperation(f.t, {
+        requestId: readId,
+        expectedGeneration: 1,
+    });
+    assert(read.kind === "success", JSON.stringify(read));
+    const references = [...cited(JSON.parse(read.valueJson).reference)];
+    const messageId = steer
+        ? await f.client.mutation(api.execution.conversations.submit, {
+              runId: f.runId,
+              turnId: f.active.turnId,
+              requestKey: "steer-after-reading",
+              delivery: "steer",
+              text: "Focus on who approves the estimate.",
+          })
+        : f.message._id;
+    const before = await f.client.query(api.framing.get, { runId: f.runId });
+    assert(before);
+    const proposalId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.active.missionId,
+            expectedGeneration: 1,
+            cause: "refused-citation",
+            input: {
+                kind: "adjust_framing",
+                messageId,
+                expectedRevision: before.revision,
+                eventBasis:
+                    basis === "public"
+                        ? {
+                              kind: "public",
+                              label: "Review rights",
+                              references,
+                          }
+                        : {
+                              kind: "unresolved_event",
+                              activityExcerpt: "insurer estimate review",
+                              eventPhrase: "review using",
+                              candidates: [
+                                  {
+                                      id: "rule",
+                                      label: "Carrier rule change",
+                                      basis: { kind: "public", references },
+                                  },
+                              ],
+                          },
+                content: {
+                    scope: "Investigate insurer estimate review",
+                    questions: [
+                        {
+                            id: "question",
+                            shortLabel: "Control",
+                            text: "Who controls estimate approval?",
+                            rationale: "Locate the decision authority.",
+                        },
+                    ],
+                },
+            },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: proposalId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "refused", code });
+    expect(await f.client.query(api.framing.get, { runId: f.runId })).toEqual(
+        before,
+    );
+});

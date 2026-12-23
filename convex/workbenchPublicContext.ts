@@ -28,7 +28,6 @@ import {
     resolveFramingReplay,
 } from "@convex/qualificationCampaignPolicy";
 import { requireCampaignLot } from "@convex/qualificationCampaigns";
-import { DOCUMENTARY_SEARCH_QUERY_MAX_CHARS } from "@convex/resourcePolicy";
 import {
     readWorkbenchQualification,
     requireBrowserFixtureContext,
@@ -39,7 +38,6 @@ import { zodToConvex } from "convex-helpers/server/zod4";
 
 type SuppliedReference = {
     url: string;
-    publishedAt?: number;
     publishedDate?: DateEvidence;
     confirmedSec?: { cik: string; accession: string };
 };
@@ -136,11 +134,7 @@ export async function requirePublicContextRequest(
           ? authorizeDocumentaryDiscovery(run.coveragePreset, request.input)
                 .query
           : "";
-    if (
-        !query ||
-        (!acquisition && query.length > DOCUMENTARY_SEARCH_QUERY_MAX_CHARS)
-    )
-        throw executionError("discovery_query_invalid");
+    if (!query) throw executionError("discovery_query_invalid");
     let allowance = run.publicContextAllowance;
     let qualificationDeadline: number | undefined;
     let replay: import("zod").infer<typeof framingReplaySchema> | undefined;
@@ -281,7 +275,6 @@ export const forExecution = internalQuery({
             v.object({
                 url: v.string(),
                 publishedDate: v.optional(dateEvidenceValidator),
-                publishedAt: v.optional(v.number()),
                 confirmedSec: v.optional(
                     v.object({ cik: v.string(), accession: v.string() }),
                 ),

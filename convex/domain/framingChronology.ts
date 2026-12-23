@@ -10,7 +10,6 @@ import {
 } from "@convex/domain/savedMaterialOperationResults";
 import {
     framingObservationRefusal,
-    publicReadResultValidator,
     storedPublicSearchResultValidator,
 } from "@convex/domain/workbenchContracts";
 import { readOperationCause } from "@convex/execution/authority";
@@ -19,7 +18,6 @@ import {
     ACQUIRE_DOCUMENT,
     ADJUST_FRAMING,
     READ_IN_CONTEXT,
-    READ_PUBLIC_CONTEXT,
     SEARCH_PUBLIC_CONTEXT,
 } from "@convex/execution/operationNames";
 import { validate } from "convex-helpers/validators";
@@ -53,7 +51,6 @@ export function appendChronologyEvidence(
         !(
             [
                 SEARCH_PUBLIC_CONTEXT,
-                READ_PUBLIC_CONTEXT,
                 READ_IN_CONTEXT,
                 ACQUIRE_DOCUMENT,
             ] as readonly string[]
@@ -69,13 +66,6 @@ export function appendChronologyEvidence(
         validate(storedPublicSearchResultValidator, value)
     )
         searchResults.push(...value.searchResults);
-    if (
-        kind === "read_public_context" &&
-        validate(publicReadResultValidator, value) &&
-        value.status === "observed" &&
-        value.reference
-    )
-        readings.push(value.reference);
     if (kind === "read_in_context") {
         const read = readInContextResult.parse(value);
         if ("canonicalUrl" in read && read.document)

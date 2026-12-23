@@ -1,18 +1,10 @@
-import { createHash } from "node:crypto";
 import { internal } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
-import type { MutationCtx } from "@convex/_generated/server";
 import type { DateEvidence } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/hashing";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import type { modelSourceDocumentMetadataValidator } from "@convex/domain/sourceRetrievalPolicy";
-import {
-    retainedTextParts,
-    stageOperationObservation,
-} from "@convex/execution/retainedText";
 import type { Infer } from "convex/values";
 import { assert } from "vitest";
-import { secFiling } from "./framing-publisher";
 import { dispatchFixtureOperation } from "./pi-mission";
 import { nativePiFixtureRoute } from "./pi-native";
 import { seedWorkbench, startWorkbenchTurn } from "./workbench";
@@ -159,96 +151,4 @@ export async function seedFramingDateCapture() {
         acquisition,
         settle,
     };
-}
-
-/** Inserts an adopted historical public read with its retained text parts, as an observed framing root. */
-export async function insertRetainedPublicRead(
-    ctx: MutationCtx,
-    args: {
-        runId: Id<"researchRuns">;
-        missionId: Id<"agentMissions">;
-        messageId: Id<"agentMessageDeliveries">;
-        framingRevisionId: Id<"framingRevisions">;
-        url: string;
-        text: string;
-        legacyPublishedAt?: string;
-    },
-) {
-    const { url, text, legacyPublishedAt } = args;
-    const contentHash = createHash("sha256").update(text).digest("hex");
-    const requestId = await ctx.db.insert("agentOperationRequests", {
-        protocolVersion: 3,
-        runId: args.runId,
-        missionId: args.missionId,
-        actor: "agent",
-        cause: "retained-public-read",
-        logicalKey: "retained-public-read",
-        input: {
-            kind: "read_public_context",
-            messageId: args.messageId,
-            target: { kind: "supplied", url },
-        },
-        pin: {
-            kind: "framing_revision",
-            revisionId: args.framingRevisionId,
-        },
-        operationVersion: 1,
-        expectedGeneration: 1,
-        instructionVersion: 1,
-        status: "completed",
-        adoptedAt: 5,
-        completedAt: 5,
-        createdAt: 2,
-    });
-    const value = {
-        readId: requestId,
-        status: "observed",
-        reference: {
-            url,
-            publisher: new URL(url).hostname,
-            excerpt: text,
-            ...(legacyPublishedAt
-                ? { publishedAt: legacyPublishedAt }
-                : {
-                      dates: {
-                          publication: {
-                              status: url === secFiling ? "known" : "conflict",
-                              evidence: (url === secFiling
-                                  ? ["2024-04-01"]
-                                  : ["2024-04-01", "2024-04-03"]
-                              ).map((value) => ({
-                                  kind: "publication",
-                                  value,
-                                  precision: "day",
-                                  origin: {
-                                      kind: "metadata",
-                                      label: "publication",
-                                      raw: value,
-                                  },
-                              })),
-                          },
-                          filing: { status: "unknown", evidence: [] },
-                          event: { status: "unknown", evidence: [] },
-                      },
-                  }),
-        },
-        document: {
-            readId: requestId,
-            contentHash,
-            characters: text.length,
-            acquisitionCompleteness: "unknown",
-        },
-        range: { start: 0, end: text.length },
-    };
-    await ctx.db.patch(requestId, {
-        outcome: { kind: "success", valueJson: JSON.stringify(value) },
-    });
-    const parts = retainedTextParts(text);
-    for (const [index, content] of parts.parts.entries())
-        await stageOperationObservation(ctx, requestId, {
-            ...parts.manifest,
-            index,
-            content,
-        });
-    return ctx.db.get(requestId);
 }
