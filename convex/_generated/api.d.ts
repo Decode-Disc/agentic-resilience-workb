@@ -70,6 +70,7 @@ import type * as domain_preparedAnalystWording from "../domain/preparedAnalystWo
 import type * as domain_previewCache from "../domain/previewCache.js";
 import type * as domain_producerCheckOperations from "../domain/producerCheckOperations.js";
 import type * as domain_producerConfirmation from "../domain/producerConfirmation.js";
+import type * as domain_producerName from "../domain/producerName.js";
 import type * as domain_providerAvailability from "../domain/providerAvailability.js";
 import type * as domain_publicReaderIdentity from "../domain/publicReaderIdentity.js";
 import type * as domain_publicSourceUrl from "../domain/publicSourceUrl.js";
@@ -385,6 +386,7 @@ declare const fullApi: ApiFromModules<{
   "domain/previewCache": typeof domain_previewCache;
   "domain/producerCheckOperations": typeof domain_producerCheckOperations;
   "domain/producerConfirmation": typeof domain_producerConfirmation;
+  "domain/producerName": typeof domain_producerName;
   "domain/providerAvailability": typeof domain_providerAvailability;
   "domain/publicReaderIdentity": typeof domain_publicReaderIdentity;
   "domain/publicSourceUrl": typeof domain_publicSourceUrl;

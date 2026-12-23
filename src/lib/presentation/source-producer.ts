@@ -1,4 +1,5 @@
 import type { api } from "@convex/_generated/api";
+import { producerNameRanges } from "@convex/domain/producerName";
 import type { FunctionReturnType } from "convex/server";
 import type { ReaderProducer } from "@/components/workbench-ui/source-reader";
 import {
@@ -12,6 +13,7 @@ type Row = NonNullable<
 type Producer = Row["producer"];
 type Check = Extract<Producer, { state: "stated" }>["check"];
 type Nature = Extract<Producer, { state: "stated" }>["nature"];
+type ExcerptPart = NonNullable<ReaderProducer["passage"]>["parts"][number];
 
 /**
  * Who produced a document, in groups. A group never says that a source is
@@ -67,11 +69,17 @@ export function sourceTypeLabel(row: Grouped & Pick<Row, "filingKind">) {
         : producerGroups[producerGroup(row)].type;
 }
 
+// Only the document's origin is checked, so the producer never reads as confirming its content.
 const checkStates: Record<Check["state"], string> = {
-    confirmed: "confirmed",
-    not_confirmed: "not confirmed",
-    pending: "not checked yet",
+    confirmed: "origin confirmed",
+    not_confirmed: "origin not confirmed",
+    pending: "origin not checked yet",
 };
+
+/** A name opening a text; mid-sentence names stay as stored, so eBay stays eBay. */
+function openingName(name: string) {
+    return name.replace(/^the /, "The ");
+}
 
 export function producerLabel({ producer }: Pick<Row, "producer">) {
     switch (producer.state) {
@@ -80,7 +88,7 @@ export function producerLabel({ producer }: Pick<Row, "producer">) {
                 ? "Regulatory filing"
                 : "Company-authored";
         case "stated":
-            return `${producer.name} · ${checkStates[producer.check.state]}`;
+            return `${openingName(producer.name)} · ${checkStates[producer.check.state]}`;
         case "not_established":
             return "Producer not established";
         case "not_stated":
@@ -120,71 +128,124 @@ export function producerGroupsFound(
     );
 }
 
-const confirmedDetails: Record<
-    Extract<Check, { state: "confirmed" }>["check"],
-    string
-> = {
-    address: "The document is on the producer's official site.",
-    declared_original: "The page declares its original on the producer's site.",
-    title_search: "The same title was found on the producer's site.",
+type Confirmed = Extract<Check, { state: "confirmed" }>;
+type Unconfirmed = Extract<Check, { state: "not_confirmed" }>;
+
+// A confirmation by address says nothing that the label and the host do not.
+const supportingLinks: Partial<Record<Confirmed["check"], string>> = {
+    title_search: "Also published on",
+    declared_original: "Original on",
 };
 
-const unconfirmedReasons: Record<
-    Extract<Check, { state: "not_confirmed" }>["reason"],
-    string
-> = {
-    no_known_official_site: "No official site is known for this producer.",
-    ambiguous_name: "Several organizations share this name.",
-    not_found_on_official_site:
-        "The same title was not found on the producer's site.",
-    lookup_unavailable: "The producer's official site could not be looked up.",
-    search_not_run: "The search on the producer's site was not run.",
-};
+function supportingLink({ check, address }: Confirmed): ReaderProducer["link"] {
+    const lead = supportingLinks[check];
+    if (!lead || !URL.canParse(address)) return undefined;
+    const url = new URL(address);
+    if (!/^https?:$/.test(url.protocol)) return undefined;
+    return {
+        href: address,
+        label: `${lead} ${url.hostname.replace(/^www\./, "")}`,
+    };
+}
 
-const searchLimits = {
-    no_searchable_title: "The document has no title to search for.",
-    search_unavailable: "The search service was unavailable.",
-} as const;
+const unchecked = "The origin could not be checked.";
+
+function possessive(name: string) {
+    return /s$/i.test(name) ? `${name}'` : `${name}'s`;
+}
 
 /** A missing or failed check is a limit of what was verified, never a mark against the document. */
-function checkCopy(check: Check): Omit<ReaderProducer, "passage"> {
-    switch (check.state) {
-        case "confirmed":
-            return {
-                status: "Confirmed on the producer's site",
-                detail: confirmedDetails[check.check],
-                ...(/^https?:\/\//i.test(check.address)
-                    ? {
-                          link: {
-                              href: check.address,
-                              label: "Open supporting page",
-                          },
-                      }
-                    : {}),
-            };
-        case "not_confirmed": {
-            const limit =
-                check.reason === "search_not_run" && check.limit
-                    ? ` ${searchLimits[check.limit]}`
-                    : "";
-            return {
-                status: "Stated by the document, not confirmed",
-                detail: `${unconfirmedReasons[check.reason]}${limit}`,
-            };
-        }
-        case "pending":
-            return { status: "Stated by the document, not checked yet" };
+function unconfirmedLine(check: Unconfirmed, name: string): string {
+    switch (check.reason) {
+        case "no_known_official_site":
+            return `No official site found for ${name}.`;
+        case "ambiguous_name":
+            return `Several organizations are called ${name}.`;
+        case "not_found_on_official_site":
+            return `This title was not found on ${possessive(name)} site.`;
+        case "lookup_unavailable":
+            return unchecked;
+        case "search_not_run":
+            if (check.limit === "no_searchable_title")
+                return "The origin could not be checked: this document has no title.";
+            return check.limit === "search_unavailable"
+                ? unchecked
+                : `${possessive(openingName(name))} site was not searched.`;
     }
 }
 
-/** The open document's account of a stated producer; other states are fully said by the label. */
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+
+/**
+ * The sentences naming the producer, in document order and in the document's
+ * words, with " … " wherever text is left out. A passage where the name is not
+ * located is shown whole.
+ */
+function namingExcerpt(passage: string, name: string): ExcerptPart[] {
+    const text = passage.normalize("NFC");
+    const names = producerNameRanges(text, name);
+    if (names.length === 0) return [{ text, named: false }];
+    const spans = Array.from(sentences.segment(text), ({ segment, index }) => ({
+        start: index + segment.length - segment.trimStart().length,
+        end: index + segment.trimEnd().length,
+    })).filter(({ start, end }) => start < end);
+    // Adjacent naming sentences stay one run, with the document's own spacing.
+    const runs: { first: number; last: number }[] = [];
+    spans.forEach(({ start, end }, index) => {
+        if (!names.some(([from, to]) => from < end && to > start)) return;
+        const run = runs.at(-1);
+        if (run && run.last === index - 1) run.last = index;
+        else runs.push({ first: index, last: index });
+    });
+    const parts: ExcerptPart[] = [];
+    const add = (value: string, named = false) => {
+        const previous = parts.at(-1);
+        if (!value) return;
+        if (previous && !previous.named && !named) previous.text += value;
+        else parts.push({ text: value, named });
+    };
+    runs.forEach((run, position) => {
+        if (position > 0) add(" … ");
+        else if (run.first > 0) add("… ");
+        let cursor = spans[run.first]?.start ?? 0;
+        const end = spans[run.last]?.end ?? text.length;
+        for (const [from, to] of names) {
+            if (from < cursor || to > end) continue;
+            add(text.slice(cursor, from));
+            add(text.slice(from, to), true);
+            cursor = to;
+        }
+        add(text.slice(cursor, end));
+    });
+    if ((runs.at(-1)?.last ?? 0) < spans.length - 1) add(" …");
+    return parts;
+}
+
+/**
+ * What the open document adds to a stated producer's label: at most one line or
+ * link, and the passage naming it. Other states are fully said by their label.
+ */
 export function readerProducer(
     producer: Producer,
     passage: string | undefined,
 ): ReaderProducer | undefined {
     if (producer.state !== "stated") return undefined;
-    return {
-        ...checkCopy(producer.check),
-        ...(passage ? { passage } : {}),
+    const { check, name } = producer;
+    const link =
+        check.state === "confirmed" ? supportingLink(check) : undefined;
+    const statement: ReaderProducer = {
+        ...(check.state === "not_confirmed"
+            ? { line: unconfirmedLine(check, name) }
+            : {}),
+        ...(link ? { link } : {}),
+        ...(passage
+            ? {
+                  passage: {
+                      label: `Where ${name} is named`,
+                      parts: namingExcerpt(passage, name),
+                  },
+              }
+            : {}),
     };
+    return Object.keys(statement).length ? statement : undefined;
 }

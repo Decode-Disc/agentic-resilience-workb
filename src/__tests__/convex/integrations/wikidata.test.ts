@@ -1,4 +1,3 @@
-import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import {
     lookupProducerOfficialSites,
     lookupWikidataWebsite,
@@ -379,7 +378,10 @@ describe("lookupProducerOfficialSites", () => {
             );
             expect(init).toMatchObject({
                 signal,
-                headers: { "User-Agent": PUBLIC_READER_USER_AGENT },
+                headers: {
+                    "User-Agent":
+                        "AgenticResilienceWorkbench/1.0 (+https://github.com/Decode-Disc/agentic-resilience-workb)",
+                },
             });
         }
         const [search, claims, published, ...rest] = sent(fetch);

@@ -1809,7 +1809,9 @@ test("an adopted check with no readable reason still resets the disclosure", () 
     );
 });
 
-test("the reader links the supporting page and quotes the passage naming the producer", () => {
+test("the reader links the page found and keeps the naming passage behind a button", async () => {
+    const quotation =
+        "EXAMPLE CITY (Harbor Ledger) - a tool was described. Shares rose.";
     const source: Row = {
         ...(rows[1] as Row),
         producer: {
@@ -1819,7 +1821,7 @@ test("the reader links the supporting page and quotes the passage naming the pro
             check: {
                 state: "confirmed",
                 check: "title_search",
-                address: "https://harbor-ledger.example/original",
+                address: "https://www.harbor-ledger.example/original",
             },
         },
     };
@@ -1829,22 +1831,34 @@ test("the reader links the supporting page and quotes the passage naming the pro
     convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
         ...reading,
         source,
-        producerPassage: "EXAMPLE CITY (Harbor Ledger) - a tool was described.",
+        producerPassage: quotation,
     });
     renderSources({ search: { sourcesView: "reader", source: otherId } });
 
-    expect(screen.getByText("Confirmed on the producer's site")).toBeTruthy();
-    expect(
-        screen.getByText("The same title was found on the producer's site."),
-    ).toBeTruthy();
-    const link = screen.getByRole("link", { name: /Open supporting page/ });
+    const link = screen.getByRole("link", {
+        name: "Also published on harbor-ledger.example",
+    });
     expect(link.getAttribute("href")).toBe(
-        "https://harbor-ledger.example/original",
+        "https://www.harbor-ledger.example/original",
     );
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noreferrer");
-    expect(
-        screen.getByText("EXAMPLE CITY (Harbor Ledger) - a tool was described.")
-            .tagName,
-    ).toBe("BLOCKQUOTE");
+    expect(screen.queryByText(/a tool was described/)).toBeNull();
+
+    const open = screen.getByRole("button", {
+        name: "Where Harbor Ledger is named",
+    });
+    open.focus();
+    fireEvent.click(open);
+    const marked = await screen.findByText("Harbor Ledger", {
+        selector: "mark",
+    });
+    expect(marked.closest("blockquote")?.textContent).toBe(
+        "EXAMPLE CITY (Harbor Ledger) - a tool was described. …",
+    );
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() =>
+        expect(screen.queryByText(/a tool was described/)).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(open));
 });

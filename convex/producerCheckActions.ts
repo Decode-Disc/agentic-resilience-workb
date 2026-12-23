@@ -3,7 +3,6 @@
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { normalizedHost } from "@convex/domain/producerConfirmation";
-import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
 import {
     configuredExaHttpDiscovery,
@@ -85,7 +84,6 @@ export const step = internalAction({
                       request.documentHost,
                       {
                           fetch: (url, init) => fetch(url, init),
-                          userAgent: PUBLIC_READER_USER_AGENT,
                           signal: AbortSignal.timeout(
                               PRODUCER_SITE_LOOKUP_POLICY.timeoutMs,
                           ),

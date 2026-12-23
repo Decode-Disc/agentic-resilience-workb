@@ -12,6 +12,7 @@ import type { GenericDatabaseReader } from "convex/server";
 import type { Infer } from "convex/values";
 import type { ClaimClassification, EvidenceRelation } from "./claims";
 import { webAddress } from "./producerConfirmation";
+import { producerNameRanges } from "./producerName";
 import type { SourceComparisonDisposition } from "./sourceComparison";
 import { sha256Hex } from "./sourcePassages";
 import type { SourceQualification } from "./sourceQualification";
@@ -344,27 +345,6 @@ export async function materializeDocumentaryEvidence(
     return evidence;
 }
 
-const comparableText = (value: string) =>
-    value.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
-
-// Scripts written without spaces have no word boundary, so only these edges need one.
-const BOUNDED_CHARACTER = "[\\p{Script=Latin}\\p{N}]";
-
-/** Whether the passage writes the name itself, not merely inside a longer word. */
-function passageNames(passage: string, name: string): boolean {
-    const wanted = comparableText(name);
-    if (!wanted) return false;
-    const characters = [...wanted];
-    const bounded = (character: string | undefined) =>
-        new RegExp(BOUNDED_CHARACTER, "u").test(character ?? "");
-    const before = bounded(characters[0]) ? `(?<!${BOUNDED_CHARACTER})` : "";
-    const after = bounded(characters.at(-1)) ? `(?!${BOUNDED_CHARACTER})` : "";
-    const literal = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`${before}${literal}${after}`, "u").test(
-        comparableText(passage),
-    );
-}
-
 /**
  * The producer statement a qualification submission records: the supplied one,
  * verified against the primary capture's passage, or else the recorded one.
@@ -399,7 +379,7 @@ export async function materializeDocumentProducer(
             "producer.evidence",
             "One passage read from the submission's primary captureId.",
         );
-    if (!passageNames(evidence.quotation, selection.name))
+    if (!producerNameRanges(evidence.quotation, selection.name).length)
         throw invalid(
             "producer.name",
             'The producer name exactly as the selected passage writes it; select the passage that shows it, or use {"state":"not_established"}.',

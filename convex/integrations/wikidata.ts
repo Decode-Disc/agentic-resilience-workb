@@ -19,16 +19,16 @@ import { AGGREGATOR_DOMAINS, registrableIdentity } from "./websiteResolver";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
 
-export type WikidataWebsiteRank = "preferred" | "normal" | "deprecated";
+type WikidataWebsiteRank = "preferred" | "normal" | "deprecated";
 
-export type WikidataOfficialWebsite = {
+type WikidataOfficialWebsite = {
     url: string;
     rank: WikidataWebsiteRank;
     /** `P407` qualifier value, present on regional or language-specific sites. */
     languageOfWork?: string;
 };
 
-export type WikidataWebsiteOutcome =
+type WikidataWebsiteOutcome =
     | {
           kind: "resolved";
           url: string;
@@ -43,7 +43,7 @@ export type WikidataWebsiteOutcome =
     | { kind: "missing" }
     | { kind: "failed"; errorCode: string };
 
-export type WikidataFetch = (
+type WikidataFetch = (
     url: string,
     init: { headers: Record<string, string>; signal?: AbortSignal },
 ) => Promise<Response>;
@@ -86,10 +86,8 @@ function wikidataClaimsUrl(
     return url.toString();
 }
 
-/** Entity ids returned by the CIK search, deduplicated in provider order. */
-export function parseWikidataCikSearch(
-    payload: unknown,
-): ReadonlyArray<string> {
+/** Entity ids of a search payload, deduplicated in provider order. */
+function searchEntityIds(payload: unknown): ReadonlyArray<string> {
     const query = isRecord(payload) ? payload.query : undefined;
     const search = isRecord(query) ? query.search : undefined;
     if (!Array.isArray(search)) return [];
@@ -272,7 +270,6 @@ async function readJson(
     deps: {
         fetch: WikidataFetch;
         signal?: AbortSignal;
-        userAgent?: string;
     },
     url: string,
 ): Promise<JsonRead> {
@@ -281,7 +278,7 @@ async function readJson(
         response = await deps.fetch(url, {
             headers: {
                 Accept: "application/json",
-                "User-Agent": deps.userAgent ?? PUBLIC_READER_USER_AGENT,
+                "User-Agent": PUBLIC_READER_USER_AGENT,
             },
             ...(deps.signal ? { signal: deps.signal } : {}),
         });
@@ -353,7 +350,6 @@ export async function lookupWikidataWebsite(
     deps: {
         fetch: WikidataFetch;
         signal?: AbortSignal;
-        userAgent?: string;
     },
 ): Promise<WikidataWebsiteOutcome> {
     const searchUrl = wikidataCikSearchUrl(cik);
@@ -361,7 +357,7 @@ export async function lookupWikidataWebsite(
     const search = await readJson(deps, searchUrl);
     if (search.kind === "failed")
         return { kind: "failed", errorCode: search.errorCode };
-    const entityIds = parseWikidataCikSearch(search.value);
+    const entityIds = searchEntityIds(search.value);
     if (entityIds.length === 0) return { kind: "missing" };
     if (entityIds.length > 1) return { kind: "ambiguous" };
     const [entityId] = entityIds;
@@ -374,9 +370,9 @@ export async function lookupWikidataWebsite(
     );
 }
 
-export type ProducerOfficialSite = { itemId: string; url: string };
+type ProducerOfficialSite = { itemId: string; url: string };
 
-export type ProducerSitesOutcome =
+type ProducerSitesOutcome =
     | { kind: "found"; sites: ProducerOfficialSite[] }
     | { kind: "none" }
     /** `retryAfter` is the provider's `Retry-After` header on `rate_limited`. */
@@ -485,7 +481,7 @@ function searchHits(payload: unknown): string[] | undefined {
     const query = isRecord(payload) ? payload.query : undefined;
     const search = isRecord(query) ? query.search : undefined;
     if (!Array.isArray(search)) return undefined;
-    return [...parseWikidataCikSearch(payload)];
+    return [...searchEntityIds(payload)];
 }
 
 /** One property of an item. A payload without `claims` is not an empty item. */
@@ -531,7 +527,6 @@ export async function lookupProducerOfficialSites(
     deps: {
         fetch: WikidataFetch;
         signal?: AbortSignal;
-        userAgent?: string;
     },
 ): Promise<ProducerSitesOutcome> {
     const normalizedName = normalizedProducerName(name);

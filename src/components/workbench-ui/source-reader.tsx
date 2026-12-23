@@ -22,6 +22,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ResponsivePopover } from "@/components/ui/responsive-popover";
 import { cn } from "@/lib/utils";
 import {
     type ClaimTone,
@@ -101,20 +102,22 @@ export interface ReaderObservedLink {
     meta: ReactNode;
 }
 export interface ReaderProducer {
-    /** How the document's statement about its producer stands. */
-    status: string;
-    detail?: string;
+    /** What limits the check of the document's origin. */
+    line?: string;
     /** The page that supports a confirmation. */
     link?: { href: string; label: string };
-    /** The document's own words naming the producer. */
-    passage?: string;
+    /** The document's own words naming the producer, opened on request. */
+    passage?: {
+        label: string;
+        parts: readonly { text: string; named: boolean }[];
+    };
 }
 export interface SourceReaderProps {
     title: string;
     meta: string;
     /** What kind of document this is, such as "Company-authored · annual report". */
     contributionLabel?: string;
-    /** Who the document says produced it, and how that was checked. */
+    /** What the producer label does not say: the check's limit, its page and the naming passage. */
     producer?: ReaderProducer;
     pages: readonly ReaderPage[];
     contributions: readonly ReaderContribution[];
@@ -180,28 +183,42 @@ export function SourceReader(props: SourceReaderProps) {
     return <ReaderDocument key={start} {...props} />;
 }
 
-/** Who the document says produced it: the state in words, its check, and the naming passage. */
+/** One line under the toolbar; the naming passage stays one click away. */
 function ProducerStatement({ producer }: { producer: ReaderProducer }) {
+    const { line, link, passage } = producer;
     return (
         <div className={styles.producer}>
-            <p>
-                <span className={styles.producerStatus}>{producer.status}</span>
-                {producer.detail && <span>{producer.detail}</span>}
-                {producer.link && (
-                    <a
-                        href={producer.link.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={styles.producerLink}>
-                        {producer.link.label}
-                        <Icon iconNode={LinkSquare02Icon} size={12} />
-                    </a>
-                )}
-            </p>
-            {producer.passage && (
-                <blockquote className={styles.producerPassage}>
-                    {producer.passage}
-                </blockquote>
+            {line && <span>{line}</span>}
+            {link && (
+                <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={styles.producerLink}>
+                    {link.label}
+                    <Icon iconNode={LinkSquare02Icon} size={12} />
+                </a>
+            )}
+            {passage && (
+                <ResponsivePopover
+                    title={passage.label}
+                    description="The document's own words naming its producer."
+                    trigger={
+                        <Button variant="link" className={styles.producerNamed}>
+                            {passage.label}
+                        </Button>
+                    }>
+                    <blockquote className={styles.producerPassage}>
+                        {passage.parts.map((part, index) =>
+                            part.named ? (
+                                // biome-ignore lint/suspicious/noArrayIndexKey: parts of one fixed quotation never reorder.
+                                <mark key={index}>{part.text}</mark>
+                            ) : (
+                                part.text
+                            ),
+                        )}
+                    </blockquote>
+                </ResponsivePopover>
             )}
         </div>
     );
