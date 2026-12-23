@@ -475,6 +475,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {

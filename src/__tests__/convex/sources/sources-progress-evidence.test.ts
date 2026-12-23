@@ -117,6 +117,7 @@ test.each([
             sourceId: f.sourceId,
             captureId: f.captureId,
             expectedTaskId: null,
+            producer: { state: "not_established" },
             changes: [
                 {
                     contribution: {

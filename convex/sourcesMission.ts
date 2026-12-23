@@ -67,6 +67,7 @@ import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
+    materializeDocumentProducer,
 } from "@convex/domain/sourceUsage";
 import {
     isResumableResearchPause,
@@ -408,6 +409,9 @@ export const reserve = internalMutation({
             throw executionError("source_rejected");
         let contributions: import("@convex/domain/sourcesContracts").DocumentaryContribution[] =
             [];
+        let producer:
+            | import("@convex/domain/sourcesContracts").DocumentProducer
+            | undefined;
         let proposedQualification: Parameters<
             typeof assertSourcesCompletionCapacity
         >[3] = null;
@@ -458,6 +462,16 @@ export const reserve = internalMutation({
                 data,
                 request.logicalKey,
             );
+            producer = await materializeDocumentProducer(
+                reads,
+                request,
+                data,
+                capture._id,
+                input.producer,
+                previous?.output.kind === "documentary_qualification"
+                    ? previous.output.producer
+                    : undefined,
+            );
             const placeholderId = "x".repeat(64);
             assertAiTaskResultFitsDocumentLimit(
                 {
@@ -487,6 +501,7 @@ export const reserve = internalMutation({
                         ...(previous ? { previousTaskId: previous._id } : {}),
                         contributions,
                         controlTaskId: placeholderId,
+                        producer,
                     },
                 },
                 "sources_result_capacity",
@@ -541,7 +556,10 @@ export const reserve = internalMutation({
                 }
             }
         }
-        const evidence = contributions.flatMap((c) => c.evidence);
+        const evidence = [
+            ...contributions.flatMap((c) => c.evidence),
+            ...(producer?.state === "stated" ? [producer.evidence] : []),
+        ];
         for (const quote of evidence) {
             const capture = await reads.capture(quote.captureId);
             if (
@@ -1022,6 +1040,16 @@ export const retainControl = internalMutation({
             data,
             (await ctx.db.get(args.requestId))?.logicalKey ?? "",
         );
+        const producer = await materializeDocumentProducer(
+            reads,
+            request,
+            data,
+            capture._id,
+            input.producer,
+            previous?.output.kind === "documentary_qualification"
+                ? previous.output.producer
+                : undefined,
+        );
         if (
             stableStringify(reconstructed) !==
             stableStringify(args.contributions)
@@ -1039,7 +1067,9 @@ export const retainControl = internalMutation({
             previous?.output.kind === "documentary_qualification" &&
             previous.output.controlTaskId === controlTaskId &&
             stableStringify(previous.output.contributions) ===
-                stableStringify(reconstructed)
+                stableStringify(reconstructed) &&
+            stableStringify(previous.output.producer ?? null) ===
+                stableStringify(producer)
         ) {
             const observation = await ctx.db
                 .query("agentExecutionEvents")
@@ -1075,6 +1105,7 @@ export const retainControl = internalMutation({
                     ...(previous ? { previousTaskId: previous._id } : {}),
                     contributions: reconstructed,
                     controlTaskId,
+                    producer,
                 },
             },
             "sources_result_capacity",

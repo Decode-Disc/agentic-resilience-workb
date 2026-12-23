@@ -51,9 +51,8 @@ const rows: Row[] = [
         origin: "sec",
         analystSupplied: false,
         secForm: "10-K",
-        family: "regulatory",
-        documentKind: "regulatory_annual",
-        authorityTier: "regulator_primary",
+        filingKind: "regulatory_annual",
+        producer: { state: "official", owner: "regulator" },
         reading: "full",
         membership: "pending",
         contextOnly: false,
@@ -71,9 +70,7 @@ const rows: Row[] = [
         host: "blog.example.com",
         origin: "exa",
         analystSupplied: false,
-        family: "unrecognized",
-        documentKind: "community_content",
-        authorityTier: "unverified",
+        producer: { state: "not_examined" },
         reading: "capturing",
         membership: "pending",
         contextOnly: false,
@@ -183,7 +180,7 @@ function renderSources(
 }
 
 const rawValues =
-    /in_progress|asserted_fact|attributed_argument|context_only|documentary_conflict|not_retained|regulator_primary|discovering_sources/;
+    /in_progress|asserted_fact|attributed_argument|context_only|documentary_conflict|not_retained|not_examined|discovering_sources/;
 
 beforeEach(() => {
     convexReactHarness.reset();
@@ -531,7 +528,7 @@ test.each([
 
     expect(screen.getAllByText(/Added by analyst/).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(
-        /analyst_supplied|regulator_primary/,
+        /analyst_supplied|regulatory_annual/,
     );
 });
 
@@ -1810,4 +1807,58 @@ test("an adopted check with no readable reason still resets the disclosure", () 
     expect(document.body.textContent).toContain(
         "Check reason: No readable explanation was recorded for this check.",
     );
+});
+
+test("the reader links the page found and keeps the naming passage behind a button", async () => {
+    const quotation =
+        "EXAMPLE CITY (Harbor Ledger) - a tool was described. Shares rose.";
+    const source: Row = {
+        ...(rows[1] as Row),
+        producer: {
+            state: "stated",
+            name: "Harbor Ledger",
+            nature: "news_organization",
+            check: {
+                state: "confirmed",
+                check: "title_search",
+                address: "https://www.harbor-ledger.example/original",
+            },
+        },
+    };
+    convexReactHarness
+        .query(api.sourcesWorkspace.listSources)
+        .returns([source]);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        source,
+        producerPassage: quotation,
+    });
+    renderSources({ search: { sourcesView: "reader", source: otherId } });
+
+    const link = screen.getByRole("link", {
+        name: "Also published on harbor-ledger.example",
+    });
+    expect(link.getAttribute("href")).toBe(
+        "https://www.harbor-ledger.example/original",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+    expect(screen.queryByText(/a tool was described/)).toBeNull();
+
+    const open = screen.getByRole("button", {
+        name: "Where Harbor Ledger is named",
+    });
+    open.focus();
+    fireEvent.click(open);
+    const marked = await screen.findByText("Harbor Ledger", {
+        selector: "mark",
+    });
+    expect(marked.closest("blockquote")?.textContent).toBe(
+        "EXAMPLE CITY (Harbor Ledger) - a tool was described. …",
+    );
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() =>
+        expect(screen.queryByText(/a tool was described/)).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(open));
 });

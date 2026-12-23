@@ -34,9 +34,7 @@ const row = (
     host: "example.com",
     origin: "exa",
     analystSupplied: false,
-    family: "unrecognized",
-    documentKind: "unknown",
-    authorityTier: "unverified",
+    producer: { state: "not_examined" },
     reading: "full",
     membership: "retained",
     contextOnly: false,
@@ -46,8 +44,15 @@ const row = (
     sourceId: patch.sourceId as Id<"sources">,
 });
 const rows = [
-    row({ sourceId: "filing", family: "regulatory" }),
-    row({ sourceId: "context", family: "official_product", contextOnly: true }),
+    row({
+        sourceId: "filing",
+        producer: { state: "official", owner: "regulator" },
+    }),
+    row({
+        sourceId: "context",
+        producer: { state: "official", owner: "company" },
+        contextOnly: true,
+    }),
     row({
         sourceId: "unread",
         reading: "unavailable",
@@ -55,7 +60,12 @@ const rows = [
     }),
     row({
         sourceId: "excluded",
-        family: "independent_analysis",
+        producer: {
+            state: "stated",
+            name: "Harbor Ledger",
+            nature: "news_organization",
+            check: { state: "pending" },
+        },
         membership: "excluded",
     }),
 ];
@@ -73,7 +83,7 @@ test("selection filters keep retained, context-only, not retained and excluded a
     expect(ids({ use: "not_retained" })).toEqual(["unread"]);
     expect(ids({ use: "excluded" })).toEqual(["excluded"]);
     expect(ids({ kind: "company" })).toEqual(["context"]);
-    expect(ids({ kind: "independent" })).toEqual(["excluded"]);
+    expect(ids({ kind: "news" })).toEqual(["excluded"]);
     expect(ids({ reading: "unread" })).toEqual(["unread"]);
     expect(ids({}, "FILING")).toEqual(["filing"]);
     expect(ids({ use: "unknown-option" })).toHaveLength(rows.length);
@@ -82,7 +92,8 @@ test("selection filters keep retained, context-only, not retained and excluded a
 test("a manually added SEC filing matches both its provenance and its document kind", () => {
     const manual = row({
         sourceId: "manual-filing",
-        family: "regulatory",
+        producer: { state: "official", owner: "regulator" },
+        secForm: "10-K",
         origin: "sec",
         analystSupplied: true,
     });

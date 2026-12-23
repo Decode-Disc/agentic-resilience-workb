@@ -1323,3 +1323,64 @@ test.each([
     if (hasRetry) expectRetryAfterAt(failed[0]?.retryAfterAt, before);
     else expect(failed[0]?.retryAfterAt).toBeUndefined();
 });
+
+const pageTitle = "Harbor operator expands night shipments";
+const host = "example.org";
+
+function servePage(title = pageTitle) {
+    simulatePublisher(
+        () =>
+            new Response(
+                `<html><head><title>${title}</title></head><body><article><p>${articleBody}</p><p>${articleBody}</p></article></body></html>`,
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+}
+
+test.each([
+    ["the page's title replaces the address", pageTitle, pageTitle],
+    ["a page without a title keeps the address", "", host],
+    [
+        "a page titled by its own host keeps the address",
+        "www.example.org",
+        host,
+    ],
+])("a supplied link: %s", async (_case, served, expected) => {
+    servePage(served);
+    const f = await framingPage();
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson).document.title).toBe(expected);
+    const [source, capture] = await f.t.run(async ({ db }) => [
+        await db.query("sources").unique(),
+        await db.query("sourceCaptures").unique(),
+    ]);
+    expect(source).toMatchObject({ title: expected });
+    expect(capture).toMatchObject({ document: { title: expected } });
+});
+
+test.each([
+    ["replaces an address title", host, pageTitle],
+    [
+        "keeps a search result's title",
+        "Issuer filing note",
+        "Issuer filing note",
+    ],
+])("a Sources reading %s", async (_case, stored, expected) => {
+    servePage();
+    const f = await sourcesAcquisition();
+    await f.t.run(({ db }) => db.patch(f.sourceId, { title: stored }));
+
+    const outcome = await f.execute();
+
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).document.title).toBe(expected);
+    const [source, capture] = await f.t.run(async ({ db }) => [
+        await db.get(f.sourceId),
+        await db.query("sourceCaptures").unique(),
+    ]);
+    expect(source).toMatchObject({ title: expected });
+    expect(capture).toMatchObject({ document: { title: expected } });
+});

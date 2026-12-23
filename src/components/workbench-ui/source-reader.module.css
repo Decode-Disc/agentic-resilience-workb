@@ -32,6 +32,27 @@
 .controls {
     @apply flex items-center flex-wrap gap-[8px] ml-auto;
 }
+.producer {
+    @apply flex flex-wrap items-center gap-x-[12px] gap-y-[4px] min-w-[0] text-[12px] leading-[16px] text-muted-foreground wrap-anywhere;
+}
+.producerLink {
+    @apply inline-flex items-center gap-[3px] radius-3 font-medium text-accent-foreground underline;
+}
+.producerLink:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[2px];
+}
+/* Reads as a quiet text button: underlined at rest, with a target tall enough to touch. */
+.producerNamed {
+    @apply h-auto min-h-[28px] max-w-full px-[0] py-[4px] text-[12px] leading-[16px] font-medium whitespace-normal text-left underline underline-offset-[3px];
+}
+/* The popover is rendered outside the reader, so it uses only global tokens. */
+.producerPassage {
+    @apply m-[0] max-h-[40dvh] overflow-y-auto border-l-2 border-border pl-[10px] text-[13px] leading-[20px] wrap-anywhere;
+}
+.producerPassage mark {
+    @apply radius-3 bg-accent px-[2px] text-accent-foreground;
+}
 .stepper {
     @apply inline-flex items-center gap-[2px] radius-10 p-[2px] bg-foreground/5 bg-none;
 }

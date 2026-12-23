@@ -50,6 +50,7 @@ import {
     sourcesReadingUrl,
 } from "@convex/domain/documentReadingPlan";
 import { canonicalFramingUrl } from "@convex/domain/framingUrls";
+import { PRODUCER_CHECK_OPERATIONS } from "@convex/domain/producerCheckOperations";
 import {
     RESPONSE_CONTROL_LIMITS,
     responseReviewOperationKey,
@@ -1383,19 +1384,23 @@ export const recordAttempt = internalMutation({
                 !args.missionId
             ) {
                 const run = await ctx.db.get(args.runId);
-                const executionIsActive = args.operation.startsWith(
-                    "rebuild_source_proposal_",
+                // The producer check starts after delivery, when the run may have moved on.
+                const executionIsActive = PRODUCER_CHECK_OPERATIONS.includes(
+                    args.operation,
                 )
-                    ? run?.executionStatus === "paused" &&
-                      run.lifecycleState === "awaiting_source_review" &&
-                      run.pauseReason === "source_review"
-                    : args.service === "url_metadata" && !sourcesDirect
+                    ? run?.executionStatus !== "cancelled" &&
+                      run?.withdrawnAt === undefined
+                    : args.operation.startsWith("rebuild_source_proposal_")
                       ? run?.executionStatus === "paused" &&
-                        [
-                            "awaiting_evidence_sufficiency_review",
-                            "awaiting_source_review",
-                        ].includes(run.lifecycleState)
-                      : run?.executionStatus === "running";
+                        run.lifecycleState === "awaiting_source_review" &&
+                        run.pauseReason === "source_review"
+                      : args.service === "url_metadata" && !sourcesDirect
+                        ? run?.executionStatus === "paused" &&
+                          [
+                              "awaiting_evidence_sufficiency_review",
+                              "awaiting_source_review",
+                          ].includes(run.lifecycleState)
+                        : run?.executionStatus === "running";
                 if (
                     !run ||
                     args.executionGeneration === undefined ||

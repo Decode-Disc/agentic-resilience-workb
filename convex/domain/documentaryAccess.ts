@@ -26,6 +26,7 @@ import {
 } from "@convex/domain/documentReadingPlan";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
+import { addressTitle } from "@convex/domain/sourceTitle";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
@@ -974,9 +975,7 @@ export async function resolveFramingAcquisition(
             confirmedSec,
         },
         title:
-            searchResult?.title ??
-            refresh?.title ??
-            new URL(canonicalUrl).hostname,
+            searchResult?.title ?? refresh?.title ?? addressTitle(canonicalUrl),
         selectedSearchResult: origin === "exa",
         origin,
         category: framingSourceCategory(origin, provenance),

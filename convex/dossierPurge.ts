@@ -228,6 +228,14 @@ const steps: Record<
         }
         return drop(ctx, parents);
     },
+    producerConfirmations: async (ctx, runId) =>
+        drop(
+            ctx,
+            await ctx.db
+                .query("producerConfirmations")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .take(DOSSIER_PURGE_BATCH),
+        ),
     sourceDecisions: async (ctx, runId) =>
         drop(
             ctx,

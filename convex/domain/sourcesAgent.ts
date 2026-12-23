@@ -315,6 +315,18 @@ const qualificationGuidance = {
         "The statement's documentary role; not how it is expressed.",
     "changes[].contribution.evidence[].passageOrder":
         EVIDENCE_PASSAGE_ORDER_GUIDANCE,
+    producer:
+        "Who produced this document, read from the document itself. Required for its first qualification; omit on a correction to keep the recorded statement. To change only this statement, resubmit one observed contribution unchanged.",
+    "producer|0.name":
+        "The producer's name as the selected passage writes it. Never infer it from the web address or the site name. On a republished story it is the organization that wrote it, such as the one the dateline or byline names, not the hosting site. For a press release on a newswire it is the organization issuing the release.",
+    "producer|0.nature":
+        "What the producer is: company only for the company under research; public_body; news_organization; research_or_analysis_firm; other_organization for any other organization, including another company; not_established when the passages do not show it.",
+    "producer|0.officialWebsite":
+        "The producer's own website if you know it, as a public http or https address; null when unknown. It is a proposal that nothing has verified, not the address of this document.",
+    "producer|0.evidence":
+        "One passage of the primary capture that shows the producer's name, such as a byline, dateline, release attribution or copyright line; these are usually in the opening or closing passages.",
+    "producer|0.evidence.passageOrder": EVIDENCE_PASSAGE_ORDER_GUIDANCE,
+    "producer|1": "Choose this when no passage read shows who produced it.",
 } satisfies Record<string, ToolParameterGuidance>;
 const modelQualificationZodSchema = guideToolParameters(
     boundQualificationChanges(modelQualificationInput),
@@ -526,7 +538,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         [SUBMIT_DOCUMENTARY_QUALIFICATION]: {
             ...operation(
                 SUBMIT_DOCUMENTARY_QUALIFICATION,
-                `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. The harness binds versions from the invocation's observed qualification. Mandatory documentary control governs use.`,
+                `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. The harness binds versions from the invocation's observed qualification. State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`,
                 qualificationSubmissionInput,
                 documentarySubmissionResult,
                 true,
@@ -1006,8 +1018,12 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
     },
 };
 
-const observedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. The harness binds versions from this invocation's observed qualification. Mandatory documentary control governs use.`;
-const unmarkedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Mandatory documentary control governs use.`;
+const qualificationDescription = (versionBinding: string) =>
+    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`;
+const observedQualificationDescription = qualificationDescription(
+    "The harness binds versions from this invocation's observed qualification. ",
+);
+const unmarkedQualificationDescription = qualificationDescription("");
 
 const sourcesAcquireDocumentDescription =
     "Acquire one observed public document. Use an issued acquisition, refresh, or observed destination reference that this mission can acquire. Returns document metadata and a reading reference.";

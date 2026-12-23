@@ -154,6 +154,7 @@ async function qualifyWithConflict(
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: conclusions.map((_, index) => ({
                     contribution: {
                         needIds: ["common-context"],

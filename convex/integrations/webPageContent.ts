@@ -19,10 +19,13 @@ type WebPageContent = {
     normalizerVersion: string;
     pageExamined: boolean;
     declarations: PageDeclaration[];
+    /** The article's own title as the page states it; untrusted page text. */
+    title?: string;
 };
 
 type TextBlock = {
     id: number;
+    element: Element;
     text: string;
     headingLevel: number | null;
     row: Element | null;
@@ -151,6 +154,7 @@ function collectTextBlocks(body: Element | null): CollectedText {
         if (text !== "") {
             blocks.push({
                 id: blockId,
+                element: owner,
                 text,
                 headingLevel: blockHeading,
                 row: blockRow,
@@ -246,9 +250,180 @@ function markBlockTextNodes(
     }
 }
 
-function selectArticle(
-    document: Document,
-): { retained: Set<number>; byline: string | null } | null {
+// Readability's own byline test: these names, on text shorter than this.
+const BYLINE_MARKER = /byline|author|dateline|writtenby|p-author/i;
+const BYLINE_MAX_CHARACTERS = 100;
+
+function isShort(text: string): boolean {
+    return text.trim().length < BYLINE_MAX_CHARACTERS;
+}
+
+// Reading an element's text walks its whole subtree, so each is measured once.
+function shortElements(): (element: Element) => boolean {
+    const known = new Map<Element, boolean>();
+    return (element) => {
+        let short = known.get(element);
+        if (short === undefined) {
+            short = isShort(element.textContent ?? "");
+            known.set(element, short);
+        }
+        return short;
+    };
+}
+
+function isBylineElement(element: Element): boolean {
+    return (
+        element.getAttribute("rel") === "author" ||
+        (element.getAttribute("itemprop") ?? "").includes("author") ||
+        BYLINE_MARKER.test(
+            `${element.getAttribute("class") ?? ""} ${element.getAttribute("id") ?? ""}`,
+        )
+    );
+}
+
+function isHidden(element: Element): boolean {
+    return (
+        element.hasAttribute("hidden") ||
+        /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(
+            element.getAttribute("style") ?? "",
+        )
+    );
+}
+
+/** What the page's markup says about a block; read before Readability rewrites the page. */
+type BlockPlace = {
+    visible: boolean;
+    markedByline: boolean;
+    aside: boolean;
+    article: Element | null;
+};
+
+function blockPlace(
+    element: Element,
+    isShortElement: (element: Element) => boolean,
+): BlockPlace {
+    const place: BlockPlace = {
+        visible: true,
+        markedByline: false,
+        aside: element.closest("aside, nav, footer") !== null,
+        article: element.closest("article"),
+    };
+    for (
+        let current: Element | null = element;
+        current;
+        current = current.parentElement
+    ) {
+        if (isHidden(current)) place.visible = false;
+        if (isBylineElement(current) && isShortElement(current))
+            place.markedByline = true;
+    }
+    if (
+        isShortElement(element) &&
+        Array.from(element.querySelectorAll("*")).some(isBylineElement)
+    )
+        place.markedByline = true;
+    return place;
+}
+
+function words(text: string): string {
+    return (
+        text
+            .normalize("NFKC")
+            .toLowerCase()
+            .match(/[\p{L}\p{N}]+/gu)
+            ?.join(" ") ?? ""
+    );
+}
+
+/** The title, and the title without each trailing site or section name. */
+function titleForms(title: string): Set<string> {
+    const forms = new Set([words(title)]);
+    for (const separator of title.matchAll(/\s[|\-–—:»›/]\s|\s?\|\s?/g)) {
+        forms.add(words(title.slice(0, separator.index)));
+    }
+    forms.delete("");
+    return forms;
+}
+
+/**
+ * The heading that states the article's title. A page whose only `h1` words it
+ * differently still has one headline; several unrelated ones do not.
+ */
+function findHeadline(
+    blocks: TextBlock[],
+    retained: Set<number>,
+    title: string,
+): TextBlock | undefined {
+    const forms = titleForms(title);
+    const titled = blocks
+        .filter(
+            (block) =>
+                block.headingLevel !== null && forms.has(words(block.text)),
+        )
+        .sort((a, b) => (a.headingLevel ?? 0) - (b.headingLevel ?? 0));
+    if (titled.length > 0) {
+        return titled.find((block) => retained.has(block.id)) ?? titled[0];
+    }
+    const topHeadings = blocks.filter((block) => block.headingLevel === 1);
+    return topHeadings.length === 1 ? topHeadings[0] : undefined;
+}
+
+/**
+ * The visible byline lines between the headline and the article's first
+ * paragraph. Further down, or in another story's container, a byline may
+ * belong to a different story.
+ */
+function findBylines(
+    blocks: TextBlock[],
+    retained: Set<number>,
+    places: Map<number, BlockPlace>,
+    headline: TextBlock,
+    declaredByline: string | null,
+): TextBlock[] {
+    const firstParagraph = blocks.find(
+        (block) =>
+            block.id > headline.id &&
+            block.headingLevel === null &&
+            retained.has(block.id) &&
+            !isShort(block.text),
+    );
+    if (!firstParagraph) return [];
+
+    const ownArticles = [
+        places.get(headline.id)?.article,
+        places.get(firstParagraph.id)?.article,
+    ];
+    const declared = declaredByline ? words(declaredByline) : "";
+    return blocks.filter((block) => {
+        if (block.id <= headline.id || block.id >= firstParagraph.id)
+            return false;
+        const place = places.get(block.id);
+        if (
+            !place?.visible ||
+            place.aside ||
+            (place.article && !ownArticles.includes(place.article)) ||
+            block.headingLevel !== null ||
+            !isShort(block.text)
+        )
+            return false;
+        return (
+            place.markedByline ||
+            /^[Bb]y\s+\p{Lu}/u.test(block.text) ||
+            (declared !== "" &&
+                `${words(block.text).replace(/^by /, "")} `.startsWith(
+                    `${declared} `,
+                ))
+        );
+    });
+}
+
+type Article = {
+    retained: Set<number>;
+    byline: string | null;
+    title: string;
+};
+
+function selectArticle(document: Document): Article | null {
     const reader = new Readability<Node>(document, {
         serializer: (node) => node,
     });
@@ -264,7 +439,8 @@ function selectArticle(
     }
 
     const byline = article?.byline?.trim();
-    return { retained, byline: byline ? byline : null };
+    const title = article?.title?.replace(/[\s\p{Cc}]+/gu, " ").trim();
+    return { retained, byline: byline ? byline : null, title: title ?? "" };
 }
 
 function renderBlock(block: TextBlock): string {
@@ -272,14 +448,43 @@ function renderBlock(block: TextBlock): string {
     return `${"#".repeat(Math.min(block.headingLevel, 3))} ${block.text}`;
 }
 
-function joinRetainedBlocks(
+/** The retained blocks and the article's headline and byline, in page order. */
+function articleBlocks(
     blocks: TextBlock[],
-    retained: Set<number>,
-): string {
-    const kept = blocks.filter((block) => retained.has(block.id));
-    const headline = blocks.find((block) => block.headingLevel === 1);
-    if (headline && !retained.has(headline.id)) kept.unshift(headline);
+    article: Article,
+    places: Map<number, BlockPlace>,
+): TextBlock[] {
+    const { retained } = article;
+    const headline = findHeadline(blocks, retained, article.title);
+    const restored = headline
+        ? [
+              headline,
+              ...findBylines(
+                  blocks,
+                  retained,
+                  places,
+                  headline,
+                  article.byline,
+              ),
+          ]
+        : [];
+    const present = new Set(
+        blocks
+            .filter((block) => retained.has(block.id))
+            .map((block) => words(block.text)),
+    );
+    const added = new Set<number>();
+    for (const block of restored) {
+        if (retained.has(block.id) || present.has(words(block.text))) continue;
+        present.add(words(block.text));
+        added.add(block.id);
+    }
+    return blocks.filter(
+        (block) => retained.has(block.id) || added.has(block.id),
+    );
+}
 
+function joinBlocks(kept: TextBlock[]): string {
     const parts: string[] = [];
     let previousRow: Element | null = null;
     let previousCell: Element | null = null;
@@ -309,6 +514,16 @@ function declarationNames(value: unknown): string[] {
         return typeof value.name === "string" ? [value.name] : [];
     }
     return [];
+}
+
+function declarationUrls(value: unknown): string[] {
+    if (typeof value === "string") return [value];
+    if (Array.isArray(value)) return value.flatMap(declarationUrls);
+    if (!value || typeof value !== "object") return [];
+    const url = "url" in value ? value.url : undefined;
+    const id = "@id" in value ? value["@id"] : undefined;
+    if (typeof url === "string") return [url];
+    return typeof id === "string" ? [id] : [];
 }
 
 function isCopyrightText(text: string): boolean {
@@ -359,6 +574,9 @@ function readDeclarations(
                 !("datePublished" in node)
             )
                 continue;
+            for (const value of declarationUrls(node.isBasedOn)) {
+                add("based_on", value, "JSON-LD isBasedOn");
+            }
             for (const value of declarationNames(node.publisher)) {
                 add("publisher", value, "JSON-LD publisher");
             }
@@ -439,6 +657,13 @@ export function readWebPage(html: string): WebPageContent {
         return fallbackContent(html, declarations, pageExamined);
     }
 
+    const isShortElement = shortElements();
+    const places = new Map(
+        collected.blocks.map((block) => [
+            block.id,
+            blockPlace(block.element, isShortElement),
+        ]),
+    );
     markBlockTextNodes(collected.markedTextNodes, document);
     const selection = selectArticle(document);
     if (!selection || selection.retained.size === 0) {
@@ -457,7 +682,8 @@ export function readWebPage(html: string): WebPageContent {
     }
 
     return {
-        text: joinRetainedBlocks(collected.blocks, selection.retained),
+        text: joinBlocks(articleBlocks(collected.blocks, selection, places)),
+        ...(selection.title ? { title: selection.title } : {}),
         normalizerVersion: WEB_PAGE_NORMALIZER_VERSION,
         pageExamined,
         declarations,

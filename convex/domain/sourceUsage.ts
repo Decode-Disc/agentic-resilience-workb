@@ -11,6 +11,8 @@ import {
 import type { GenericDatabaseReader } from "convex/server";
 import type { Infer } from "convex/values";
 import type { ClaimClassification, EvidenceRelation } from "./claims";
+import { webAddress } from "./producerConfirmation";
+import { producerNameRanges } from "./producerName";
 import type { SourceComparisonDisposition } from "./sourceComparison";
 import { sha256Hex } from "./sourcePassages";
 import type { SourceQualification } from "./sourceQualification";
@@ -21,8 +23,10 @@ import type {
 } from "./sourceSelectionPolicy";
 import { sourceFindingUsage } from "./sourceSelectionPolicy";
 import type {
+    DocumentProducer,
     documentaryEvidenceSelectionValidator,
     documentaryQuoteValidator,
+    documentProducerSelectionValidator,
     SourcesPreparation,
 } from "./sourcesContracts";
 
@@ -267,6 +271,53 @@ export function admittedDocumentaryReading(
     };
 }
 
+/** Resolves one passage actually returned by an adopted read in the caller's execution scope. */
+async function materializeDocumentarySelection(
+    reads: SourceReviewReads,
+    request: Doc<"agentOperationRequests">,
+    data: SourcesPreparation,
+    selection: Infer<typeof documentaryEvidenceSelectionValidator>,
+    path: string,
+): Promise<Infer<typeof documentaryQuoteValidator>> {
+    const read = await reads.request(selection.readRequestId);
+    const material = admittedDocumentaryReading(read, request, data);
+    if (!material)
+        throw executionError("documentary_quote_invalid", [
+            {
+                path: `${path}.readRequestId`,
+                expected:
+                    "A successful adopted search or contextual read in this run and execution scope.",
+            },
+        ]);
+    if (
+        !Number.isSafeInteger(selection.passageOrder) ||
+        selection.passageOrder < 0
+    )
+        throw executionError("documentary_quote_invalid", [
+            {
+                path: `${path}.passageOrder`,
+                expected:
+                    "A nonnegative integer passageOrder from the selected reading.",
+            },
+        ]);
+    const passage = material.passages.find(
+        (p) => p.passageOrder === selection.passageOrder,
+    );
+    if (!passage)
+        throw executionError("documentary_quote_invalid", [
+            {
+                path: `${path}.passageOrder`,
+                expected:
+                    "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
+            },
+        ]);
+    return {
+        captureId: material.captureId,
+        passageOrder: selection.passageOrder,
+        quotation: passage.exactQuote,
+    };
+}
+
 /** Resolves only passages actually returned by an adopted read in the caller's execution scope. */
 export async function materializeDocumentaryEvidence(
     reads: SourceReviewReads,
@@ -281,46 +332,69 @@ export async function materializeDocumentaryEvidence(
     )
         throw executionError("qualification_invalid");
     const evidence = [];
-    for (const [index, selection] of selections.entries()) {
-        const read = await reads.request(selection.readRequestId);
-        const material = admittedDocumentaryReading(read, request, data);
-        if (!material)
-            throw executionError("documentary_quote_invalid", [
-                {
-                    path: `${path}[${index}].readRequestId`,
-                    expected:
-                        "A successful adopted search or contextual read in this run and execution scope.",
-                },
-            ]);
-        if (
-            !Number.isSafeInteger(selection.passageOrder) ||
-            selection.passageOrder < 0
-        )
-            throw executionError("documentary_quote_invalid", [
-                {
-                    path: `${path}[${index}].passageOrder`,
-                    expected:
-                        "A nonnegative integer passageOrder from the selected reading.",
-                },
-            ]);
-        const passage = material.passages.find(
-            (p) => p.passageOrder === selection.passageOrder,
+    for (const [index, selection] of selections.entries())
+        evidence.push(
+            await materializeDocumentarySelection(
+                reads,
+                request,
+                data,
+                selection,
+                `${path}[${index}]`,
+            ),
         );
-        if (!passage)
-            throw executionError("documentary_quote_invalid", [
-                {
-                    path: `${path}[${index}].passageOrder`,
-                    expected:
-                        "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
-                },
-            ]);
-        evidence.push({
-            captureId: material.captureId,
-            passageOrder: selection.passageOrder,
-            quotation: passage.exactQuote,
-        });
-    }
     return evidence;
+}
+
+/**
+ * The producer statement a qualification submission records: the supplied one,
+ * verified against the primary capture's passage, or else the recorded one.
+ */
+export async function materializeDocumentProducer(
+    reads: SourceReviewReads,
+    request: Doc<"agentOperationRequests">,
+    data: SourcesPreparation,
+    captureId: Id<"sourceCaptures">,
+    selection: Infer<typeof documentProducerSelectionValidator> | undefined,
+    recorded: DocumentProducer | undefined,
+): Promise<DocumentProducer> {
+    const invalid = (path: string, expected: string) =>
+        executionError("qualification_invalid", [{ path, expected }]);
+    if (!selection) {
+        if (recorded) return recorded;
+        throw invalid(
+            "producer",
+            'State who produced this document: {"state":"stated", name, nature, officialWebsite, evidence} with one passage of the primary capture that shows the name, or {"state":"not_established"} when no passage read shows it.',
+        );
+    }
+    if (selection.state === "not_established") return selection;
+    const evidence = await materializeDocumentarySelection(
+        reads,
+        request,
+        data,
+        selection.evidence,
+        "producer.evidence",
+    );
+    if (evidence.captureId !== captureId)
+        throw invalid(
+            "producer.evidence",
+            "One passage read from the submission's primary captureId.",
+        );
+    if (!producerNameRanges(evidence.quotation, selection.name).length)
+        throw invalid(
+            "producer.name",
+            'The producer name exactly as the selected passage writes it; select the passage that shows it, or use {"state":"not_established"}.',
+        );
+    // The website stays an unverified proposal: only its form is checked.
+    const officialWebsite =
+        selection.officialWebsite === null
+            ? null
+            : (webAddress(selection.officialWebsite)?.href ?? null);
+    if (selection.officialWebsite !== null && officialWebsite === null)
+        throw invalid(
+            "producer.officialWebsite",
+            "An http or https web address, or null when unknown.",
+        );
+    return { ...selection, officialWebsite, evidence };
 }
 
 /** Binds a nonempty contiguous excerpt to the exact indexed capture representation. */

@@ -282,6 +282,7 @@ export async function capturePreparedSource(
                     title: source.title,
                     form: source.secForm ?? null,
                 },
+                pageTitle: read.title,
                 observedDestinations,
                 pageDeclarations,
             },
@@ -723,6 +724,7 @@ export const acquireDocument = internalAction({
                             {
                                 ...owner,
                                 ...recorded,
+                                pageTitle: acquisition.value.title,
                                 dateEvidence: observedDateEvidence,
                             },
                         ),

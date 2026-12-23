@@ -53,6 +53,7 @@ test.each([
                   sourceId: f.sourceId,
                   captureId: f.captureId,
                   expectedTaskId: null,
+                  producer: { state: "not_established" },
                   changes: [
                       {
                           contribution: {
@@ -251,6 +252,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
                     kind: "submit_documentary_qualification",
                     ...document,
                     expectedTaskId: null,
+                    producer: { state: "not_established" },
                     changes: Array.from({ length: 15 }, (_, i) => ({
                         contribution: {
                             needIds,

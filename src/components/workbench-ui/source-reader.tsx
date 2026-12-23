@@ -22,6 +22,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ResponsivePopover } from "@/components/ui/responsive-popover";
 import { cn } from "@/lib/utils";
 import {
     type ClaimTone,
@@ -100,11 +101,24 @@ export interface ReaderObservedLink {
     captured: boolean;
     meta: ReactNode;
 }
+export interface ReaderProducer {
+    /** What limits the check of the document's origin. */
+    line?: string;
+    /** The page that supports a confirmation. */
+    link?: { href: string; label: string };
+    /** The document's own words naming the producer, opened on request. */
+    passage?: {
+        label: string;
+        parts: readonly { text: string; named: boolean }[];
+    };
+}
 export interface SourceReaderProps {
     title: string;
     meta: string;
     /** What kind of document this is, such as "Company-authored · annual report". */
     contributionLabel?: string;
+    /** What the producer label does not say: the check's limit, its page and the naming passage. */
+    producer?: ReaderProducer;
     pages: readonly ReaderPage[];
     contributions: readonly ReaderContribution[];
     /** Public address of the original document. */
@@ -169,10 +183,52 @@ export function SourceReader(props: SourceReaderProps) {
     return <ReaderDocument key={start} {...props} />;
 }
 
+/** One line under the toolbar; the naming passage stays one click away. */
+function ProducerStatement({ producer }: { producer: ReaderProducer }) {
+    const { line, link, passage } = producer;
+    return (
+        <div className={styles.producer}>
+            {line && <span>{line}</span>}
+            {link && (
+                <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={styles.producerLink}>
+                    {link.label}
+                    <Icon iconNode={LinkSquare02Icon} size={12} />
+                </a>
+            )}
+            {passage && (
+                <ResponsivePopover
+                    title={passage.label}
+                    description="The document's own words naming its producer."
+                    trigger={
+                        <Button variant="link" className={styles.producerNamed}>
+                            {passage.label}
+                        </Button>
+                    }>
+                    <blockquote className={styles.producerPassage}>
+                        {passage.parts.map((part, index) =>
+                            part.named ? (
+                                // biome-ignore lint/suspicious/noArrayIndexKey: parts of one fixed quotation never reorder.
+                                <mark key={index}>{part.text}</mark>
+                            ) : (
+                                part.text
+                            ),
+                        )}
+                    </blockquote>
+                </ResponsivePopover>
+            )}
+        </div>
+    );
+}
+
 function ReaderDocument({
     title,
     meta,
     contributionLabel,
+    producer,
     pages,
     contributions,
     originalHref,
@@ -550,6 +606,7 @@ function ReaderDocument({
                             )}
                         </div>
                     </div>
+                    {producer && <ProducerStatement producer={producer} />}
                     {(questions.length > 1 || conflictCitations.length > 0) && (
                         <fieldset className={styles.questions}>
                             <legend className="sr-only">

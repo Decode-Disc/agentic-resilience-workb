@@ -33,6 +33,7 @@ export const observedDestinationValidator = v.object({
 const pageDeclarationValidator = v.object({
     kind: v.union(
         v.literal("canonical_url"),
+        v.literal("based_on"),
         v.literal("publisher"),
         v.literal("author"),
         v.literal("copyright"),
@@ -240,6 +241,40 @@ const documentaryUseStatusValidator = v.union(
     v.literal("support_with_restrictions"),
     v.literal("inspection_only"),
 );
+export const producerNature = v.union(
+    v.literal("company"),
+    v.literal("public_body"),
+    v.literal("news_organization"),
+    v.literal("research_or_analysis_firm"),
+    v.literal("other_organization"),
+    v.literal("not_established"),
+);
+const producerStatementFields = {
+    state: v.literal("stated"),
+    name: v.string(),
+    nature: producerNature,
+    // A proposal from the model: nothing has verified that this site belongs to the named producer.
+    officialWebsite: v.union(v.string(), v.null()),
+};
+const unestablishedProducerValidator = v.object({
+    state: v.literal("not_established"),
+});
+export const documentProducerSelectionValidator = v.union(
+    v.object({
+        ...producerStatementFields,
+        evidence: documentaryEvidenceSelectionValidator,
+    }),
+    unestablishedProducerValidator,
+);
+/** Who produced a document, as read from it; the passage is the quotation that names them. */
+const documentProducerValidator = v.union(
+    v.object({
+        ...producerStatementFields,
+        evidence: documentaryQuoteValidator,
+    }),
+    unestablishedProducerValidator,
+);
+export type DocumentProducer = Infer<typeof documentProducerValidator>;
 export const documentaryQualificationOutput = v.object({
     kind: v.literal("documentary_qualification"),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
@@ -249,6 +284,8 @@ export const documentaryQualificationOutput = v.object({
     previousTaskId: v.optional(v.id("aiTaskResults")),
     contributions: v.array(documentaryContributionValidator),
     controlTaskId: v.id("aiTaskResults"),
+    // Absent on documents qualified before the producer was stated; absence is not "not_established".
+    producer: v.optional(documentProducerValidator),
 });
 const documentaryControlIdentity = {
     kind: v.literal("documentary_control"),
@@ -634,6 +671,8 @@ export const materializedQualificationInput = v.object({
 });
 export const qualificationSubmissionInput = v.object({
     ...materializedQualificationInput.fields,
+    // Optional so earlier retained requests stay valid and a correction can keep the recorded statement.
+    producer: v.optional(documentProducerSelectionValidator),
     changes: v.array(
         v.object({
             ...materializedQualificationInput.fields.changes.element.fields,

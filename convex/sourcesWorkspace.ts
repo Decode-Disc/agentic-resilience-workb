@@ -15,9 +15,12 @@ import {
 } from "@convex/domain/sourceCaptureState";
 import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import {
+    projectSourceProducer,
+    sourceProducerValidator,
+} from "@convex/domain/sourceProducer";
+import {
     findCaptureIndex,
     sourceCaptureScopeKey,
-    sourcePublishedAt,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -28,10 +31,8 @@ import {
     revisionHistoryStatusValidator,
 } from "@convex/domain/sourceRevisionHistory";
 import {
-    classifySourceCandidate,
-    sourceAuthorityTierValidator,
-    sourceDocumentKindValidator,
-    sourceFamilyValidator,
+    secFilingKind,
+    secFilingKindValidator,
 } from "@convex/domain/sourceSelectionPolicy";
 import {
     controlledSourcesContributions,
@@ -178,19 +179,17 @@ const sourceRowValidator = v.object({
     analystSupplied: v.boolean(),
     publishedAt: v.optional(v.number()),
     secForm: v.optional(v.string()),
-    family: v.union(
-        sourceFamilyValidator,
-        v.literal("unrecognized"),
-        v.literal("analyst_supplied"),
-    ),
-    documentKind: sourceDocumentKindValidator,
-    authorityTier: sourceAuthorityTierValidator,
+    /** What an SEC filing's form says it is. */
+    filingKind: v.optional(secFilingKindValidator),
+    producer: sourceProducerValidator,
     reading: readingValidator,
     ...sourceDocumentStateValidator.fields,
 });
 
 export const readerValidator = v.object({
     source: sourceRowValidator,
+    /** The document's own words naming a stated producer. */
+    producerPassage: v.optional(v.string()),
     capture: v.union(
         v.null(),
         v.object({
@@ -321,6 +320,16 @@ function hostOf(url: string) {
     }
 }
 
+async function statedProducer(
+    reads: SourceReviewReads,
+    taskId: Id<"aiTaskResults">,
+) {
+    const output = (await reads.task(taskId))?.output;
+    return output?.kind === "documentary_qualification"
+        ? output.producer
+        : undefined;
+}
+
 async function sourceRows(
     ctx: QueryCtx,
     context: NonNullable<Awaited<ReturnType<typeof missionContext>>>,
@@ -338,27 +347,18 @@ async function sourceRows(
         run.companyId ? await ctx.db.get(run.companyId) : null,
     );
     const qualifications = latestSourceQualifications(controlled);
+    // At most one outcome per qualification of the dossier.
+    const outcomes = new Map(
+        (
+            await ctx.db
+                .query("producerConfirmations")
+                .withIndex("by_run", (q) => q.eq("runId", run._id))
+                .collect()
+        ).map((row) => [row.qualificationTaskId, row.outcome]),
+    );
     return Promise.all(
         records.map(async (source) => {
-            const publishedAt = sourcePublishedAt(source);
-            const classified = classifySourceCandidate(
-                {
-                    sourceId: source._id,
-                    canonicalUrl: source.canonicalUrl,
-                    title: source.title,
-                    origin: source.origin,
-                    category: source.category,
-                    publishedAt,
-                    providerReference: source.providerReference,
-                    secForm: source.secForm,
-                    secAccessionNumber: source.secAccessionNumber,
-                    providerResultPosition: source.providerResultPosition,
-                    discoveryQueryIndex: source.discoveryQueryIndex,
-                    createdAt: source.createdAt,
-                },
-                company,
-            );
-
+            const taskId = qualifications.get(source._id)?.taskId;
             return {
                 ...(await projectDossierSource(
                     reads,
@@ -369,10 +369,22 @@ async function sourceRows(
                 )),
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                ...(source.secForm ? { secForm: source.secForm } : {}),
-                family: classified.sourceFamily,
-                documentKind: classified.documentKind,
-                authorityTier: classified.authorityTier,
+                ...(source.secForm
+                    ? {
+                          secForm: source.secForm,
+                          filingKind: secFilingKind(source.secForm),
+                      }
+                    : {}),
+                producer: projectSourceProducer({
+                    documentUrl: source.canonicalUrl,
+                    company,
+                    qualification: taskId
+                        ? {
+                              producer: await statedProducer(reads, taskId),
+                              outcome: outcomes.get(taskId),
+                          }
+                        : undefined,
+                }),
             };
         }),
     );
@@ -614,6 +626,10 @@ async function sourceReader(
     const qualification = latestSourceQualifications(controlled).get(
         args.sourceId,
     );
+    const producer =
+        qualification && row.producer.state === "stated"
+            ? await statedProducer(context.reads, qualification.taskId)
+            : undefined;
     const state = await sourceCaptureState(ctx, args.sourceId);
     const capture =
         (qualification
@@ -753,6 +769,9 @@ async function sourceReader(
         reads: context.reads,
     });
     return {
+        ...(producer?.state === "stated"
+            ? { producerPassage: producer.evidence.quotation }
+            : {}),
         source: {
             ...row,
             reading: captureAvailability(

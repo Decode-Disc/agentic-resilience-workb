@@ -115,6 +115,8 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
         request("submit_documentary_qualification", {
             sourceId: source.sourceId,
             captureId,
+            // The simulation sees no passage text, so it can name no producer.
+            producer: { state: "not_established" },
             changes: [
                 {
                     contribution: {

@@ -32,6 +32,7 @@ import {
     observedMetadataSize,
     pageDeclarationsValidator,
 } from "@convex/domain/sourcesContracts";
+import { replacementTitle } from "@convex/domain/sourceTitle";
 import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
@@ -951,11 +952,13 @@ async function appendCaptureDates(
         added,
         captureId,
         document,
+        pageTitle,
     }: {
         stored: Doc<"sources">["dateEvidence"];
         added: Doc<"sources">["dateEvidence"];
         captureId: Id<"sourceCaptures">;
         document: Doc<"sourceCaptures">["document"];
+        pageTitle?: string;
     },
 ) {
     const merged = unionDateEvidence(
@@ -968,17 +971,26 @@ async function appendCaptureDates(
         getDocumentSize(updatedSource) > CONVEX_MAX_DOCUMENT_BYTES
     )
         throw sourcePreparationError("capture_invalid");
-    const metadata = documentMetadata(updatedSource, { document });
     // The projected document must fit inside any receipt that carries it.
-    if (
+    const fits = (metadata: ReturnType<typeof documentMetadata>) =>
         new TextEncoder().encode(
             JSON.stringify(modelSourceDocumentMetadata(metadata)),
-        ).byteLength > MAX_OPERATION_RESULT_BYTES
-    )
+        ).byteLength <= MAX_OPERATION_RESULT_BYTES;
+    let title = replacementTitle(source, pageTitle);
+    let retitled = document && title ? { ...document, title } : document;
+    let metadata = documentMetadata(updatedSource, { document: retitled });
+    // A page title too large to carry is not worth losing the document.
+    if (retitled !== document && !fits(metadata)) {
+        title = undefined;
+        retitled = document;
+        metadata = documentMetadata(updatedSource, { document });
+    }
+    if (!fits(metadata))
         throw sourcePreparationError("operation_result_capacity");
     if (merged.length !== source.dateEvidence.length)
         await ctx.db.patch(source._id, { dateEvidence: merged });
-    return metadata;
+    if (title && document) await ctx.db.patch(source._id, { title });
+    return { metadata, document: retitled };
 }
 
 /** The date requested for a saved document; the capture itself does not change. */
@@ -998,12 +1010,13 @@ export const appendPublicationDate = internalMutation({
         const source = await ctx.db.get(capture.sourceId);
         if (capture.status !== "committed" || source?.runId !== capture.runId)
             throw sourcePreparationError("capture_identity_changed");
-        return appendCaptureDates(ctx, source, {
+        const { metadata } = await appendCaptureDates(ctx, source, {
             stored: source.dateEvidence,
             added: [args.dateEvidence],
             captureId: capture._id,
             document: capture.document,
         });
+        return metadata;
     },
 });
 
@@ -1015,6 +1028,8 @@ export const finalize = internalMutation({
             captureRepresentationCompleteness,
         ),
         document: v.optional(storedCaptureDocumentValidator),
+        /** The title the read page states, replacing only an address title. */
+        pageTitle: v.optional(v.string()),
         dateEvidence: v.array(dateEvidenceValidator),
         displayedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         ...captureWriteOwner,
@@ -1113,6 +1128,7 @@ export const finalize = internalMutation({
             captureId: _captureId,
             dateEvidence,
             displayedDateEvidence,
+            pageTitle,
             ...metadata
         } = args;
         let stored = source.dateEvidence;
@@ -1138,14 +1154,16 @@ export const finalize = internalMutation({
             );
             stored = unionDateEvidence(stored, displayed);
         }
-        const document = await appendCaptureDates(ctx, source, {
+        const saved = await appendCaptureDates(ctx, source, {
             stored,
             added: dateEvidence,
             captureId: capture._id,
             document: args.document,
+            pageTitle,
         });
         await ctx.db.patch(capture._id, {
             ...metadata,
+            ...(saved.document ? { document: saved.document } : {}),
             status: "committed",
             mediaType: "text/plain",
             updatedAt: Date.now(),
@@ -1178,7 +1196,7 @@ export const finalize = internalMutation({
                     : {}),
             },
         });
-        return document;
+        return saved.metadata;
     },
 });
 

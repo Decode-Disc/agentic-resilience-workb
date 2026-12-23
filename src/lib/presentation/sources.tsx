@@ -27,8 +27,17 @@ import type {
 import {
     addedByAnalystLabel,
     coveragePresetOptions,
-    sourceDocumentKindLabel,
 } from "@/lib/presentation/research-copy";
+import {
+    matchesProducerFilter,
+    producerFilterOptions,
+    producerGroupsFound,
+    producerLabel,
+    producerName,
+    producerTag,
+    readerProducer,
+    sourceTypeLabel,
+} from "@/lib/presentation/source-producer";
 import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
 import { workspaceSections } from "@/lib/workspace/navigation";
 
@@ -223,46 +232,6 @@ export const documentaryContributionTerms = {
     legend: "contributions by documentary kind",
 };
 
-const familyLabels: Record<SourcesRow["family"], string> = {
-    regulatory: "SEC filings",
-    investor_relations: "Investor relations",
-    official_product: "Product pages",
-    official_commercial: "Commercial terms",
-    counter_evidence: "Counter-evidence",
-    official_security: "Security pages",
-    independent_analysis: "Independent analysis",
-    analyst_supplied: addedByAnalystLabel,
-    unrecognized: "Other web sources",
-};
-const relationshipLabels: Record<SourcesRow["authorityTier"], string> = {
-    regulator_primary: "Regulatory filing",
-    company_primary: "Company-authored",
-    company_hosted_ir: "Company-authored",
-    institutional_independent: "Independent",
-    qualified_partner: "Partner",
-    unverified: "Unverified origin",
-    analyst_supplied: addedByAnalystLabel,
-};
-
-const docTags: Partial<Record<SourcesRow["documentKind"], string>> = {
-    regulatory_annual: "10-K",
-    regulatory_interim: "10-Q",
-    regulatory_material: "8-K",
-    regulatory_proxy: "PROXY",
-    earnings_release: "PR",
-    investor_presentation: "DECK",
-    earnings_transcript: "CALL",
-    official_product_documentation: "DOCS",
-    official_integration_documentation: "DOCS",
-    official_pricing: "PRICE",
-    official_commercial_terms: "TERMS",
-    official_security_documentation: "SEC",
-    independent_analysis: "IND",
-    news_reporting: "NEWS",
-    partner_evidence: "PART",
-    community_content: "POST",
-    search_or_index: "INDEX",
-};
 /** Capture completeness, not agent reading; mirrors the library's reading labels. */
 const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
@@ -272,10 +241,6 @@ const readingLabels: Record<SourcesRow["reading"], string> = {
 
 function plural(count: number, [one, many]: readonly [string, string]) {
     return `${count} ${count === 1 ? one : many}`;
-}
-
-function docTag(row: SourcesRow) {
-    return row.secForm?.toUpperCase() ?? docTags[row.documentKind] ?? "DOC";
 }
 
 function dateLabel(value?: number) {
@@ -302,17 +267,12 @@ function unreadDateLabel(value?: number) {
 function rowMeta(row: SourcesRow) {
     return [
         row.host,
-        sourceDocumentKindLabel(row.documentKind),
+        sourceTypeLabel(row),
         dateLabel(row.publishedAt),
+        row.analystSupplied ? addedByAnalystLabel : undefined,
     ]
         .filter(Boolean)
         .join(" · ");
-}
-
-function relationshipLabel(row: SourcesRow) {
-    return relationshipLabels[
-        row.analystSupplied ? "analyst_supplied" : row.authorityTier
-    ];
 }
 
 function readingState(reading: SourcesRow["reading"]) {
@@ -451,10 +411,10 @@ export function sourcesMatrixRow(
         : "";
     return {
         id: row.sourceId,
-        docType: docTag(row),
+        docType: producerTag(row),
         title: row.title,
         meta: rowMeta(row),
-        relationship: relationshipLabel(row),
+        relationship: producerLabel(row),
         reading: readingState(row.reading),
         readingLabel: readingLabels[row.reading],
         missing: readingState(row.reading) === "unavailable",
@@ -520,15 +480,7 @@ export const sourcesMatrixFilters = [
     {
         id: "kind",
         label: "Source kind",
-        options: [
-            { id: "all", label: "All kinds" },
-            { id: "regulatory", label: "SEC filings" },
-            { id: "investor_relations", label: "Investor relations" },
-            { id: "company", label: "Company pages" },
-            { id: "independent", label: "Independent" },
-            { id: "analyst_supplied", label: addedByAnalystLabel },
-            { id: "unrecognized", label: "Other web sources" },
-        ],
+        options: [{ id: "all", label: "All kinds" }, ...producerFilterOptions],
     },
     {
         id: "reading",
@@ -577,16 +529,6 @@ export function sourcesFilterValues(
     return result;
 }
 
-const companyFamilies = new Set<SourcesRow["family"]>([
-    "official_product",
-    "official_commercial",
-    "official_security",
-]);
-const independentFamilies = new Set<SourcesRow["family"]>([
-    "independent_analysis",
-    "counter_evidence",
-]);
-
 /** Filters the bounded dossier collection; the query and filters never change saved state. */
 export function filterSourcesRows(
     rows: readonly SourcesRow[],
@@ -597,23 +539,13 @@ export function filterSourcesRows(
     return rows.filter((row) => {
         if (
             text &&
-            !`${row.title} ${row.url} ${sourceDocumentKindLabel(row.documentKind)}`
+            !`${row.title} ${row.url} ${sourceTypeLabel(row) ?? ""} ${producerName(row)}`
                 .toLocaleLowerCase("en")
                 .includes(text)
         )
             return false;
         const kind = filters.kind;
-        if (
-            kind !== "all" &&
-            !(kind === "company"
-                ? companyFamilies.has(row.family)
-                : kind === "independent"
-                  ? independentFamilies.has(row.family)
-                  : kind === "analyst_supplied"
-                    ? row.analystSupplied
-                    : row.family === kind)
-        )
-            return false;
+        if (kind !== "all" && !matchesProducerFilter(row, kind)) return false;
         const reading = filters.reading;
         if (
             reading !== "any" &&
@@ -656,7 +588,7 @@ export function sortSourcesRows(rows: readonly SourcesRow[]) {
 export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
     const item = (row: SourcesRow): SourceReaderListItem => ({
         id: row.sourceId,
-        docType: docTag(row),
+        docType: producerTag(row),
         title: row.title,
         meta: row.contributions?.conflict
             ? `${plural(row.contributions.conflict, ["conflict", "conflicts"])} · ${row.host}`
@@ -698,8 +630,6 @@ function questionLabels(overview: Overview | null | undefined) {
         ]) ?? [],
     );
 }
-
-const familyOrder = Object.keys(familyLabels) as SourcesRow["family"][];
 
 /** Prepared material can still state what it does not establish; that is a limit, never a stop. */
 function hasStatedGap(need: Overview["needs"][number]) {
@@ -790,11 +720,6 @@ export function sourcesPreparationView(
         official: "Official",
         independent: "Independent challenge",
     };
-    const families = new Set<SourcesRow["family"]>();
-    for (const row of rows) {
-        families.add(row.family);
-        if (row.analystSupplied) families.add("analyst_supplied");
-    }
     const selectionCount = (selection: SourceSelectionState) =>
         rows.filter((row) => sourceSelectionState(row) === selection).length;
     const notEvaluated = selectionCount("not_evaluated");
@@ -859,13 +784,10 @@ export function sourcesPreparationView(
             : {}),
         collect: {
             searchResults: overview.collect.searchResults,
-            families: familyOrder
-                .filter((family) => families.has(family))
-                .map((family) => ({
-                    id: family,
-                    label: familyLabels[family],
-                    outcome: "found" as const,
-                })),
+            families: producerGroupsFound(rows).map((group) => ({
+                ...group,
+                outcome: "found" as const,
+            })),
             description:
                 [
                     overview.collect.searches
@@ -1409,12 +1331,14 @@ export function sourcesReaderDocument(
             .join(" · "),
         pages,
         contributionLabel: [
-            relationshipLabel(row),
-            sourceDocumentKindLabel(row.documentKind),
+            producerLabel(row),
+            sourceTypeLabel(row),
             dateLabel(row.publishedAt),
+            row.analystSupplied ? addedByAnalystLabel : undefined,
         ]
             .filter(Boolean)
             .join(" · "),
+        producer: readerProducer(row.producer, reading.producerPassage),
         contributions,
         observedLinks,
         ...(reading.historyStatus === "unavailable"

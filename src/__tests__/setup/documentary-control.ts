@@ -78,6 +78,7 @@ export async function documentaryControlFixture(
         sourceId: f.sourceId,
         captureId: f.captureId,
         expectedTaskId: null,
+        producer: { state: "not_established" as const },
         changes: [
             {
                 contribution: {
@@ -282,6 +283,10 @@ export async function submitDocumentaryRevision(
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: input.expectedTaskId,
+                // A correction keeps the statement its first qualification recorded.
+                ...(input.expectedTaskId
+                    ? {}
+                    : { producer: { state: "not_established" as const } }),
                 changes: input.changes,
             },
         },
