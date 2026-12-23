@@ -20,8 +20,14 @@ import {
 } from "@convex/domain/researchState";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
+import {
+    captureAvailability,
+    sourceCaptureAvailabilityValidator,
+} from "@convex/domain/sourceCaptureState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import {
     readSourcesMission,
     sourcesPhaseValidator,
@@ -686,6 +692,9 @@ export const snapshot = query({
                     v.literal("captured"),
                 ),
                 unavailable: v.boolean(),
+                reading: sourceCaptureAvailabilityValidator,
+                analystSupplied: v.boolean(),
+                publishedAt: v.optional(v.number()),
             }),
         ),
     }),
@@ -765,11 +774,15 @@ export const snapshot = query({
                           : mediaType === "text/plain"
                             ? "Text"
                             : "URL";
+                const publishedAt = sourcePublishedAt(source);
                 return {
                     id: source._id,
                     title: source.title,
                     url: source.canonicalUrl,
                     format,
+                    reading: captureAvailability(capture),
+                    analystSupplied: hasAnalystSourceProvenance(source),
+                    ...(publishedAt !== undefined ? { publishedAt } : {}),
                     state: capture.committed
                         ? ("captured" as const)
                         : capture.capturing

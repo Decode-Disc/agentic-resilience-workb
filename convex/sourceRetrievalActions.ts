@@ -43,6 +43,7 @@ import {
     type MissionApprovedCapture,
     missionApprovedSourceScope,
 } from "./sourceRetrieval";
+import { readerValidator } from "./sourcesWorkspace";
 
 const PROFILE = SOURCE_EMBEDDING_PROFILE.id;
 const EMBEDDING_BATCH_SIZE = SOURCE_EMBEDDING_PROFILE.maximumBatchSize;
@@ -668,6 +669,34 @@ export async function readVerifiedCaptureText(
     return { status: "available", text, byteCount: blob.size, contentHash };
 }
 
+/** The passages of a verified capture's text; null when the document exceeds the extraction limits. */
+function extractCapturePassages(
+    capture: Pick<
+        AvailableApprovedCapture,
+        "resolvedUrl" | "requestedUrl" | "contentHash"
+    >,
+    text: string,
+) {
+    try {
+        return extractPassagesFromNormalizedText({
+            text,
+            canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
+            sourceVersionHash: capture.contentHash,
+            preparationVersion: SOURCE_RETRIEVAL_VERSION,
+        });
+    } catch (error) {
+        if (
+            error instanceof Error &&
+            [
+                "searchable_candidate_limit_exceeded",
+                "structured_block_limit_exceeded",
+            ].includes(error.message)
+        )
+            return null;
+        throw error;
+    }
+}
+
 async function ensureApprovedIndex(
     ctx: ActionCtx,
     allowed:
@@ -697,28 +726,9 @@ async function ensureApprovedIndex(
         text = stored.text;
     }
     if (allowed.state) return { status: "ready" };
-    let candidates: ReturnType<typeof extractPassagesFromNormalizedText>;
-    try {
-        candidates = extractPassagesFromNormalizedText({
-            text,
-            canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
-            sourceVersionHash: capture.contentHash,
-            preparationVersion: SOURCE_RETRIEVAL_VERSION,
-        });
-    } catch (error) {
-        if (
-            error instanceof Error &&
-            [
-                "searchable_candidate_limit_exceeded",
-                "structured_block_limit_exceeded",
-            ].includes(error.message)
-        )
-            return {
-                status: "unavailable",
-                reason: "retrieval_candidate_limit",
-            };
-        throw error;
-    }
+    const candidates = extractCapturePassages(capture, text);
+    if (!candidates)
+        return { status: "unavailable", reason: "retrieval_candidate_limit" };
     const identity = {
         captureId: capture._id,
         contentHash: capture.contentHash,
@@ -1206,5 +1216,60 @@ export const ensureApprovedSourceIndexForMission = internalAction({
             args,
         );
         return ensureMissionApprovedIndex(ctx, args, allowed);
+    },
+});
+
+const savedDocumentResult = v.union(
+    v.null(),
+    v.object({ status: v.literal("unavailable") }),
+    v.object({
+        status: v.literal("ready"),
+        sections: readerValidator.fields.sections,
+    }),
+);
+
+/**
+ * The whole text of one saved capture, read from storage for its owner. It needs no index and no
+ * Sources library, so a document can be read from the moment its capture is committed. Headings
+ * label sections and are not repeated as passages.
+ */
+export const readSavedDocument = action({
+    args: { runId: v.id("researchRuns"), sourceId: v.id("sources") },
+    returns: savedDocumentResult,
+    handler: async (ctx, args): Promise<Infer<typeof savedDocumentResult>> => {
+        const saved = await ctx.runQuery(
+            internal.sourceRetrieval.getSavedCapture,
+            args,
+        );
+        if (!saved) return null;
+        const { capture } = saved;
+        if (!capture) return { status: "unavailable" };
+        const stored = await readVerifiedCaptureText(ctx, capture);
+        if (stored.status !== "available") return { status: "unavailable" };
+        const passages = extractCapturePassages(
+            { ...capture, contentHash: stored.contentHash },
+            stored.text,
+        );
+        if (!passages) return { status: "unavailable" };
+        const sections: Infer<typeof readerValidator.fields.sections> = [];
+        let readTo = 0;
+        for (const { order, headingPath, locator } of passages) {
+            // Table passages overlap their neighbours; a reader shows each character once.
+            const quotation = stored.text
+                .slice(Math.max(locator.startOffset, readTo), locator.endOffset)
+                .trim();
+            readTo = Math.max(readTo, locator.endOffset);
+            if (!quotation) continue;
+            const heading = headingPath?.at(-1);
+            const current = sections.at(-1);
+            if (!current || current.heading !== heading)
+                sections.push({
+                    id: `excerpt-${order}`,
+                    ...(heading ? { heading } : {}),
+                    passages: [],
+                });
+            sections.at(-1)?.passages.push({ order, quotation });
+        }
+        return { status: "ready", sections };
     },
 });

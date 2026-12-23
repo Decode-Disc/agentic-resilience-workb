@@ -41,3 +41,54 @@ test("a retained committed capture takes priority over newer failed and orphaned
         unavailable: false,
     });
 });
+
+test("source cards say how much of each document is saved, who supplied it and when it was published", async () => {
+    const { seedInspectedEvidence } = await import(
+        "@/__tests__/setup/source-preparation"
+    );
+    const { t, runId, userId, sourceId, captureId } =
+        await seedInspectedEvidence();
+    await t.run(async (ctx) => {
+        await ctx.db.patch(captureId, { readingCompleteness: "partial" });
+        await ctx.db.patch(sourceId, {
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "2026-05-07",
+                    precision: "day",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: "2026-05-07",
+                    },
+                    captureId,
+                },
+            ],
+        });
+        await ctx.db.insert("sources", {
+            runId,
+            canonicalUrl: "https://example.com/analyst-reference",
+            title: "Analyst reference",
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            dateEvidence: [],
+            createdAt: 2,
+        });
+    });
+    const snapshot = await t
+        .withIdentity({ subject: userId })
+        .query(api.workbench.snapshot, { runId });
+    const byTitle = new Map(snapshot.sources.map((s) => [s.title, s]));
+    expect(byTitle.get("Workflow products")).toMatchObject({
+        reading: "partial",
+        analystSupplied: false,
+        publishedAt: Date.UTC(2026, 4, 7),
+    });
+    const supplied = byTitle.get("Analyst reference");
+    expect(supplied).toMatchObject({
+        reading: "not_captured",
+        analystSupplied: true,
+        state: "found",
+    });
+    expect(supplied).not.toHaveProperty("publishedAt");
+});

@@ -762,6 +762,7 @@ const MIXED_REFUSALS: Record<string, string> = {
     "sourceRetrieval:searchApprovedSource:sources": "error:source_not_approved",
     "sourceRetrievalActions:ensureApprovedSourceIndex:sources":
         "error:source_not_approved",
+    "sourceRetrievalActions:readSavedDocument:sources": "null",
     "sourcesWorkspace:getSource:sources": "null",
     "workbench:framingSource:framingRevisions": "null",
     "workbench:turnWork:agentConversationTurns":
