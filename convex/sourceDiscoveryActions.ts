@@ -1,6 +1,7 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { parseProviderDate } from "@convex/domain/documentDates";
 import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
+import { filingTitle } from "@convex/domain/sourceTitle";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
@@ -39,7 +40,11 @@ export function secFilingSearchResult(
     const day = filingDay(filing);
     return {
         canonicalUrl: `https://www.sec.gov/Archives/edgar/data/${cik}/${accession}/${filing.primaryDocument ?? ""}`,
-        title: `${filing.form ?? "SEC filing"} · ${day ?? filing.accessionNumber}`,
+        title: filingTitle({
+            form: filing.form,
+            day,
+            accessionNumber: filing.accessionNumber,
+        }),
         origin: "sec" as const,
         category: "regulatory",
         publishedAt: day ? Date.parse(day) : undefined,

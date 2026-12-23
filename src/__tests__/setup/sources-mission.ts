@@ -277,6 +277,7 @@ export async function seedSourcesAcquisition(
             | "secAccessionNumber"
             | "secPrimaryDocument"
             | "secForm"
+            | "title"
         >
     > = {},
 ) {
@@ -339,19 +340,26 @@ export async function seedSourcesAcquisition(
 }
 
 /** A Sources mission on one indexed filing of the dossier company. */
-export async function seedSecFilingAcquisition() {
+export async function seedSecFilingAcquisition(
+    options: {
+        /** The file at the acquired address; the filing's primary document by default. */
+        file?: string;
+        source?: Parameters<typeof seedSourcesAcquisition>[0];
+    } = {},
+) {
     const cik = "1373715";
     const accessionNumber = "0001373715-26-000001";
     const primaryDocument = "filing.htm";
-    const canonicalUrl =
-        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm";
+    const file = options.file ?? primaryDocument;
+    const canonicalUrl = `https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/${file}`;
     const f = await seedSourcesAcquisition({
         canonicalUrl,
         origin: "sec",
         category: "regulatory",
         secAccessionNumber: accessionNumber,
-        secPrimaryDocument: primaryDocument,
+        secPrimaryDocument: file,
         secForm: "10-K",
+        ...options.source,
     });
     rateLimiterTest.register(f.t);
     const fetchId = await f.t.run(({ db }) =>
@@ -374,7 +382,7 @@ export async function seedSecFilingAcquisition() {
             },
         ],
     });
-    return { ...f, canonicalUrl };
+    return { ...f, canonicalUrl, cik, accessionNumber, fetchId };
 }
 
 /** Enters the worker's start boundary for tests that exercise reservation/settlement separately. */
