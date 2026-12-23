@@ -156,7 +156,7 @@ export function AdminPage({
                         if (next) openSection(next.value);
                     }}
                     containerClassName="items-start"
-                    className="max-w-full"
+                    className="max-w-full border-input-border bg-card"
                     contentSizing="fill"
                     tabs={ADMIN_SECTIONS.map((entry) => ({
                         id: entry.value,
