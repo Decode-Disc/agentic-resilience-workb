@@ -1,4 +1,7 @@
-import { webPageRepresentationCompleteness } from "@convex/domain/documentTextCompleteness";
+import {
+    endsSentence,
+    webPageRepresentationCompleteness,
+} from "@convex/domain/documentTextCompleteness";
 import { MIN_CUT_TEXT_LAST_LINE_CHARACTERS } from "@convex/resourcePolicy";
 import { expect, test } from "vitest";
 
@@ -72,4 +75,21 @@ test.each([
     expect(webPageRepresentationCompleteness(text, reader, limit)).toBe(
         expected,
     );
+});
+
+test.each([
+    ["It reopens.", true],
+    ["Does it reopen?", true],
+    ["It reopens!", true],
+    ["It reopens…", true],
+    ["再開する。", true],
+    ['They said "it reopens." ', true],
+    ["It reopens (in spring.)", true],
+    ["Published:", false],
+    ["First the north berth;", false],
+    ["By Example Staff", false],
+    ["(updated)", false],
+    ["", false],
+])("%j ends a sentence: %s", (text, expected) => {
+    expect(endsSentence(text)).toBe(expected);
 });

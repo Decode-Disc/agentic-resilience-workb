@@ -1,5 +1,9 @@
+// `Intl.Segmenter` types; the Convex tsconfig library stops at ES2021.
+/// <reference lib="es2022.intl" />
 "use node";
 
+import { endsSentence } from "@convex/domain/documentTextCompleteness";
+import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import {
     normalizeSecHtml,
     pageJsonLdNodes,
@@ -9,12 +13,23 @@ import {
 import {
     MAX_WEB_PAGE_ELEMENT_DEPTH,
     MAX_WEB_PAGE_MARKUP_TAGS,
+    MIN_DECLARED_ARTICLE_WORD_SHARE,
 } from "@convex/resourcePolicy";
-import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 
+/**
+ * What a reading found of the page's article. `partial`: the page declares the
+ * article is not freely accessible and the restricted section is not in the
+ * text, or the text is far shorter than the length the page declares.
+ * `absent`: the page declares an article and the text has no body.
+ * Otherwise `present`. A page not examined block by block is never `absent`,
+ * and over the markup limit its declarations are not read either.
+ */
+type ArticleText = "present" | "partial" | "absent";
+
 type WebPageContent = {
+    articleText: ArticleText;
     text: string;
     normalizerVersion: string;
     pageExamined: boolean;
@@ -424,7 +439,10 @@ type Article = {
 };
 
 function selectArticle(document: Document): Article | null {
+    // Under its character threshold Readability drops its protections and keeps
+    // the longest attempt, which can be another story.
     const reader = new Readability<Node>(document, {
+        charThreshold: 1,
         serializer: (node) => node,
     });
     const article = reader.parse();
@@ -526,6 +544,185 @@ function declarationUrls(value: unknown): string[] {
     return typeof id === "string" ? [id] : [];
 }
 
+type JsonLdNode = { node: Record<string, unknown>; topLevel: boolean };
+
+function jsonLdNodes(document: Document): JsonLdNode[] {
+    return Array.from(
+        document.querySelectorAll('script[type="application/ld+json"]'),
+    ).flatMap((script) =>
+        Array.from(pageJsonLdNodes(script.textContent ?? "")),
+    );
+}
+
+function isArticleType(type: unknown): boolean {
+    if (Array.isArray(type)) return type.some(isArticleType);
+    return (
+        typeof type === "string" &&
+        (type.endsWith("Article") ||
+            type === "BlogPosting" ||
+            type === "Report")
+    );
+}
+
+function isDeclaredNotFree(value: unknown): boolean {
+    return (
+        value === false ||
+        (typeof value === "string" &&
+            /^(?:https?:\/\/schema\.org\/)?false$/i.test(value))
+    );
+}
+
+/** The selectors of the sections an article declares as restricted. */
+function restrictedSelectors(hasPart: unknown): string[] {
+    return (Array.isArray(hasPart) ? hasPart : [hasPart]).flatMap((part) => {
+        if (!part || typeof part !== "object") return [];
+        const { isAccessibleForFree, cssSelector } = part as Record<
+            string,
+            unknown
+        >;
+        return isDeclaredNotFree(isAccessibleForFree) &&
+            typeof cssSelector === "string"
+            ? [cssSelector]
+            : [];
+    });
+}
+
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+function wordCount(text: string): number {
+    let count = 0;
+    for (const { isWordLike } of wordSegmenter.segment(text)) {
+        if (isWordLike) count += 1;
+    }
+    return count;
+}
+
+/** The words an article node declares its article to hold; 0 when it declares none. */
+function declaredWordCount({
+    wordCount: stated,
+    articleBody,
+}: Record<string, unknown>): number {
+    const number =
+        typeof stated === "string" && /^\s*\d+\s*$/.test(stated)
+            ? Number(stated)
+            : stated;
+    const body =
+        typeof articleBody === "string" && articleBody !== ""
+            ? wordCount(normalizeSecHtml(articleBody).normalizedText)
+            : 0;
+    return Math.max(
+        typeof number === "number" && Number.isInteger(number) ? number : 0,
+        body,
+    );
+}
+
+/** What the page states about its own article; untrusted page statements. */
+type ArticleClaims = {
+    declaresArticle: boolean;
+    notFree: boolean;
+    restrictedSelectors: string[];
+    /** 0 when the page declares no length. */
+    declaredWords: number;
+};
+
+function articleClaims(
+    nodes: JsonLdNode[],
+    head: Element | null,
+): ArticleClaims {
+    const articles = nodes
+        .filter(
+            ({ node, topLevel }) => topLevel && isArticleType(node["@type"]),
+        )
+        .map(({ node }) => node);
+    const locked = articles.filter((node) =>
+        isDeclaredNotFree(node.isAccessibleForFree),
+    );
+    const openGraphArticle = Array.from(
+        head?.querySelectorAll("meta") ?? [],
+    ).some(
+        (meta) =>
+            meta.getAttribute("property")?.toLowerCase() === "og:type" &&
+            meta.getAttribute("content")?.trim().toLowerCase() === "article",
+    );
+    return {
+        declaresArticle: articles.length > 0 || openGraphArticle,
+        notFree: locked.length > 0,
+        restrictedSelectors: locked.flatMap((node) =>
+            restrictedSelectors(node.hasPart),
+        ),
+        declaredWords: articles.reduce(
+            (largest, node) => Math.max(largest, declaredWordCount(node)),
+            0,
+        ),
+    };
+}
+
+/** The blocks inside a restricted section; read before Readability rewrites the page. */
+function restrictedBlockIds(
+    document: Document,
+    blocks: TextBlock[],
+    selectors: string[],
+): Set<number> {
+    const sections = new Set<Element>();
+    for (const selector of selectors) {
+        try {
+            for (const element of document.querySelectorAll(selector))
+                sections.add(element);
+        } catch {
+            // An invalid selector from the page names no section.
+        }
+    }
+    const ids = new Set<number>();
+    if (sections.size === 0) return ids;
+    for (const block of blocks) {
+        for (
+            let current: Element | null = block.element;
+            current;
+            current = current.parentElement
+        ) {
+            if (!sections.has(current)) continue;
+            ids.add(block.id);
+            break;
+        }
+    }
+    return ids;
+}
+
+function isShorterThanDeclared(
+    declaredWords: number,
+    kept: TextBlock[],
+): boolean {
+    if (declaredWords === 0) return false;
+    const keptWords = kept.reduce(
+        (sum, block) => sum + wordCount(block.text),
+        0,
+    );
+    return keptWords < declaredWords * MIN_DECLARED_ARTICLE_WORD_SHARE;
+}
+
+/** `kept` is null when the page was not examined block by block. */
+function assessArticleText(
+    claims: ArticleClaims,
+    kept: TextBlock[] | null,
+    restricted: Set<number>,
+): ArticleText {
+    const isProse = (block: TextBlock) =>
+        block.headingLevel === null && endsSentence(block.text);
+    if (
+        kept &&
+        claims.declaresArticle &&
+        !kept.some((block) => block.cell !== null || isProse(block))
+    )
+        return "absent";
+    const restrictedKept = kept?.some(
+        (block) => restricted.has(block.id) && isProse(block),
+    );
+    const restrictedMissing = claims.notFree && !restrictedKept;
+    const cutShort =
+        kept !== null && isShorterThanDeclared(claims.declaredWords, kept);
+    return restrictedMissing || cutShort ? "partial" : "present";
+}
+
 function isCopyrightText(text: string): boolean {
     if (text.startsWith("©")) return true;
     return /^(?:\(c\)|copyright)(?=\s*(?:©|\(c\)|\d{4}\b|by\b))/i.test(text);
@@ -533,7 +730,7 @@ function isCopyrightText(text: string): boolean {
 
 // These are statements by the page about itself, not verified facts.
 function readDeclarations(
-    document: Document,
+    nodes: JsonLdNode[],
     blocks: TextBlock[],
     head: Element | null,
 ): PageDeclaration[] {
@@ -562,27 +759,17 @@ function readDeclarations(
         );
     }
 
-    for (const script of document.querySelectorAll(
-        'script[type="application/ld+json"]',
-    )) {
-        for (const { node, topLevel } of pageJsonLdNodes(
-            script.textContent ?? "",
-        )) {
-            if (
-                !topLevel &&
-                !("headline" in node) &&
-                !("datePublished" in node)
-            )
-                continue;
-            for (const value of declarationUrls(node.isBasedOn)) {
-                add("based_on", value, "JSON-LD isBasedOn");
-            }
-            for (const value of declarationNames(node.publisher)) {
-                add("publisher", value, "JSON-LD publisher");
-            }
-            for (const value of declarationNames(node.author)) {
-                add("author", value, "JSON-LD author");
-            }
+    for (const { node, topLevel } of nodes) {
+        if (!topLevel && !("headline" in node) && !("datePublished" in node))
+            continue;
+        for (const value of declarationUrls(node.isBasedOn)) {
+            add("based_on", value, "JSON-LD isBasedOn");
+        }
+        for (const value of declarationNames(node.publisher)) {
+            add("publisher", value, "JSON-LD publisher");
+        }
+        for (const value of declarationNames(node.author)) {
+            add("author", value, "JSON-LD author");
         }
     }
 
@@ -621,8 +808,10 @@ function fallbackContent(
     html: string,
     declarations: PageDeclaration[],
     pageExamined: boolean,
+    articleText: ArticleText,
 ): WebPageContent {
     return {
+        articleText,
         text: normalizeSecHtml(html).normalizedText,
         normalizerVersion: SEC_NORMALIZER_VERSION,
         pageExamined,
@@ -637,7 +826,7 @@ function fallbackContent(
  */
 export function readWebPage(html: string): WebPageContent {
     if (markupTagCount(html) > MAX_WEB_PAGE_MARKUP_TAGS) {
-        return fallbackContent(html, [], false);
+        return fallbackContent(html, [], false, "present");
     }
 
     const { document } = parseHTML(html);
@@ -645,16 +834,28 @@ export function readWebPage(html: string): WebPageContent {
     const pageExamined = structure.root !== null && structure.head !== null;
 
     const collected = collectTextBlocks(structure.body);
+    const nodes = jsonLdNodes(document);
+    const claims = articleClaims(nodes, structure.head);
     const declarations = readDeclarations(
-        document,
+        nodes,
         collected.blocks,
         structure.head,
     );
-    if (collected.tooDeep) {
-        return fallbackContent(html, declarations, pageExamined);
-    }
+    const restricted = restrictedBlockIds(
+        document,
+        collected.blocks,
+        claims.restrictedSelectors,
+    );
+    const wholePage = (kept: TextBlock[] | null) =>
+        fallbackContent(
+            html,
+            declarations,
+            pageExamined,
+            assessArticleText(claims, kept, restricted),
+        );
+    if (collected.tooDeep) return wholePage(null);
     if (collected.blocks.length === 0) {
-        return fallbackContent(html, declarations, pageExamined);
+        return wholePage(structure.body ? [] : null);
     }
 
     const isShortElement = shortElements();
@@ -667,7 +868,7 @@ export function readWebPage(html: string): WebPageContent {
     markBlockTextNodes(collected.markedTextNodes, document);
     const selection = selectArticle(document);
     if (!selection || selection.retained.size === 0) {
-        return fallbackContent(html, declarations, pageExamined);
+        return wholePage(collected.blocks);
     }
 
     if (
@@ -681,8 +882,10 @@ export function readWebPage(html: string): WebPageContent {
         });
     }
 
+    const kept = articleBlocks(collected.blocks, selection, places);
     return {
-        text: joinBlocks(articleBlocks(collected.blocks, selection, places)),
+        articleText: assessArticleText(claims, kept, restricted),
+        text: joinBlocks(kept),
         ...(selection.title ? { title: selection.title } : {}),
         normalizerVersion: WEB_PAGE_NORMALIZER_VERSION,
         pageExamined,

@@ -2067,3 +2067,120 @@ test.each([
         ...(reader === "exa" ? { errorCode: "response_too_large" } : {}),
     });
 });
+
+// ---------------------------------------------------------------------------
+// Pages that do not give their article
+// ---------------------------------------------------------------------------
+
+const wallOpening =
+    "DIRECT-MARKER the port authority said dredging resumed this week.";
+const declaredArticlePage = (body: string, declared = {}) =>
+    `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify(
+        { "@type": "NewsArticle", headline: "Harbour works", ...declared },
+    )}</script></head><body><article><h1>Harbour works</h1>${body}</article></body></html>`;
+const restrictedPage = declaredArticlePage(`<p>${wallOpening}</p>`, {
+    isAccessibleForFree: false,
+});
+const shortOfDeclaredPage = declaredArticlePage(`<p>${wallOpening}</p>`, {
+    wordCount: 900,
+});
+const absentPage = declaredArticlePage("");
+
+const serveHtml = (pageHtml: string) =>
+    simulatePublisher(
+        () =>
+            new Response(pageHtml, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+
+function failingExa() {
+    const exa = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", exa);
+    return exa;
+}
+
+test.each(
+    (["framing", "Sources"] as const).flatMap((workflow) =>
+        (
+            [
+                ["declares its article restricted", restrictedPage],
+                [
+                    "holds far less than its declared length",
+                    shortOfDeclaredPage,
+                ],
+            ] as const
+        ).map(([label, page]) => [workflow, label, page] as const),
+    ),
+)("%s tries Exa when a page %s and keeps the opening as partial when Exa fails", async (workflow, _label, page) => {
+    const f = await arrival(workflow, "search");
+    serveHtml(page);
+    const exa = failingExa();
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(exa).toHaveBeenCalled();
+    expect(published(result).representationCompleteness).toBe("partial");
+    expect(await committedText(f)).toContain(wallOpening);
+});
+
+test.each([
+    "framing",
+    "Sources",
+] as const)("%s stores Exa's text when the publisher page has no article", async (workflow) => {
+    const f = await arrival(workflow, "search");
+    serveHtml(absentPage);
+    exaContents("EXA-MARKER.");
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(await committedText(f)).toContain("EXA-MARKER.");
+    expect(
+        (await providerReceipts(f)).find(
+            ({ stepKey }) => stepKey === "reading_direct",
+        ),
+    ).toMatchObject({
+        status: "failed",
+        errorCode: "source_read_unavailable",
+    });
+});
+
+test.each([
+    "framing",
+    "Sources",
+] as const)("%s leaves a page unread when no reader obtains its article", async (workflow) => {
+    const f = await arrival(workflow, "search");
+    serveHtml(absentPage);
+    const exa = failingExa();
+
+    const result = await f.execute();
+
+    expect(result?.kind).not.toBe("success");
+    expect(exa).toHaveBeenCalled();
+    expect(
+        await f.t.run(({ db }) =>
+            db
+                .query("sourceCaptures")
+                .filter((q) => q.eq(q.field("status"), "committed"))
+                .collect(),
+        ),
+    ).toEqual([]);
+});
+
+test("a partial publisher text is kept when Firecrawl's page has no article", async () => {
+    vi.stubEnv("FIRECRAWL_API_KEY", firecrawlKey);
+    const f = await arrival("Sources", "search");
+    await enableFirecrawl(f);
+    serveHtml(restrictedPage);
+    firecrawlMock.scrape.mockResolvedValue(firecrawlPage({ html: absentPage }));
+    failingExa();
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(firecrawlMock.scrape).toHaveBeenCalledTimes(1);
+    expect(published(result).representationCompleteness).toBe("partial");
+    expect(await committedText(f)).toContain(wallOpening);
+});
