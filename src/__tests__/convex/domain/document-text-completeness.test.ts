@@ -35,6 +35,19 @@ test.each([
         `${line(".").slice(0, -2)}.**`,
         false,
     ],
+    ["an ornament after a period", line(". ♦"), false],
+    ["an ornament after a closing quote", line(".” ♦"), false],
+    ["an end mark after a period", line(". ■"), false],
+    ["an unspaced end mark after a period", line(".■"), false],
+    ["a symbol outside the BMP after a period", line(". 🔚"), false],
+    [
+        "an ornament with a variation selector after a period",
+        line(". ♦\uFE0E"),
+        false,
+    ],
+    ["an ornament after a letter", line(" ♦"), true],
+    ["a currency sign after a digit", line("5 €"), true],
+    ["a trademark sign after a letter", line(" ™"), true],
     ["a comma", line(","), true],
     ["a letter", line("a"), true],
     ["a digit", line("7"), true],
@@ -52,6 +65,11 @@ test("a last line shorter than the threshold is never a cut", () => {
 test("trailing blank lines do not hide the last non-empty line", () => {
     expect(isCut(`${line("a")}\n\n   \n`)).toBe(true);
     expect(isCut(`${line(".")}\n\n`)).toBe(false);
+});
+
+test("an ornament alone on the last line is not a cut", () => {
+    expect(isCut(`${line(".")}\n\n♦`)).toBe(false);
+    expect(isCut(`${line("a")}\n\n♦`)).toBe(false);
 });
 
 test("a short final line after a long one is not a cut", () => {
@@ -85,7 +103,13 @@ test.each([
     ["再開する。", true],
     ['They said "it reopens." ', true],
     ["It reopens (in spring.)", true],
+    ["It reopens. ♦", true],
+    ['They said "it reopens." ♦ ', true],
+    ["It reopens.■", true],
     ["Published:", false],
+    ["Published: ■", false],
+    ["It reopens in the ♦", false],
+    ["♦", false],
     ["First the north berth;", false],
     ["By Example Staff", false],
     ["(updated)", false],

@@ -5,11 +5,25 @@ const SENTENCE_END = /[.!?…:;。！？：；]/u;
 /** Enders that close a whole sentence; a colon or semicolon does not. */
 const WHOLE_SENTENCE_END = /[.!?…。！？]/u;
 /** Closing quotes, brackets and trailing Markdown emphasis that may follow an ender. */
-const CLOSING = /["'”’»)\]｝」』】〉》_*~]/u;
+const CLOSING = /["'”’»)\]｝」』】〉》_*]/u;
+/** A text up to its last character that is not a symbol, a mark or white space; a mark can be the invisible variation selector of a symbol. */
+const UP_TO_LAST_WORD_OR_PUNCTUATION = /^.*[^\p{S}\p{M}\s]/su;
 
-/** Whether a text ends on a full sentence, past any closing quotes or brackets. */
+/**
+ * The text without its trailing symbols and the white space around them, so a
+ * closing ornament such as `♦` or `■` is judged by what precedes it and never
+ * counts as an ender.
+ */
+function withoutTrailingSymbols(text: string) {
+    return text.match(UP_TO_LAST_WORD_OR_PUNCTUATION)?.[0] ?? "";
+}
+
+/**
+ * Whether a text ends on a full sentence, past any trailing symbols, closing
+ * quotes or brackets.
+ */
 export function endsSentence(text: string): boolean {
-    let end = text.trimEnd();
+    let end = withoutTrailingSymbols(text);
     while (CLOSING.test(end.slice(-1))) end = end.slice(0, -1);
     return WHOLE_SENTENCE_END.test(end.slice(-1));
 }
@@ -27,16 +41,16 @@ function lastNonEmptyLine(text: string) {
  * Whether a reader text ends before its article does.
  *
  * The rule is the measured one: the last non-empty line is at least
- * `MIN_CUT_TEXT_LAST_LINE_CHARACTERS` long and does not end with closing
- * punctuation. Closing punctuation is a sentence or clause ender, optionally
- * followed by closing quotes, brackets or Markdown emphasis, or one of those
- * closers itself. A cut exactly at the end of a sentence stays undetectable;
- * this function never guesses past its evidence.
+ * `MIN_CUT_TEXT_LAST_LINE_CHARACTERS` long and, past any trailing symbols, does
+ * not end with closing punctuation. Closing punctuation is a sentence or clause
+ * ender, optionally followed by closing quotes, brackets or Markdown emphasis,
+ * or one of those closers itself. A cut exactly at the end of a sentence stays
+ * undetectable; this function never guesses past its evidence.
  */
 function isCutWebPageText(text: string): boolean {
     const line = lastNonEmptyLine(text);
     if (!line || line.length < MIN_CUT_TEXT_LAST_LINE_CHARACTERS) return false;
-    const last = line.at(-1);
+    const last = withoutTrailingSymbols(line).at(-1);
     if (!last) return false;
     if (CLOSING.test(last)) return false;
     return !SENTENCE_END.test(last);
