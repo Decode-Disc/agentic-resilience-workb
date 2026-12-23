@@ -1,3 +1,5 @@
+import { canonicalSecAccession, normalizeCik } from "./secUrls";
+
 export function canonicalFramingUrl(value: string) {
     try {
         const url = new URL(value);
@@ -46,4 +48,24 @@ export function secArchiveFiling(value: string) {
     return filing?.[1] && filing[2]
         ? { cik: filing[1], accession: filing[2] }
         : undefined;
+}
+
+/**
+ * Which filing document an address names, on any host, so that copies can be
+ * recognised. It says nothing about origin or authority: only
+ * `secArchiveFiling` does.
+ */
+export function filingDocumentIdentity(value: string) {
+    const canonical = canonicalFramingUrl(value);
+    if (!canonical) return undefined;
+    const segments = new URL(canonical).pathname.split("/");
+    const file = segments.at(-1);
+    if (!file || !/.\.[a-z0-9]+$/iu.test(file)) return undefined;
+    for (let index = 1; index < segments.length - 1; index++) {
+        const cik = segments[index - 1];
+        const accession = canonicalSecAccession(segments[index]);
+        if (cik && /^\d{1,10}$/u.test(cik) && accession)
+            return `${normalizeCik(cik)}/${accession}/${file}`;
+    }
+    return undefined;
 }

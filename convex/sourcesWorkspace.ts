@@ -46,6 +46,7 @@ import {
     sourcesSettlementReason,
     tallyDocumentaryContributions,
     unreadSearchResultRows,
+    withoutDocumentCopies,
 } from "@convex/domain/sources";
 import {
     documentaryContributionTallyValidator as contributionTallyValidator,
@@ -416,7 +417,7 @@ export const overview = query({
         const framingId =
             run.fixedFramingRevisionId ?? run.currentFramingRevisionId;
         const framing = framingId ? await ctx.db.get(framingId) : null;
-        const rows = await sourceRows(ctx, context);
+        const rows = withoutDocumentCopies(await sourceRows(ctx, context));
         const contributions = controlled.flatMap(
             (qualification) => qualification.contributions,
         );
@@ -598,7 +599,9 @@ export const listSources = query({
     returns: v.union(v.null(), v.array(sourceRowValidator)),
     handler: async (ctx, args) => {
         const context = await missionContext(ctx, args.runId);
-        return context ? sourceRows(ctx, context) : null;
+        return context
+            ? withoutDocumentCopies(await sourceRows(ctx, context))
+            : null;
     },
 });
 

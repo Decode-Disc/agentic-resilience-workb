@@ -5,6 +5,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
 import type { ReadingAuthority } from "@convex/documentReading";
 import {
+    canonicalSecAccession,
     secSubmissionsFileUrl,
     secSubmissionsUrl,
 } from "@convex/domain/secUrls";
@@ -18,7 +19,6 @@ import {
 } from "@convex/integrations/pinnedSecRequest";
 import {
     admitSecAttempt,
-    canonicalSecAccession,
     parseSubmissionsFile,
     type SecFilingRow,
     secHttpFailureCode,

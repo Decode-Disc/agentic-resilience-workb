@@ -3,7 +3,7 @@ import type {
     SecCompanyResolver,
 } from "@convex/companyResolution";
 import { parseProviderDate } from "@convex/domain/documentDates";
-import { normalizeCik } from "@convex/domain/secUrls";
+import { canonicalSecAccession, normalizeCik } from "@convex/domain/secUrls";
 import {
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
@@ -437,14 +437,6 @@ type SecSubmissionsFile = SecFilingList & {
     company?: SecCompanyMatch;
     annexes: SecAnnex[];
 };
-
-/** SEC archive paths use compact accessions, while filing records use dashed accessions. */
-export function canonicalSecAccession(value: unknown): string | undefined {
-    if (typeof value !== "string") return undefined;
-    if (/^\d{10}-\d{2}-\d{6}$/.test(value)) return value;
-    if (!/^\d{18}$/.test(value)) return undefined;
-    return `${value.slice(0, 10)}-${value.slice(10, 12)}-${value.slice(12)}`;
-}
 
 function secObject(value: unknown): Record<string, unknown> | undefined {
     if (typeof value === "object" && value !== null && !Array.isArray(value))
