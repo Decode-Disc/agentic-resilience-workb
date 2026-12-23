@@ -265,8 +265,16 @@ export function SourceMatrix({
                                                     }>
                                                     {row.relationship}
                                                 </span>
-                                                {" · "}
-                                                {row.meta}
+                                                <span
+                                                    className={
+                                                        styles.separator
+                                                    }>
+                                                    {" · "}
+                                                </span>
+                                                <span
+                                                    className={styles.details}>
+                                                    {row.meta}
+                                                </span>
                                             </span>
                                         </span>
                                     </span>

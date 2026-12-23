@@ -32,6 +32,7 @@ import {
     claimDimensionLinkOriginValidator,
     evidenceRelationValidator,
 } from "./domain/claims";
+import { producerConfirmationValidator } from "./domain/producerConfirmation";
 import { assessmentDimensionKeyValidator } from "./domain/researchPlan";
 import { runPurposeValidator } from "./domain/runPurpose";
 import { showcaseClaimOutputValidator } from "./domain/showcaseManifest";
@@ -876,6 +877,23 @@ export default defineSchema({
             "sourceCreatedAt",
             "sourceId",
         ]),
+    producerConfirmations: defineTable({
+        runId: v.id("researchRuns"),
+        preparationId: v.id("sourceSelectionProposalRebuilds"),
+        sourceId: v.id("sources"),
+        qualificationTaskId: v.id("aiTaskResults"),
+        outcome: producerConfirmationValidator,
+        checkedAt: v.number(),
+    })
+        .index("by_qualification_task", ["qualificationTaskId"])
+        .index("by_run", ["runId"]),
+    // Public facts shared by every dossier: official sites listed under a producer name.
+    producerSiteCache: defineTable({
+        name: v.string(),
+        domain: v.string(),
+        sites: v.array(v.object({ itemId: v.string(), url: v.string() })),
+        storedAt: v.number(),
+    }).index("by_name_and_domain", ["name", "domain"]),
     evidenceSourceStatuses: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),

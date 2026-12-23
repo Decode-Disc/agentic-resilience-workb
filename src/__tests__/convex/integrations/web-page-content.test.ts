@@ -677,6 +677,47 @@ describe("readWebPage declarations", () => {
         ]);
     });
 
+    test("reports the originals a JSON-LD article says it is based on", () => {
+        const html = htmlPage(
+            "",
+            jsonLdScript({
+                "@type": "NewsArticle",
+                headline: "Story",
+                isBasedOn: [
+                    "https://harbor-ledger.example/story",
+                    { url: "https://harbor-ledger.example/dispatch" },
+                    { "@id": "https://harbor-ledger.example/notice" },
+                    { name: "An untitled source" },
+                    42,
+                ],
+            }),
+        );
+
+        expect(readWebPage(html).declarations).toEqual(
+            ["story", "dispatch", "notice"].map((slug) => ({
+                kind: "based_on",
+                value: `https://harbor-ledger.example/${slug}`,
+                origin: "JSON-LD isBasedOn",
+            })),
+        );
+    });
+
+    test("does not read the original of a listed item", () => {
+        const html = htmlPage(
+            "",
+            jsonLdScript({
+                "@type": "ItemList",
+                itemListElement: {
+                    "@type": "NewsArticle",
+                    headline: "Related",
+                    isBasedOn: "https://harbor-ledger.example/related",
+                },
+            }),
+        );
+
+        expect(readWebPage(html).declarations).toEqual([]);
+    });
+
     test("ignores malformed JSON-LD", () => {
         const html = htmlPage(
             "",
@@ -690,5 +731,110 @@ describe("readWebPage declarations", () => {
         const html = htmlPage(article(`<p>${marketParagraph}</p>`));
 
         expect(readWebPage(html).declarations).toEqual([]);
+    });
+});
+
+describe("readWebPage headline and byline", () => {
+    const headline = "Harbor operator expands night shipments";
+    const titled = `<title>${headline} - Example Daily</title>`;
+    const prose = [marketParagraph, marketParagraph];
+    const paragraphs = prose.map((text) => `<p>${text}</p>`).join("");
+
+    function read(body: string, head = titled) {
+        return readWebPage(
+            `<!doctype html><html><head>${head}</head><body>${body}</body></html>`,
+        );
+    }
+
+    test("keeps the visible byline that the article selection drops", () => {
+        const result = read(
+            article(
+                `<h1>${headline}</h1><p class="byline">By Example Desk</p>${paragraphs}`,
+            ),
+        );
+
+        expect(result.text).toBe(
+            [`# ${headline}`, "By Example Desk", ...prose].join("\n\n"),
+        );
+    });
+
+    test("keeps a visible byline that names the declared author", () => {
+        const result = read(
+            article(
+                `<h1>${headline}</h1><div class="menu">Example Wire news desk</div>${paragraphs}`,
+            ),
+            `${titled}<meta name="author" content="Example Wire">`,
+        );
+
+        expect(result.text).toBe(
+            [`# ${headline}`, "Example Wire news desk", ...prose].join("\n\n"),
+        );
+    });
+
+    test("never inserts an author found only in metadata", () => {
+        const result = read(
+            article(`<h1>${headline}</h1>${paragraphs}`),
+            `${titled}<meta name="author" content="Hidden Author">`,
+        );
+
+        expect(result.text).toBe([`# ${headline}`, ...prose].join("\n\n"));
+    });
+
+    test("chooses the headline by the article title rather than the first h1", () => {
+        const result = read(`
+            <h1>Example Daily</h1>
+            <h1>Trending now</h1>
+            <header><h2 class="share">${headline}</h2></header>
+            ${article(paragraphs)}
+        `);
+
+        expect(result.text).toBe([`## ${headline}`, ...prose].join("\n\n"));
+    });
+
+    test("does not repeat a headline or byline already retained", () => {
+        const result = read(
+            article(`
+                <h1>${headline}</h1>
+                <p>By Example Desk</p>
+                <div class="menu"><p class="byline">By Example Desk</p></div>
+                ${paragraphs}
+            `),
+        );
+
+        expect(result.text).toBe(
+            [`# ${headline}`, "By Example Desk", ...prose].join("\n\n"),
+        );
+    });
+
+    test("never takes the byline of another story listed on the page", () => {
+        const result = read(`
+            <aside><p class="byline">By Sidebar Writer</p></aside>
+            <header><h1>${headline}</h1></header>
+            <aside><p class="byline">By Teaser Writer</p></aside>
+            <div class="share"><article><h3>Another story</h3><p class="byline">By Card Writer</p></article></div>
+            ${article(paragraphs)}
+            <section class="share"><h3>More stories</h3><p class="byline">By Later Writer</p></section>
+        `);
+
+        expect(result.text).toBe([`# ${headline}`, ...prose].join("\n\n"));
+    });
+
+    test("does not take a byline hidden from readers", () => {
+        const result = read(
+            article(
+                `<h1>${headline}</h1><p class="byline" hidden>By Hidden Writer</p>${paragraphs}`,
+            ),
+        );
+
+        expect(result.text).toBe([`# ${headline}`, ...prose].join("\n\n"));
+    });
+
+    test("carries the article's own title", () => {
+        const result = read(
+            article(`<h1>${headline}</h1>${paragraphs}`),
+            `<meta property="og:title" content="  ${headline}  ">`,
+        );
+
+        expect(result.title).toBe(headline);
     });
 });

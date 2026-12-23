@@ -233,7 +233,14 @@
     .doc {
         @apply hidden;
     }
-    .meta {
+    /* A cut producer label would hide whether it was confirmed, so only the details are clamped. */
+    .relationship {
+        @apply block wrap-anywhere;
+    }
+    .separator {
+        @apply hidden;
+    }
+    .details {
         @apply line-clamp-2;
     }
     .legend,

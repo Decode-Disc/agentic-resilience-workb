@@ -25,7 +25,7 @@ test("projects analyst provenance and regulator authority to the Sources matrix 
         sourceId,
         origin: "sec",
         analystSupplied: true,
-        authorityTier: "regulator_primary",
+        producer: { state: "official", owner: "regulator" },
     };
     const rows = await owner.query(api.sourcesWorkspace.listSources, { runId });
     expect(rows?.find((row) => row.sourceId === sourceId)).toMatchObject(

@@ -32,6 +32,27 @@
 .controls {
     @apply flex items-center flex-wrap gap-[8px] ml-auto;
 }
+.producer {
+    @apply flex flex-col gap-[4px] min-w-[0] text-[12px] leading-[16px] text-muted-foreground;
+}
+.producer p {
+    @apply m-[0] flex flex-wrap items-center gap-x-[8px] gap-y-[2px];
+}
+.producerStatus {
+    @apply font-medium text-foreground;
+}
+.producerLink {
+    @apply inline-flex items-center gap-[3px] radius-3 font-medium text-accent-foreground underline;
+}
+.producerLink:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[2px];
+}
+/* A long passage scrolls here so the header never pushes the document away. */
+.producerPassage {
+    @apply m-[0] max-h-[48px] overflow-y-auto pl-[8px];
+    border-left: 2px solid var(--divider);
+}
 .stepper {
     @apply inline-flex items-center gap-[2px] radius-10 p-[2px] bg-foreground/5 bg-none;
 }

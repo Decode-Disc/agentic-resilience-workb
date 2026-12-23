@@ -176,12 +176,13 @@ export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
 /**
  * Buffered untrusted provider JSON bound (bytes) for one Wikidata API response.
- * Purpose: the CIK search (at most two hits) and the P856-only claims of one
- * entity, where each claim carries a URL, a rank, an optional P407 qualifier and
- * references. Unit: UTF-8 bytes of the decoded body. Source: the documented
- * `query&list=search` and `wbgetclaims` shapes, with headroom for reference
- * snaks. Exhaustion: typed `response_too_large`; the caller falls back to the
- * Exa search.
+ * Purpose: the CIK search (at most two hits), the producer searches (one page of
+ * items, with their English labels and aliases for the candidates) and the
+ * single-property claims of one entity, where each claim carries a value, a rank,
+ * optional qualifiers and references. Unit: UTF-8 bytes of the decoded body.
+ * Source: the documented `query` search and `wbgetclaims` shapes, with headroom
+ * for reference snaks. Exhaustion: typed `response_too_large`; the company
+ * lookup falls back to the Exa search, the producer lookup fails.
  */
 export const WIKIDATA_RESPONSE_MAX_BYTES = 64 * 1024;
 
@@ -280,6 +281,27 @@ export const COMPANY_PREFLIGHT_TTL_MS = 15 * 60 * 1000;
 export const SEC_COMPANY_INDEX_CACHE_TTL_MS = 15 * 60 * 1000;
 export const COMPANY_WEBSITE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const COMPANY_WEBSITE_TIMEOUT_MS = 5_000;
+/**
+ * Execution bounds of the background lookup of a document producer's official sites (Wikidata Action API).
+ * `timeoutMs`: milliseconds for one whole lookup, a series of small requests (one search, one read per matching
+ * organization, then the publisher search and its hits). It is not a provider limit: it ends a stalled series so
+ * that its receipt can be settled. `maxAttempts`: lookups per document and delivery, aligned with the other I/O
+ * attempt limits. `retryDelayMs`: wait after a failed lookup without a valid Retry-After, the minute over which
+ * Wikimedia counts its request limits. Exhaustion: the outcome `lookup_unavailable`, which a later delivery
+ * checks again.
+ * Source: https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits
+ */
+export const PRODUCER_SITE_LOOKUP_POLICY = {
+    timeoutMs: 60_000,
+    maxAttempts: 2,
+    retryDelayMs: 60_000,
+} as const;
+/**
+ * Results asked of the one paid title search on a document producer's site: a domain bound, the most that the
+ * base price of a search covers. Fewer matches are simply returned; a match beyond them is missed.
+ * Source: https://exa.ai/pricing (Auto Search base price, with up to 10 results), checked 2026-12-22.
+ */
+export const PRODUCER_TITLE_SEARCH_RESULT_LIMIT = 10;
 export const MANUAL_SOURCE_MAX_REDIRECTS = 5;
 export const MANUAL_SOURCE_METADATA_MAX_BYTES = 2 * 1024 * 1024;
 export const MANUAL_SOURCE_METADATA_TIMEOUT_MS = 10_000;
@@ -457,6 +479,8 @@ export const IO_PROVIDER_LEASE_MS = {
     exaContents:
         DEFAULT_EXA_CONTENTS_TIMEOUT_MS + EXA_CONTENTS_SETTLEMENT_GRACE_MS,
     companyWebsite: COMPANY_WEBSITE_TIMEOUT_MS + IO_SETTLEMENT_GRACE_MS,
+    producerSites:
+        PRODUCER_SITE_LOOKUP_POLICY.timeoutMs + IO_SETTLEMENT_GRACE_MS,
     // The SDK waits 5 s beyond the timeout it sends; the grace covers that wait and settlement.
     firecrawl: DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS + 2 * IO_SETTLEMENT_GRACE_MS,
 } as const;

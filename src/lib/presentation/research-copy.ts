@@ -41,9 +41,11 @@ type RunEvent = FunctionReturnType<
     typeof api.researchRuns.listMyEvents
 >[number];
 type Source = Doc<"sources">;
-type DocumentKind = NonNullable<
-    FunctionReturnType<typeof api.sourcesWorkspace.listSources>
->[number]["documentKind"];
+type FilingKind = NonNullable<
+    NonNullable<
+        FunctionReturnType<typeof api.sourcesWorkspace.listSources>
+    >[number]["filingKind"]
+>;
 type AdminCheckpointEvent = FunctionReturnType<
     typeof api.adminOperations.get
 >["checkpoints"][number];
@@ -220,7 +222,7 @@ const sourceOriginLabels = {
     analyst_url: addedByAnalystLabel,
 } satisfies Record<Source["origin"], string>;
 
-const documentKindLabels = {
+const secFilingKindLabels = {
     regulatory_annual: "Annual report",
     regulatory_interim: "Interim report",
     regulatory_material: "Material event filing",
@@ -228,22 +230,7 @@ const documentKindLabels = {
     regulatory_ownership: "Ownership filing",
     regulatory_registration: "Registration filing",
     regulatory_other: "Other regulatory filing",
-    earnings_release: "Earnings results",
-    investor_presentation: "Investor presentation",
-    earnings_transcript: "Earnings transcript",
-    official_product_documentation: "Product documentation",
-    official_integration_documentation: "Integration documentation",
-    official_pricing: "Pricing",
-    official_commercial_terms: "Commercial terms",
-    official_security_documentation: "Security documentation",
-    independent_analysis: "Independent analysis",
-    news_reporting: "News reporting",
-    partner_evidence: "Partner evidence",
-    community_content: "Community content",
-    search_or_index: "Index or search page",
-    unverified_counter_evidence: "Unverified counter-evidence",
-    unknown: "Document type unavailable",
-} satisfies Record<DocumentKind, string>;
+} satisfies Record<FilingKind, string>;
 
 /** Returns an analyst-readable stage label for a persisted lifecycle value. */
 export function lifecycleLabel(state: LifecycleState): string {
@@ -269,12 +256,8 @@ export function sourceOriginLabel(
     ];
 }
 
-export function sourceDocumentKindLabel(
-    documentKind: DocumentKind | undefined,
-): string {
-    return documentKind
-        ? documentKindLabels[documentKind]
-        : "Document type not classified";
+export function secFilingKindLabel(filingKind: FilingKind): string {
+    return secFilingKindLabels[filingKind];
 }
 
 /** Returns the analyst-readable label for an assessment dimension key. */

@@ -503,6 +503,7 @@ test("analyst settlement waits for mission qualification and receives its existi
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {
@@ -801,6 +802,7 @@ test("reservation admission and completion allow a response beyond 64 KiB within
                     sourceId: f.sourceId,
                     captureId: f.captureId,
                     expectedTaskId: null,
+                    producer: { state: "not_established" },
                     changes: [
                         {
                             contribution: {
@@ -1115,6 +1117,7 @@ test("current Sources preserves restricted material, complete history and accoun
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {

@@ -326,6 +326,8 @@ type DocumentBatchTarget = {
 };
 
 export type DocumentReading = {
+    /** The title the page or the reader states for the document. */
+    title?: string;
     url: string;
     text: string;
     channel: "sec" | "exa" | "direct" | "firecrawl" | "frozen";
@@ -784,13 +786,16 @@ function exaDocumentReading(
         publishedDate?: string;
         author?: string;
         textLimitReached?: boolean;
+        title?: string | null;
     },
     copiedDateEvidence: DateEvidence[],
 ): DocumentReading {
     const publication = exaPublicationDate(contents.publishedDate, "contents");
     const author = contents.author?.trim();
+    const title = contents.title?.replace(/[\s\p{Cc}]+/gu, " ").trim();
     return {
         url,
+        ...(title ? { title } : {}),
         text: contents.text,
         channel: "exa",
         retrievalVersion: EXA_RETRIEVAL_VERSION,
@@ -834,6 +839,7 @@ function htmlPageReading(
     const webPage = readWebPage(html);
     return {
         url,
+        title: webPage.title,
         text: webPage.text,
         channel,
         normalizerVersion: webPage.normalizerVersion,
@@ -873,6 +879,7 @@ function keepLongestReading(
             : [current, next];
     return {
         ...kept,
+        title: kept.title ?? dropped.title,
         evidence: unionDateEvidence(kept.evidence, dropped.evidence),
     };
 }

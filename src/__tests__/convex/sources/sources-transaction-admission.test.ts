@@ -138,6 +138,7 @@ test("admission stops before control I/O while every previously admitted qualifi
                     kind: "submit_documentary_qualification",
                     ...document,
                     expectedTaskId: null,
+                    producer: { state: "not_established" },
                     changes: Array.from({ length: 15 }, (_, i) => ({
                         contribution: {
                             needIds: ["common-context"],

@@ -62,6 +62,7 @@ test.each([
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {
@@ -625,6 +626,7 @@ test("the handover after a decision keeps prepared contributions and leaves only
                 sourceId: seeded.sourceId,
                 captureId: seeded.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {

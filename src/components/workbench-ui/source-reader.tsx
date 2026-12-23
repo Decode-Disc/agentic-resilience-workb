@@ -100,11 +100,22 @@ export interface ReaderObservedLink {
     captured: boolean;
     meta: ReactNode;
 }
+export interface ReaderProducer {
+    /** How the document's statement about its producer stands. */
+    status: string;
+    detail?: string;
+    /** The page that supports a confirmation. */
+    link?: { href: string; label: string };
+    /** The document's own words naming the producer. */
+    passage?: string;
+}
 export interface SourceReaderProps {
     title: string;
     meta: string;
     /** What kind of document this is, such as "Company-authored · annual report". */
     contributionLabel?: string;
+    /** Who the document says produced it, and how that was checked. */
+    producer?: ReaderProducer;
     pages: readonly ReaderPage[];
     contributions: readonly ReaderContribution[];
     /** Public address of the original document. */
@@ -169,10 +180,38 @@ export function SourceReader(props: SourceReaderProps) {
     return <ReaderDocument key={start} {...props} />;
 }
 
+/** Who the document says produced it: the state in words, its check, and the naming passage. */
+function ProducerStatement({ producer }: { producer: ReaderProducer }) {
+    return (
+        <div className={styles.producer}>
+            <p>
+                <span className={styles.producerStatus}>{producer.status}</span>
+                {producer.detail && <span>{producer.detail}</span>}
+                {producer.link && (
+                    <a
+                        href={producer.link.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={styles.producerLink}>
+                        {producer.link.label}
+                        <Icon iconNode={LinkSquare02Icon} size={12} />
+                    </a>
+                )}
+            </p>
+            {producer.passage && (
+                <blockquote className={styles.producerPassage}>
+                    {producer.passage}
+                </blockquote>
+            )}
+        </div>
+    );
+}
+
 function ReaderDocument({
     title,
     meta,
     contributionLabel,
+    producer,
     pages,
     contributions,
     originalHref,
@@ -550,6 +589,7 @@ function ReaderDocument({
                             )}
                         </div>
                     </div>
+                    {producer && <ProducerStatement producer={producer} />}
                     {(questions.length > 1 || conflictCitations.length > 0) && (
                         <fieldset className={styles.questions}>
                             <legend className="sr-only">

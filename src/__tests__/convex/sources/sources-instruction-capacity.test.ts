@@ -251,6 +251,7 @@ test.each([
                     kind: "submit_documentary_qualification",
                     ...document,
                     expectedTaskId: null,
+                    producer: { state: "not_established" },
                     changes: Array.from({ length: 15 }, (_, i) => ({
                         contribution: {
                             needIds: originalNeeds,
@@ -497,6 +498,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
                     sourceId: f.sourceId,
                     captureId: f.captureId,
                     expectedTaskId: null,
+                    producer: { state: "not_established" },
                     changes: [
                         {
                             contribution: {
@@ -629,6 +631,7 @@ test.each([
                   sourceId: f.sourceId,
                   captureId: f.captureId,
                   expectedTaskId: null,
+                  producer: { state: "not_established" },
                   changes: [
                       {
                           contribution: {

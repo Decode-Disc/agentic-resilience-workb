@@ -5,6 +5,7 @@ import {
     type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
+import { PRODUCER_SITE_LOOKUP_OPERATION } from "@convex/domain/producerCheckOperations";
 import {
     ACCOUNTED_UNKNOWN_OUTCOME,
     isOneShotPreparationOperation,
@@ -339,7 +340,10 @@ export function providerLeaseDurationMs(
     ) {
         return PROVIDER_LEASE_MS.exaContents;
     }
-    if (service === "wikidata") return PROVIDER_LEASE_MS.companyWebsite;
+    if (service === "wikidata")
+        return operation === PRODUCER_SITE_LOOKUP_OPERATION
+            ? PROVIDER_LEASE_MS.producerSites
+            : PROVIDER_LEASE_MS.companyWebsite;
     if (service === "exa" && operation === "resolve_company_website") {
         return PROVIDER_LEASE_MS.companyWebsite;
     }

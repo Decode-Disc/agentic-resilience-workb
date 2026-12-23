@@ -112,6 +112,7 @@ async function qualifyObservedPassage() {
                     inputJson: JSON.stringify({
                         sourceId: f.sourceId,
                         captureId: f.captureId,
+                        producer: { state: "not_established" },
                         changes: [
                             {
                                 contribution: {
@@ -721,6 +722,7 @@ test("mission refuses a passage present in the index but absent from the selecte
         sourceId: f.sourceId,
         captureId: f.captureId,
         expectedTaskId: null,
+        producer: { state: "not_established" as const },
         changes: [
             {
                 contribution: {
@@ -827,6 +829,7 @@ test.each([
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {

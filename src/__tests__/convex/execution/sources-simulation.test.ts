@@ -548,6 +548,7 @@ test("simulated discovery, acquisition, reads and control use real operations wi
         sourceId: source._id,
         captureId,
         expectedTaskId: null,
+        producer: { state: "not_established" },
         changes: [
             {
                 contribution: {
@@ -706,6 +707,7 @@ test("simulator completes through real operations when the fixed query misses th
                 sourceId: parsed.sourceId as Id<"sources">,
                 captureId: parsed.captureId as Id<"sourceCaptures">,
                 expectedTaskId: null,
+                producer: parsed.producer as never,
                 changes: parsed.changes as never,
             });
         } else if (request.name === "search_available_material") {

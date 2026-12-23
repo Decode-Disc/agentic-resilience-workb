@@ -209,6 +209,7 @@ export async function seedLargeDocumentarySubmission(
         sourceId: f.sourceId,
         captureId: f.captureId,
         expectedTaskId: null,
+        producer: { state: "not_established" as const },
         changes: Array.from({ length: contributions }, (_, contribution) => ({
             contribution: {
                 needIds: ["common-context"],

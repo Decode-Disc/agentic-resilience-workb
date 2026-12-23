@@ -2,6 +2,7 @@ import { requireSourcesPreparation } from "./sourcesAuthority";
 
 export { requireSourcesPreparation } from "./sourcesAuthority";
 
+import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import {
@@ -1947,6 +1948,12 @@ export async function prepareSourcesMaterial(
             await writer.db.patch(preparationId, {
                 sourcesMission: { ...data, result },
             });
+            if (documents.length)
+                await writer.scheduler.runAfter(
+                    0,
+                    internal.producerCheckActions.step,
+                    { preparationId, index: 0, attempt: 1 },
+                );
         },
     };
 }

@@ -154,6 +154,7 @@ async function qualify(
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: [
                     {
                         contribution: {
@@ -784,6 +785,7 @@ test("one examination loads a shared capture once and supplies each exact contex
                 sourceId: f.sourceId,
                 captureId: f.captureId,
                 expectedTaskId: null,
+                producer: { state: "not_established" },
                 changes: Array.from({ length: 4 }, (_, i) => ({
                     contribution: {
                         needIds: ["common-context"],
