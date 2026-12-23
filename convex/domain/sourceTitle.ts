@@ -22,3 +22,17 @@ export function replacementTitle(
         return;
     return pageTitle;
 }
+
+/**
+ * A filing's title, whether it was listed or read at its address. A file other
+ * than the main document is named, because one accession covers several.
+ */
+export function filingTitle(filing: {
+    form: string | undefined;
+    day: string | undefined;
+    accessionNumber: string;
+    otherFile?: string;
+}): string {
+    const title = `${filing.form ?? "SEC filing"} · ${filing.day ?? filing.accessionNumber}`;
+    return filing.otherFile ? `${title} · ${filing.otherFile}` : title;
+}

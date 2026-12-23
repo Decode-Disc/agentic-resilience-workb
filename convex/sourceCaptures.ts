@@ -661,12 +661,14 @@ async function appendCaptureDates(
         captureId,
         document,
         pageTitle,
+        secForm,
     }: {
         stored: Doc<"sources">["dateEvidence"];
         added: Doc<"sources">["dateEvidence"];
         captureId: Id<"sourceCaptures">;
         document: Doc<"sourceCaptures">["document"];
         pageTitle?: string;
+        secForm?: string;
     },
 ) {
     const merged = unionDateEvidence(
@@ -684,20 +686,23 @@ async function appendCaptureDates(
         new TextEncoder().encode(
             JSON.stringify(modelSourceDocumentMetadata(metadata)),
         ).byteLength <= MAX_OPERATION_RESULT_BYTES;
+    const form = source.secForm ? undefined : secForm;
+    const formed = document && form ? { ...document, form } : document;
     let title = replacementTitle(source, pageTitle);
-    let retitled = document && title ? { ...document, title } : document;
+    let retitled = formed && title ? { ...formed, title } : formed;
     let metadata = documentMetadata(updatedSource, { document: retitled });
     // A page title too large to carry is not worth losing the document.
-    if (retitled !== document && !fits(metadata)) {
+    if (retitled !== formed && !fits(metadata)) {
         title = undefined;
-        retitled = document;
-        metadata = documentMetadata(updatedSource, { document });
+        retitled = formed;
+        metadata = documentMetadata(updatedSource, { document: formed });
     }
     if (!fits(metadata))
         throw sourcePreparationError("operation_result_capacity");
     if (merged.length !== source.dateEvidence.length)
         await ctx.db.patch(source._id, { dateEvidence: merged });
     if (title && document) await ctx.db.patch(source._id, { title });
+    if (form && document) await ctx.db.patch(source._id, { secForm: form });
     return { metadata, document: retitled };
 }
 
@@ -738,6 +743,8 @@ export const finalize = internalMutation({
         document: v.optional(storedCaptureDocumentValidator),
         /** The title the read page states, replacing only an address title. */
         pageTitle: v.optional(v.string()),
+        /** The form of the filing whose primary document was read. */
+        secForm: v.optional(v.string()),
         dateEvidence: v.array(dateEvidenceValidator),
         ...captureWriteOwner,
         captureId: v.id("sourceCaptures"),
@@ -815,6 +822,7 @@ export const finalize = internalMutation({
             captureId: _captureId,
             dateEvidence,
             pageTitle,
+            secForm,
             ...metadata
         } = args;
         const saved = await appendCaptureDates(ctx, source, {
@@ -823,6 +831,7 @@ export const finalize = internalMutation({
             captureId: capture._id,
             document: args.document,
             pageTitle,
+            secForm,
         });
         await ctx.db.patch(capture._id, {
             ...metadata,

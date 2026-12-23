@@ -41,6 +41,7 @@ import {
     sourcesReadingDeadline,
 } from "@convex/domain/sourcePreparationAuthority";
 import type { PageDeclaration } from "@convex/domain/sourcesContracts";
+import { filingTitle } from "@convex/domain/sourceTitle";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
@@ -315,8 +316,10 @@ type DocumentTarget = ReadingTarget & {
 };
 
 export type DocumentReading = {
-    /** The title the page or the reader states for the document. */
+    /** The title the page or the reader states, or the SEC filing index identifies. */
     title?: string;
+    /** The filing's form, set only when the file read is its primary document. */
+    secForm?: string;
     url: string;
     text: string;
     channel: "sec" | "exa" | "direct" | "firecrawl" | "frozen";
@@ -966,6 +969,28 @@ function isStoppingFailure(code: string | undefined) {
     return code !== undefined && stoppingCodes.has(code);
 }
 
+function filingIdentity(
+    filing: {
+        form: string;
+        accessionNumber: string;
+        primaryDocument?: string;
+    },
+    filingDate: DateEvidence | undefined,
+    url: string,
+): Pick<DocumentReading, "title" | "secForm"> {
+    const file = new URL(url).pathname.split("/").pop();
+    const primary = file === filing.primaryDocument;
+    return {
+        title: filingTitle({
+            form: filing.form,
+            day: filingDate?.precision === "day" ? filingDate.value : undefined,
+            accessionNumber: filing.accessionNumber,
+            ...(primary ? {} : { otherFile: file }),
+        }),
+        ...(primary ? { secForm: filing.form } : {}),
+    };
+}
+
 /** Executes the admitted channel and returns its representation before caller-specific storage. */
 export async function readDocument(
     ctx: ActionCtx,
@@ -1038,6 +1063,10 @@ export async function readDocument(
                       raw: lookup.filing.filingDate,
                       fetchId: lookup.fetchId,
                   })
+                : undefined;
+        const identity =
+            lookup.status === "found"
+                ? filingIdentity(lookup.filing, filingDate, resolvedUrl)
                 : undefined;
         if (resolvedUrl !== url) await target.retainResolvedUrl?.(resolvedUrl);
         return authority.attempt(
@@ -1116,6 +1145,7 @@ export async function readDocument(
                     throw error;
                 }
                 return {
+                    ...identity,
                     url: resolvedUrl,
                     channel: "sec",
                     text: normalizeSecHtml(html).normalizedText,
