@@ -244,6 +244,16 @@ const galleryDocuments = [
         "not_captured",
         "buyersguide.example",
     ),
+    galleryDocument("annual", "Annual report 2025", "full", "company.example", {
+        publishedAt: Date.UTC(2026, 1, 20),
+    }),
+    galleryDocument(
+        "network",
+        "How repair networks choose their estimating tools",
+        "full",
+        "repairweekly.example",
+        { publishedAt: Date.UTC(2026, 8, 3) },
+    ),
 ];
 const readGalleryDocument = async () => ({
     status: "ready" as const,

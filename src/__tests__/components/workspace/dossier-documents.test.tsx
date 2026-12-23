@@ -86,45 +86,38 @@ const renderDocuments = (
             {...props}
         />,
     );
-const entries = (name: RegExp) =>
-    within(screen.getByRole("list", { name }))
+const titles = () =>
+    within(screen.getByRole("list", { name: "Documents" }))
         .getAllByRole("listitem")
         .map((item) => item.textContent);
 const open = (title: string) =>
     screen.getByRole("button", { name: new RegExp(`^${title}`) });
 
-test("groups saved and unread documents with their counts and capture limits", () => {
+test("lists every document as one control, readable ones first and without their status", () => {
     renderDocuments();
-    expect(entries(/^Ready to read · 3$/)).toEqual([
-        "Investor deckdeck.example · Added by analyst",
-        "Ledger articleledger.example · Dec 2026 · Excerpt only",
-        "Panel notesnotes.example · May be incomplete",
+    expect(titles()).toEqual([
+        "Investor deckdeck.example",
+        "Ledger articleledger.example · Dec 2026",
+        "Panel notesnotes.example",
+        "Annual filingfiling.example(opens in a new tab)",
+        "Pending pagepending.example(opens in a new tab)",
+        "Removed pagegone.example(opens in a new tab)",
     ]);
-    expect(entries(/^Found, not read · 3$/)).toEqual([
-        "Annual filingfiling.example",
-        "Pending pagepending.example · Capturing",
-        "Removed pagegone.example · Could not be read",
-    ]);
-    expect(screen.queryByRole("button", { name: /^Annual filing/ })).toBeNull();
-    const original = screen.getByRole("link", {
-        name: "Open original: Annual filing",
-    });
+    for (const item of screen.getAllByRole("listitem"))
+        expect(item.querySelectorAll("a, button")).toHaveLength(1);
+});
+
+test("a document without a saved text opens at its source", () => {
+    renderDocuments();
+    const original = screen.getByRole("link", { name: /^Annual filing/ });
     expect(original.getAttribute("href")).toBe(
         "https://www.filing.example/article",
     );
     expect(original.getAttribute("target")).toBe("_blank");
 });
 
-test("leaves out an empty group and says when the dossier has no document", () => {
-    const { rerender } = renderDocuments({ sources: [deck] });
-    expect(screen.queryByText(/Found, not read/)).toBeNull();
-    rerender(
-        <ConnectedDossierDocuments
-            runId={runId}
-            sources={[]}
-            launched={false}
-        />,
-    );
+test("says when the dossier has no document", () => {
+    renderDocuments({ sources: [] });
     expect(screen.getByText("No references supplied.")).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
 });
@@ -141,6 +134,9 @@ test("opens a saved document in the reader and returns focus to its entry", asyn
         within(sheet).getByText(/Excerpt only · ledger\.example/),
     ).toBeTruthy();
     expect(within(sheet).getByText("Estimates")).toBeTruthy();
+    expect(
+        within(sheet).queryByRole("button", { name: "Full text" }),
+    ).toBeNull();
     expect(
         within(sheet)
             .getByRole("link", { name: "Open original document" })
@@ -222,34 +218,41 @@ test("after launch a saved title opens the Documents reader instead", () => {
     });
 });
 
-test("offers no search while every document is visible", () => {
+test("offers no search for a short list", () => {
     renderDocuments();
-    expect(
-        screen.queryByRole("button", { name: "Find a document" }),
-    ).toBeNull();
     expect(screen.queryByRole("searchbox")).toBeNull();
 });
 
-test("searches a scrolling list by title and Escape restores it", () => {
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
-    renderDocuments();
-    fireEvent.click(screen.getByRole("button", { name: "Find a document" }));
+test("searches a long list by title and Escape clears the search without closing around it", () => {
+    const onKeyDown = vi.fn();
+    render(
+        // biome-ignore lint/a11y/noStaticElementInteractions: stands for the context card listening for Escape.
+        <div onKeyDown={onKeyDown}>
+            <ConnectedDossierDocuments
+                runId={runId}
+                sources={[...sources, source("extra", "Extra page", "full")]}
+                launched={false}
+            />
+        </div>,
+    );
     const field = screen.getByRole("searchbox", { name: "Find a document" });
-    expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: " ledger " } });
-    expect(entries(/^Ready to read · 1$/)).toHaveLength(1);
-    expect(screen.queryByText(/Found, not read/)).toBeNull();
+    expect(titles()).toEqual(["Ledger articleledger.example · Dec 2026"]);
     fireEvent.change(field, { target: { value: "nothing like this" } });
     expect(
         screen.getByText("No matching document. Try another title."),
     ).toBeTruthy();
     fireEvent.keyDown(field, { key: "Escape" });
-    expect(screen.queryByRole("searchbox")).toBeNull();
-    expect(entries(/^Ready to read · 3$/)).toHaveLength(3);
-    expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Find a document" }),
-    );
+    expect(titles()).toHaveLength(7);
+    expect(onKeyDown).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(field, { target: { value: "ledger" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(titles()).toHaveLength(7);
+    expect(document.activeElement).toBe(field);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
 });
 
 test("keeps the factual-support limit one help tip away from the Documents heading", async () => {

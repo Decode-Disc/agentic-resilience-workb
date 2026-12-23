@@ -902,9 +902,12 @@
 .citationSheet header p {
     @apply mt-2;
 }
-/* The sheet's own close button, last in the sheet, floats over its top right corner. */
+/* The sheet's own close button ends the reader's title line: same line and same quiet look as the original link beside it. */
+.citationSheet > [data-slot="sheet-close"]:last-child {
+    @apply top-3 right-3.5 bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground;
+}
 .citationSheet:has(> [data-slot="sheet-close"]:last-child) [data-title-row] {
-    @apply pr-10;
+    @apply pr-[34px];
 }
 .citationSheet:has(> [data-slot="sheet-close"]:last-child) > a {
     @apply mr-10;
@@ -1119,66 +1122,54 @@
 }
 
 .documents {
-    @apply grid gap-1 px-1.5;
+    @apply grid gap-1.5;
+}
+.documentSearch {
+    @apply mx-1.5 mt-2 h-8 w-auto text-xs;
+}
+.documentSearch input {
+    @apply text-xs;
+}
+/* The field carries its own clear button. */
+.documentSearch input::-webkit-search-cancel-button {
+    display: none;
 }
 .documentList {
-    @apply -mx-1.5 max-h-[300px] overflow-y-auto overscroll-contain;
+    @apply m-0 grid max-h-[300px] list-none gap-0.5 overflow-y-auto overscroll-contain p-0;
     scrollbar-width: thin;
 }
-.documentList h3 {
-    @apply mx-1.5 mt-2 mb-0.5 text-[11px] font-normal text-muted-foreground;
-}
-.documentList ul {
-    @apply m-0 grid list-none gap-0.5 p-0;
-}
 .document {
-    @apply flex min-w-0 items-center radius-8;
+    @apply flex w-full cursor-pointer items-center gap-2.5 px-1.5 py-[7px] text-left text-xs leading-[17px] text-foreground no-underline radius-8;
+    transition: background-color 120ms ease-out;
 }
-.document:hover,
-.document:focus-within {
+.document:hover {
     background: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
-.documentBody {
-    @apply grid min-w-0 flex-1 gap-px px-1.5 py-[7px] text-left text-xs leading-[17px] radius-8;
-    overflow-wrap: anywhere;
-}
-button.documentBody {
-    @apply cursor-pointer;
-}
-button.documentBody:focus-visible {
+.document:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
-.documentBody small {
+.document > svg {
+    @apply shrink-0 text-muted-foreground;
+}
+.document:hover > svg {
+    @apply text-foreground;
+}
+.documentText {
+    @apply grid min-w-0 flex-1 gap-px;
+    overflow-wrap: anywhere;
+}
+.documentText small {
     @apply text-[11px] text-muted-foreground;
 }
 .documentTitle {
     @apply line-clamp-2 font-medium;
 }
-div.documentBody .documentTitle {
-    @apply text-muted-foreground;
-}
-.documentOriginal {
-    @apply shrink-0 text-muted-foreground;
-}
-/* Tucked into the space above the first group, so search does not add a row of its own. */
-.documentFind {
-    @apply -mt-1 -mb-1.5 justify-self-end text-muted-foreground;
-}
-.documentSearch {
-    @apply flex items-center gap-1 py-[3px];
-}
-/* The adjacent close button is the one way out; the browser's own clear mark would double it. */
-.documentSearch input::-webkit-search-cancel-button {
-    appearance: none;
-}
 @media (max-width: 640px) {
-    .documentBody {
+    .document {
         @apply min-h-11;
     }
-    .documentOriginal,
-    .documentFind,
-    .documentSearch > button {
-        @apply size-11;
+    .documentSearch {
+        @apply h-11;
     }
 }

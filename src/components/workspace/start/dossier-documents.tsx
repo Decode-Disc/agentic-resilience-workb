@@ -9,17 +9,15 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import {
-    useCallback,
-    useEffect,
-    useId,
-    useLayoutEffect,
-    useRef,
-    useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "@/components/icon";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import {
+    InputGroup,
+    InputGroupAddon,
+    InputGroupButton,
+    InputGroupInput,
+} from "@/components/ui/input-group";
 import { LoadErrorAlert } from "@/components/ui/load-error-alert";
 import {
     Sheet,
@@ -50,26 +48,18 @@ export function documentCountLabel(count: number) {
     return `${count} ${count === 1 ? "document" : "documents"}`;
 }
 
-/** A saved capture exists for these, whatever its completeness. */
-const isSaved = (source: DossierDocument) =>
+const isReadable = (source: DossierDocument) =>
     readingState(source.reading) !== "unavailable";
 
 const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
 
-const origin = (source: DossierDocument) => [
-    hostOf(source.url),
-    dateLabel(source.publishedAt),
-    source.analystSupplied ? addedByAnalystLabel : undefined,
-];
+const origin = (source: DossierDocument) =>
+    [hostOf(source.url), dateLabel(source.publishedAt)]
+        .filter(Boolean)
+        .join(" · ");
 
-/** A complete or never-attempted capture has no limit worth stating in the list. */
-const captureLimit = (source: DossierDocument) =>
-    source.reading === "full" || source.reading === "not_captured"
-        ? undefined
-        : readingLabels[source.reading];
-
-const joined = (parts: readonly (string | undefined)[]) =>
-    parts.filter(Boolean).join(" · ");
+/** Above this many documents the list scrolls, and finding one by title is worth a field. */
+const searchedFrom = 7;
 
 export function ConnectedDossierDocuments({
     sources,
@@ -119,8 +109,9 @@ export function ConnectedDossierDocuments({
 }
 
 /**
- * The dossier's documents as a short reading list. Before launch a saved
- * document opens over the conversation; after launch it opens in Documents.
+ * The dossier's documents, to open one while discussing; the document matrix
+ * owns their status. A saved text opens in the app: over the conversation
+ * before launch, in Documents after it. Any other opens at its source.
  */
 export function DossierDocuments({
     sources,
@@ -134,132 +125,62 @@ export function DossierDocuments({
         inspectDocuments: () => void;
     };
 }) {
-    const [query, setQuery] = useState<string>();
-    const [scrolls, setScrolls] = useState(false);
-    const listRef = useRef<HTMLDivElement>(null);
-    const fieldRef = useRef<HTMLInputElement>(null);
-    const findRef = useRef<HTMLButtonElement>(null);
-    const headingId = useId();
-    const searching = query !== undefined;
-    const needle = query?.trim().toLocaleLowerCase() ?? "";
-    const matches = sources.filter((source) =>
-        source.title.toLocaleLowerCase().includes(needle),
-    );
-    // The full list decides whether search is offered; a filtered one must not withdraw it.
-    const measure = useCallback(() => {
-        const list = listRef.current;
-        if (list && !searching)
-            setScrolls(list.scrollHeight > list.clientHeight);
-    }, [searching]);
-    useLayoutEffect(measure);
-    useEffect(() => {
-        const list = listRef.current;
-        if (!list) return;
-        const observer = new ResizeObserver(measure);
-        observer.observe(list);
-        return () => observer.disconnect();
-    }, [measure]);
-    const wasSearching = useRef(false);
-    useEffect(() => {
-        if (searching) fieldRef.current?.focus();
-        else if (wasSearching.current) findRef.current?.focus();
-        wasSearching.current = searching;
-    }, [searching]);
-    const groups = [
-        { key: "saved", label: "Ready to read", saved: true },
-        { key: "found", label: "Found, not read", saved: false },
-    ].map((group) => ({
-        ...group,
-        entries: matches.filter((source) => isSaved(source) === group.saved),
-    }));
+    const [query, setQuery] = useState("");
+    const searchField = useRef<HTMLInputElement>(null);
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = sources
+        .filter((source) => source.title.toLocaleLowerCase().includes(needle))
+        .sort((a, b) => Number(isReadable(b)) - Number(isReadable(a)));
     return (
         <div className={styles.documents}>
-            {searching ? (
-                <div className={styles.documentSearch}>
-                    <Input
-                        ref={fieldRef}
+            {sources.length >= searchedFrom && (
+                <InputGroup className={styles.documentSearch}>
+                    <InputGroupAddon>
+                        <Icon iconNode={Search01Icon} size={14} />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                        ref={searchField}
                         type="search"
                         aria-label="Find a document"
                         placeholder="Find a document"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={(event) => {
-                            if (event.key !== "Escape") return;
-                            // Escape closes the search only, not the context card around it.
+                            if (event.key !== "Escape" || !query) return;
+                            // Escape clears the search before it closes the context card.
                             event.preventDefault();
                             event.stopPropagation();
-                            setQuery(undefined);
+                            setQuery("");
                         }}
                     />
-                    <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="Close search"
-                        onClick={() => setQuery(undefined)}>
-                        <Icon iconNode={Cancel01Icon} size={14} />
-                    </Button>
-                </div>
-            ) : (
-                scrolls && (
-                    <Button
-                        ref={findRef}
-                        variant="ghost"
-                        size="icon-xs"
-                        className={styles.documentFind}
-                        aria-label="Find a document"
-                        title="Find a document"
-                        onClick={() => setQuery("")}>
-                        <Icon iconNode={Search01Icon} size={14} />
-                    </Button>
-                )
+                    {query && (
+                        <InputGroupAddon align="inline-end">
+                            <InputGroupButton
+                                size="icon-xs"
+                                aria-label="Clear search"
+                                onClick={() => {
+                                    setQuery("");
+                                    searchField.current?.focus();
+                                }}>
+                                <Icon iconNode={Cancel01Icon} size={14} />
+                            </InputGroupButton>
+                        </InputGroupAddon>
+                    )}
+                </InputGroup>
             )}
-            <div ref={listRef} className={styles.documentList}>
-                {groups.map(
-                    (group) =>
-                        group.entries.length > 0 && (
-                            <div key={group.key}>
-                                <h3 id={`${headingId}-${group.key}`}>
-                                    {group.label} · {group.entries.length}
-                                </h3>
-                                <ul
-                                    aria-labelledby={`${headingId}-${group.key}`}>
-                                    {group.entries.map((source) => (
-                                        <li
-                                            key={source.id}
-                                            className={styles.document}>
-                                            <DocumentEntry
-                                                source={source}
-                                                saved={group.saved}
-                                                readDocument={readDocument}
-                                                openDocument={
-                                                    afterLaunch?.openDocument
-                                                }
-                                            />
-                                            <a
-                                                href={source.url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                aria-label={`Open original: ${source.title}`}
-                                                title="Open original"
-                                                className={buttonVariants({
-                                                    variant: "ghost",
-                                                    size: "icon-xs",
-                                                    className:
-                                                        styles.documentOriginal,
-                                                })}>
-                                                <Icon
-                                                    iconNode={LinkSquare02Icon}
-                                                    size={14}
-                                                />
-                                            </a>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </div>
-                        ),
-                )}
-            </div>
-            {!matches.length && (
+            {matches.length > 0 ? (
+                <ul aria-label="Documents" className={styles.documentList}>
+                    {matches.map((source) => (
+                        <li key={source.id}>
+                            <DocumentRow
+                                source={source}
+                                readDocument={readDocument}
+                                openDocument={afterLaunch?.openDocument}
+                            />
+                        </li>
+                    ))}
+                </ul>
+            ) : (
                 <p className="chat-context-empty">
                     {sources.length
                         ? "No matching document. Try another title."
@@ -279,36 +200,52 @@ export function DossierDocuments({
     );
 }
 
-function DocumentEntry({
+function DocumentRow({
     source,
-    saved,
     readDocument,
     openDocument,
 }: {
     source: DossierDocument;
-    saved: boolean;
     readDocument: ReadDocument;
     openDocument?: (sourceId: Id<"sources">) => void;
 }) {
+    const readable = isReadable(source);
     const body = (
         <>
-            <span className={styles.documentTitle}>{source.title}</span>
-            <small>{joined([...origin(source), captureLimit(source)])}</small>
+            <span className={styles.documentText}>
+                <span className={styles.documentTitle}>{source.title}</span>
+                <small>{origin(source)}</small>
+            </span>
+            <Icon
+                iconNode={readable ? ArrowRight01Icon : LinkSquare02Icon}
+                size={14}
+            />
         </>
     );
-    if (!saved) return <div className={styles.documentBody}>{body}</div>;
+    if (!readable)
+        return (
+            <a
+                href={source.url}
+                target="_blank"
+                rel="noreferrer"
+                title="Open original in a new tab"
+                className={styles.document}>
+                {body}
+                <span className="sr-only">(opens in a new tab)</span>
+            </a>
+        );
     if (openDocument)
         return (
             <button
                 type="button"
-                className={styles.documentBody}
+                className={styles.document}
                 onClick={() => openDocument(source.id)}>
                 {body}
             </button>
         );
     return (
         <Sheet>
-            <SheetTrigger className={styles.documentBody}>{body}</SheetTrigger>
+            <SheetTrigger className={styles.document}>{body}</SheetTrigger>
             <SheetContent className={styles.citationSheet}>
                 <SheetTitle className="sr-only">{source.title}</SheetTitle>
                 <SavedDocumentReader
@@ -376,7 +313,12 @@ function SavedDocumentReader({
             <SourceReader
                 initialFullText
                 title={source.title}
-                meta={joined(origin(source))}
+                meta={[
+                    origin(source),
+                    source.analystSupplied ? addedByAnalystLabel : undefined,
+                ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 originalHref={source.url}
                 contributionLabel={
                     source.reading === "not_captured"
