@@ -36,6 +36,7 @@ import {
     MAX_NORMALIZED_ARTIFACT_BYTES,
     SOURCE_CONTEXT_NEIGHBOR_CHARACTERS,
     SOURCE_CONTEXT_PAGE_CHARACTERS,
+    SOURCE_CONTEXT_MAX_PASSAGES,
 } from "./resourcePolicy";
 import {
     approvedSourceScope,
@@ -948,7 +949,8 @@ export const readApprovedMaterialForMission = internalAction({
         if (
             args.request.kind === "contexts" &&
             (!args.request.passageOrders.length ||
-                args.request.passageOrders.length > 128 ||
+                args.request.passageOrders.length >
+                    SOURCE_CONTEXT_MAX_PASSAGES ||
                 args.request.passageOrders.some(
                     (order) => !Number.isSafeInteger(order) || order < 0,
                 ))

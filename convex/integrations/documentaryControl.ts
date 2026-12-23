@@ -13,6 +13,7 @@ import type {
 } from "@convex/domain/sourcesContracts";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
 import { skillResource } from "@convex/execution/agentSkills";
+import { DOCUMENTARY_DIAGNOSTIC_MAX_CHARS } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { z } from "zod";
 import {
@@ -78,7 +79,7 @@ export async function examineDocumentaryContributions(
     method: string | null = sourcesDocumentaryMethod.packageId,
     previousDiagnostic?: Doc<"providerCalls">["diagnostic"],
 ): Promise<DocumentaryControlAttempt> {
-    const reason = z.string().max(2000);
+    const reason = z.string().max(DOCUMENTARY_DIAGNOSTIC_MAX_CHARS);
     const diagnostic = method ? reason.nullable() : reason;
     const documentaryMethod = method
         ? skillResource(

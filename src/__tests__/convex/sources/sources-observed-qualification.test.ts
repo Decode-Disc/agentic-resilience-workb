@@ -61,19 +61,24 @@ test("Sources selects the retained model contract from the admitted snapshot and
     ).toThrow(/qualification_input_version_unavailable/);
 });
 
-test("the offered Sources tool states its existing contribution capacity before submission", () => {
-    const tool =
-        agentToolSchemas(sourcesDefinition).submit_documentary_qualification;
-    expect(tool?.description).toMatch(
-        new RegExp(
-            `1[–-]${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS}\\b.*contributions or corrections`,
-        ),
-    );
-    expect(tool?.description).toMatch(
-        new RegExp(
-            `at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions.*resulting qualification`,
-        ),
-    );
+test("the offered Sources tool bounds one submission and announces further submissions for the same document", () => {
+    for (const snapshot of [
+        undefined,
+        { activeWork: { qualificationInputVersion: "observed_v1" } },
+        { activeWork: {} },
+    ]) {
+        const description = agentToolSchemas(sourcesDefinition, snapshot)
+            .submit_documentary_qualification?.description;
+        expect(description).toMatch(
+            new RegExp(
+                `1[–-]${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS}\\b.*contributions or corrections`,
+            ),
+        );
+        expect(description).toContain(
+            "add further contributions of the same document in another submission",
+        );
+        expect(description).not.toContain("resulting qualification");
+    }
 });
 
 test("Sources matches acquire_document and qualification guidance to runtime acceptance", async () => {

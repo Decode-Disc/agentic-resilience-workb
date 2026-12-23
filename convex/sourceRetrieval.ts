@@ -40,6 +40,7 @@ import {
     MAX_SOURCE_EMBEDDING_TEXT_BYTES,
     MAX_SOURCE_SEARCH_RESULTS,
     SOURCE_EMBEDDING_DIMENSIONS,
+    SOURCE_CONTEXT_MAX_PASSAGES,
 } from "./resourcePolicy";
 import schema from "./schema";
 import { authorizeReviewRead } from "./sources";
@@ -1275,7 +1276,7 @@ async function approvedMissionPassages(
 ) {
     if (
         !args.passageOrders.length ||
-        args.passageOrders.length > 128 ||
+        args.passageOrders.length > SOURCE_CONTEXT_MAX_PASSAGES ||
         args.passageOrders.some(
             (order) => !Number.isSafeInteger(order) || order < 0,
         )

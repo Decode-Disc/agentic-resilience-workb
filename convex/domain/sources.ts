@@ -483,7 +483,7 @@ export function reconstructQualification(
         throw executionError("qualification_invalid", [
             {
                 path: "changes",
-                expected: `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes for this capture; no contribution from this submission was adopted.`,
+                expected: `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes in one submission and add the others of this capture in another; no contribution from this submission was adopted.`,
             },
         ]);
     if (previous?.captureId && previous.captureId !== input.captureId)
@@ -564,13 +564,6 @@ export function reconstructQualification(
         else contributions[existing] = next;
         changed.add(id);
     }
-    if (contributions.length > SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS)
-        throw executionError("qualification_capacity", [
-            {
-                path: "changes",
-                expected: `The resulting qualification may contain at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions; correct an observed contribution or submit material for another capture separately.`,
-            },
-        ]);
     return contributions;
 }
 

@@ -534,7 +534,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         [SUBMIT_DOCUMENTARY_QUALIFICATION]: {
             ...operation(
                 SUBMIT_DOCUMENTARY_QUALIFICATION,
-                `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. The harness binds versions from the invocation's observed qualification. State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`,
+                `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture; add further contributions of the same document in another submission. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. The harness binds versions from the invocation's observed qualification. State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`,
                 qualificationSubmissionInput,
                 documentarySubmissionResult,
                 true,
@@ -987,7 +987,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
 };
 
 const qualificationDescription = (versionBinding: string) =>
-    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`;
+    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture; add further contributions of the same document in another submission. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use.`;
 const observedQualificationDescription = qualificationDescription(
     "The harness binds versions from this invocation's observed qualification. ",
 );
