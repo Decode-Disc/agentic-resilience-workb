@@ -297,6 +297,9 @@ export function requireSecRetryAdmission(
         });
 }
 
+/** Diagnostic reason of a reply cut after using all the room the model's context window left it. */
+export const REPLY_ROOM_EXHAUSTED_REASON = "reply_room_exhausted";
+
 /** Attempts an input receives before explicit recovery can grant one more. */
 export const INITIAL_PREPARATION_ATTEMPTS = 2;
 
@@ -348,6 +351,9 @@ export function nextPreparationAttempt(
             };
         return { errorCode: "result_already_recorded" };
     }
+    // The same input gets the same room, so this cut is never paid for again.
+    if (last.diagnostic?.reason === REPLY_ROOM_EXHAUSTED_REASON)
+        return { errorCode: "documentary_examination_capacity" };
     // Firecrawl is dispatched once per reading: a call that may still answer is waited for, never made again.
     if (last.stepKey === "reading_firecrawl")
         return mayStillAnswer(last, now)

@@ -4,6 +4,7 @@ import type { Doc } from "@convex/_generated/dataModel";
 import {
     isTransientProviderHttpStatus,
     providerRetryAfterAt,
+    REPLY_ROOM_EXHAUSTED_REASON,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
     executionError,
@@ -834,6 +835,31 @@ function withUserText<
     };
 }
 
+/**
+ * True when the context window, not the model's output maximum, bounded the reply's room and the reply
+ * used all of it: an identical request has no more room.
+ */
+function windowRoomExhausted(
+    finishReason: string,
+    usage: Pick<AttemptReceipt, "inputTokens" | "outputTokens">,
+    state: BoundedTransportState,
+) {
+    const capacity = state.structuredCapacity;
+    const granted = state.effectiveMaxOutputTokens;
+    if (finishReason !== "length" || !capacity || granted === undefined)
+        return false;
+    // The reported input corrects the estimate the granted maximum was derived from.
+    const room =
+        usage.inputTokens === undefined
+            ? granted
+            : Math.min(granted, capacity.contextWindow - usage.inputTokens);
+    return (
+        room < capacity.maxTokens &&
+        usage.outputTokens !== undefined &&
+        usage.outputTokens >= room
+    );
+}
+
 /** Performs one bounded structured-output attempt; orchestration owns fallback and persistence. */
 export async function invokeOneShot<T>(args: {
     route: SourceQualificationRoute;
@@ -887,6 +913,19 @@ export async function invokeOneShot<T>(args: {
     generationSignal.addEventListener("abort", allowSettlement, { once: true });
     let terminalReceipt: AttemptReceipt | undefined;
     let captureSealed = false;
+    let roomExhausted = false;
+    // A cut reply fails either on its finish reason or first on parsing, so both failures are classified here.
+    const classified = <F extends AttemptFailure>(failure: F): F =>
+        roomExhausted && failure.outputDiagnostic
+            ? {
+                  ...failure,
+                  retryable: false,
+                  outputDiagnostic: {
+                      ...failure.outputDiagnostic,
+                      reason: REPLY_ROOM_EXHAUSTED_REASON,
+                  },
+              }
+            : failure;
     const state: BoundedTransportState = {
         responseTooLarge: false,
         observeStructuredText: structuredWhitespaceObserver(
@@ -1024,6 +1063,11 @@ export async function invokeOneShot<T>(args: {
                   }
                 : {}),
         };
+        roomExhausted = windowRoomExhausted(
+            finishReason,
+            terminalReceipt,
+            state,
+        );
         allowSettlement();
         await captureUntil(
             () => state.visibleWriter?.flush() ?? Promise.resolve(),
@@ -1046,7 +1090,7 @@ export async function invokeOneShot<T>(args: {
         const receipt = terminalReceipt;
         const value = await output;
         if (result.finishReason !== "stop")
-            return {
+            return classified({
                 ...receipt,
                 status: "failed",
                 errorCode: "invalid_output",
@@ -1056,7 +1100,7 @@ export async function invokeOneShot<T>(args: {
                     result.text,
                     result.finishReason,
                 ),
-            };
+            });
         return {
             ...receipt,
             status: "succeeded",
@@ -1130,7 +1174,7 @@ export async function invokeOneShot<T>(args: {
             state,
             startedAt,
         });
-        return { ...failed, ...terminalReceipt };
+        return classified({ ...failed, ...terminalReceipt });
     } finally {
         generationSignal.removeEventListener("abort", allowSettlement);
         if (graceTimer !== undefined) clearTimeout(graceTimer);
