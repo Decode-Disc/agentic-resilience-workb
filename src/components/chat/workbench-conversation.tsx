@@ -14,11 +14,10 @@ import {
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import {
     ArrowDown01Icon,
-    ArrowRight01Icon,
     ArrowUp01Icon,
     Cancel01Icon,
     CommandIcon,
-    File01Icon,
+    InformationCircleIcon,
     Task01Icon,
 } from "@hugeicons/core-free-icons";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
@@ -32,6 +31,7 @@ import {
     type Ref,
     useContext,
     useEffect,
+    useId,
     useLayoutEffect,
     useRef,
     useState,
@@ -93,6 +93,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { HelpTip } from "@/components/workbench-ui/help-tip";
 import { useResponsive } from "@/hooks/use-responsive";
 import { responseCoherenceNotice } from "@/lib/presentation/workbench";
 import { cn } from "@/lib/utils";
@@ -1160,36 +1161,6 @@ function usePendingPanelSpring(
     }, [expanded, panelRef, reduceMotion]);
 }
 
-/** An inspectable input in the context card; opening it does not imply that it has been read. */
-export function ConversationReference({
-    title,
-    description,
-    children,
-}: {
-    title: string;
-    description: string;
-    children: ReactNode;
-}) {
-    return (
-        <Collapsible>
-            <CollapsibleTrigger
-                render={<Button variant="ghost" size="sm" />}
-                data-slot="conversation-reference"
-                aria-label={`Inspect reference: ${title}`}>
-                <Icon iconNode={File01Icon} size={15} />
-                <span>{title}</span>
-                <Icon iconNode={ArrowRight01Icon} size={12} />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-                <div className="chat-reference-details">
-                    <p className="chat-reference-description">{description}</p>
-                    {children}
-                </div>
-            </CollapsibleContent>
-        </Collapsible>
-    );
-}
-
 /** The one piece of work worth surfacing beside the conversation: what is happening now. Finished work stays in the transcript. */
 function currentWork(
     activities: readonly ConversationWorkItem[],
@@ -1266,6 +1237,7 @@ export function ConversationContext({
     outputs,
     sources,
     sourcesSummary,
+    sourcesHelp,
 }: {
     /** Defaults to open where the card fits beside the conversation, closed where it would cover it. */
     defaultOpen?: boolean;
@@ -1288,6 +1260,8 @@ export function ConversationContext({
     outputs?: ReactNode;
     sources: ReactNode;
     sourcesSummary?: ReactNode;
+    /** What the documents do not establish, offered beside their heading. */
+    sourcesHelp?: string;
 }) {
     const [open, setOpen] = useControllableState({
         prop: controlledOpen,
@@ -1350,6 +1324,7 @@ export function ConversationContext({
     }, []);
     const side = frame ? frame.width >= CONTEXT_SIDE_MIN_WIDTH_PX : !isMobile;
     const work = currentWork(activities, missions);
+    const sourcesHelpId = useId();
     return (
         <Popover
             open={open && visible}
@@ -1375,7 +1350,8 @@ export function ConversationContext({
                 <Icon iconNode={Task01Icon} size={19} />
             </PopoverTrigger>
             <PopoverContent
-                layer={side ? "context" : "popup"}
+                // Below modals in both layouts: a document sheet opened from the card must cover it.
+                layer="context"
                 side="bottom"
                 align="end"
                 sideOffset={10}
@@ -1532,6 +1508,30 @@ export function ConversationContext({
                             className="chat-context-sources">
                             <header className="chat-context-section-heading">
                                 <h2>Documents</h2>
+                                {sourcesHelp && (
+                                    <HelpTip
+                                        trigger={
+                                            <button
+                                                type="button"
+                                                className="chat-context-help"
+                                                aria-label="About documents"
+                                                aria-describedby={
+                                                    sourcesHelpId
+                                                }>
+                                                <Icon
+                                                    iconNode={
+                                                        InformationCircleIcon
+                                                    }
+                                                    size={13}
+                                                />
+                                            </button>
+                                        }>
+                                        {sourcesHelp}
+                                    </HelpTip>
+                                )}
+                                <span id={sourcesHelpId} hidden>
+                                    {sourcesHelp}
+                                </span>
                                 <CollapsibleTrigger
                                     render={
                                         <Button variant="ghost" size="xs" />

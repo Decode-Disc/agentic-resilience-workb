@@ -902,6 +902,13 @@
 .citationSheet header p {
     @apply mt-2;
 }
+/* The sheet's own close button, last in the sheet, floats over its top right corner. */
+.citationSheet:has(> [data-slot="sheet-close"]:last-child) [data-title-row] {
+    @apply pr-10;
+}
+.citationSheet:has(> [data-slot="sheet-close"]:last-child) > a {
+    @apply mr-10;
+}
 .candidateList {
     @apply m-0 min-h-0 list-none overflow-y-auto px-5;
 }
@@ -1109,4 +1116,69 @@
 }
 .scopeOption:not(:has([data-checked])) .scopeOptionDetail {
     display: none;
+}
+
+.documents {
+    @apply grid gap-1 px-1.5;
+}
+.documentList {
+    @apply -mx-1.5 max-h-[300px] overflow-y-auto overscroll-contain;
+    scrollbar-width: thin;
+}
+.documentList h3 {
+    @apply mx-1.5 mt-2 mb-0.5 text-[11px] font-normal text-muted-foreground;
+}
+.documentList ul {
+    @apply m-0 grid list-none gap-0.5 p-0;
+}
+.document {
+    @apply flex min-w-0 items-center radius-8;
+}
+.document:hover,
+.document:focus-within {
+    background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.documentBody {
+    @apply grid min-w-0 flex-1 gap-px px-1.5 py-[7px] text-left text-xs leading-[17px] radius-8;
+    overflow-wrap: anywhere;
+}
+button.documentBody {
+    @apply cursor-pointer;
+}
+button.documentBody:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.documentBody small {
+    @apply text-[11px] text-muted-foreground;
+}
+.documentTitle {
+    @apply line-clamp-2 font-medium;
+}
+div.documentBody .documentTitle {
+    @apply text-muted-foreground;
+}
+.documentOriginal {
+    @apply shrink-0 text-muted-foreground;
+}
+/* Tucked into the space above the first group, so search does not add a row of its own. */
+.documentFind {
+    @apply -mt-1 -mb-1.5 justify-self-end text-muted-foreground;
+}
+.documentSearch {
+    @apply flex items-center gap-1 py-[3px];
+}
+/* The adjacent close button is the one way out; the browser's own clear mark would double it. */
+.documentSearch input::-webkit-search-cancel-button {
+    appearance: none;
+}
+@media (max-width: 640px) {
+    .documentBody {
+        @apply min-h-11;
+    }
+    .documentOriginal,
+    .documentFind,
+    .documentSearch > button {
+        @apply size-11;
+    }
 }

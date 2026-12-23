@@ -1402,7 +1402,19 @@ test("dossier context summarizes source populations without rendering the entire
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.queryByText("A very long annual filing title")).toBeNull();
     expect(screen.queryByText("Another independent reference")).toBeNull();
-    expect(screen.getByText("2 references · 1 capture")).toBeTruthy();
+    expect(screen.getByText("2 documents")).toBeTruthy();
+});
+
+test("the dossier does not warn about document previews, which it never shows", () => {
+    convexReactHarness
+        .query(api.deploymentReadiness.analyst)
+        .returns([{ capability: "source_previews", status: "blocked" }]);
+    render(<ConnectedStartWorkspace runId={runId} />);
+    expect(
+        screen.queryByRole("button", {
+            name: "Some capabilities are unavailable",
+        }),
+    ).toBeNull();
 });
 
 test("offers a return to offscreen active Sources work and removes it on completion", async () => {

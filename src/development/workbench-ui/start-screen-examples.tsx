@@ -23,7 +23,6 @@ import {
     ConversationApprovalProvider,
     ConversationComposer,
     ConversationContext,
-    ConversationReference,
     type ConversationWorkItem,
 } from "@/components/chat/workbench-conversation";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +44,11 @@ import {
     CoveragePresetPicker,
 } from "@/components/workspace/coverage-preset-picker";
 import { SourcesPreparationResult } from "@/components/workspace/sources/sources-screens";
+import {
+    type DossierDocument,
+    DossierDocuments,
+    documentCountLabel,
+} from "@/components/workspace/start/dossier-documents";
 import {
     FramingCitationReader,
     FramingSourceDocument,
@@ -194,28 +198,73 @@ function PreviewTools({ children }: { children: ReactNode }) {
         </Popover>
     );
 }
-function ReferenceChip() {
-    return (
-        <ConversationReference
-            title="Investor day 2025 deck"
-            description="Presentation · CCC Intelligent Solutions · 2025">
-            <dl className="chat-reference-facts">
-                <div>
-                    <dt>Context</dt>
-                    <dd>Provided with your request</dd>
-                </div>
-                <div>
-                    <dt>Reading</dt>
-                    <dd>Not retrieved</dd>
-                </div>
-            </dl>
-            <p className="chat-reference-limit">
-                This reference is a research input. Its contents are not
-                available in this illustrative preview.
-            </p>
-        </ConversationReference>
+const galleryDocument = (
+    id: string,
+    title: string,
+    reading: DossierDocument["reading"],
+    host: string,
+    extra: Partial<DossierDocument> = {},
+): DossierDocument => ({
+    id: id as DossierDocument["id"],
+    title,
+    url: `https://${host}/illustrative`,
+    reading,
+    analystSupplied: false,
+    ...extra,
+});
+const galleryDocuments = [
+    galleryDocument(
+        "deck",
+        "Investor day 2025 deck",
+        "full",
+        "company.example",
+        {
+            analystSupplied: true,
+        },
+    ),
+    galleryDocument(
+        "estimates",
+        "Insurers route photo claims to partner-run estimating agents",
+        "full",
+        "tradejournal.example",
+        { publishedAt: Date.UTC(2026, 11, 8) },
+    ),
+    galleryDocument(
+        "links",
+        "Repairers test direct links that skip the claims platform",
+        "partial",
+        "dailyledger.example",
+    ),
+    galleryDocument("interim", "10-Q · 2026-11-04", "not_captured", "sec.gov", {
+        publishedAt: Date.UTC(2026, 10, 4),
+    }),
+    galleryDocument(
+        "buyers",
+        "Claims software buyers ask for open integrations across insurers, repair networks and the estimating tools they already run",
+        "not_captured",
+        "buyersguide.example",
+    ),
+];
+const readGalleryDocument = async () => ({
+    status: "ready" as const,
+    sections: [
+        {
+            id: "estimates",
+            heading: "Partner-run estimates",
+            passages: [
+                "Two insurers now send a share of photo-led claims to estimating agents run by their repair partners. The agents read the photos, propose a repair cost and return the estimate to the insurer.",
+                "The claims platform still records the assignment and the approval. Both insurers said they had not replaced it, and neither gave a date for doing so.",
+                "Repairers described the change as a way to shorten the first estimate, not as a new system of record.",
+            ].map((quotation, order) => ({ order, quotation })),
+        },
+    ],
+});
+const announce = (detail: string) =>
+    window.dispatchEvent(
+        new CustomEvent("workbench-example-action", {
+            detail: `Illustrative · ${detail}`,
+        }),
     );
-}
 function PreviewResearchContext({
     activities,
     missions,
@@ -229,7 +278,9 @@ function PreviewResearchContext({
     onOpenChange,
     onInspectFraming,
     onSelectQuestion,
+    launched = false,
 }: {
+    launched?: boolean;
     activities: readonly ConversationWorkItem[];
     missions: readonly ConversationMissionSnapshot[];
     scope: string;
@@ -243,6 +294,7 @@ function PreviewResearchContext({
     onInspectFraming?: () => void;
     onSelectQuestion?: (id: string) => void;
 }) {
+    const documents = hasReference ? galleryDocuments : [];
     return (
         <ConversationContext
             open={open}
@@ -269,19 +321,23 @@ function PreviewResearchContext({
                     </Button>
                 )
             }
-            sourcesSummary={
-                hasReference
-                    ? "One supplied reference"
-                    : "No references supplied"
-            }
+            sourcesSummary={documentCountLabel(documents.length)}
+            sourcesHelp="References and saved captures do not establish factual support."
             sources={
-                hasReference ? (
-                    <ReferenceChip />
-                ) : (
-                    <p className="chat-context-empty">
-                        No references supplied.
-                    </p>
-                )
+                <DossierDocuments
+                    sources={documents}
+                    readDocument={readGalleryDocument}
+                    afterLaunch={
+                        launched
+                            ? {
+                                  openDocument: () =>
+                                      announce("opens the reader in Documents"),
+                                  inspectDocuments: () =>
+                                      announce("opens Documents"),
+                              }
+                            : undefined
+                    }
+                />
             }
         />
     );
@@ -639,6 +695,7 @@ function FramingExample({
                         questions={questions}
                         openEvent={chosen ? undefined : uncertainty}
                         hasReference={scenario === "specific"}
+                        launched={state.launched}
                         onSelectQuestion={
                             !state.launched
                                 ? (id) => setRevealedQuestion({ id })
@@ -929,6 +986,7 @@ function ResearchExample({
                     open={contextOpen}
                     onOpenChange={setContextOpen}
                     hasReference={state.scenario === "specific"}
+                    launched
                 />
             }
             runtime={conversation.runtime}

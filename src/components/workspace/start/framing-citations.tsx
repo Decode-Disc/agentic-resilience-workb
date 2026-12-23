@@ -49,6 +49,20 @@ export const FramingCitationReader = createContext<
     | null
 >(null);
 
+/** The reader's silhouette while a document's text is on its way. */
+export function DocumentLoading() {
+    return (
+        <div
+            aria-label="Loading document"
+            role="status"
+            className="grid gap-4 p-5">
+            <Skeleton className="h-7 w-2/3" />
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-24 w-full" />
+        </div>
+    );
+}
+
 export function CitedSource({
     scope,
     reference,
@@ -64,17 +78,7 @@ export function CitedSource({
         ...scope,
         reference,
     });
-    if (reading === undefined)
-        return (
-            <div
-                aria-label="Loading document"
-                role="status"
-                className="grid gap-4 p-5">
-                <Skeleton className="h-7 w-2/3" />
-                <Skeleton className="h-4 w-1/3" />
-                <Skeleton className="h-24 w-full" />
-            </div>
-        );
+    if (reading === undefined) return <DocumentLoading />;
     if (!reading)
         return (
             <p className="p-5">

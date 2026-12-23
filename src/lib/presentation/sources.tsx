@@ -236,7 +236,7 @@ const kindOrder: readonly ContributionKind[] = [
 ];
 
 /** Capture completeness, not agent reading; mirrors the library's reading labels. */
-const readingLabels: Record<SourcesRow["reading"], string> = {
+export const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
@@ -246,7 +246,7 @@ function plural(count: number, [one, many]: readonly [string, string]) {
     return `${count} ${count === 1 ? one : many}`;
 }
 
-function dateLabel(value?: number) {
+export function dateLabel(value?: number) {
     return value === undefined
         ? undefined
         : new Intl.DateTimeFormat("en", {
@@ -267,7 +267,7 @@ function unreadDateLabel(value?: number) {
           }).format(value);
 }
 
-function readingState(reading: SourcesRow["reading"]) {
+export function readingState(reading: SourcesRow["reading"]) {
     return reading === "full" || reading === "partial" || reading === "unknown"
         ? reading
         : ("unavailable" as const);

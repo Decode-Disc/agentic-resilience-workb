@@ -222,7 +222,6 @@ export function RunRouteComponent({
                         "workbench_agent",
                         "public_context_search",
                         "sources_mission",
-                        "source_previews",
                     ]}
                     className="mb-3"
                 />
