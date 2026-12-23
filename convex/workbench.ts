@@ -25,6 +25,7 @@ import {
     sourceCaptureAvailabilityValidator,
 } from "@convex/domain/sourceCaptureState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
@@ -614,6 +615,7 @@ export const snapshot = query({
         researchResumeAvailable: v.boolean(),
         sourcesSettlementAvailable: v.boolean(),
         sourcesPhase: sourcesPhaseValidator,
+        documentsAvailable: v.boolean(),
         sourcesDecisionRequestId: v.union(v.id("approvalRequests"), v.null()),
         availableCommands: v.array(workbenchCommand),
         company: v.union(companySnapshotValidator, v.null()),
@@ -832,6 +834,7 @@ export const snapshot = query({
             researchResumeAvailable: resumeReadiness.block === null,
             sourcesSettlementAvailable: research.actions.usePrepared.applicable,
             sourcesPhase,
+            documentsAvailable: hasSourcesLibrary(run, preparation),
             sourcesDecisionRequestId: await readSourcesDecisionRequestId(
                 ctx,
                 run,

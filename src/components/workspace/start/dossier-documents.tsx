@@ -65,10 +65,13 @@ export function ConnectedDossierDocuments({
     sources,
     runId,
     launched,
+    libraryAvailable,
 }: {
     sources: readonly DossierDocument[];
     runId: Id<"researchRuns">;
     launched: boolean;
+    /** Whether Source preparation has a document library to open a document in. */
+    libraryAvailable: boolean;
 }) {
     const read = useAction(api.sourceRetrievalActions.readSavedDocument);
     const readDocument = useCallback(
@@ -93,12 +96,14 @@ export function ConnectedDossierDocuments({
             afterLaunch={
                 launched
                     ? {
-                          openDocument: (source) =>
-                              toDocuments({
-                                  section: "sources",
-                                  sourcesView: "reader",
-                                  source,
-                              }),
+                          openDocument: libraryAvailable
+                              ? (source) =>
+                                    toDocuments({
+                                        section: "sources",
+                                        sourcesView: "reader",
+                                        source,
+                                    })
+                              : undefined,
                           inspectDocuments: () =>
                               toDocuments({ section: "sources" }),
                       }
@@ -111,7 +116,7 @@ export function ConnectedDossierDocuments({
 /**
  * The dossier's documents, to open one while discussing; the document matrix
  * owns their status. A saved text opens in the app: over the conversation
- * before launch, in Documents after it. Any other opens at its source.
+ * until Source preparation has a library, in Documents from then on. Any other opens at its source.
  */
 export function DossierDocuments({
     sources,
@@ -121,7 +126,7 @@ export function DossierDocuments({
     sources: readonly DossierDocument[];
     readDocument: ReadDocument;
     afterLaunch?: {
-        openDocument: (sourceId: Id<"sources">) => void;
+        openDocument?: (sourceId: Id<"sources">) => void;
         inspectDocuments: () => void;
     };
 }) {

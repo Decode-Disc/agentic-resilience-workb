@@ -83,6 +83,7 @@ const renderDocuments = (
             runId={runId}
             sources={sources}
             launched={false}
+            libraryAvailable={false}
             {...props}
         />,
     );
@@ -197,7 +198,7 @@ test("a late reading does not replace the document opened since", async () => {
 });
 
 test("after launch a saved title opens the Documents reader instead", () => {
-    renderDocuments({ launched: true });
+    renderDocuments({ launched: true, libraryAvailable: true });
     fireEvent.click(open("Ledger article"));
     expect(navigate).toHaveBeenLastCalledWith({
         to: "/workspace/$runId",
@@ -218,6 +219,14 @@ test("after launch a saved title opens the Documents reader instead", () => {
     });
 });
 
+test("after a launch that recorded no document library, a saved title still opens over the conversation", async () => {
+    renderDocuments({ launched: true });
+    fireEvent.click(open("Ledger article"));
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText("Saved first passage.")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+});
+
 test("offers no search for a short list", () => {
     renderDocuments();
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -232,6 +241,7 @@ test("searches a long list by title and Escape clears the search without closing
                 runId={runId}
                 sources={[...sources, source("extra", "Extra page", "full")]}
                 launched={false}
+                libraryAvailable={false}
             />
         </div>,
     );

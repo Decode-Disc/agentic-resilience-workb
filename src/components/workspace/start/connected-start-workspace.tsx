@@ -1131,6 +1131,7 @@ function StartWorkspaceContent({
                     sources={snapshot.sources}
                     runId={runId}
                     launched={launched}
+                    libraryAvailable={snapshot.documentsAvailable}
                 />
             }
         />

@@ -92,3 +92,21 @@ test("source cards say how much of each document is saved, who supplied it and w
     });
     expect(supplied).not.toHaveProperty("publishedAt");
 });
+
+test("the dossier announces a document library only once Source preparation owns one", async () => {
+    const { seedCapturedSources } = await import(
+        "@/__tests__/setup/sources-mission"
+    );
+    const { t, runId, userId, preparationId } = await seedCapturedSources();
+    const available = async () =>
+        (
+            await t
+                .withIdentity({ subject: userId })
+                .query(api.workbench.snapshot, { runId })
+        ).documentsAvailable;
+    expect(await available()).toBe(true);
+    await t.run((ctx) =>
+        ctx.db.patch(preparationId, { sourcesMission: undefined }),
+    );
+    expect(await available()).toBe(false);
+});
