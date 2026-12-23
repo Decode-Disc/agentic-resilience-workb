@@ -160,7 +160,6 @@ export async function retainedDocumentRoot(
         "reading_exa_fallback",
         "reading_firecrawl",
         "reading_direct",
-        "exa_contents_batch",
         "sec_filing_read",
     ] as const;
     const succeededReceipts = new Map<

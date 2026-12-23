@@ -28,11 +28,7 @@ async function observedCandidate() {
         Response.json({ results: [candidate] }),
     );
     vi.stubGlobal("fetch", fetch);
-    const f = await enqueueLookup(
-        "Market commentary",
-        2,
-        "search_public_context",
-    );
+    const f = await enqueueLookup("Market commentary", 2);
     const search = await dispatchLookup(f);
     assert(search.kind === "success");
     return {
@@ -104,7 +100,7 @@ test.each([
         throw new Error("Expired work must not reach Exa");
     });
     vi.stubGlobal("fetch", exa);
-    const f = await enqueueLookup(url, 2, "search_public_context");
+    const f = await enqueueLookup(url, 2);
     await f.t.run(({ db }) => db.patch(f.requestId, { status: "completed" }));
     const actionDeadline = nodeActionGenerationDeadline(Date.now());
     await f.t.run(({ db }) =>

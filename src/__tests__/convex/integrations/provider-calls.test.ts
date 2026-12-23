@@ -1555,7 +1555,7 @@ test("search_public_context with a settled receipt and lost acknowledgement does
 test.each([
     ["sec", "unrecognized"],
 ] as const)("SEC filing read admission refuses %s / %s", async (service, stepKey) => {
-    const f = await enqueueLookup(secFiling, 1, "search_public_context");
+    const f = await enqueueLookup(secFiling, 1);
     await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
     const authority = await f.t.query(
         internal.workbenchPublicContext.forExecution,
@@ -1792,7 +1792,7 @@ test.each([
 });
 
 test("an acquisition miss can settle under its mission and cannot take a second SEC attempt", async () => {
-    const seed = await enqueueLookup(secFiling, 2, "search_public_context");
+    const seed = await enqueueLookup(secFiling, 2);
     const acquireId = await seed.t.mutation(
         internal.execution.operations.enqueue,
         {

@@ -1,6 +1,5 @@
 import {
     activeDocumentaryCaptureOwner,
-    documentaryMaterialContext,
     requireFramingAcquisitionRequest,
     requireSourcesAcquisitionRequest,
     storedReadingTarget,
@@ -12,10 +11,7 @@ import {
     unionDateEvidence,
 } from "@convex/domain/documentDates";
 import { retainedSecReadingUrl } from "@convex/domain/documentReadingPlan";
-import {
-    requireDocumentaryMaterialRequest,
-    retainedDocumentRoot,
-} from "@convex/domain/savedMaterial";
+import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
@@ -33,12 +29,10 @@ import {
     pageDeclarationsValidator,
 } from "@convex/domain/sourcesContracts";
 import { replacementTitle } from "@convex/domain/sourceTitle";
-import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
 import { operationObservationFragment } from "@convex/execution/retainedText";
 import { readSourcesReplay } from "@convex/qualificationSourceReplay";
-import { requirePublicContextRequest } from "@convex/workbenchPublicContext";
 import { getDocumentSize, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -186,42 +180,6 @@ async function requireRetainedImport(
         expectedGeneration: number;
     },
 ) {
-    const request = await ctx.db.get(args.requestId);
-    if (request?.input.kind === "read_public_context") {
-        const authority = await requirePublicContextRequest(
-            ctx,
-            args.requestId,
-            args.expectedGeneration,
-        );
-        const previous = authority.retainedRead;
-        if (!previous?.document || !previous.range)
-            throw executionError("source_continuation_invalid");
-        const frame = await documentaryMaterialContext(ctx, authority.mission);
-        const root = await ctx.db.get(previous.document.readId);
-        const refusal = framingObservationRefusal(root, {
-            ...request,
-            messageId: request.input.messageId,
-        });
-        if (refusal) throw executionError(refusal);
-        const retained = await retainedDocumentRoot(
-            ctx,
-            frame,
-            root,
-            "continuation",
-        );
-        if (
-            !retained ||
-            retained.contentHash !== previous.document.contentHash ||
-            retained.characters !== previous.document.characters
-        )
-            throw executionError("retained_text_invalid");
-        return {
-            retained,
-            runId: frame.run._id,
-            corpusRevisionId: frame.corpusRevisionId,
-            continuationOffset: previous.range.end,
-        };
-    }
     const selected = await requireDocumentaryMaterialRequest(ctx, args);
     if (!("retained" in selected))
         throw executionError("source_reference_not_observed");
@@ -235,39 +193,6 @@ async function requireRetainedImport(
                 : undefined,
     };
 }
-
-export const retainedContinuationCapture = internalQuery({
-    args: { ...scheduledCaptureRequest, captureId: v.id("sourceCaptures") },
-    returns: v.object({
-        capture: schema
-            .doc("sourceCaptures")
-            .extend({ contentHash: v.string() }),
-        rootId: v.id("agentOperationRequests"),
-        start: v.number(),
-        characters: v.number(),
-    }),
-    async handler(ctx, args) {
-        const selected = await requireRetainedImport(ctx, args);
-        const { retained, continuationOffset } = selected;
-        const capture = await ctx.db.get(args.captureId);
-        if (
-            continuationOffset === undefined ||
-            capture?.runId !== selected.runId ||
-            capture.retainedImport?.rootOperationId !==
-                retained.rootOperationId ||
-            capture.captureKey !== retained.captureKey ||
-            capture.contentHash !== retained.contentHash ||
-            capture.status !== "committed"
-        )
-            throw executionError("capture_identity_changed");
-        return {
-            capture: { ...capture, contentHash: retained.contentHash },
-            rootId: retained.rootOperationId,
-            start: continuationOffset,
-            characters: retained.characters,
-        };
-    },
-});
 
 export const reserveRetainedImport = internalMutation({
     args: scheduledCaptureRequest,

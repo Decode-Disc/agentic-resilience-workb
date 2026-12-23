@@ -12,7 +12,6 @@ import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
-    recordedDocumentDate,
     secReportSourceForReading,
     textDateEvidence,
     unionDateEvidence,
@@ -821,7 +820,7 @@ function documentaryCaptureOutcome(
     );
 }
 
-export async function readFramingDocument(
+async function readFramingDocument(
     ctx: ActionCtx,
     args: DocumentaryProviderRequest,
     authority: FunctionReturnType<
@@ -872,24 +871,7 @@ export async function readFramingDocument(
                             }
                           : {}),
                   }
-                : {
-                      copiedDateEvidence: reference.publishedDate
-                          ? [reference.publishedDate]
-                          : reference.confirmedSec &&
-                              reference.publishedAt !== undefined
-                            ? [
-                                  recordedDocumentDate(
-                                      "publication",
-                                      reference.publishedAt,
-                                      {
-                                          kind: "metadata",
-                                          label: "publishedAt",
-                                          raw: String(reference.publishedAt),
-                                      },
-                                  ),
-                              ]
-                            : [],
-                  }),
+                : {}),
         },
     );
     if (result.kind === "unavailable")
@@ -904,17 +886,6 @@ export async function readFramingDocument(
             ...result.value,
             entry,
             dateEvidence: result.value.evidence,
-            publishedAt: frozen
-                ? publication
-                    ? Date.parse(publication.value)
-                    : undefined
-                : reference.confirmedSec
-                  ? result.value.evidence[0]
-                      ? Date.parse(result.value.evidence[0].value)
-                      : undefined
-                  : result.value.url === reference.url
-                    ? reference.publishedAt
-                    : undefined,
         },
     };
 }

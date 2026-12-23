@@ -22,13 +22,11 @@ import {
     CONSULT_PREPARED_MATERIAL,
     CONTROL_RESEARCH,
     READ_IN_CONTEXT,
-    READ_PUBLIC_CONTEXT,
     REQUEST_APPROVAL,
     SEARCH_AVAILABLE_MATERIAL,
     SEARCH_PUBLIC_CONTEXT,
     SKILL_READ,
     TRANSMIT_SOURCE_REQUEST,
-    VERIFY_PUBLIC_CONTEXT,
 } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
@@ -251,13 +249,7 @@ function nativeWorkbenchOperation(
             ][single ? "single" : "multiple"],
         };
     }
-    if (
-        (name === REQUEST_APPROVAL ||
-            name === VERIFY_PUBLIC_CONTEXT ||
-            name === READ_PUBLIC_CONTEXT ||
-            name === SKILL_READ) &&
-        single
-    )
+    if ((name === REQUEST_APPROVAL || name === SKILL_READ) && single)
         return withoutMessageId(operation);
     return {
         description: operation.description,
@@ -845,11 +837,7 @@ export const workbenchDefinition: AgentDefinition & {
         return sets;
     },
     operations: {
-        ...Object.fromEntries(
-            Object.entries(directedWorkbenchOperations).filter(
-                ([name]) => name !== READ_PUBLIC_CONTEXT,
-            ),
-        ),
+        ...directedWorkbenchOperations,
         [ACQUIRE_DOCUMENT]: acquireDocumentOperation,
         [ADJUST_FRAMING]: {
             ...adjustFramingWithReceipt,
@@ -1001,9 +989,7 @@ export const workbenchDefinition: AgentDefinition & {
             ]);
         if (
             name === ADJUST_FRAMING ||
-            name === VERIFY_PUBLIC_CONTEXT ||
             name === SEARCH_PUBLIC_CONTEXT ||
-            name === READ_PUBLIC_CONTEXT ||
             name === CONTROL_RESEARCH ||
             name === REQUEST_APPROVAL ||
             name === TRANSMIT_SOURCE_REQUEST

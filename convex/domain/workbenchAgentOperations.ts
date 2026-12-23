@@ -23,11 +23,9 @@ import {
     CHECK_RESPONSE_COHERENCE,
     CONSULT_PREPARED_MATERIAL,
     CONTROL_RESEARCH,
-    READ_PUBLIC_CONTEXT,
     REQUEST_APPROVAL,
     SEARCH_PUBLIC_CONTEXT,
     TRANSMIT_SOURCE_REQUEST,
-    VERIFY_PUBLIC_CONTEXT,
 } from "@convex/execution/operationNames";
 import {
     observeOperationOutcome,
@@ -64,10 +62,6 @@ import {
     controlResearchInput,
     nativeAdjustFramingInput,
     nativeSourceRequestInput,
-    publicContextInput,
-    publicContextResultValidator,
-    publicReadInput,
-    publicReadResultValidator,
     publicSearchInput,
     publicSearchOutcomeValidator,
     requestApprovalInput,
@@ -450,85 +444,6 @@ const requestApprovalOperation: NamedAgentOperation<typeof REQUEST_APPROVAL> =
             "Ask the person to approve a research action you inferred from their message. The requested action takes effect only once they approve it, unless it is already allowed for this dossier. An exact pause or resume command applies immediately. If a request covering the same action is already pending, it is shown again.",
     });
 
-const workbenchOperations: Record<string, AgentOperationDefinition> = {
-    [CONSULT_PREPARED_MATERIAL]: consultPreparedMaterialOperation,
-    [CHECK_RESPONSE_COHERENCE]: responseCoherenceOperation,
-    [ADJUST_FRAMING]: adjustFraming,
-    ...savedMaterialOperations,
-    [CONTROL_RESEARCH]: controlResearchOperation,
-    [REQUEST_APPROVAL]: requestApprovalOperation,
-    [TRANSMIT_SOURCE_REQUEST]: transmitSourceRequest,
-};
-
-const publicContextOperation: Extract<
-    AgentOperationDefinition,
-    { effectKind: "durable_effect" }
-> & { readonly name: typeof VERIFY_PUBLIC_CONTEXT } = defineOperation(
-    VERIFY_PUBLIC_CONTEXT,
-    {
-        effectKind: "durable_effect",
-        unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
-        version: 1,
-        description:
-            "Read dated public context about the confirmed company while framing. Search for the unresolved event or context. Only returned excerpts are readings.",
-        inputValidator: publicContextInput,
-        resultValidator: operationResultValidator(publicContextResultValidator),
-        identity: operationReuseIdentity,
-        async pin(ctx, mission, input, _runId, effectPin) {
-            if (
-                input.kind !== "verify_public_context" &&
-                input.kind !== "search_public_context" &&
-                input.kind !== "read_public_context"
-            )
-                return commonRefusals.unavailable("mission_required");
-            const run = await ctx.db.get(mission.runId);
-            if (
-                run?.lifecycleState !== "framing" ||
-                !run.currentFramingRevisionId
-            )
-                return workbenchRefusals.unavailable("framing_fixed");
-            if (
-                effectPin &&
-                (effectPin.kind !== "framing_revision" ||
-                    effectPin.revisionId !== run.currentFramingRevisionId)
-            )
-                return workbenchRefusals.unavailable(
-                    "framing_version_conflict",
-                );
-            return {
-                kind: "available",
-                pin: {
-                    kind: "framing_revision",
-                    revisionId: run.currentFramingRevisionId,
-                },
-            };
-        },
-        async execute(ctx, args) {
-            if (!args.requestId)
-                return {
-                    outcome: commonRefusals.refused("request_unavailable"),
-                };
-            return {
-                outcome: observeOperationOutcome(
-                    await ctx.runAction(
-                        internal.workbenchPublicContextActions.execute,
-                        {
-                            requestId: args.requestId,
-                            expectedGeneration: args.expectedGeneration,
-                            piLease: args.piLease,
-                        },
-                    ),
-                ),
-            };
-        },
-        validateOutcome(_request, outcome) {
-            return outcome;
-        },
-    },
-) as Extract<AgentOperationDefinition, { effectKind: "durable_effect" }> & {
-    readonly name: typeof VERIFY_PUBLIC_CONTEXT;
-};
-
 const nativeAdjustFraming: Extract<
     AgentOperationDefinition,
     { effectKind: "atomic_effect" }
@@ -549,13 +464,6 @@ const nativeTransmitSourceRequest: NamedAgentOperation<
     description: `${transmitSourceRequest.description} Choose the matching coverageRole explicitly, or null if no supported role matches; never omit this choice. Public commercial terms use official_commercial_terms.`,
 });
 
-const nativeWorkbenchOperations: Record<string, AgentOperationDefinition> = {
-    ...workbenchOperations,
-    [VERIFY_PUBLIC_CONTEXT]: publicContextOperation,
-    [ADJUST_FRAMING]: nativeAdjustFraming,
-    [TRANSMIT_SOURCE_REQUEST]: nativeTransmitSourceRequest,
-};
-
 export const adjustFramingWithReceipt: NamedAgentOperation<
     typeof ADJUST_FRAMING
 > = defineOperation(ADJUST_FRAMING, {
@@ -566,21 +474,12 @@ export const adjustFramingWithReceipt: NamedAgentOperation<
         "Save the proposed activity and framed questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
 });
 
-/** v5 separates discovery from reading; retained v4 keeps its combined operation object. */
-const readPublicContextOperation: NamedAgentOperation<
-    typeof READ_PUBLIC_CONTEXT
-> = defineOperation(READ_PUBLIC_CONTEXT, {
-    ...publicContextOperation,
-    description: `Read a publication selected by index from an adopted ${SEARCH_PUBLIC_CONTEXT} search, or a public HTTPS reference supplied by the active analyst. Only the returned extent was read. If continuation is returned, repeat the same target with that continuation to read the next passage from the exact retained representation without another external acquisition. Acquisition completeness and remaining retained text are separate. Only returned passages are readings.`,
-    inputValidator: publicReadInput,
-    resultValidator: operationResultValidator(publicReadResultValidator),
-});
-
 const searchPublicContextOperation: NamedAgentOperation<
     typeof SEARCH_PUBLIC_CONTEXT
 > = defineOperation(SEARCH_PUBLIC_CONTEXT, {
-    ...publicContextOperation,
     effectKind: "durable_effect",
+    unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
+    version: 1,
     description:
         "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence.",
     inputValidator: publicSearchInput,
@@ -589,6 +488,45 @@ const searchPublicContextOperation: NamedAgentOperation<
         focus: DISCOVERY_FOCUS_GUIDANCE,
     }),
     resultValidator: operationResultValidator(publicSearchOutcomeValidator),
+    identity: operationReuseIdentity,
+    async pin(ctx, mission, input, _runId, effectPin) {
+        if (input.kind !== "search_public_context")
+            return commonRefusals.unavailable("mission_required");
+        const run = await ctx.db.get(mission.runId);
+        if (run?.lifecycleState !== "framing" || !run.currentFramingRevisionId)
+            return workbenchRefusals.unavailable("framing_fixed");
+        if (
+            effectPin &&
+            (effectPin.kind !== "framing_revision" ||
+                effectPin.revisionId !== run.currentFramingRevisionId)
+        )
+            return workbenchRefusals.unavailable("framing_version_conflict");
+        return {
+            kind: "available",
+            pin: {
+                kind: "framing_revision",
+                revisionId: run.currentFramingRevisionId,
+            },
+        };
+    },
+    async execute(ctx, args) {
+        if (!args.requestId)
+            return {
+                outcome: commonRefusals.refused("request_unavailable"),
+            };
+        return {
+            outcome: observeOperationOutcome(
+                await ctx.runAction(
+                    internal.workbenchPublicContextActions.execute,
+                    {
+                        requestId: args.requestId,
+                        expectedGeneration: args.expectedGeneration,
+                        piLease: args.piLease,
+                    },
+                ),
+            ),
+        };
+    },
     async validateOutcome(request, outcome, ctx) {
         if (outcome.kind !== "success") return outcome;
         const mission = await ctx.db.get(request.missionId);
@@ -607,12 +545,13 @@ export const directedWorkbenchOperations: Record<
     string,
     AgentOperationDefinition
 > = {
-    ...Object.fromEntries(
-        Object.entries(nativeWorkbenchOperations).filter(
-            ([name]) => name !== VERIFY_PUBLIC_CONTEXT,
-        ),
-    ),
-    [READ_PUBLIC_CONTEXT]: readPublicContextOperation,
+    [CONSULT_PREPARED_MATERIAL]: consultPreparedMaterialOperation,
+    [CHECK_RESPONSE_COHERENCE]: responseCoherenceOperation,
+    [ADJUST_FRAMING]: nativeAdjustFraming,
+    ...savedMaterialOperations,
+    [CONTROL_RESEARCH]: controlResearchOperation,
+    [REQUEST_APPROVAL]: requestApprovalOperation,
+    [TRANSMIT_SOURCE_REQUEST]: nativeTransmitSourceRequest,
     [SEARCH_PUBLIC_CONTEXT]: searchPublicContextOperation,
 };
 

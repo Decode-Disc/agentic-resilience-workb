@@ -1,27 +1,16 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
-import {
-    canonicalFramingUrl,
-    confirmedFramingFiling,
-    messageSuppliesFramingUrl,
-    observedFramingSearchResult,
-    requireFramingAcquisitionRequest,
-} from "@convex/domain/documentaryAccess";
+import { requireFramingAcquisitionRequest } from "@convex/domain/documentaryAccess";
 import {
     type DateEvidence,
     dateEvidenceValidator,
 } from "@convex/domain/documentDates";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
-import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import { authorizeDocumentaryDiscovery } from "@convex/domain/sources";
 import {
-    adoptedPublicRead,
     explicitFramingPreservation,
     explicitResearchCommand,
-    framingObservationRefusal,
-    publicReadResultValidator,
-    retainedPublicReadPage,
 } from "@convex/domain/workbenchContracts";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import {
@@ -29,28 +18,23 @@ import {
     requireInstructionVersion,
 } from "@convex/execution/conversationCore";
 import { executionError } from "@convex/execution/errors";
-import { historyTextFragment } from "@convex/execution/journal";
 import { missionScope } from "@convex/execution/missionData";
 import {
     piDispatchLeaseValidator,
     requirePiDispatchLease,
 } from "@convex/execution/piSession";
-import { operationObservationRange } from "@convex/execution/retainedText";
 import {
     framingReplaySchema,
     resolveFramingReplay,
 } from "@convex/qualificationCampaignPolicy";
 import { requireCampaignLot } from "@convex/qualificationCampaigns";
-import {
-    DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
-    MAX_OPERATION_RESULT_BYTES,
-} from "@convex/resourcePolicy";
+import { DOCUMENTARY_SEARCH_QUERY_MAX_CHARS } from "@convex/resourcePolicy";
 import {
     readWorkbenchQualification,
     requireBrowserFixtureContext,
     requireBrowserTestRunOwner,
 } from "@convex/runWorkspace";
-import { type Infer, v } from "convex/values";
+import { v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
 
 type SuppliedReference = {
@@ -92,9 +76,7 @@ export async function requirePublicContextRequest(
     if (
         !request?.missionId ||
         (!acquisition &&
-            ((request.input.kind !== "verify_public_context" &&
-                request.input.kind !== "search_public_context" &&
-                request.input.kind !== "read_public_context") ||
+            (request.input.kind !== "search_public_context" ||
                 request.status !== "running" ||
                 request.expectedGeneration !== expectedGeneration))
     )
@@ -148,45 +130,15 @@ export async function requirePublicContextRequest(
             ))
     )
         throw executionError("instruction_not_authorized");
-    let selectedSearchResult:
-        | {
-              url: string;
-              publishedAt?: string | null;
-              publishedDate?: DateEvidence;
-          }
-        | undefined;
-    if (
-        request.input.kind === "read_public_context" &&
-        request.input.target.kind === "searchResult"
-    ) {
-        const { searchId, index } = request.input.target;
-        selectedSearchResult = await observedFramingSearchResult(
-            ctx,
-            searchId,
-            index,
-            {
-                ...request,
-                messageId,
-            },
-        );
-    }
     const query = acquisition
         ? acquisition.reference.url
         : request.input.kind === "search_public_context"
           ? authorizeDocumentaryDiscovery(run.coveragePreset, request.input)
                 .query
-          : request.input.kind === "read_public_context"
-            ? request.input.target.kind === "supplied"
-                ? request.input.target.url
-                : (selectedSearchResult?.url ?? "")
-            : "query" in request.input
-              ? request.input.query.trim()
-              : "";
+          : "";
     if (
         !query ||
-        (!acquisition &&
-            request.input.kind !== "read_public_context" &&
-            query.length > DOCUMENTARY_SEARCH_QUERY_MAX_CHARS)
+        (!acquisition && query.length > DOCUMENTARY_SEARCH_QUERY_MAX_CHARS)
     )
         throw executionError("discovery_query_invalid");
     let allowance = run.publicContextAllowance;
@@ -239,78 +191,12 @@ export async function requirePublicContextRequest(
             qualificationDeadline = qualification.deadlineAt;
         }
     }
-    let sourceDateEvidence: DateEvidence[] | undefined;
-    let suppliedReference: SuppliedReference | undefined =
+    const suppliedReference: SuppliedReference | undefined =
         acquisition?.reference;
-    if (
-        !acquisition &&
-        request.input.kind !== "search_public_context" &&
-        /^https?:\/\//iu.test(query)
-    ) {
-        const canonicalUrl = canonicalFramingUrl(query);
-        if (!canonicalUrl) throw executionError("source_url_not_public");
-        const source = await ctx.db
-            .query("sources")
-            .withIndex("by_run_and_url", (q) =>
-                q.eq("runId", run._id).eq("canonicalUrl", canonicalUrl),
-            )
-            .first();
-        const original =
-            instructions?.messages.find(
-                (message) => message.messageId === messageId,
-            )?.text ?? "";
-        if (
-            !selectedSearchResult &&
-            !messageSuppliesFramingUrl(original, canonicalUrl) &&
-            !(source && hasAnalystSourceProvenance(source))
-        )
-            throw executionError("source_reference_not_observed");
-        sourceDateEvidence = source?.dateEvidence;
-        suppliedReference = {
-            url: canonicalUrl,
-            publishedDate: selectedSearchResult?.publishedDate,
-            publishedAt: selectedSearchResult?.publishedAt
-                ? Date.parse(selectedSearchResult.publishedAt)
-                : undefined,
-            confirmedSec: confirmedFramingFiling(canonicalUrl, company.cik),
-        };
-    }
     const secWithinMission =
         run.purpose === "research" && run.framingSecReads === "within_mission";
     if (!allowance && !(secWithinMission && suppliedReference?.confirmedSec))
         throw executionError("public_context_allowance_unavailable");
-    let retainedRead: Infer<typeof publicReadResultValidator> | undefined;
-    if (
-        request.input.kind === "read_public_context" &&
-        request.input.continuation
-    ) {
-        const previous = await ctx.db.get(request.input.continuation);
-        const refusal = framingObservationRefusal(previous, {
-            ...request,
-            messageId,
-        });
-        if (refusal) throw executionError(refusal);
-        if (
-            previous?.input.kind !== "read_public_context" ||
-            previous.outcome?.kind !== "success"
-        )
-            throw executionError("source_reference_not_observed");
-        if (
-            stableStringify(previous.input.target) !==
-            stableStringify(request.input.target)
-        )
-            throw executionError("source_continuation_invalid");
-        const value = adoptedPublicRead(previous);
-        if (
-            !value ||
-            value.continuation !== previous._id ||
-            !value.document ||
-            !value.range ||
-            !value.reference
-        )
-            throw executionError("source_continuation_invalid");
-        retainedRead = value;
-    }
     return {
         mission,
         run,
@@ -321,11 +207,8 @@ export async function requirePublicContextRequest(
         companyCik: company.cik,
         query: `${company.legalName}: ${query}`,
         suppliedReference,
-        sourceDateEvidence,
-        selectedSearchResult:
-            acquisition?.selectedSearchResult ?? !!selectedSearchResult,
+        selectedSearchResult: acquisition?.selectedSearchResult ?? false,
         acquisitionInputHash: acquisition?.pin.target.requestInputHash,
-        retainedRead,
         replay,
     };
 }
@@ -386,9 +269,7 @@ export const forExecution = internalQuery({
         corpusRevisionId: v.optional(v.id("corpusRevisions")),
         workflowVersion: v.number(),
         operation: v.union(
-            v.literal("verify_public_context"),
             v.literal("search_public_context"),
-            v.literal("read_public_context"),
             v.literal("acquire_document"),
         ),
         deadlineAt: v.number(),
@@ -396,8 +277,6 @@ export const forExecution = internalQuery({
         query: v.string(),
         companyCik: v.string(),
         selectedSearchResult: v.boolean(),
-        sourceDateEvidence: v.optional(v.array(dateEvidenceValidator)),
-        retainedRead: v.optional(publicReadResultValidator),
         suppliedReference: v.optional(
             v.object({
                 url: v.string(),
@@ -416,10 +295,8 @@ export const forExecution = internalQuery({
             operation,
             companyCik,
             selectedSearchResult,
-            retainedRead,
             query,
             suppliedReference,
-            sourceDateEvidence,
             acquisitionInputHash,
             qualificationDeadline,
             replay,
@@ -442,13 +319,10 @@ export const forExecution = internalQuery({
             corpusRevisionId: run.activeCorpusRevisionId,
             workflowVersion: mission.definitionVersion,
             operation: operation as
-                | "verify_public_context"
                 | "search_public_context"
-                | "read_public_context"
                 | "acquire_document",
             companyCik,
             selectedSearchResult,
-            ...(retainedRead ? { retainedRead } : {}),
             deadlineAt: Math.min(
                 mission.deadlineAt,
                 qualificationDeadline ?? Infinity,
@@ -456,49 +330,6 @@ export const forExecution = internalQuery({
             query,
             acquisitionInputHash,
             ...(suppliedReference ? { suppliedReference } : {}),
-            sourceDateEvidence,
-        };
-    },
-});
-
-/** Continuations derive the next offset from an adopted page, never from an arbitrary caller position. */
-export const readingPage = internalQuery({
-    args: {
-        requestId: v.id("agentOperationRequests"),
-        expectedGeneration: v.number(),
-    },
-    returns: retainedPublicReadPage,
-    handler: async (ctx, args) => {
-        const authority = await requirePublicContextRequest(
-            ctx,
-            args.requestId,
-            args.expectedGeneration,
-        );
-        if (authority.operation !== "read_public_context")
-            throw executionError("request_unavailable");
-        if (authority.retainedRead)
-            throw executionError("source_continuation_invalid");
-        const root = args.requestId;
-        const start = 0;
-        const limit = Math.floor(MAX_OPERATION_RESULT_BYTES / 8);
-        const text = await operationObservationRange(
-            ctx,
-            root,
-            start,
-            limit + 1,
-        );
-        if (!text) throw executionError("source_read_unavailable");
-        const fragment =
-            text.characters === 0
-                ? { end: 0, content: "" }
-                : historyTextFragment(text.content, 0, limit);
-        return {
-            readId: root,
-            contentHash: text.contentHash,
-            characters: text.characters,
-            start,
-            end: start + fragment.end,
-            excerpt: fragment.content,
         };
     },
 });

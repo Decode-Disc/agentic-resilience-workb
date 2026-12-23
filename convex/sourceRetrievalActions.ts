@@ -23,8 +23,6 @@ import {
     shortRetrievalQuery,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
-import { retainedPublicReadPage } from "@convex/domain/workbenchContracts";
-import { executionError } from "@convex/execution/errors";
 import {
     embedSourceTexts,
     SOURCE_EMBEDDING_PROFILE,
@@ -36,7 +34,6 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, action, internalAction } from "./_generated/server";
 import {
     MAX_NORMALIZED_ARTIFACT_BYTES,
-    MAX_OPERATION_RESULT_BYTES,
     SOURCE_CONTEXT_NEIGHBOR_CHARACTERS,
     SOURCE_CONTEXT_PAGE_CHARACTERS,
 } from "./resourcePolicy";
@@ -794,59 +791,6 @@ function capturePage(
         text: text.slice(startOffset, endOffset),
     };
 }
-
-/** Keeps historical read IDs and page widths over the same verified capture reader. */
-const retainedPublicContextPageResult = v.union(
-    v.object({ status: v.literal("unavailable"), reason: v.string() }),
-    v.object({ status: v.literal("ready"), page: retainedPublicReadPage }),
-);
-
-export const readRetainedPublicContextPage = internalAction({
-    args: {
-        requestId: v.id("agentOperationRequests"),
-        expectedGeneration: v.number(),
-    },
-    returns: retainedPublicContextPageResult,
-    async handler(
-        ctx,
-        args,
-    ): Promise<Infer<typeof retainedPublicContextPageResult>> {
-        const imported = await ctx.runAction(
-            internal.sourceCaptureActions.importRetainedDocument,
-            args,
-        );
-        if (imported.status === "unavailable") return imported;
-        const { capture, rootId, start, characters } = await ctx.runQuery(
-            internal.sourceCaptures.retainedContinuationCapture,
-            { ...args, captureId: imported.captureId },
-        );
-        const stored = await readVerifiedCaptureText(ctx, capture);
-        if (stored.status === "unavailable") return stored;
-        if (
-            stored.text.length !== characters ||
-            start < 0 ||
-            start >= characters
-        )
-            throw executionError("source_continuation_invalid");
-        const page = capturePage(
-            stored.text,
-            start,
-            characters,
-            Math.floor(MAX_OPERATION_RESULT_BYTES / 8),
-        );
-        return {
-            status: "ready",
-            page: {
-                readId: rootId,
-                contentHash: capture.contentHash,
-                characters,
-                start,
-                end: page.range.endOffset,
-                excerpt: page.text,
-            },
-        };
-    },
-});
 
 const documentaryMaterialReadResult = v.union(
     v.object({ status: v.literal("unavailable"), reason: v.string() }),

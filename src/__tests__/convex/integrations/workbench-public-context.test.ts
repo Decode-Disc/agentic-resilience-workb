@@ -60,11 +60,7 @@ test("public discovery returns dated search results without reading and deduplic
             return Response.json({ results, costDollars: { total: 0.01 } });
         }),
     );
-    const f = await enqueueLookup(
-        "recent announcement",
-        1,
-        "search_public_context",
-    );
+    const f = await enqueueLookup("recent announcement", 1);
     const first = await dispatchLookup(f);
     assert(first.kind === "success", JSON.stringify(first));
     expect(JSON.parse(first.valueJson)).toEqual({
@@ -154,11 +150,7 @@ test.each([
         return Response.json({ results: [], costDollars: { total: 0.007 } });
     });
     vi.stubGlobal("fetch", transport);
-    const f = await enqueueLookup(
-        "an unresolved event",
-        1,
-        "search_public_context",
-    );
+    const f = await enqueueLookup("an unresolved event", 1);
     const outcome = await dispatchLookup(f);
     expect(outcome).toEqual(
         state === "empty"
@@ -202,12 +194,7 @@ test.each([
         throw new Error("Unauthorized I/O");
     });
     vi.stubGlobal("fetch", transport);
-    const f = await enqueueLookup(
-        "recent event",
-        1,
-        "search_public_context",
-        text,
-    );
+    const f = await enqueueLookup("recent event", 1, text);
     expect(await dispatchLookup(f)).toEqual({
         kind: "unavailable",
         code: "instruction_not_authorized",
@@ -252,14 +239,7 @@ test.each([
             });
         }),
     );
-    const f = await enqueueLookup(
-        "recent announcement",
-        1,
-        "search_public_context",
-        undefined,
-        undefined,
-        preset,
-    );
+    const f = await enqueueLookup("recent announcement", 1, undefined, preset);
     const result = await dispatchLookup(f);
     assert(result.kind === "success", JSON.stringify(result));
     expect(JSON.parse(result.valueJson)).toMatchObject({
@@ -298,8 +278,6 @@ test("framing discovery can request an official filing under independent scrutin
     const f = await enqueueLookup(
         "filing",
         1,
-        "search_public_context",
-        undefined,
         undefined,
         "independent_scrutiny",
         "official",
@@ -331,8 +309,6 @@ test.each([
     const f = await enqueueLookup(
         "x".repeat(length - orientation.length - 1),
         1,
-        "search_public_context",
-        undefined,
         undefined,
         "first_party_depth",
     );
@@ -355,13 +331,7 @@ test.each([
 });
 
 test("framing discovery refuses an invalid focus at input validation", async () => {
-    const f = await enqueueLookup(
-        "filing",
-        1,
-        "search_public_context",
-        undefined,
-        undefined,
-    );
+    const f = await enqueueLookup("filing", 1);
     const before = await f.t.run((ctx) =>
         ctx.db.query("agentOperationRequests").collect(),
     );
@@ -396,7 +366,6 @@ test("an expired writer cannot send public discovery after claiming the operatio
     const { t, missionId, requestId } = await enqueueLookup(
         "recent announcement",
         1,
-        "search_public_context",
     );
     const piLease = await claimFixturePiLease(t, missionId, 1);
     const outcome = await t.action((ctx) =>
@@ -409,11 +378,7 @@ test("an expired writer cannot send public discovery after claiming the operatio
     // The real dispatch proves this setup has the provider authority the expiry case needs.
     expect(outcome.kind).toBe("success");
 
-    const next = await enqueueLookup(
-        "another announcement",
-        1,
-        "search_public_context",
-    );
+    const next = await enqueueLookup("another announcement", 1);
     const lease = await claimFixturePiLease(next.t, next.missionId, 1);
     fetchResult.mockClear();
     const stalled = await next.t.action(async (ctx) => {
@@ -480,13 +445,7 @@ test("public discovery journals the unknown date and search-result progress iden
             }),
         ),
     );
-    const f = await enqueueLookup(
-        "recent news",
-        1,
-        "search_public_context",
-        undefined,
-        undefined,
-    );
+    const f = await enqueueLookup("recent news", 1);
     const outcome = await dispatchLookup(f);
     assert(outcome.kind === "success", JSON.stringify(outcome));
     const searchResults = JSON.parse(outcome.valueJson).searchResults;

@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
-import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
@@ -393,16 +393,6 @@ test.each([
         label: "reading_exa_fallback",
         identity: (requestId: Id<"agentOperationRequests">) =>
             readingStepIdentity({ requestId }, "reading_exa_fallback"),
-    },
-    {
-        // Earlier single Exa reads shared the batch ledger identity.
-        label: "an earlier single Exa read",
-        identity: (requestId: Id<"agentOperationRequests">) => ({
-            service: "exa" as const,
-            operation: "framing_context_read",
-            stepKey: "framing_context_read",
-            operationKey: `workbench:${requestId}:framing_context_read`,
-        }),
     },
 ])("a retained import preserves retrieval time from $label", async ({
     identity,

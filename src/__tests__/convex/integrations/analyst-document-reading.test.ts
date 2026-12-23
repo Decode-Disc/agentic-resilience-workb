@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 async function framingPage(readings = 2) {
-    const f = await enqueueLookup(url, readings, "search_public_context");
+    const f = await enqueueLookup(url, readings);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -1178,7 +1178,7 @@ test.each([
             headers: hasRetry ? { "retry-after": "3600" } : {},
         });
     });
-    const f = await enqueueLookup(secFiling, 2, "search_public_context");
+    const f = await enqueueLookup(secFiling, 2);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -1299,11 +1299,7 @@ test.each([
             ),
         ),
     );
-    const f = await enqueueLookup(
-        "recent announcement",
-        1,
-        "search_public_context",
-    );
+    const f = await enqueueLookup("recent announcement", 1);
     const before = Date.now();
     expect(await dispatchLookup(f)).toMatchObject({
         kind: "unavailable",

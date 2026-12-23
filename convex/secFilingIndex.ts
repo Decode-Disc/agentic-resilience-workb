@@ -30,7 +30,6 @@ import {
 } from "@convex/domain/sourcePreparationAuthority";
 import { hasTransactionRoom } from "@convex/domain/sourceRevisionHistory";
 import { publicationControl } from "@convex/execution/authority";
-import { requirePiDispatchLease } from "@convex/execution/piSession";
 import {
     assertProviderQualificationAllowance,
     existingProviderAttempt,
@@ -354,10 +353,7 @@ async function requireIndexAuthority(
                 args.executionGeneration,
             );
             if (
-                (authority.operation !== "read_public_context" &&
-                    authority.operation !== "verify_public_context" &&
-                    authority.operation !== "acquire_document") ||
-                authority.retainedRead ||
+                authority.operation !== "acquire_document" ||
                 !readingPlan({
                     entry: "sec_filing",
                     frozen: authority.replay
@@ -376,13 +372,6 @@ async function requireIndexAuthority(
                 authority.mission.definitionVersion !== args.workflowVersion
             )
                 throw sourcePreparationError("attempt_identity_conflict");
-            if (authority.operation !== "acquire_document")
-                await requirePiDispatchLease(
-                    ctx,
-                    authority.mission,
-                    args.executionGeneration,
-                    args.piLease,
-                );
             const qualification = await requireQualifiedBrowserMission(
                 ctx,
                 authority.run,

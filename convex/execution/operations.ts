@@ -13,10 +13,6 @@ import {
     isLoopbackDeployment,
     requireBrowserTestOwner,
 } from "@convex/domain/browserFixtureAccess";
-import {
-    dateEvidenceValidator,
-    documentDatesValidator,
-} from "@convex/domain/documentDates";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
@@ -95,11 +91,7 @@ import {
     sessionForMission,
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
-import {
-    deleteOperationObservationBatch,
-    stageOperationObservation,
-    textFragmentValidator,
-} from "./retainedText";
+import { deleteOperationObservationBatch } from "./retainedText";
 import { missionDocument } from "./tableValidators";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
@@ -2256,36 +2248,6 @@ export const expire = internalMutation({
             return null;
         }
         await markOperationUnknown(ctx, request);
-        return null;
-    },
-});
-
-/** Retains immutable observation bytes under the same authority as their engaged durable operation. */
-export const stageObservationText = internalMutation({
-    args: {
-        requestId: v.id("agentOperationRequests"),
-        expectedGeneration: v.number(),
-        fragment: textFragmentValidator,
-        documentDates: v.optional(documentDatesValidator),
-        observedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
-    },
-    returns: v.null(),
-    handler: async (ctx, args) => {
-        const request = await ctx.db.get(args.requestId);
-        if (!request || !operationHasStarted(request))
-            throw executionError("operation_not_dispatched");
-        const admitted = await authority(ctx, request, args.expectedGeneration);
-        if (
-            admitted.operation?.effectKind !== "durable_effect" ||
-            (args.documentDates &&
-                request.input.kind !== "read_public_context") ||
-            (args.observedDateEvidence !== undefined && !args.documentDates)
-        )
-            throw executionError("operation_not_dispatched");
-        await stageOperationObservation(ctx, request._id, args.fragment, {
-            documentDates: args.documentDates,
-            observedDateEvidence: args.observedDateEvidence,
-        });
         return null;
     },
 });

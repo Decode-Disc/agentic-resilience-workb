@@ -49,7 +49,6 @@ import {
     sourcesReadingInputHash,
     sourcesReadingUrl,
 } from "@convex/domain/documentReadingPlan";
-import { canonicalFramingUrl } from "@convex/domain/framingUrls";
 import { PRODUCER_CHECK_OPERATIONS } from "@convex/domain/producerCheckOperations";
 import {
     RESPONSE_CONTROL_LIMITS,
@@ -831,21 +830,12 @@ export const nextAttemptForOperationKey = internalQuery({
 });
 
 export const recordAttempt = internalMutation({
-    args: {
-        ...providerAttemptValidator.fields,
-        batchUrls: v.optional(v.array(v.string())),
-    },
+    args: providerAttemptValidator.fields,
     returns: recordAttemptResultValidator,
     handler: async (
         ctx,
-        { batchUrls, ...args },
+        args,
     ): Promise<Infer<typeof recordAttemptResultValidator>> => {
-        if (
-            batchUrls !== undefined &&
-            (args.status !== "started" ||
-                args.operation !== "framing_context_read")
-        )
-            throw sourcePreparationError("attempt_identity_conflict");
         if (args.operation === filingIndexOperation)
             return recordFilingIndexAttempt(ctx, args);
         if (
@@ -944,22 +934,15 @@ export const recordAttempt = internalMutation({
         const framingScope = args.operationRequestId
             ? { requestId: args.operationRequestId }
             : undefined;
-        // Batch and single Contents reads share a historical key. The batch
-        // request identifies new admissions, while settlements use the stored key.
         const framingStep =
             framingScope && framingLookup
-                ? readingTransportSteps.find(
-                      (step) =>
-                          (step === "exa_contents_batch") ===
-                              (batchUrls !== undefined) &&
-                          readingLedgerMatches(
-                              args,
-                              readingStepIdentity(framingScope, step),
-                          ),
+                ? readingTransportSteps.find((step) =>
+                      readingLedgerMatches(
+                          args,
+                          readingStepIdentity(framingScope, step),
+                      ),
                   )
                 : undefined;
-        if (batchUrls !== undefined && framingStep !== "exa_contents_batch")
-            throw sourcePreparationError("attempt_identity_conflict");
         const framingSearch =
             args.operation === "framing_context_search" &&
             args.service === "exa" &&
@@ -1007,45 +990,22 @@ export const recordAttempt = internalMutation({
             if (framingSearch) {
                 if (
                     reference ||
-                    (framingAuthority.operation !== "verify_public_context" &&
-                        framingAuthority.operation !==
-                            "search_public_context") ||
-                    (framingAuthority.operation === "search_public_context" &&
-                        (args.searchQuery !== framingAuthority.query ||
-                            args.inputHash !==
-                                sha256Hex(
-                                    stableStringify({
-                                        query: framingAuthority.query,
-                                        limit: SOURCES_MAX_EVIDENCE_REFERENCES,
-                                    }),
-                                )))
-                )
-                    throw sourcePreparationError("attempt_identity_conflict");
-            } else if (
-                framingAuthority.retainedRead ||
-                framingAuthority.operation === "search_public_context"
-            ) {
-                throw sourcePreparationError("attempt_identity_conflict");
-            } else if (!reference) {
-                if (
-                    framingAuthority.operation !== "verify_public_context" ||
-                    !framingStep ||
-                    !readingPlan({ entry: "exa_batch" }).includes(
-                        framingStep,
-                    ) ||
-                    !batchUrls?.length ||
-                    batchUrls.length > SOURCES_MAX_EVIDENCE_REFERENCES ||
-                    new Set(batchUrls).size !== batchUrls.length ||
-                    batchUrls.some((url) => canonicalFramingUrl(url) !== url) ||
+                    framingAuthority.operation !== "search_public_context" ||
+                    args.searchQuery !== framingAuthority.query ||
                     args.inputHash !==
-                        framingProviderInputHash(
-                            readingStepInput("exa_contents_batch", {
-                                urls: batchUrls,
+                        sha256Hex(
+                            stableStringify({
+                                query: framingAuthority.query,
+                                limit: SOURCES_MAX_EVIDENCE_REFERENCES,
                             }),
-                            framingAuthority.acquisitionInputHash,
                         )
                 )
                     throw sourcePreparationError("attempt_identity_conflict");
+            } else if (
+                !reference ||
+                framingAuthority.operation === "search_public_context"
+            ) {
+                throw sourcePreparationError("attempt_identity_conflict");
             } else {
                 const plan = readingPlan({
                     entry: framingReadingEntry(
@@ -1085,11 +1045,7 @@ export const recordAttempt = internalMutation({
                         throw sourcePreparationError(
                             "attempt_identity_conflict",
                         );
-                } else if (
-                    !step ||
-                    step === "exa_contents_batch" ||
-                    !plan.includes(step)
-                )
+                } else if (!step || !plan.includes(step))
                     throw sourcePreparationError("attempt_identity_conflict");
                 const expected = readingStepInput(step, {
                     url: reference.url,
