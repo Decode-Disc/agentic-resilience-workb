@@ -6,6 +6,7 @@ import {
     readingStepIdentity,
     sourcesReadingInputHash,
 } from "@convex/domain/documentReadingPlan";
+import { SOURCES_MAX_EVIDENCE_REFERENCES } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import {
     filingIndexRequestIdentity,
@@ -1550,6 +1551,48 @@ test("search_public_context with a settled receipt and lost acknowledgement does
                 .collect(),
         ),
     ).toEqual(receipts);
+});
+
+test.each([
+    ["searchQuery", { searchQuery: "another query" }],
+    ["inputHash", { inputHash: "f".repeat(64) }],
+])("search admission refuses a different %s than the authorized one", async (_field, mismatch) => {
+    const f = await enqueueLookup("public event", 1);
+    const piLease = await claimFixturePiLease(f.t, f.missionId, 1);
+    const args = { requestId: f.requestId, expectedGeneration: 1, piLease };
+    await claimFixtureOperation(f.t, args);
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        args,
+    );
+    const authorized = {
+        service: "exa" as const,
+        operation: "framing_context_search",
+        stepKey: "framing_context_search",
+        operationKey: `workbench:${f.requestId}:framing_context_search`,
+        status: "started" as const,
+        attempt: 1,
+        executionGeneration: 1,
+        operationRequestId: f.requestId,
+        missionId: f.missionId,
+        runId: f.runId,
+        workflowVersion: authority.workflowVersion,
+        corpusRevisionId: authority.corpusRevisionId,
+        searchQuery: authority.query,
+        inputHash: framingProviderInputHash({
+            query: authority.query,
+            limit: SOURCES_MAX_EVIDENCE_REFERENCES,
+        }),
+        piLease,
+    };
+    await expect(
+        recordFixtureAttempt(f.t, { ...authorized, ...mismatch }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toEqual([]);
+    // The unchanged identity is admitted, so only the mismatch was refused.
+    await expect(recordFixtureAttempt(f.t, authorized)).resolves.toMatchObject({
+        shouldExecute: true,
+    });
 });
 
 test.each([
