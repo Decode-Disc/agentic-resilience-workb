@@ -3,10 +3,12 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { completeSources } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { withoutListTotals } from "@/__tests__/setup/context-list-totals";
-import { installModel } from "@/__tests__/setup/model-configuration";
+import {
+    installModel,
+    WORKBENCH_MODEL_ROUTE,
+} from "@/__tests__/setup/model-configuration";
 import {
     beginFixtureInvocation,
     recordFixtureAttempt,

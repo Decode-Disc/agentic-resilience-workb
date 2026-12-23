@@ -218,6 +218,7 @@ import type * as framingCitationPolicyCore from "../framingCitationPolicyCore.js
 import type * as http from "../http.js";
 import type * as integrations_agentSkillReader from "../integrations/agentSkillReader.js";
 import type * as integrations_approvedSourceRetrieval from "../integrations/approvedSourceRetrieval.js";
+import type * as integrations_boundedBody from "../integrations/boundedBody.js";
 import type * as integrations_documentaryControl from "../integrations/documentaryControl.js";
 import type * as integrations_evidenceNormalization from "../integrations/evidenceNormalization.js";
 import type * as integrations_exa from "../integrations/exa.js";
@@ -253,6 +254,7 @@ import type * as integrations_showcaseClaimAdapter from "../integrations/showcas
 import type * as integrations_showcaseVerifierAdapter from "../integrations/showcaseVerifierAdapter.js";
 import type * as integrations_sourceEmbeddings from "../integrations/sourceEmbeddings.js";
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
+import type * as integrations_transientFetchError from "../integrations/transientFetchError.js";
 import type * as integrations_webPageContent from "../integrations/webPageContent.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as integrations_wikidata from "../integrations/wikidata.js";
@@ -534,6 +536,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   "integrations/agentSkillReader": typeof integrations_agentSkillReader;
   "integrations/approvedSourceRetrieval": typeof integrations_approvedSourceRetrieval;
+  "integrations/boundedBody": typeof integrations_boundedBody;
   "integrations/documentaryControl": typeof integrations_documentaryControl;
   "integrations/evidenceNormalization": typeof integrations_evidenceNormalization;
   "integrations/exa": typeof integrations_exa;
@@ -569,6 +572,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/showcaseVerifierAdapter": typeof integrations_showcaseVerifierAdapter;
   "integrations/sourceEmbeddings": typeof integrations_sourceEmbeddings;
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
+  "integrations/transientFetchError": typeof integrations_transientFetchError;
   "integrations/webPageContent": typeof integrations_webPageContent;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   "integrations/wikidata": typeof integrations_wikidata;

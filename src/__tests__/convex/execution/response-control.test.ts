@@ -453,7 +453,7 @@ test("an enabled controller defers an operation-bearing reply for a host-owned c
 
 async function liveReviewFixture() {
     const { WORKBENCH_MODEL_ROUTE } = await import(
-        "@convex/integrations/modelRouting"
+        "@/__tests__/setup/model-configuration"
     );
     const { sha256Hex } = await import("@convex/domain/sourcePassages");
     const { t, client, runId } = await seedWorkbench(

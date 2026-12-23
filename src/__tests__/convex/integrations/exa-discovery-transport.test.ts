@@ -113,3 +113,23 @@ test("search-result validation releases a stalled DNS lookup when preparation is
     await rejection;
     expect(resolve).toHaveBeenCalledOnce();
 });
+
+test.each([
+    [408, true],
+    [429, true],
+    [503, true],
+    [501, false],
+    [520, false],
+    [400, false],
+])("marks a search refusal of HTTP %i as retryable: %s", async (status, retryable) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response("refused", { status }),
+    );
+    await expect(
+        fetchExaSearch("fixture-key", "bounded search", {
+            type: "auto",
+            numResults: 4,
+            contents: false,
+        }),
+    ).rejects.toMatchObject({ code: `http_${status}`, retryable });
+});

@@ -1827,8 +1827,12 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
             expect(mockPinnedRequest).toHaveBeenCalledTimes(0);
         });
 
-        test("Task5: PDF retry taxonomy: retries on typed 501 and 505 status codes", async () => {
-            for (const statusCode of [501, 505]) {
+        test("Task5: PDF retry taxonomy: retries only transient status codes", async () => {
+            for (const [statusCode, expectedCalls] of [
+                [503, 2],
+                [501, 1],
+                [505, 1],
+            ] as const) {
                 let attempts = 0;
                 const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
                 const request = vi.fn(async () => {
@@ -1872,8 +1876,10 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
                     },
                 );
 
-                expect(result.status).toBe("succeeded");
-                expect(request).toHaveBeenCalledTimes(2);
+                expect(result.status).toBe(
+                    expectedCalls === 2 ? "succeeded" : "failed",
+                );
+                expect(request).toHaveBeenCalledTimes(expectedCalls);
             }
         });
 

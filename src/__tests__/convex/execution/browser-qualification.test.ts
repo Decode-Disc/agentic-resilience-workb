@@ -4,12 +4,14 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { piInputProfileKey } from "@convex/integrations/modelInput";
-import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { revisionRoute } from "@convex/modelConfiguration";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
 import { makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { installModel } from "@/__tests__/setup/model-configuration";
+import {
+    installModel,
+    WORKBENCH_MODEL_ROUTE,
+} from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
     beginFixtureInvocation,

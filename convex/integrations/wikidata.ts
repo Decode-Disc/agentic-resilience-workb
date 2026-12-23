@@ -15,6 +15,7 @@
 
 import { PUBLIC_READER_USER_AGENT } from "@convex/domain/publicReaderIdentity";
 import { WIKIDATA_RESPONSE_MAX_BYTES } from "@convex/resourcePolicy";
+import { type BoundedBody, readBoundedBody } from "./boundedBody";
 import { AGGREGATOR_DOMAINS, registrableIdentity } from "./websiteResolver";
 
 const WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php";
@@ -294,38 +295,22 @@ async function readJson(
             ? rateLimited(response)
             : { kind: "failed", errorCode: `http_${response.status}` };
     }
-    const declared = Number(response.headers.get("content-length"));
-    if (declared > WIKIDATA_RESPONSE_MAX_BYTES) {
-        await response.body?.cancel();
-        return { kind: "failed", errorCode: "response_too_large" };
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return { kind: "failed", errorCode: "invalid_response" };
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let text = "";
+    let body: BoundedBody;
     try {
-        while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            bytes += chunk.value.byteLength;
-            if (bytes > WIKIDATA_RESPONSE_MAX_BYTES) {
-                await reader.cancel();
-                return { kind: "failed", errorCode: "response_too_large" };
-            }
-            text += decoder.decode(chunk.value, { stream: true });
-        }
+        body = await readBoundedBody(response, WIKIDATA_RESPONSE_MAX_BYTES);
     } catch (error) {
         return {
             kind: "failed",
             errorCode: error instanceof Error ? error.name : "network_error",
         };
-    } finally {
-        reader.releaseLock();
     }
+    if (body.kind === "too_large")
+        return { kind: "failed", errorCode: "response_too_large" };
+    if (body.kind === "missing")
+        return { kind: "failed", errorCode: "invalid_response" };
     let value: unknown;
     try {
-        value = JSON.parse(text + decoder.decode());
+        value = JSON.parse(body.text);
     } catch {
         return { kind: "failed", errorCode: "invalid_response" };
     }

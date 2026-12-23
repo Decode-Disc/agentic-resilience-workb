@@ -27,6 +27,7 @@ import {
     PDF_REQUEST_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
+import { isTransientFetchError } from "./transientFetchError";
 
 export const PDF_RETRIEVAL_VERSION = "pdf-direct-v1";
 
@@ -98,70 +99,6 @@ export class PdfRetrievalError extends Error {
         this.name = "PdfRetrievalError";
         this.errorCode = errorCode;
     }
-}
-
-function isRetryablePdfError(error: unknown): boolean {
-    if (error && typeof error === "object") {
-        const errorObj = error as Record<string, unknown>;
-        const causeObj =
-            errorObj.cause && typeof errorObj.cause === "object"
-                ? (errorObj.cause as Record<string, unknown>)
-                : undefined;
-        const status =
-            typeof errorObj.status === "number"
-                ? errorObj.status
-                : typeof errorObj.statusCode === "number"
-                  ? errorObj.statusCode
-                  : typeof causeObj?.status === "number"
-                    ? causeObj.status
-                    : typeof causeObj?.statusCode === "number"
-                      ? causeObj.statusCode
-                      : undefined;
-        if (typeof status === "number") {
-            return (
-                status === 408 ||
-                status === 429 ||
-                (status >= 500 && status <= 599)
-            );
-        }
-        const code =
-            typeof errorObj.code === "string"
-                ? errorObj.code
-                : typeof causeObj?.code === "string"
-                  ? causeObj.code
-                  : undefined;
-        if (
-            code &&
-            [
-                "ECONNRESET",
-                "ETIMEDOUT",
-                "ECONNREFUSED",
-                "EAI_AGAIN",
-                "ENOTFOUND",
-                "UND_ERR_CONNECT_TIMEOUT",
-                "UND_ERR_SOCKET",
-            ].includes(code)
-        ) {
-            return true;
-        }
-    }
-    if (error instanceof Error) {
-        if (error.name === "AbortError" || error.name === "TimeoutError") {
-            return true;
-        }
-        if (error instanceof PdfRetrievalError) {
-            if (
-                error.errorCode === "http_408" ||
-                error.errorCode === "http_429" ||
-                /^http_5\d{2}$/.test(error.errorCode) ||
-                error.errorCode === "timeout" ||
-                error.errorCode === "network_error"
-            ) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 export async function retrieveAndNormalizePublicPdf(
@@ -257,16 +194,6 @@ export async function retrieveAndNormalizePublicPdf(
                     }
 
                     if (!response.ok) {
-                        if (
-                            response.status === 429 ||
-                            response.status >= 500 ||
-                            response.status === 408
-                        ) {
-                            throw new PdfRetrievalError(
-                                `PDF fetch failed with status ${response.status}`,
-                                `http_${response.status}`,
-                            );
-                        }
                         throw new PdfRetrievalError(
                             `PDF fetch failed with status ${response.status}`,
                             `http_${response.status}`,
@@ -314,7 +241,12 @@ export async function retrieveAndNormalizePublicPdf(
                         });
                     }
 
-                    const retryable = isRetryablePdfError(err);
+                    const retryable = isTransientFetchError(
+                        err,
+                        err instanceof PdfRetrievalError
+                            ? err.errorCode
+                            : undefined,
+                    );
                     if (!retryable || attempt === MAX_PDF_ATTEMPTS) {
                         throw err;
                     }

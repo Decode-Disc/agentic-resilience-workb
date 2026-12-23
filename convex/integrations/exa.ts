@@ -9,6 +9,11 @@ import {
     MAX_EXA_CONTENTS_ATTEMPTS,
     MAX_EXA_TEXT_CHARACTERS,
 } from "@convex/resourcePolicy";
+import { readBoundedBody } from "./boundedBody";
+import {
+    isTransientFetchError,
+    isTransientHttpErrorCode,
+} from "./transientFetchError";
 
 const utcMidnight = /T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:00)$/;
 
@@ -122,70 +127,13 @@ export function canonicalizeUrl(rawUrl: string): string {
 }
 
 function isRetryableExaError(error: unknown): boolean {
-    if (error instanceof ExaLogicalTimeoutError) {
-        return true;
-    }
-    if (error && typeof error === "object") {
-        const errorObj = error as Record<string, unknown>;
-        const causeObj =
-            errorObj.cause && typeof errorObj.cause === "object"
-                ? (errorObj.cause as Record<string, unknown>)
-                : undefined;
-        const status =
-            typeof errorObj.status === "number"
-                ? errorObj.status
-                : typeof errorObj.statusCode === "number"
-                  ? errorObj.statusCode
-                  : typeof causeObj?.status === "number"
-                    ? causeObj.status
-                    : typeof causeObj?.statusCode === "number"
-                      ? causeObj.statusCode
-                      : undefined;
-        if (typeof status === "number") {
-            return (
-                status === 408 ||
-                status === 429 ||
-                (status >= 500 && status <= 599)
-            );
-        }
-        const code =
-            typeof errorObj.code === "string"
-                ? errorObj.code
-                : typeof causeObj?.code === "string"
-                  ? causeObj.code
-                  : undefined;
-        if (
-            code &&
-            [
-                "ECONNRESET",
-                "ETIMEDOUT",
-                "ECONNREFUSED",
-                "EAI_AGAIN",
-                "ENOTFOUND",
-                "UND_ERR_CONNECT_TIMEOUT",
-                "UND_ERR_SOCKET",
-            ].includes(code)
-        ) {
-            return true;
-        }
-    }
-    if (error instanceof Error) {
-        if (error.name === "AbortError" || error.name === "TimeoutError") {
-            return true;
-        }
-        if (error instanceof ExaContentsError) {
-            if (
-                error.errorCode === "http_408" ||
-                error.errorCode === "http_429" ||
-                /^http_5\d{2}$/.test(error.errorCode) ||
-                error.errorCode === "timeout" ||
-                error.errorCode === "network_error"
-            ) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return (
+        error instanceof ExaLogicalTimeoutError ||
+        isTransientFetchError(
+            error,
+            error instanceof ExaContentsError ? error.errorCode : undefined,
+        )
+    );
 }
 
 async function withAbortableTimeout<T>(
@@ -412,9 +360,7 @@ export function createExaContentsAdapter(
                         (dependencies.retryPolicy === "confirmed_response" &&
                             !(
                                 error instanceof ExaContentsError &&
-                                /^http_(408|429|500|502|503|504)$/.test(
-                                    error.errorCode,
-                                )
+                                isTransientHttpErrorCode(error.errorCode)
                             )) ||
                         attempt ===
                             (dependencies.maxAttempts ??
@@ -630,41 +576,18 @@ export async function readExaResponseJson(
     response: Response,
     signal: AbortSignal,
 ): Promise<unknown> {
-    const declaredBytes = Number(response.headers.get("content-length"));
-    if (declaredBytes > MAX_APPROVED_SOURCE_BYTES) {
-        await response.body?.cancel();
+    const body = await readBoundedBody(response, MAX_APPROVED_SOURCE_BYTES);
+    if (body.kind === "too_large")
         throw new ExaContentsError(
             "Exa response exceeds the byte limit",
             "response_too_large",
         );
-    }
-    const reader = response.body?.getReader();
-    if (!reader)
+    if (body.kind === "missing")
         throw new ExaContentsError("Empty Exa response", "invalid_response");
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let text = "";
-    try {
-        while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            bytes += chunk.value.byteLength;
-            if (bytes > MAX_APPROVED_SOURCE_BYTES) {
-                await reader.cancel();
-                throw new ExaContentsError(
-                    "Exa response exceeds the byte limit",
-                    "response_too_large",
-                );
-            }
-            text += decoder.decode(chunk.value, { stream: true });
-        }
-    } finally {
-        reader.releaseLock();
-    }
     signal.throwIfAborted();
     let parsed: unknown;
     try {
-        parsed = JSON.parse(text + decoder.decode());
+        parsed = JSON.parse(body.text);
     } catch {
         throw new ExaContentsError(
             "Exa returned invalid JSON",

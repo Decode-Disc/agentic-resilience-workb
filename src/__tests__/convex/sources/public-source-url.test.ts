@@ -1,4 +1,5 @@
 import { validatePublicSourceUrl } from "@convex/domain/publicSourceUrl";
+import { MANUAL_SOURCE_METADATA_MAX_BYTES } from "@convex/resourcePolicy";
 import { inspectPublicSourceMetadata } from "@convex/sourceActions";
 import { describe, expect, test } from "vitest";
 
@@ -150,6 +151,25 @@ test.each([
             request: async () => new Response(null, { status }),
         }),
     ).rejects.toMatchObject({ data: { code, retryable } });
+});
+
+test.each([
+    [
+        "declares",
+        { "Content-Length": String(MANUAL_SOURCE_METADATA_MAX_BYTES + 1) },
+        "",
+    ],
+    ["streams", {}, "x".repeat(MANUAL_SOURCE_METADATA_MAX_BYTES + 1)],
+])("refuses a page that %s more bytes than the metadata limit", async (_case, headers, body) => {
+    await expect(
+        inspectPublicSourceMetadata("https://example.com/report", {
+            resolveAddresses: async () => ["93.184.216.34"],
+            request: async () =>
+                new Response(body, {
+                    headers: { "Content-Type": "text/html", ...headers },
+                }),
+        }),
+    ).rejects.toMatchObject({ data: { code: "response_too_large" } });
 });
 
 test("prepares a public PDF from headers without reading its body", async () => {

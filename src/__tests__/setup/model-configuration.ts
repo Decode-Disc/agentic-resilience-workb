@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { api, internal } from "@convex/_generated/api";
 import { sha256Hex } from "@convex/domain/hashing";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
-import { NATIVE_PROFILE_CATALOG } from "@convex/integrations/modelRouting";
+import {
+    INITIAL_MODEL_CATALOG,
+    NATIVE_PROFILE_CATALOG,
+} from "@convex/integrations/modelRouting";
 import { prepareNativeProfiles } from "@convex/integrations/piModelProfiles";
 import type {
     modelDescriptor,
@@ -31,6 +34,14 @@ export function modelAttemptAuthority(
         structuredOutputPolicy: STRUCTURED_OUTPUT_POLICY,
     };
 }
+
+/** Candidate configuration is calibrated without enabling provider calls. */
+export const WORKBENCH_MODEL_ROUTE: ModelRoute & { authorizedForAgent: true } =
+    {
+        model: INITIAL_MODEL_CATALOG[0].model,
+        reasoningEffort: "low",
+        authorizedForAgent: true,
+    };
 
 export const fixtureModelDescriptor = {
     contextWindow: 131072,

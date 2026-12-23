@@ -1,8 +1,6 @@
-import {
-    modelCallSettings,
-    WORKBENCH_MODEL_ROUTE,
-} from "@convex/integrations/modelRouting";
+import { modelCallSettings } from "@convex/integrations/modelRouting";
 import { afterEach, expect, test, vi } from "vitest";
+import { WORKBENCH_MODEL_ROUTE } from "@/__tests__/setup/model-configuration";
 
 test("new Workbench requests leave provider selection to OpenRouter", () => {
     const settings = modelCallSettings(WORKBENCH_MODEL_ROUTE).request;

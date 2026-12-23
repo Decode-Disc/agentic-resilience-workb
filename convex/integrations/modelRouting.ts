@@ -82,13 +82,6 @@ export const INITIAL_MODEL_CATALOG = [
         label: "DeepSeek V4.1 Flash 1017",
     },
 ] as const;
-/** Candidate configuration is calibrated without enabling provider calls. */
-export const WORKBENCH_MODEL_ROUTE: ModelRoute & { authorizedForAgent: true } =
-    {
-        model: INITIAL_MODEL_CATALOG[0].model,
-        reasoningEffort: "low",
-        authorizedForAgent: true,
-    };
 
 /** Derives wire preferences and bounded generation options from the admitted model capabilities. */
 export function modelCallSettings(route: ModelRoute, deadlineAt?: number) {
