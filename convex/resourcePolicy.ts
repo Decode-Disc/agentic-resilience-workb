@@ -171,6 +171,17 @@ export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
  * no false one. A cut exactly at a sentence end stays undetectable by design.
  */
 export const MIN_CUT_TEXT_LAST_LINE_CHARACTERS = 60;
+/**
+ * Detection threshold for a web page text shorter than its declared article.
+ * Kind: heuristic detection bound, not a retrieval, storage or budget limit.
+ * Purpose: a kept text holding fewer than this share of the words the page declares for its
+ * article (`wordCount` or `articleBody`) is read as a teaser rather than the whole article.
+ * Unit: share of declared words, both sides counted as `Intl.Segmenter` word-like segments.
+ * Source: midway between two measured groups on 16 real pages: 13 whole articles kept at least
+ * 97 % of the declared words, 3 teasers 26 %, 35 % and 47 %. Effect: below it, the reading is
+ * partial, so the next reader is tried.
+ */
+export const MIN_DECLARED_ARTICLE_WORD_SHARE = 0.75;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;

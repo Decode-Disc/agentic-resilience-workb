@@ -831,7 +831,7 @@ function htmlPageReading(
                 ? PINNED_PUBLIC_RETRIEVAL_VERSION
                 : FIRECRAWL_RETRIEVAL_VERSION,
         representationCompleteness:
-            webPage.articleText === "withheld"
+            webPage.articleText === "partial"
                 ? "partial"
                 : webPageRepresentationCompleteness(
                       webPage.text,

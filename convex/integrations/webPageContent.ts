@@ -1,3 +1,5 @@
+// `Intl.Segmenter` types; the Convex tsconfig library stops at ES2021.
+/// <reference lib="es2022.intl" />
 "use node";
 
 import { endsSentence } from "@convex/domain/documentTextCompleteness";
@@ -11,18 +13,20 @@ import {
 import {
     MAX_WEB_PAGE_ELEMENT_DEPTH,
     MAX_WEB_PAGE_MARKUP_TAGS,
+    MIN_DECLARED_ARTICLE_WORD_SHARE,
 } from "@convex/resourcePolicy";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 
 /**
- * What a reading found of the page's article. `withheld`: the page declares the
+ * What a reading found of the page's article. `partial`: the page declares the
  * article is not freely accessible and the restricted section is not in the
- * text. `absent`: the page declares an article and the text has no body.
+ * text, or the text is far shorter than the length the page declares.
+ * `absent`: the page declares an article and the text has no body.
  * Otherwise `present`. A page not examined block by block is never `absent`,
  * and over the markup limit its declarations are not read either.
  */
-type ArticleText = "present" | "withheld" | "absent";
+type ArticleText = "present" | "partial" | "absent";
 
 type WebPageContent = {
     articleText: ArticleText;
@@ -583,11 +587,42 @@ function restrictedSelectors(hasPart: unknown): string[] {
     });
 }
 
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+function wordCount(text: string): number {
+    let count = 0;
+    for (const { isWordLike } of wordSegmenter.segment(text)) {
+        if (isWordLike) count += 1;
+    }
+    return count;
+}
+
+/** The words an article node declares its article to hold; 0 when it declares none. */
+function declaredWordCount({
+    wordCount: stated,
+    articleBody,
+}: Record<string, unknown>): number {
+    const number =
+        typeof stated === "string" && /^\s*\d+\s*$/.test(stated)
+            ? Number(stated)
+            : stated;
+    const body =
+        typeof articleBody === "string" && articleBody !== ""
+            ? wordCount(normalizeSecHtml(articleBody).normalizedText)
+            : 0;
+    return Math.max(
+        typeof number === "number" && Number.isInteger(number) ? number : 0,
+        body,
+    );
+}
+
 /** What the page states about its own article; untrusted page statements. */
 type ArticleClaims = {
     declaresArticle: boolean;
     notFree: boolean;
     restrictedSelectors: string[];
+    /** 0 when the page declares no length. */
+    declaredWords: number;
 };
 
 function articleClaims(
@@ -614,6 +649,10 @@ function articleClaims(
         notFree: locked.length > 0,
         restrictedSelectors: locked.flatMap((node) =>
             restrictedSelectors(node.hasPart),
+        ),
+        declaredWords: articles.reduce(
+            (largest, node) => Math.max(largest, declaredWordCount(node)),
+            0,
         ),
     };
 }
@@ -649,6 +688,18 @@ function restrictedBlockIds(
     return ids;
 }
 
+function isShorterThanDeclared(
+    declaredWords: number,
+    kept: TextBlock[],
+): boolean {
+    if (declaredWords === 0) return false;
+    const keptWords = kept.reduce(
+        (sum, block) => sum + wordCount(block.text),
+        0,
+    );
+    return keptWords < declaredWords * MIN_DECLARED_ARTICLE_WORD_SHARE;
+}
+
 /** `kept` is null when the page was not examined block by block. */
 function assessArticleText(
     claims: ArticleClaims,
@@ -666,7 +717,10 @@ function assessArticleText(
     const restrictedKept = kept?.some(
         (block) => restricted.has(block.id) && isProse(block),
     );
-    return claims.notFree && !restrictedKept ? "withheld" : "present";
+    const restrictedMissing = claims.notFree && !restrictedKept;
+    const cutShort =
+        kept !== null && isShorterThanDeclared(claims.declaredWords, kept);
+    return restrictedMissing || cutShort ? "partial" : "present";
 }
 
 function isCopyrightText(text: string): boolean {

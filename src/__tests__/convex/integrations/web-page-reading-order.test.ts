@@ -2078,8 +2078,11 @@ const declaredArticlePage = (body: string, declared = {}) =>
     `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify(
         { "@type": "NewsArticle", headline: "Harbour works", ...declared },
     )}</script></head><body><article><h1>Harbour works</h1>${body}</article></body></html>`;
-const withheldPage = declaredArticlePage(`<p>${wallOpening}</p>`, {
+const restrictedPage = declaredArticlePage(`<p>${wallOpening}</p>`, {
     isAccessibleForFree: false,
+});
+const shortOfDeclaredPage = declaredArticlePage(`<p>${wallOpening}</p>`, {
+    wordCount: 900,
 });
 const absentPage = declaredArticlePage("");
 
@@ -2097,12 +2100,21 @@ function failingExa() {
     return exa;
 }
 
-test.each([
-    "framing",
-    "Sources",
-] as const)("%s tries Exa for a withheld article and keeps the opening as partial when Exa fails", async (workflow) => {
+test.each(
+    (["framing", "Sources"] as const).flatMap((workflow) =>
+        (
+            [
+                ["declares its article restricted", restrictedPage],
+                [
+                    "holds far less than its declared length",
+                    shortOfDeclaredPage,
+                ],
+            ] as const
+        ).map(([label, page]) => [workflow, label, page] as const),
+    ),
+)("%s tries Exa when a page %s and keeps the opening as partial when Exa fails", async (workflow, _label, page) => {
     const f = await arrival(workflow, "search");
-    serveHtml(withheldPage);
+    serveHtml(page);
     const exa = failingExa();
 
     const result = await f.execute();
@@ -2157,11 +2169,11 @@ test.each([
     ).toEqual([]);
 });
 
-test("a withheld publisher text is kept when Firecrawl's page has no article", async () => {
+test("a partial publisher text is kept when Firecrawl's page has no article", async () => {
     vi.stubEnv("FIRECRAWL_API_KEY", firecrawlKey);
     const f = await arrival("Sources", "search");
     await enableFirecrawl(f);
-    serveHtml(withheldPage);
+    serveHtml(restrictedPage);
     firecrawlMock.scrape.mockResolvedValue(firecrawlPage({ html: absentPage }));
     failingExa();
 

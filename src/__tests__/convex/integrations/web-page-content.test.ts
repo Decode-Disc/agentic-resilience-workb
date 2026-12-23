@@ -875,7 +875,7 @@ describe("readWebPage article text", () => {
         const result = readWebPage(wallPage(`<p>${opening}</p>`, locked));
 
         expect(result.text).toBe(`# ${headline}\n\n${opening}`);
-        expect(result.articleText).toBe("withheld");
+        expect(result.articleText).toBe("partial");
     });
 
     test("reports an absent article instead of taking a recommendation card", () => {
@@ -902,19 +902,19 @@ describe("readWebPage article text", () => {
             "the restricted section holds only a heading and a label",
             `<p>${opening}</p><div class="paywall"><h2>Read more.</h2><p>Subscribers only:</p></div>`,
             locked,
-            "withheld",
+            "partial",
         ],
         [
             "a boolean false names no restricted section",
             full,
             { isAccessibleForFree: false },
-            "withheld",
+            "partial",
         ],
         [
             "the schema.org False address names no restricted section",
             full,
             { isAccessibleForFree: "https://schema.org/False" },
-            "withheld",
+            "partial",
         ],
         [
             "the restricted selector is invalid",
@@ -923,7 +923,19 @@ describe("readWebPage article text", () => {
                 isAccessibleForFree: "false",
                 hasPart: { ...restricted, cssSelector: "[[" },
             },
-            "withheld",
+            "partial",
+        ],
+        [
+            "the restricted selector matches the teaser's own container",
+            `<div class="paywall"><p>${opening}</p></div>`,
+            { ...locked, wordCount: 600 },
+            "partial",
+        ],
+        [
+            "the teaser's own container matches and articleBody holds the whole text",
+            `<div class="paywall"><p>${opening}</p></div>`,
+            { ...locked, articleBody: Array(30).fill(opening).join(" ") },
+            "partial",
         ],
         [
             "the article is declared free",
@@ -977,5 +989,69 @@ describe("readWebPage article text", () => {
         ],
     ] as const)("reads %s", (_label, html, expected) => {
         expect(readWebPage(html).articleText).toBe(expected);
+    });
+});
+
+describe("readWebPage declared article length", () => {
+    // Twelve words by hand, on a page whose kept text is this paragraph alone.
+    const twelve =
+        "One two three four five six seven eight nine ten eleven twelve.";
+    const japanese =
+        "港湾当局は今週、中断していた浚渫工事を再開したと発表した。最初の岸壁は春までに利用を再開する見通しだ。";
+
+    function read(text: string, declared: Record<string, unknown>) {
+        return readWebPage(
+            htmlPage(article(`<p>${text}</p>`), newsArticle(declared)),
+        ).articleText;
+    }
+
+    test.each([
+        [
+            "a numeric string far above the teaser",
+            { wordCount: "900" },
+            "partial",
+        ],
+        [
+            "a length the text holds three quarters of",
+            { wordCount: 16 },
+            "present",
+        ],
+        ["a length one word beyond that share", { wordCount: 17 }, "partial"],
+        ["a matching short article", { wordCount: 12 }, "present"],
+        [
+            "the larger of a short articleBody and a wordCount",
+            { articleBody: "One two.", wordCount: 900 },
+            "partial",
+        ],
+        [
+            "an articleBody counted without its markup",
+            {
+                articleBody: `<div class="story main body wide" data-kind="long form news text"><p class="lead intro first">${twelve}</p></div>`,
+            },
+            "present",
+        ],
+        ["a zero wordCount", { wordCount: 0 }, "present"],
+        ["a negative wordCount", { wordCount: -900 }, "present"],
+        ["a worded wordCount", { wordCount: "about 800" }, "present"],
+        ["an object wordCount", { wordCount: { value: 900 } }, "present"],
+        ["an empty articleBody", { articleBody: "" }, "present"],
+    ] as const)("%s reads as %s", (_label, declared, expected) => {
+        expect(read(twelve, declared)).toBe(expected);
+    });
+
+    test("counts words of a script written without spaces", () => {
+        expect(read(japanese, { articleBody: japanese })).toBe("present");
+    });
+
+    test("ignores a length declared only by a listed item", () => {
+        const html = htmlPage(
+            article(`<p>${twelve}</p>`),
+            jsonLdScript({
+                "@type": "ItemList",
+                itemListElement: [{ "@type": "NewsArticle", wordCount: 900 }],
+            }),
+        );
+
+        expect(readWebPage(html).articleText).toBe("present");
     });
 });
