@@ -142,12 +142,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "No work was admitted because a needId is not one of this preparation's needs. Select need identifiers from the current preparation observations.",
     },
-    prepared_material_version_conflict: {
-        defaultKind: "unavailable",
-        nature: "permanent",
-        diagnostic:
-            "The prepared material version changed. Inspect current documentary preparation before choosing another action.",
-    },
     sources_version_conflict: {
         defaultKind: "unavailable",
         nature: "temporary",

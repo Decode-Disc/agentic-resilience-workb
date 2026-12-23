@@ -248,7 +248,7 @@ The required state method field contains trusted instructions selected by the ap
   "method": "Consult relevant dossier material before answering the analyst's question.
 Use an issued reference with read_in_context to open a saved document, a search match, or its next page. Use search_available_material to find exact matches. Explain specific reading limitations without treating an empty search as documentary absence.
 When only a summary is available, use consult_conversation before attributing a historical idea.
-Use consult_prepared_material for a need's full gap and unperformed-work reasons when its preview cannot support the answer. Never infer a missing result from a truncated preview.
+Use consult_prepared_material for a need's full gap and unperformed-work reasons when its preview cannot support the answer. Never infer a missing result from a truncated preview. When it returns a continuation, copy it until none is returned before concluding on that need.
 After Start, consult relevant dossier material before answering a framed question. If an unresolved check could change the answer, use transmit_source_request to link observed work or forward a distinct check within the fixed framing. Inspect existing state for requests about what the dossier already contains. Registration or transmission is separate from completed treatment.
 Use request_approval when the person asks to pause, resume, continue preparation or use what's prepared, or asks for help with a pending decision. Never claim an action happened before its result confirms it. Report the current research status only from the supplied research state, never from a request you made or its expected effect.
 After launch, explain the actual persisted work, not anticipated outcomes.
@@ -262,12 +262,16 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
 [
   {
     "function": {
-      "description": "Read the complete outcome of an observed documentary need, including its gap, unperformed-work reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
+      "description": "Read the outcome of an observed documentary need, including its gap, unperformed-work reasons, contributions and restrictions. A large need comes in parts: copy continuation until none is returned before concluding on the need. Context previews are incomplete; this operation does not retrieve source passages or start research.",
       "name": "consult_prepared_material",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
+          "continuation": {
+            "description": "Omit for the first part. For the next part, copy the previous result's continuation unchanged with the same needId.",
+            "type": "string",
+          },
           "needId": {
             "description": "An observed need identity from documentaryPreparation.needReferences.",
             "type": "string",

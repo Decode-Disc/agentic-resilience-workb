@@ -51,8 +51,9 @@ import {
     framingCandidateReferences,
     framingPublicReferences,
 } from "./framingProvenance";
+import { readPreparedNeed } from "./preparedNeed";
 import { savedMaterialOperations } from "./savedMaterialAgentOperations";
-import { DISCOVERY_FOCUS_GUIDANCE, readPreparedNeed } from "./sources";
+import { DISCOVERY_FOCUS_GUIDANCE } from "./sources";
 import { preparedNeedInspectionValidator } from "./sourcesContracts";
 import { executionStatusValidator } from "./validators";
 import {
@@ -353,14 +354,16 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
     typeof CONSULT_PREPARED_MATERIAL
 > = defineOperation(CONSULT_PREPARED_MATERIAL, {
     effectKind: "read",
-    version: 1,
+    version: 2,
     description:
-        "Read the complete outcome of an observed documentary need, including its gap, unperformed-work reasons, contribution references and restrictions. Context previews are incomplete; this operation does not retrieve source passages or start research.",
+        "Read the outcome of an observed documentary need, including its gap, unperformed-work reasons, contributions and restrictions. A large need comes in parts: copy continuation until none is returned before concluding on the need. Context previews are incomplete; this operation does not retrieve source passages or start research.",
     inputValidator: consultPreparedMaterialInput,
     inputZodSchema: guideToolParameters(
         convexToZod(consultPreparedMaterialInput),
         {
             needId: "An observed need identity from documentaryPreparation.needReferences.",
+            continuation:
+                "Omit for the first part. For the next part, copy the previous result's continuation unchanged with the same needId.",
         },
     ),
     resultValidator: operationResultValidator(preparedNeedInspectionValidator),
@@ -370,7 +373,12 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
         const run = id ? await ctx.db.get(id) : null;
         if (!run || input.kind !== "consult_prepared_material")
             return commonRefusals.unavailable("not_authorized");
-        const result = await readPreparedNeed(ctx, run, input.needId);
+        const result = await readPreparedNeed(
+            ctx,
+            run,
+            input.needId,
+            input.continuation,
+        );
         return result.kind === "available"
             ? { kind: "available", pin: result.pin }
             : result;

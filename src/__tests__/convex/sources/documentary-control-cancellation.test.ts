@@ -9,7 +9,7 @@ import {
 
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { readPreparedNeed } from "@convex/domain/sources";
+import { readPreparedNeed } from "@convex/domain/preparedNeed";
 import type { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS } from "@convex/resourcePolicy";
 import { getFunctionName } from "convex/server";

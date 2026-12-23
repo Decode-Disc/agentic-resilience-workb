@@ -536,6 +536,24 @@ export const preparedNeedInspectionValidator = v.object({
     documents: v.array(preparedDocumentValidator),
     restrictions: v.array(restrictedContributionValidator),
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
+    contributionCounts: v.object({
+        total: v.number(),
+        inThisResult: v.number(),
+        notReturnable: v.number(),
+        remaining: v.number(),
+    }),
+    unreturnedContributions: v.optional(
+        v.array(
+            v.object({
+                qualificationTaskId: v.id("aiTaskResults"),
+                contributionId: v.string(),
+                version: v.number(),
+                permittedUse: documentaryFindingValidator.fields.permittedUse,
+                reason: v.literal("operation_result_capacity"),
+            }),
+        ),
+    ),
+    continuation: v.optional(v.string()),
 });
 /** Reading exposes bounded status and exact references; full snapshots stay with their owners. */
 const retainedDocumentaryStatusValidator = v.object({

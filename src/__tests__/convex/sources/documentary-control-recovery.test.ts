@@ -13,7 +13,8 @@ import type {
     DocumentaryContribution,
     DocumentaryControlV3,
 } from "@convex/domain/sourcesContracts";
-import { completeSources, readPreparedNeed } from "@convex/domain/sources";
+import { readPreparedNeed } from "@convex/domain/preparedNeed";
+import { completeSources } from "@convex/domain/sources";
 import { executePreparationModel } from "@convex/sources/preparationModel";
 import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
@@ -1746,7 +1747,7 @@ test("contributions of one long document accumulate past one submission's bound 
     });
     assert(consulted.kind === "available", JSON.stringify(consulted));
     expect(
-        consulted.value.controlledContributions.flatMap(
+        (consulted.value.controlledContributions ?? []).flatMap(
             (qualification) => qualification.contributions,
         ),
     ).toHaveLength(40);

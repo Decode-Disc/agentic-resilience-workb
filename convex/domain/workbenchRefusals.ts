@@ -103,6 +103,12 @@ export const workbenchRefusals = defineRefusalCatalog({
         nature: "temporary",
         diagnostic: `Prepared material is not available yet because source preparation has not returned settled needs for this run. ${CONSULT_PREPARED_MATERIAL} can only read a need after preparation returns it; inspect current state and retry once settled needs are shown.`,
     },
+    prepared_material_version_conflict: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The prepared material changed, so nothing was read and earlier parts of this need are outdated. Consult the need again without continuation.",
+    },
     instruction_not_observed: {
         defaultKind: "refused",
         nature: "permanent",

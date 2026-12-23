@@ -9,7 +9,6 @@ import {
     requireRunAuthority,
     requireSettlementAuthority,
 } from "@convex/execution/authority";
-import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { operationHistoryReference } from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
@@ -27,7 +26,6 @@ import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
-    MAX_OPERATION_RESULT_BYTES,
     MAX_POLICY_REASON_CODE_CHARS,
     SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
@@ -38,7 +36,6 @@ import {
 import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
-import { documentaryRefusals } from "./documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryFindingFor,
@@ -90,7 +87,6 @@ import {
 } from "./sourceUsage";
 import { isDocumentaryResearchPhase } from "./transitions";
 import type { sourcesPhaseValidator } from "./validators";
-import { workbenchRefusals } from "./workbenchRefusals";
 
 const SOURCES_RESOURCE_LIMIT_CODES = {
     searches: "sources_discovery_limit",
@@ -822,117 +818,6 @@ export function projectPreparedMaterial(
               nextCapability: "investigation_unavailable" as const,
           }
         : null;
-}
-
-/** Reads one complete need without hydrating captures or silently trimming its limitations. */
-export async function readPreparedNeed(
-    ctx: QueryCtx,
-    run: Doc<"researchRuns">,
-    needId: string,
-) {
-    const preparation = run.sourcePreparationId
-        ? await ctx.db.get(run.sourcePreparationId)
-        : null;
-    if (!preparation?.sourcesMission || preparation.runId !== run._id)
-        return workbenchRefusals.unavailable("prepared_material_unavailable");
-    const prepared = projectPreparedMaterial(preparation);
-    if (!prepared?.material)
-        return workbenchRefusals.unavailable("prepared_material_unavailable");
-    const need = prepared.needs.find((entry) => entry.id === needId);
-    const outcome = prepared.material.needs.find(
-        (entry) => entry.needId === needId,
-    );
-    if (!need || !outcome)
-        return documentaryRefusals.unavailable("documentary_need_unavailable");
-    const qualifications = new Set(
-        outcome.contributions.map((entry) => entry.qualificationTaskId),
-    );
-    const restrictedVersions = new Set<string>();
-    const reads = new SourceReviewReads(
-        ctx.db,
-        run._id,
-        SOURCES_HANDOFF_READ_CAPACITY,
-    );
-    if (prepared.restrictions.length) {
-        for (const taskId of preparation.sourcesMission?.qualifications ?? []) {
-            const task = await reads.task(taskId);
-            if (
-                task?.runId !== run._id ||
-                task.output.kind !== "documentary_qualification" ||
-                task.output.preparationId !== preparation._id
-            )
-                throw executionError("qualification_invalid");
-            for (const contribution of task.output.contributions)
-                if (contribution.needIds.includes(needId))
-                    restrictedVersions.add(
-                        JSON.stringify([contribution.id, contribution.version]),
-                    );
-        }
-    }
-    const value = {
-        preparationId: prepared.preparationId,
-        needListRevision: prepared.material.needListRevision,
-        ...(prepared.documentaryAssessment
-            ? { documentaryAssessment: prepared.documentaryAssessment }
-            : {}),
-        need,
-        outcome,
-        controlledContributions: (
-            await controlledSourcesContributions(ctx, preparation, reads)
-        )
-            .map((qualification) => ({
-                ...qualification,
-                contributions: qualification.contributions
-                    .filter((contribution) =>
-                        contribution.needIds.includes(needId),
-                    )
-                    .map((contribution) => ({
-                        ...contribution,
-                        permittedUse:
-                            contribution.needs[needId] ?? ("blocked" as const),
-                        restrictions: contribution.restrictions.filter(
-                            (restriction) =>
-                                restriction.needIds.includes(null) ||
-                                restriction.needIds.includes(needId),
-                        ),
-                        useStatus:
-                            contribution.needs[needId] &&
-                            contribution.needs[needId] !== "blocked"
-                                ? ("support_with_restrictions" as const)
-                                : ("inspection_only" as const),
-                    })),
-            }))
-            .filter((qualification) => qualification.contributions.length),
-        documents: prepared.material.documents.filter((document) =>
-            qualifications.has(document.qualificationTaskId),
-        ),
-        restrictions: prepared.restrictions.filter(
-            (restriction) =>
-                (restriction.needId === undefined ||
-                    restriction.needId === needId) &&
-                restrictedVersions.has(
-                    JSON.stringify([
-                        restriction.contributionId,
-                        restriction.version,
-                    ]),
-                ),
-        ),
-        nextCapability: prepared.nextCapability,
-    };
-    if (
-        new TextEncoder().encode(JSON.stringify(value)).length >
-        MAX_OPERATION_RESULT_BYTES
-    )
-        return commonRefusals.unavailable("operation_result_capacity");
-    return {
-        kind: "available" as const,
-        value,
-        pin: {
-            kind: "prepared_material" as const,
-            preparationId: prepared.preparationId,
-            hash: sha256Hex(stableStringify(value)),
-        },
-    };
 }
 
 /** Preparation-owned work must settle before terminal handoff; unknown observations cannot adopt new material. */
