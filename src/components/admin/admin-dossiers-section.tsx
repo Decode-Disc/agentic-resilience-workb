@@ -95,6 +95,7 @@ export function AdminDossiersSection({
                     )
                 }
                 containerClassName="items-start"
+                className="border-input-border bg-card"
                 contentSizing="fill"
                 tabs={ADMIN_VIEWS.dossiers.map((entry) => ({
                     id: entry.value,
