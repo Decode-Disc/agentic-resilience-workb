@@ -20,7 +20,7 @@ export const DEFAULT_FRAMING_CITATION_POLICY = {
 } as const;
 
 /** Adopted displayed passages cited by a public basis; the only v14 condition basis. */
-export const adoptedDocumentaryBasis = v.object({
+const adoptedDocumentaryBasis = v.object({
     kind: v.literal("public"),
     references: v.array(v.string()),
 });

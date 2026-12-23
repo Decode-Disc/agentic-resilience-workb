@@ -5,9 +5,9 @@ import {
     documentaryCaptureAvailable,
     documentaryCaptureRejectedSource,
     documentaryMaterialContext,
-    framingMessageUrls,
 } from "@convex/domain/documentaryAccess";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
+import { framingMessageUrls } from "@convex/domain/framingUrls";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import {
     acquireDocumentResult,

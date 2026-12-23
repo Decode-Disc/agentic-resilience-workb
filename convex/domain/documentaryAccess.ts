@@ -5,12 +5,6 @@ import {
     secArchiveFiling,
 } from "./framingUrls";
 
-export {
-    canonicalFramingUrl,
-    framingMessageUrls,
-    messageSuppliesFramingUrl,
-} from "./framingUrls";
-
 import { requireSavedMaterialScope } from "./savedMaterialAuthority";
 
 export { requireSavedMaterialScope } from "./savedMaterialAuthority";
@@ -486,7 +480,7 @@ export async function reusableFramingCaptureIds(
     return result;
 }
 
-export function confirmedFramingFiling(canonicalUrl: string, cik: string) {
+function confirmedFramingFiling(canonicalUrl: string, cik: string) {
     const filing = secArchiveFiling(canonicalUrl);
     return filing?.cik === cik.replace(/^0+/u, "") ? filing : undefined;
 }
@@ -527,7 +521,7 @@ export function storedReadingTarget(
 }
 
 /** Resolve only a search result actually returned by the selected, adopted discovery. */
-export async function observedFramingSearchResult(
+async function observedFramingSearchResult(
     ctx: QueryCtx,
     searchId: Id<"agentOperationRequests">,
     index: number,

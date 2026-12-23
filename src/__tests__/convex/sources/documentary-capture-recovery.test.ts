@@ -4,6 +4,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { buildMissionContext } from "@convex/execution/context";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { acquireDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
@@ -11,6 +12,7 @@ import { assert, expect, test, vi } from "vitest";
 import { enqueueLookup } from "@/__tests__/setup/framing-lookup";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import {
     rejectFixtureSource,
     seedCapturedSources,
@@ -363,4 +365,94 @@ test("Start admits a framing capture committed before launch", async () => {
             quotation: expect.stringContaining(text),
         }),
     ]);
+});
+
+test.each([
+    { kind: "read_in_context" as const },
+    { kind: "search_available_material" as const, query: "insurer" },
+])("$kind refuses a capture held by another dossier still in framing", async (operation) => {
+    const owner = await framingAcquisition();
+    const acquisition = await owner.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        owner.action,
+    );
+    assert(acquisition?.kind === "success", JSON.stringify(acquisition));
+    const { captureId } = JSON.parse(acquisition.valueJson);
+    const { t } = owner;
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const { runId } = await t
+        .withIdentity({ subject: userId })
+        .mutation(api.framing.confirmCompany, {
+            preflightId,
+            idempotencyKey: "other-dossier",
+            coveragePreset: "balanced",
+            researchAngle: "Explain the saved material.",
+        });
+    const other = await t.mutation(internal.execution.conversations.startTurn, {
+        runId,
+        definitionId: "workbench_v1",
+        scope: { kind: "workbench_v1" },
+        simulation: false,
+    });
+    assert(other);
+    const read = async (missionId: Id<"agentMissions">) => {
+        const cause = await t.run(async (ctx) => {
+            const mission = await ctx.db.get(missionId);
+            assert(mission?.conversationTurnId);
+            const turn = await ctx.db.get(mission.conversationTurnId);
+            const message = await ctx.db
+                .query("agentMessageDeliveries")
+                .withIndex("by_turn", (q) =>
+                    q.eq("turnId", mission.conversationTurnId),
+                )
+                .first();
+            assert(turn && message);
+            return {
+                messageId: message._id,
+                instructionVersion: turn.instructionVersion,
+            };
+        });
+        const requestId = await t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId,
+                expectedGeneration: 1,
+                cause: "read-saved-capture",
+                input: {
+                    ...operation,
+                    reference: documentaryReference({
+                        issuer: "capture",
+                        captureId,
+                        conversationCause: cause,
+                    }),
+                },
+            },
+        );
+        return dispatchFixtureOperation(t, {
+            requestId,
+            expectedGeneration: 1,
+        });
+    };
+    const inventory = async (missionId: Id<"agentMissions">) => {
+        const context = await t.run((ctx) =>
+            buildMissionContext(ctx, missionId, 1),
+        );
+        assert(context.kind === "ready");
+        return JSON.parse(context.inputJson).domain.availableMaterials;
+    };
+
+    const owned = await read(owner.missionId);
+    expect(owned).toMatchObject({ kind: "success" });
+    expect(JSON.stringify(owned)).toContain(text);
+    expect(await inventory(owner.missionId)).toEqual([
+        expect.objectContaining({ captureId }),
+    ]);
+
+    const foreign = await read(other.missionId);
+    expect(foreign).toMatchObject({
+        kind: "refused",
+        code: "capture_identity_conflict",
+    });
+    expect(JSON.stringify(foreign)).not.toContain(text);
+    expect(await inventory(other.missionId)).toEqual([]);
 });
