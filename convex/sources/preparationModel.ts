@@ -8,6 +8,7 @@ import {
     persistedSourcePreparationError,
     preparationBudgetOutcome,
     preparationFailureCode,
+    REPLY_ROOM_EXHAUSTED_REASON,
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionFailureCode } from "@convex/execution/errors";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
@@ -371,6 +372,16 @@ export async function executePreparationModel(
             return { reasonCode: captureFailure, providerCallId, receipt };
         if (result.status === "succeeded")
             return { result, providerCallId, receipt };
+        // Neither a request nor a reply that the model's window cannot hold is worth another attempt.
+        if (
+            result.errorCode === "context_capacity" ||
+            result.outputDiagnostic?.reason === REPLY_ROOM_EXHAUSTED_REASON
+        )
+            return {
+                reasonCode: "documentary_examination_capacity",
+                providerCallId,
+                receipt,
+            };
         if (
             input.scheduledRecovery === "structured_model_v1" &&
             (result.errorCode === "invalid_output" ||

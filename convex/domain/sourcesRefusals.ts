@@ -54,6 +54,12 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "The documentary examination did not complete. No contribution from this submission was adopted and no absence of support was established. Inspect the validation feedback and retained examination before choosing another action; do not treat a malformed examination as a rejected proposition.",
     },
+    documentary_examination_capacity: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "This document's set of contributions is too large for the selected model to examine: the examination does not fit in the model's context window. No contribution from this submission was adopted and no absence of support was established. Contributions accepted earlier stay stored and usable. Do not submit this addition again or add more to this document; report it as unexamined.",
+    },
     qualification_version_conflict: {
         defaultKind: "refused",
         nature: "permanent",
@@ -141,12 +147,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "No work was admitted because a needId is not one of this preparation's needs. Select need identifiers from the current preparation observations.",
-    },
-    prepared_material_version_conflict: {
-        defaultKind: "unavailable",
-        nature: "permanent",
-        diagnostic:
-            "The prepared material version changed. Inspect current documentary preparation before choosing another action.",
     },
     sources_version_conflict: {
         defaultKind: "unavailable",

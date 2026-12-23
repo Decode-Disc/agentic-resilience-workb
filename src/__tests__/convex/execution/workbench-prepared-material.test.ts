@@ -1,6 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
+import type { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
+import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
+import type { Infer } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
     beginFixtureInvocation,
@@ -12,6 +15,8 @@ import {
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
+
+type PreparedNeedInspection = Infer<typeof preparedNeedInspectionValidator>;
 
 afterEach(() => {
     vi.useRealTimers();
@@ -169,6 +174,14 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
         },
         nextCapability: "investigation_unavailable",
     });
+    const value = JSON.parse(outcome.valueJson);
+    expect(value.contributionCounts).toEqual({
+        total: 0,
+        inThisResult: 0,
+        notReturnable: 0,
+        remaining: 0,
+    });
+    expect(value).not.toHaveProperty("continuation");
 });
 
 test.each([
@@ -691,4 +704,291 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
             modelOperationOutcome(definition, messageReqId, messageOutcome),
         ).diagnostic,
     ).toContain("conversationInstructions");
+});
+
+/** Replaces the settled preparation with `details.length` controlled contributions of one need. */
+async function preparedContributions(
+    details: string[],
+    restricted: number[] = [],
+) {
+    const f = await preparedConversation();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const data = preparation?.sourcesMission;
+        const capture = await ctx.db.get(f.captureId);
+        assert(data?.result && capture?.contentHash);
+        const base = {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            executionMode: "showcase" as const,
+            schemaVersion: "fixture-v1",
+            adapterVersion: "fixture-v1",
+            inputHash: "prepared-pages",
+            createdAt: Date.now(),
+        };
+        const controlTaskId = await ctx.db.insert("aiTaskResults", {
+            ...base,
+            taskType: "documentary_control",
+            output: {
+                kind: "documentary_control",
+                preparationId: f.preparationId,
+                evidence: [],
+                inputHash: base.inputHash,
+                examination: {
+                    state: "examined",
+                    contractVersion: 3,
+                    control: { findings: {}, restrictions: [] },
+                },
+            },
+        });
+        const contributions = details.map((detail, index) => ({
+            id: `contribution-${index}`,
+            version: 1,
+            needIds: ["common-context"],
+            statement: `Illustrative statement ${index}.`,
+            period: "2026",
+            modality: "description",
+            attribution: detail,
+            kind: "context" as const,
+            evidence: [
+                {
+                    captureId: f.captureId,
+                    passageOrder: f.passage.order,
+                    quotation: f.passage.quotation,
+                },
+            ],
+        }));
+        const qualificationTaskId = await ctx.db.insert("aiTaskResults", {
+            ...base,
+            taskType: "documentary_qualification",
+            output: {
+                kind: "documentary_qualification",
+                preparationId: f.preparationId,
+                captureId: f.captureId,
+                contentHash: capture.contentHash,
+                version: 1,
+                contributions,
+                controlTaskId,
+            },
+        });
+        const identities = contributions.map(({ id, version }) => ({
+            id,
+            version,
+        }));
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...data,
+                qualifications: [qualificationTaskId],
+                restrictedContributions: restricted.map((index) => ({
+                    qualificationTaskId,
+                    contributionId: `contribution-${index}`,
+                    version: 1,
+                    controlTaskId,
+                    permittedUse: "context_only" as const,
+                })),
+                result: {
+                    ...data.result,
+                    documents: [
+                        {
+                            sourceId: f.sourceId,
+                            captureId: f.captureId,
+                            contentHash: capture.contentHash,
+                            qualificationTaskId,
+                            qualificationVersion: 1,
+                            contributions: identities,
+                        },
+                    ],
+                    needs: data.result.needs.map((need) => ({
+                        ...need,
+                        contributions: identities.map(({ id, version }) => ({
+                            qualificationTaskId,
+                            contributionId: id,
+                            version,
+                        })),
+                    })),
+                },
+            },
+        });
+    });
+    return f;
+}
+
+let consultations = 0;
+async function consult(
+    f: Awaited<ReturnType<typeof preparedConversation>>,
+    continuation?: string,
+    needId = "common-context",
+) {
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.turn.missionId,
+            expectedGeneration: 1,
+            cause: `prepared-page-${consultations++}`,
+            input: {
+                kind: "consult_prepared_material",
+                needId,
+                ...(continuation === undefined ? {} : { continuation }),
+            },
+        },
+    );
+    return dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+}
+
+/** Follows the returned continuation until none is returned. */
+async function consultAll(f: Awaited<ReturnType<typeof preparedConversation>>) {
+    const parts = [];
+    let continuation: string | undefined;
+    do {
+        const outcome = await consult(f, continuation);
+        assert(outcome.kind === "success", JSON.stringify(outcome));
+        expect(
+            new TextEncoder().encode(outcome.valueJson).length,
+        ).toBeLessThanOrEqual(MAX_OPERATION_RESULT_BYTES);
+        const part = JSON.parse(outcome.valueJson) as PreparedNeedInspection;
+        parts.push(part);
+        continuation = part.continuation;
+        assert(parts.length <= 20, "continuation does not end");
+    } while (continuation);
+    return parts;
+}
+
+const shownIds = (part: PreparedNeedInspection) =>
+    (part.controlledContributions ?? []).flatMap((qualification) =>
+        qualification.contributions.map(({ id }) => id),
+    );
+
+test("a need above one result is read in bounded parts holding each contribution once with its restrictions", async () => {
+    const f = await preparedContributions(
+        Array.from({ length: 40 }, () => "x".repeat(4_000)),
+        [0, 39],
+    );
+    const parts = await consultAll(f);
+    expect(parts.length).toBeGreaterThan(2);
+    const ids = Array.from({ length: 40 }, (_, i) => `contribution-${i}`);
+    expect(parts.flatMap(shownIds)).toEqual(ids);
+    let read = 0;
+    for (const part of parts) {
+        const shown = shownIds(part);
+        read += shown.length;
+        expect(part.contributionCounts).toEqual({
+            total: 40,
+            inThisResult: shown.length,
+            notReturnable: 0,
+            remaining: 40 - read,
+        });
+        expect(part.outcome.gap).toEqual(gapDeclaration(fullGap));
+        expect(part.outcome.unperformed).toEqual([unperformed]);
+        expect(
+            part.outcome.contributions.map((entry) => entry.contributionId),
+        ).toEqual(shown);
+        expect(
+            part.documents.flatMap((document) =>
+                document.contributions.map(({ id }) => id),
+            ),
+        ).toEqual(shown);
+        expect(part.restrictions.map((entry) => entry.contributionId)).toEqual(
+            shown.filter((id) =>
+                ["contribution-0", "contribution-39"].includes(id),
+            ),
+        );
+    }
+});
+
+test("a continuation of a changed preparation is refused instead of mixing versions", async () => {
+    const f = await preparedContributions(
+        Array.from({ length: 40 }, () => "x".repeat(4_000)),
+    );
+    const first = await consult(f);
+    assert(first.kind === "success");
+    const { continuation } = JSON.parse(
+        first.valueJson,
+    ) as PreparedNeedInspection;
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const data = preparation?.sourcesMission;
+        const result = data?.result;
+        assert(data && result);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...data,
+                result: {
+                    ...result,
+                    needs: result.needs.map((need) => ({
+                        ...need,
+                        gap: gapDeclaration("A changed result."),
+                    })),
+                },
+            },
+        });
+    });
+    expect(await consult(f, continuation)).toMatchObject({
+        kind: "refused",
+        code: "prepared_material_version_conflict",
+    });
+});
+
+test.each([
+    "malformed",
+    "other-need",
+    "inside-a-part",
+] as const)("a %s continuation is refused", async (variant) => {
+    const f = await preparedContributions(
+        Array.from({ length: 40 }, () => "x".repeat(4_000)),
+    );
+    const first = await consult(f);
+    assert(first.kind === "success");
+    const { continuation } = JSON.parse(
+        first.valueJson,
+    ) as PreparedNeedInspection;
+    assert(continuation);
+    const token = JSON.parse(continuation);
+    const forged = {
+        malformed: "not-a-continuation",
+        "other-need": JSON.stringify({ ...token, scope: "another-need" }),
+        "inside-a-part": JSON.stringify({ ...token, offset: 1 }),
+    }[variant];
+    expect(await consult(f, forged)).toMatchObject({
+        kind: "refused",
+        code: "material_continuation_invalid",
+    });
+});
+
+test("a contribution too large for any result is named as not returned and the others stay readable", async () => {
+    const f = await preparedContributions(
+        ["short", "x".repeat(70_000), "short"],
+        [1],
+    );
+    const parts = await consultAll(f);
+    expect(parts.flatMap(shownIds)).toEqual([
+        "contribution-0",
+        "contribution-2",
+    ]);
+    expect(parts.flatMap((part) => part.unreturnedContributions ?? [])).toEqual(
+        [
+            expect.objectContaining({
+                contributionId: "contribution-1",
+                version: 1,
+                reason: "operation_result_capacity",
+            }),
+        ],
+    );
+    expect(parts.at(-1)?.contributionCounts).toMatchObject({
+        total: 3,
+        remaining: 0,
+    });
+    expect(
+        parts.reduce(
+            (count, part) => count + part.contributionCounts.notReturnable,
+            0,
+        ),
+    ).toBe(1);
+    expect(
+        parts
+            .flatMap((part) => part.restrictions)
+            .map((entry) => entry.contributionId),
+    ).toEqual(["contribution-1"]);
 });

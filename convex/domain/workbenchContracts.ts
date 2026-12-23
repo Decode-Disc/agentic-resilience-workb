@@ -22,7 +22,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 29;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 30;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -211,7 +211,10 @@ export const modernSourceRequestInput = sourceRequestInput
     .extend({
         target: documentaryRequestTarget,
     });
-export const consultPreparedMaterialInput = v.object({ needId: v.string() });
+export const consultPreparedMaterialInput = v.object({
+    needId: v.string(),
+    continuation: v.optional(v.string()),
+});
 export const publicContextAllowanceValidator = v.object({
     searches: v.number(),
     readings: v.number(),

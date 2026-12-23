@@ -44,13 +44,13 @@ afterEach(() => {
 
 async function readyForDocumentaryControl<
     F extends Awaited<ReturnType<typeof seedCapturedSources>>,
->(f: F, contextWindow?: number) {
+>(f: F, capabilities: { contextWindow?: number; maxTokens?: number } = {}) {
     vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash" },
         "sources",
-        contextWindow ? { contextWindow } : {},
+        capabilities,
     );
     await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
@@ -113,7 +113,7 @@ export async function fixture(
                   3900,
               ),
               // The routed model's advertised window, large enough for the examination's tokens.
-              1_048_576,
+              { contextWindow: 1_048_576 },
           )
         : await documentaryControlFixture(kind);
     const requestId = await f.t.mutation(
@@ -131,14 +131,18 @@ export async function fixture(
 export async function longDocumentFixture(
     contributions: number,
     blockCharacters = 1000,
+    capabilities: { contextWindow?: number; maxTokens?: number } = {
+        contextWindow: 1_048_576,
+    },
 ) {
     vi.useFakeTimers();
     const f = await readyForDocumentaryControl(
         await seedLargeDocumentarySubmission(contributions, blockCharacters),
-        1_048_576,
+        capabilities,
     );
     const submit = async (
         changes: Infer<typeof qualificationSubmissionInput>["changes"],
+        repeat = 0,
     ) => {
         const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
         const expectedTaskId =
@@ -149,7 +153,7 @@ export async function longDocumentFixture(
             {
                 missionId: f.missionId,
                 expectedGeneration: 4,
-                cause: `long-document-${expectedTaskId}-${changes.length}`,
+                cause: `long-document-${expectedTaskId}-${changes.length}-${repeat}`,
                 input: {
                     ...input,
                     ...(expectedTaskId ? {} : { producer }),

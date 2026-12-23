@@ -8,7 +8,7 @@ import {
     seedLargeDocumentarySubmission,
 } from "@/__tests__/setup/sources-mission";
 
-test("genuine model-context overflow is refused as context_capacity before dispatch", async () => {
+test("genuine model-context overflow is refused as documentary_examination_capacity before dispatch", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
     const f = await seedLargeDocumentarySubmission(4);
     await installModel(
@@ -50,7 +50,7 @@ test("genuine model-context overflow is refused as context_capacity before dispa
     });
     expect(result).toMatchObject({
         kind: "unavailable",
-        code: "context_capacity",
+        code: "documentary_examination_capacity",
     });
     expect(fetchCalls).toHaveLength(0);
     const state = await f.t.run(async (ctx) => ({

@@ -23,6 +23,7 @@ import {
     documentaryControlIssue,
     longestDocumentaryControl,
 } from "@convex/domain/documentaryUsePolicy";
+import { readPreparedNeed } from "@convex/domain/preparedNeed";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
 import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
@@ -38,7 +39,6 @@ import {
     preparedMaterialTotals,
     projectPreparedMaterial,
     readEngagedSourcesWork,
-    readPreparedNeed,
     readSourcesMission,
     reconstructQualification,
     requireSourcesPreparation,
@@ -78,6 +78,7 @@ import {
     hasWaitingWorkbenchInstructions,
     processWorkbenchInstructions,
 } from "@convex/domain/workbenchInstructions";
+import { workbenchRefusals } from "@convex/domain/workbenchRefusals";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     requireDossierAuthority,
@@ -1977,13 +1978,18 @@ export const inspectPreparedNeed = internalQuery({
             args.expectedGeneration,
         );
         if (run._id !== request.runId) throw executionError("stale_execution");
-        const result = await readPreparedNeed(ctx, run, request.input.needId);
-        if (result.kind === "unavailable") return result;
+        const result = await readPreparedNeed(
+            ctx,
+            run,
+            request.input.needId,
+            request.input.continuation,
+        );
+        if (result.kind !== "available") return result;
         if (
             result.pin.preparationId !== request.pin.preparationId ||
             result.pin.hash !== request.pin.hash
         )
-            return sourcesRefusals.unavailable(
+            return workbenchRefusals.unavailable(
                 "prepared_material_version_conflict",
             );
         return { kind: "available" as const, value: result.value };
