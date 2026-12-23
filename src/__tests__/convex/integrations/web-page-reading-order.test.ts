@@ -554,6 +554,33 @@ test.each([
     expect(exa).not.toHaveBeenCalled();
 });
 
+/** An article whose only paragraph is followed by the publisher's end mark. */
+const ornamentedPage = `<!doctype html><html><head><meta property="og:type" content="article"><meta property="article:published_time" content="${publishedDate}"></head><body><article><h1>Issuer page</h1><p>${cutTail}.” ♦</p></article></body></html>`;
+
+test.each([
+    ["framing", "analyst"],
+    ["Sources", "search"],
+] as const)("%s records an article closed by an ornament as complete without a second reader", async (workflow, entry) => {
+    const f = await arrival(workflow, entry);
+    simulatePublisher(
+        () =>
+            new Response(ornamentedPage, {
+                headers: { "content-type": "text/html; charset=utf-8" },
+            }),
+    );
+    const exa = vi.fn(async () => {
+        throw new Error("Exa must not be read");
+    });
+    vi.stubGlobal("fetch", exa);
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(published(result).representationCompleteness).toBe("complete");
+    expect(exa).not.toHaveBeenCalled();
+    expect(await committedText(f)).toContain(`${cutTail}.” ♦`);
+});
+
 test.each([
     {
         label: "the cut publisher text is longer",
