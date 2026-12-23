@@ -1,7 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import {
-    framingConditionalReferences,
+    framingCandidateReferences,
     framingPublicReferences,
 } from "@convex/domain/framingProvenance";
 import {
@@ -36,7 +36,7 @@ type Basis = NonNullable<Doc<"framingRevisions">["eventBasis"]>;
 export async function citedChronologyReadings(ctx: QueryCtx, basis: Basis) {
     return basis.kind === "public"
         ? framingPublicReferences(ctx, basis)
-        : framingConditionalReferences(ctx, basis);
+        : framingCandidateReferences(ctx, basis);
 }
 
 /** Projects only adopted, instruction-authorized search results and documentary readings. */
@@ -184,7 +184,6 @@ export async function readFramingChronology(
         searchResults,
         readings,
         cited,
-        basis.kind,
     );
     const unreadOrUndatedSearchResults =
         competingFacts?.searchResults.filter(

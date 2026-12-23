@@ -15,63 +15,6 @@ async function currentRevision(ctx: MutationCtx, runId: Id<"researchRuns">) {
     return revision;
 }
 
-test("a framing edit detaches only the changed question from a saved candidate", async () => {
-    try {
-        const { t, client, runId } = await seedWorkbench();
-        const scope = "Investigate the latest announcement.";
-        const questions = ["control", "switching"].map((id) => ({
-            id,
-            shortLabel: id,
-            text: `What determines ${id}?`,
-            rationale: "Identify buyer exposure.",
-        }));
-        const candidate = {
-            id: "launch",
-            label: "Product launch",
-            references: ["passage-a"],
-            questionIds: ["control", "switching"],
-        };
-        const basis = {
-            kind: "open" as const,
-            activityExcerpt: scope,
-            eventPhrase: "latest announcement",
-            candidates: [candidate],
-        };
-        const revision = await t.run(async (ctx) => {
-            const revision = await currentRevision(ctx, runId);
-            await ctx.db.patch(revision._id, {
-                content: { scope, questions },
-                eventBasis: basis,
-            });
-            return revision.revision;
-        });
-        await client.mutation(api.framing.save, {
-            runId,
-            expectedRevision: revision,
-            requestKey: "candidate-edit",
-            content: {
-                scope,
-                questions: questions.map((q) =>
-                    q.id === "control"
-                        ? { ...q, text: "Who approves the purchase?" }
-                        : q,
-                ),
-            },
-        });
-        const saved = await t.run(async (ctx) => {
-            const run = await ctx.db.get(runId);
-            assert(run?.currentFramingRevisionId);
-            return ctx.db.get(run.currentFramingRevisionId);
-        });
-        expect(saved?.eventBasis).toEqual({
-            ...basis,
-            candidates: [{ ...candidate, questionIds: ["switching"] }],
-        });
-    } finally {
-        vi.useRealTimers();
-    }
-});
-
 test("choosing an event versions the analyst decision and Change restores the other reading", async () => {
     try {
         const { t, client, runId } = await seedWorkbench();
@@ -86,17 +29,17 @@ test("choosing an event versions the analyst decision and Change restores the ot
                         shortLabel: id,
                         text: `Who controls ${id}?`,
                         rationale: "Assess control.",
+                        ...(id === "common" ? {} : { candidateIds: [id] }),
                     })),
                 },
                 eventBasis: {
-                    kind: "open",
+                    kind: "unresolved_event",
                     activityExcerpt: "Claims routing",
                     eventPhrase: "latest change",
                     candidates: ids.slice(1).map((id) => ({
                         id,
                         label: id,
                         references: [],
-                        questionIds: [id],
                     })),
                 },
             });
@@ -200,6 +143,16 @@ test("analyst edits preserve only unchanged question memberships and disregard s
             rationale: "Study control.",
         });
         const questions = ["edited", "unchanged", "common"].map(question);
+        const basis = {
+            kind: "unresolved_event" as const,
+            activityExcerpt: scope,
+            eventPhrase: "the change",
+            candidates: ["a", "b"].map((id) => ({
+                id,
+                label: id,
+                references: [],
+            })),
+        };
         const revision = await t.run(async (ctx) => {
             const draft = await currentRevision(ctx, runId);
             await ctx.db.patch(draft._id, {
@@ -211,16 +164,7 @@ test("analyst edits preserve only unchanged question memberships and disregard s
                             : { ...q, candidateIds: ["a", "b"] },
                     ),
                 },
-                eventBasis: {
-                    kind: "unresolved_event",
-                    activityExcerpt: scope,
-                    eventPhrase: "the change",
-                    candidates: ["a", "b"].map((id) => ({
-                        id,
-                        label: id,
-                        references: [],
-                    })),
-                },
+                eventBasis: basis,
             });
             return draft.revision;
         });
@@ -242,6 +186,7 @@ test("analyst edits preserve only unchanged question memberships and disregard s
             revision + 1,
         );
         const saved = await client.query(api.framing.get, { runId });
+        expect(saved?.eventBasis).toEqual(basis);
         expect(saved?.content.questions.map((q) => q.candidateIds)).toEqual([
             undefined,
             ["a", "b"],

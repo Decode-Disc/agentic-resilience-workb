@@ -530,30 +530,18 @@ test("live observation records a pre-turn admission refusal instead of waiting f
     );
 });
 
-function conditionalHandoff(secondText: string, needInformation?: string) {
+function fixedHandoff(needInformation = "Could insurers bypass review?") {
     const scope = "Claims coordination";
-    const hypothesis = "The analyst means the October 15, 2026 announcement.";
     const questions = [
         { id: "q1", text: "Who controls review?" },
-        { id: "q2", text: secondText },
+        { id: "q2", text: "Could insurers bypass review?" },
     ];
     return {
-        hypothesis,
         framing: {
             _id: "framing-1",
             origin: "workbench",
             content: { scope, questions },
-            eventBasis: {
-                kind: "open",
-                activityExcerpt: scope,
-                conditions: [
-                    {
-                        questionId: "q2",
-                        hypothesis,
-                        basis: { kind: "public", references: ["passage-a"] },
-                    },
-                ],
-            },
+            eventBasis: { kind: "none" },
         },
         needs: [
             {
@@ -573,8 +561,7 @@ function conditionalHandoff(secondText: string, needInformation?: string) {
             {
                 id: "question:q2",
                 version: 1,
-                information:
-                    needInformation ?? `If ${hypothesis}, ${secondText}`,
+                information: needInformation,
                 questionIds: ["q2"],
                 commonContext: false,
             },
@@ -582,10 +569,8 @@ function conditionalHandoff(secondText: string, needInformation?: string) {
     };
 }
 
-test("a conditional Start handoff is recorded and the scenario continues", async () => {
-    const { framing, needs, hypothesis } = conditionalHandoff(
-        "Could insurers bypass review?",
-    );
+test("a Start handoff is recorded and the scenario continues", async () => {
+    const { framing, needs } = fixedHandoff();
     const f = await observe({
         completeAt: 1_000,
         expiresAt: 60_000,
@@ -600,37 +585,11 @@ test("a conditional Start handoff is recorded and the scenario continues", async
         saved.needs.find((need: { questionIds: string[] }) =>
             need.questionIds.includes("q2"),
         )?.information,
-    ).toBe(`If ${hypothesis}, Could insurers bypass review?`);
+    ).toBe("Could insurers bypass review?");
 });
 
-// This guards the legacy no-double-prefix rule. The parent runner already
-// matched prefixed text, so it is not evidence for the conditional fix.
-test("a historical prefixed condition is recorded without a second prefix", async () => {
-    const hypothesis = "The analyst means the October 15, 2026 announcement.";
-    const prefixed = `If ${hypothesis}, Could insurers bypass review?`;
-    const { framing, needs } = conditionalHandoff(prefixed, prefixed);
-    const f = await observe({
-        completeAt: 1_000,
-        expiresAt: 60_000,
-        handoff: { framing, needs },
-    });
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(await f.outcome).toBeNull();
-    const saved = JSON.parse(
-        readFileSync(join(f.root, "claims/actual-start-handoff.json"), "utf8"),
-    );
-    const information = saved.needs.find((need: { questionIds: string[] }) =>
-        need.questionIds.includes("q2"),
-    )?.information;
-    expect(information).toBe(prefixed);
-    expect(information.split(`If ${hypothesis},`).length - 1).toBe(1);
-});
-
-test("the runner rejects a Start handoff need that does not match the fixed condition", async () => {
-    const { framing, needs } = conditionalHandoff(
-        "Could insurers bypass review?",
-        "Who controls review?",
-    );
+test("the runner rejects a Start handoff need that does not match the fixed question", async () => {
+    const { framing, needs } = fixedHandoff("Who controls review?");
     const f = await observe({
         completeAt: 1_000,
         expiresAt: 60_000,

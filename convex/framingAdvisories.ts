@@ -23,9 +23,7 @@ export const competingSearchResultAdvisory = internalQuery({
         if (
             !request?.missionId ||
             request.input.kind !== "adjust_framing" ||
-            (basis.kind !== "open" &&
-                basis.kind !== "unresolved_event" &&
-                basis.kind !== "public")
+            (basis.kind !== "unresolved_event" && basis.kind !== "public")
         )
             return null;
         const missionId = request.missionId;
@@ -40,7 +38,6 @@ export const competingSearchResultAdvisory = internalQuery({
             "read_in_context",
             "adjust_framing",
         ] as const) {
-            if (kind === "read_in_context" && basis.kind === "open") continue;
             const rows = ctx.db
                 .query("agentOperationRequests")
                 .withIndex("by_advisory_evidence", (q) => {
@@ -85,7 +82,6 @@ export const competingSearchResultAdvisory = internalQuery({
             searchResults,
             readings,
             await citedChronologyReadings(ctx, basis),
-            basis.kind,
         );
         if (!facts) return null;
         const factsJson = JSON.stringify(facts);

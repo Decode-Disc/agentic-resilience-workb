@@ -478,10 +478,6 @@
 .framingQuestionLabel {
     @apply font-mono text-[12px] leading-[21px] text-muted-foreground;
 }
-.framingQuestions > li > span:last-child > .framingQuestionCondition {
-    font-size: var(--condition-font-size);
-    line-height: var(--condition-line-height);
-}
 .framingVersions {
     @apply m-[0] mt-[4px] p-[0] list-none flex flex-col gap-[8px];
 }

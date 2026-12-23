@@ -28,7 +28,6 @@ import {
     SKILL_READ,
     TRANSMIT_SOURCE_REQUEST,
 } from "@convex/execution/operationNames";
-import { operationResultValidator } from "@convex/execution/operationResults";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
 import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
@@ -41,11 +40,7 @@ import { convexToZod } from "convex-helpers/server/zod4";
 import { agentName, phaseName } from "./agentIdentities";
 import { diagnosticForDocumentary } from "./documentaryRefusals";
 import { readFramingChronology } from "./framingChronology";
-import {
-    framingWriteReceipt,
-    framingWriteState,
-    hasFramingProgram,
-} from "./framingContracts";
+import { framingWriteState, hasFramingProgram } from "./framingContracts";
 import { framingModelInputs } from "./framingModelSchema";
 import { readResearchState } from "./researchState";
 import { acquireDocumentOperation } from "./savedMaterialAgentOperations";
@@ -74,7 +69,7 @@ import {
 import { prepareResponseReviewDraft } from "./workbenchResponseControlContracts";
 
 const framingProposalInstruction = `Before research starts, propose one relevant activity or workflow and a useful research program through ${ADJUST_FRAMING}. Company knowledge before acquisition is tentative, never established evidence.`;
-const framingPublicContextInstruction = `If a recent public event could change the scope, use ${SEARCH_PUBLIC_CONTEXT} to check dated documents during framing. Declare eventBasis for any new or changed scope. For public provenance, copy the lookup requestId and indexes of the applicable readings. Distinguish the earliest reported event date from the publication date. When the event remains ambiguous, use open. The ${agentName("workbench")} supplies a provisional program independent of the event or preserves the existing program. Describe the saved program and ask one focused question. You may name a possible event in the question. Reserve economic judgment for research.`;
+const framingPublicContextInstruction = `If a recent public event could change the scope, use ${SEARCH_PUBLIC_CONTEXT} to check dated documents during framing. Declare eventBasis for any new or changed scope. For public provenance, copy the lookup requestId and indexes of the applicable readings. Distinguish the earliest reported event date from the publication date. When the event remains ambiguous, use unresolved_event. The ${agentName("workbench")} supplies a provisional program independent of the event or preserves the existing program. Describe the saved program and ask one focused question. You may name a possible event in the question. Reserve economic judgment for research.`;
 const framingClarificationInstruction =
     "If missing context could materially change scope, explain the ambiguity and offer a proposed scope. Never require the analyst to write the research program. Keep a usable system proposal available.";
 const approvalGuidance = `Use ${REQUEST_APPROVAL} when the person asks to pause, resume, continue preparation or use what's prepared, or asks for help with a pending decision. Never claim an action happened before its result confirms it. Report the current research status only from the supplied research state, never from a request you made or its expected effect.`;
@@ -586,18 +581,8 @@ const phaseInstructions = new Set<string>([
     sourceRequestGuidance,
 ]);
 
-const framingContractCorrections = [
-    "The initial reply requires a saved program with a nonblank scope and framed questions. If an event remains unresolved, save an open provisional program before clarifying it. Preserve explicit analyst instructions and edits.",
-    "An activityExcerpt must be copied verbatim from the active analyst request and appear verbatim in content.scope. On an initial open write, supply that verbatim activityExcerpt rather than omitting the anchor. Use the refusal's field and expected correction; do not replace the analyst's words with a paraphrase when satisfying that anchor.",
-    "A conditional question distinguishes a possible event or interpretation of the request from the economic effect to investigate. Do not make the hypothesized condition the answer to the question itself. Use an analyst basis only for an event explicitly named in that verbatim excerpt, never for an event found only in search results. A condition hypothesis citing displayed passage references may state only actors, dates and mechanisms present in those adopted passages. Keep questions common to all plausible events unconditional; attach conditions only to event-specific inquiries. An authentic passage identifier proves provenance, not relevance.",
-    "Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search results show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.",
-    "Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.",
-] as const;
-
 const unconditionalStartAuthority =
     "Only the analyst can click Start research.";
-const unconditionalStartDecision =
-    " Start research requires the analyst's explicit decision.";
 
 /** Fails loudly if a retained sentence moves, so the derived instruction never silently keeps it. */
 function replaceRetained(text: string, retained: string, next: string) {
@@ -605,17 +590,6 @@ function replaceRetained(text: string, retained: string, next: string) {
         throw new Error(`Retained instruction missing: ${retained}`);
     return text.replace(retained, next);
 }
-
-const framingAttributionMethod = [
-    "On every open write, classify every question in content.questions exactly once: event-independent questions in commonQuestionIds, and event-conditional questions in one conditions group carrying questionIds, a hypothesis and a public basis of displayed passage references. Use conditions: [] only when every question is common.",
-    "Keep content.questions[].text as clean prose. Never write an If clause into a question and never assume the unresolved event in a common question or rationale; the condition stays structured in eventBasis.conditions and is passed to preparation separately.",
-    "Never use a top-level analyst basis for a generic phrase such as 'the latest announcement' when the analyst did not name an event. Use analyst only when the analyst names one event, with their exact words and explicit uncertainty. An unnamed or competing event stays open: declare the common questions, use conditions: [] when no passage is adopted, and ask one focused clarification.",
-    "An adopted undated passage can support a conditional open inquiry; a top-level public event basis still requires dated support. On an unchanged established scope, omitting activityExcerpt carries the saved anchor forward.",
-    "On an established write, declare the basis explicitly: none for ordinary framing, or a full open partition. Omitting it only repeats an unchanged open program and is refused otherwise.",
-];
-
-const uncertaintyMethod =
-    "Quote the unresolved eventPhrase. List plausible named candidate events with displayed public passage references. Assign every question once to commonQuestionIds or one candidate. Name its event within each candidate question. Explain what its answer would distinguish in the rationale. Ask one focused clarification.";
 
 const postLaunchWorkbenchInstructions = [
     "After launch, explain the actual persisted work, not anticipated outcomes.",
@@ -653,30 +627,15 @@ const workbenchInstructions = replaceRetained(
     "",
 );
 
-function framingMethodText(): string {
-    const retained = replaceRetained(
-        replaceRetained(
-            replaceRetained(
-                [
-                    "Consult workbench-framing for the documentary method. Interpret each analyst message as of receivedAt and follow domain.coverageGuidance. The current reply's citation contract is in domain.framingCitationPolicy. Start research requires the analyst's explicit decision.",
-                    ...framingContractCorrections,
-                    ...framingAttributionMethod,
-                ].join("\n"),
-                unconditionalStartDecision,
-                "",
-            ),
-            framingAttributionMethod.join("\n"),
-            uncertaintyMethod,
-        ),
-        framingContractCorrections[2],
-        "Keep evidence for each candidate event separate from the analyst's intent.",
-    );
-    return replaceRetained(
-        retained,
-        uncertaintyMethod,
-        framingEventBasisDiagnostic,
-    );
-}
+const framingMethodText = [
+    "Consult workbench-framing for the documentary method. Interpret each analyst message as of receivedAt and follow domain.coverageGuidance. The current reply's citation contract is in domain.framingCitationPolicy.",
+    "The initial reply requires a saved program with a nonblank scope and framed questions. If an event remains unresolved, save a provisional program under unresolved_event before clarifying it. Preserve explicit analyst instructions and edits.",
+    "An activityExcerpt must be copied verbatim from the active analyst request and appear verbatim in content.scope. On an initial unresolved_event write, supply that verbatim activityExcerpt rather than omitting the anchor. Use the refusal's field and expected correction; do not replace the analyst's words with a paraphrase when satisfying that anchor.",
+    "Keep evidence for each candidate event separate from the analyst's intent.",
+    "Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search results show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.",
+    "Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.",
+    framingEventBasisDiagnostic,
+].join("\n");
 
 function workbenchMethod(
     run: Doc<"researchRuns">,
@@ -705,7 +664,7 @@ function workbenchMethod(
             suppliedDocumentGuidance,
             savedMaterialGuidance,
             conversationHistoryGuidance,
-            framingMethodText(),
+            framingMethodText,
         ]
             .filter(Boolean)
             .join("\n");
@@ -831,10 +790,7 @@ export const workbenchDefinition: AgentDefinition & {
     operations: {
         ...directedWorkbenchOperations,
         [ACQUIRE_DOCUMENT]: acquireDocumentOperation,
-        [ADJUST_FRAMING]: {
-            ...adjustFramingWithReceipt,
-            resultValidator: operationResultValidator(framingWriteReceipt),
-        },
+        [ADJUST_FRAMING]: adjustFramingWithReceipt,
     },
     instructions: workbenchInstructions,
     method: workbenchMethod,

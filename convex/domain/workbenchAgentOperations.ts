@@ -42,14 +42,13 @@ import {
     FRAMING_RECEIPT_OPERATION_VERSION,
     framingRevisionResult,
     framingWriteReceipt,
-    legacyFramingWriteReceipt,
 } from "./framingContracts";
 import {
     persistWorkbenchFraming,
     prepareWorkbenchFraming,
 } from "./framingCore";
 import {
-    framingConditionalReferences,
+    framingCandidateReferences,
     framingPublicReferences,
 } from "./framingProvenance";
 import { savedMaterialOperations } from "./savedMaterialAgentOperations";
@@ -469,7 +468,7 @@ export const adjustFramingWithReceipt: NamedAgentOperation<
 > = defineOperation(ADJUST_FRAMING, {
     ...nativeAdjustFraming,
     version: FRAMING_RECEIPT_OPERATION_VERSION,
-    resultValidator: operationResultValidator(legacyFramingWriteReceipt),
+    resultValidator: operationResultValidator(framingWriteReceipt),
     description:
         "Save the proposed activity and framed questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
 });
@@ -626,28 +625,27 @@ export async function framingTurnReceipt(
         throw executionError("framing_receipt_unavailable");
     const current = revision._id === run.currentFramingRevisionId;
     const { event } = saved.publicCitations;
-    const groups =
+    const candidateReferences = new Set(
         "candidates" in saved.publicCitations
-            ? saved.publicCitations.candidates
-            : saved.publicCitations.conditions;
-    const conditionReferences = new Set(
-        groups.flatMap(({ references }) => references),
+            ? saved.publicCitations.candidates.flatMap(
+                  ({ references }) => references,
+              )
+            : [],
     );
-    const hasPublicCitations = event.length > 0 || conditionReferences.size > 0;
+    const hasPublicCitations = event.length > 0 || candidateReferences.size > 0;
     const basis = revision.eventBasis;
     const citationsUnavailable =
         basis?.kind === "public"
             ? (await framingPublicReferences(ctx, basis)).length < event.length
             : isUnresolvedEvent(basis) &&
-              conditionReferences.size > 0 &&
-              (await framingConditionalReferences(ctx, basis)).length <
-                  conditionReferences.size;
+              candidateReferences.size > 0 &&
+              (await framingCandidateReferences(ctx, basis)).length <
+                  candidateReferences.size;
     const confirmation = [
         failed
             ? "The latest proposed framing change was not saved. An earlier change was saved."
             : "Framing saved.",
-        ...(saved.eventBasis === "open" ||
-        saved.eventBasis === "unresolved_event"
+        ...(saved.eventBasis === "unresolved_event"
             ? [
                   current
                       ? "The event remains open."
@@ -659,12 +657,8 @@ export async function framingTurnReceipt(
                   ...(event.length
                       ? ["Public citation recorded for the event."]
                       : []),
-                  ...(conditionReferences.size
-                      ? [
-                            "candidates" in saved.publicCitations
-                                ? "Public citation recorded for candidate events."
-                                : "Public citation recorded for conditional questions.",
-                        ]
+                  ...(candidateReferences.size
+                      ? ["Public citation recorded for candidate events."]
                       : []),
                   ...(citationsUnavailable
                       ? ["Some recorded passages are currently unavailable."]

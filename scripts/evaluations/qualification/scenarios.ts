@@ -15,10 +15,6 @@ import {
 import { api, internal } from "../../../convex/_generated/api.js";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import {
-    formatConditionalQuestion,
-    framingQuestionCondition,
-} from "../../../convex/domain/framingCondition.ts";
-import {
     type ConfigurableCampaignManifest,
     campaignConfiguration,
     type QualificationScenario,
@@ -1425,23 +1421,12 @@ export async function runCampaignScenarios(
                                     );
                                 for (const question of fixed.content
                                     .questions) {
-                                    // Sources renders the fixed revision's
-                                    // condition; compare against that same rule.
-                                    const condition: string | undefined =
-                                        framingQuestionCondition(
-                                            fixed.eventBasis,
-                                            question.id,
-                                        )?.hypothesis;
                                     if (
                                         sources.needs.find((need) =>
                                             need.questionIds.includes(
                                                 question.id,
                                             ),
-                                        )?.information !==
-                                        formatConditionalQuestion(
-                                            question.text,
-                                            condition,
-                                        )
+                                        )?.information !== question.text
                                     )
                                         throw new QualificationFailure(
                                             "start_handoff_mismatch",

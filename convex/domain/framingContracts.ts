@@ -5,11 +5,6 @@ const analystEvent = v.object({
     kind: v.literal("analyst"),
     excerpt: v.string(),
 });
-const openFramingActivity = v.object({
-    kind: v.literal("open"),
-    activityExcerpt: v.optional(v.string()),
-});
-
 export const framingCitationPolicy = v.object({
     revision: v.number(),
     requireContextRead: v.boolean(),
@@ -19,7 +14,7 @@ export const DEFAULT_FRAMING_CITATION_POLICY = {
     requireContextRead: false,
 } as const;
 
-/** Adopted displayed passages cited by a public basis; the only v14 condition basis. */
+/** Adopted displayed passages cited by a public basis or a candidate event. */
 const adoptedDocumentaryBasis = v.object({
     kind: v.literal("public"),
     references: v.array(v.string()),
@@ -27,69 +22,6 @@ const adoptedDocumentaryBasis = v.object({
 const documentaryPublicEvent = adoptedDocumentaryBasis.extend({
     label: v.string(),
 });
-/** One condition shared by one or more questions of an open v14 program. */
-const attributedOpenCondition = v.object({
-    questionIds: v.array(v.string()),
-    hypothesis: v.string(),
-    basis: adoptedDocumentaryBasis,
-});
-/**
- * v14 open input: every question is classified once as common or conditional.
- * `commonQuestionIds` and grouped conditions are request-only; the write
- * boundary unfolds them into per-question stored conditions.
- */
-export const attributedOpenEventInput = openFramingActivity.extend({
-    commonQuestionIds: v.optional(v.array(v.string())),
-    conditions: v.optional(v.array(attributedOpenCondition)),
-});
-/**
- * True when an open request supplies no partition field. Such a payload can
- * only repeat an unchanged saved open program; it never classifies questions.
- */
-export function isMinimalAttributedOpenInput(
-    basis: Infer<typeof attributedOpenEventInput>,
-): boolean {
-    return (
-        basis.activityExcerpt === undefined &&
-        !("candidates" in basis) &&
-        !("eventPhrase" in basis) &&
-        basis.conditions === undefined &&
-        basis.commonQuestionIds === undefined
-    );
-}
-/** v10-v13 per-question conditions: an analyst excerpt or adopted references. */
-export const supportedProvisionalOpenEvent = openFramingActivity.extend({
-    conditions: v.optional(
-        v.array(
-            v.object({
-                questionId: v.string(),
-                hypothesis: v.string(),
-                basis: v.union(analystEvent, adoptedDocumentaryBasis),
-            }),
-        ),
-    ),
-});
-export const uncertainOpenInput = openFramingActivity.extend({
-    eventPhrase: v.string(),
-    commonQuestionIds: v.array(v.string()),
-    candidates: v.array(
-        v.object({
-            id: v.string(),
-            label: v.string(),
-            basis: adoptedDocumentaryBasis,
-            questionIds: v.array(v.string()),
-        }),
-    ),
-});
-/** Request union: every accepted historical input shape plus the v14 grouped contract. */
-export const framingEventBasisInput = v.union(
-    uncertainOpenInput,
-    noEvent,
-    attributedOpenEventInput,
-    supportedProvisionalOpenEvent,
-    analystEvent,
-    documentaryPublicEvent,
-);
 export const unresolvedEventInput = v.object({
     kind: v.literal("unresolved_event"),
     activityExcerpt: v.optional(v.string()),
@@ -102,7 +34,7 @@ export const unresolvedEventInput = v.object({
         }),
     ),
 });
-export const unresolvedBasisInput = v.union(
+export const framingEventBasisInput = v.union(
     noEvent,
     analystEvent,
     documentaryPublicEvent,
@@ -121,24 +53,10 @@ const unresolvedEvent = v.object({
         }),
     ),
 });
-const uncertainOpenEvent = openFramingActivity.extend({
-    activityExcerpt: v.string(),
-    eventPhrase: v.string(),
-    candidates: v.array(
-        v.object({
-            id: v.string(),
-            label: v.string(),
-            references: v.array(v.string()),
-            questionIds: v.array(v.string()),
-        }),
-    ),
-});
-/** Stored revision union: per-question conditions or named candidates; grouped v14 input is never persisted. */
+/** Stored revision union: an identified event, none, or an unresolved event with named candidates. */
 export const framingEventBasis = v.union(
     unresolvedEvent,
-    uncertainOpenEvent,
     noEvent,
-    supportedProvisionalOpenEvent,
     analystEvent.extend({
         messageId: v.id("agentMessageDeliveries"),
         clarifiedRevisionId: v.optional(v.id("framingRevisions")),
@@ -150,13 +68,13 @@ export const framingRevisionResult = v.object({
     revision: v.number(),
 });
 
-export const legacyFramingWriteReceipt = framingRevisionResult.extend({
+export const framingWriteReceipt = framingRevisionResult.extend({
     eventBasis: v.union(
-        v.literal("open"),
         v.literal("public"),
         v.literal("analyst"),
         v.literal("none"),
         v.literal("unspecified"),
+        v.literal("unresolved_event"),
     ),
     publicCitations: v.union(
         v.object({
@@ -170,6 +88,7 @@ export const legacyFramingWriteReceipt = framingRevisionResult.extend({
         }),
         v.object({
             event: v.array(v.string()),
+            // Always empty: the shape every receipt without candidates carries.
             conditions: v.array(
                 v.object({
                     questionId: v.string(),
@@ -180,31 +99,17 @@ export const legacyFramingWriteReceipt = framingRevisionResult.extend({
     ),
 });
 
-export const framingWriteReceipt = v.object({
-    ...legacyFramingWriteReceipt.fields,
-    eventBasis: v.union(
-        ...legacyFramingWriteReceipt.fields.eventBasis.members,
-        v.literal("unresolved_event"),
-    ),
-});
 export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
 
-const legacyFramingQuestionValidator = v.object({
+const framingQuestionValidator = v.object({
     id: v.string(),
     text: v.string(),
     rationale: v.string(),
     shortLabel: v.string(),
-});
-export const legacyFramingContentValidator = v.object({
-    scope: v.string(),
-    questions: v.array(legacyFramingQuestionValidator),
-});
-
-const framingQuestionValidator = legacyFramingQuestionValidator.extend({
     candidateIds: v.optional(v.array(v.string())),
 });
 export const framingContentValidator = v.object({
-    ...legacyFramingContentValidator.fields,
+    scope: v.string(),
     questions: v.array(framingQuestionValidator),
 });
 

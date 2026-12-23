@@ -7,7 +7,6 @@ import { seedWorkbench } from "@/__tests__/setup/workbench";
 restoreTestGlobalsAfterEach();
 
 const scope = "Claims coordination after the October 2026 acquisition.";
-const hypothesis = "The analyst means the October 15, 2026 announcement.";
 const questions = [
     {
         id: "q1",
@@ -26,7 +25,7 @@ const questions = [
 const q1 = questions[0]!;
 const q2 = questions[1]!;
 
-async function brief(secondText: string) {
+test("the documentary brief carries each framed question once, labelling only candidate-specific ones", async () => {
     const { t, runId } = await seedWorkbench(
         false,
         undefined,
@@ -35,7 +34,7 @@ async function brief(secondText: string) {
         undefined,
         14,
     );
-    return t.run(async (ctx) => {
+    const { researchAngle } = await t.run(async (ctx) => {
         const run = await ctx.db.get(runId);
         assert(run?.currentFramingRevisionId);
         const revision = await ctx.db.get(run.currentFramingRevisionId);
@@ -43,16 +42,17 @@ async function brief(secondText: string) {
         await ctx.db.patch(revision._id, {
             content: {
                 scope,
-                questions: [q1, { ...q2, text: secondText }],
+                questions: [q1, { ...q2, candidateIds: ["acquisition"] }],
             },
             eventBasis: {
-                kind: "open",
+                kind: "unresolved_event",
                 activityExcerpt: scope,
-                conditions: [
+                eventPhrase: "the news",
+                candidates: [
                     {
-                        questionId: "q2",
-                        hypothesis,
-                        basis: { kind: "public", references: ["passage-a"] },
+                        id: "acquisition",
+                        label: "the acquisition",
+                        references: ["passage-a"],
                     },
                 ],
             },
@@ -65,26 +65,12 @@ async function brief(secondText: string) {
         assert(updated);
         return readResearchContext(ctx, updated);
     });
-}
-
-test("the documentary brief renders a structured condition once", async () => {
-    const { researchAngle } = await brief("Could insurers bypass review?");
     assert(researchAngle);
-    expect(researchAngle).toContain("Framed questions:");
-    expect(researchAngle).toContain("Who controls coordination?");
-    expect(researchAngle).toContain(
-        `If ${hypothesis}, Could insurers bypass review?`,
-    );
-    expect(researchAngle.split(`If ${hypothesis},`).length - 1).toBe(1);
-});
-
-test("the documentary brief keeps a historical prefixed question unchanged", async () => {
-    const prefixed = `If ${hypothesis}, Could insurers bypass review?`;
-    const { researchAngle } = await brief(prefixed);
-    assert(researchAngle);
-    expect(researchAngle).toContain(prefixed);
-    expect(researchAngle.split(`If ${hypothesis},`).length - 1).toBe(1);
-    expect(researchAngle).not.toContain(`If ${hypothesis}, If ${hypothesis}`);
+    const lines = researchAngle.split("\n");
+    expect(lines.slice(lines.indexOf("Framed questions:") + 1)).toEqual([
+        q1.text,
+        `Only for the acquisition: ${q2.text}`,
+    ]);
 });
 
 test.each([
@@ -111,14 +97,13 @@ test.each([
     expect(
         uncertaintySentence(
             {
-                kind: "open",
+                kind: "unresolved_event",
                 activityExcerpt: scope,
                 eventPhrase: "the news",
                 candidates: labels.map((label) => ({
                     id: label,
                     label,
                     references: [],
-                    questionIds: [],
                 })),
             },
             "analyst",

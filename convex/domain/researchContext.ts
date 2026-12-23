@@ -3,8 +3,6 @@ import type { QueryCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
 import {
     candidateQuestionLabel,
-    formatConditionalQuestion,
-    framingQuestionCondition,
     uncertaintySentence,
 } from "./framingCondition";
 
@@ -31,11 +29,7 @@ export async function readResearchContext(
             basis?.kind === "unresolved_event"
                 ? candidateQuestionLabel(basis, question)
                 : undefined;
-        if (label) return `${label}: ${question.text}`;
-        return formatConditionalQuestion(
-            question.text,
-            framingQuestionCondition(basis, question.id)?.hypothesis,
-        );
+        return label ? `${label}: ${question.text}` : question.text;
     });
     const uncertainty = uncertaintySentence(framing.eventBasis, "agents");
     return {

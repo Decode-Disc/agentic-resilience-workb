@@ -76,9 +76,22 @@ test("competing evidence with conflicting dates supplies no ordering fact", () =
             [reading("other", "2024-01-01")],
             [conflict],
         ),
+    ).toBeNull();
+    expect(
+        competingSearchResultFacts(
+            [
+                {
+                    title: "Release",
+                    url: "https://example.org/release",
+                    publishedAt: "2024-01-01",
+                },
+            ],
+            [],
+            [conflict],
+        ),
     ).toMatchObject({
         candidateDates: [],
-        searchResults: [{ reason: "uncited" }],
+        searchResults: [{ reason: "unread" }],
     });
 });
 
@@ -114,11 +127,13 @@ test("a changed date on the same search result changes advice independently of a
 
 test("an unresolved event without any cited candidate does not turn previously read background into competing evidence", () => {
     const background = reading("background", "2026-01-01");
+    expect(competingSearchResultFacts([], [background], [])).toBeNull();
     expect(
-        competingSearchResultFacts([], [background], [], "unresolved_event"),
-    ).toBeNull();
-    expect(
-        competingSearchResultFacts([], [background], [], "open"),
+        competingSearchResultFacts(
+            [],
+            [background],
+            [reading("cited", "2025-01-01")],
+        ),
     ).toMatchObject({
         searchResults: [{ reason: "uncited" }],
     });

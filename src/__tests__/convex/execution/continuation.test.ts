@@ -740,10 +740,9 @@ test.each([
     ).toEqual([]);
 });
 
-test("saved-material inspection receives the fixed framing condition", async () => {
+test("saved-material inspection receives the fixed framed questions", async () => {
     const { t, args } = await seedInspectedEvidence();
     await installModel(t, nativePiFixtureRoute, "saved_material_inspection");
-    const hypothesis = "The analyst means the October 2026 announcement.";
     const scope = "Claims coordination after the October 2026 acquisition.";
     await t.run(async (ctx) => {
         const framingId = await ctx.db.insert("framingRevisions", {
@@ -763,22 +762,24 @@ test("saved-material inspection receives the fixed framing condition", async () 
                         shortLabel: "Bypass",
                         text: "Could insurers bypass review?",
                         rationale: "Test substitution.",
+                        candidateIds: ["acquisition"],
                     },
                 ],
             },
             eventBasis: {
-                kind: "open",
+                kind: "unresolved_event",
                 activityExcerpt: scope,
-                conditions: [
+                eventPhrase: "the news",
+                candidates: [
                     {
-                        questionId: "q2",
-                        hypothesis,
-                        basis: { kind: "public", references: ["passage-a"] },
+                        id: "acquisition",
+                        label: "the acquisition",
+                        references: ["passage-a"],
                     },
                 ],
             },
-            contentHash: "framed-condition",
-            requestKey: "framed-condition",
+            contentHash: "framed-questions",
+            requestKey: "framed-questions",
             origin: "analyst",
             createdAt: Date.now(),
         });
@@ -803,14 +804,10 @@ test("saved-material inspection receives the fixed framing condition", async () 
     });
     if (invocation.kind !== "ready") throw new Error("Expected invocation");
     const input = JSON.parse(invocation.inputJson);
-    expect(input.domain.humanInstructions.researchAngle).toContain(
-        `If ${hypothesis}, Could insurers bypass review?`,
-    );
-    expect(input.domain.humanInstructions.researchAngle).toContain(
+    const lines: string[] =
+        input.domain.humanInstructions.researchAngle.split("\n");
+    expect(lines.slice(lines.indexOf("Framed questions:") + 1)).toEqual([
         "Who controls coordination?",
-    );
-    expect(
-        input.domain.humanInstructions.researchAngle.split(`If ${hypothesis},`)
-            .length - 1,
-    ).toBe(1);
+        "Only for the acquisition: Could insurers bypass review?",
+    ]);
 });

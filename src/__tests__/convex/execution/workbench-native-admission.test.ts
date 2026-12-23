@@ -9,6 +9,7 @@ import { assert, expect, test, vi } from "vitest";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
+    nativeToolReply,
 } from "@/__tests__/setup/pi-native";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
@@ -366,4 +367,55 @@ test("unchanged native preparation cannot reschedule indefinitely without an adm
     expect(
         await t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);
+}, 30000);
+
+test("a retired open event basis is refused by argument validation with field feedback and saves nothing", async () => {
+    const requests: string[] = [];
+    vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+            requests.push(String(init.body));
+            if (requests.length === 1)
+                return nativeToolReply("adjust_framing", {
+                    eventBasis: {
+                        kind: "open",
+                        eventPhrase: "the latest announcement",
+                        commonQuestionIds: ["control"],
+                        candidates: [],
+                    },
+                    content: {
+                        scope: "Claims coordination",
+                        questions: [
+                            {
+                                id: "control",
+                                shortLabel: "Control",
+                                text: "Who controls this workflow?",
+                                rationale: "Inspect rule-setting authority.",
+                            },
+                        ],
+                    },
+                });
+            return nativeTextReply("The saved program is unchanged.");
+        }),
+    );
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    const [operation] = await t.run((ctx) =>
+        ctx.db.query("agentOperationRequests").collect(),
+    );
+    assert(operation?.input.kind === "invalid");
+    expect(operation.outcome?.kind).toBe("refused");
+    expect(operation.input.issues).toContainEqual({
+        path: "eventBasis.kind",
+        expected: "none | analyst | public | unresolved_event",
+    });
+    expect(requests[1]).toContain("eventBasis");
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 1,
+        content: { scope: "", questions: [] },
+    });
 }, 30000);
