@@ -21,6 +21,7 @@ import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
+    longestDocumentaryControl,
 } from "@convex/domain/documentaryUsePolicy";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
 import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
@@ -473,21 +474,24 @@ export const reserve = internalMutation({
                     : undefined,
             );
             const placeholderId = "x".repeat(64);
+            const record = {
+                runId: run._id,
+                corpusRevisionId: preparation.corpusRevisionId,
+                sourceId: input.sourceId,
+                executionMode: "showcase" as const,
+                fixtureId: "sources-simulation",
+                fixtureVersion: "1",
+                adapterVersion: "one-shot-v1",
+                inputHash: placeholderId,
+                providerCallId: placeholderId,
+                createdAt: Date.now(),
+            };
             assertAiTaskResultFitsDocumentLimit(
                 {
-                    runId: run._id,
-                    corpusRevisionId: preparation.corpusRevisionId,
-                    sourceId: input.sourceId,
+                    ...record,
                     sourceCaptureId: capture._id,
                     taskType: "documentary_qualification",
-                    executionMode: "showcase",
-                    fixtureId: "sources-simulation",
-                    fixtureVersion: "1",
                     schemaVersion: "documentary-qualification-v1",
-                    adapterVersion: "one-shot-v1",
-                    inputHash: placeholderId,
-                    providerCallId: placeholderId,
-                    createdAt: Date.now(),
                     output: {
                         kind: "documentary_qualification",
                         preparationId: preparation._id,
@@ -505,6 +509,44 @@ export const reserve = internalMutation({
                     },
                 },
                 "sources_result_capacity",
+            );
+            // The examination is paid before its control and receipt exist: refuse here what could not retain them.
+            const control = longestDocumentaryControl(contributions);
+            assertAiTaskResultFitsDocumentLimit(
+                {
+                    ...record,
+                    taskType: "documentary_control",
+                    schemaVersion: "documentary-control-v3",
+                    output: {
+                        kind: "documentary_control",
+                        preparationId: preparation._id,
+                        evidence: contributions.flatMap((c) => c.evidence),
+                        inputHash: placeholderId,
+                        examination: {
+                            state: "examined",
+                            contractVersion: 3,
+                            control,
+                        },
+                    },
+                },
+                "sources_result_capacity",
+            );
+            boundedControlReceipt(
+                placeholderId as Id<"aiTaskResults">,
+                placeholderId as Id<"agentExecutionEvents">,
+                0,
+                // Sized on the longest use values: controlled uses would shorten an unsupported finding to `blocked`.
+                contributions.map(({ id, version, needIds }) => ({
+                    id,
+                    version,
+                    permittedUse: "attributed_argument_only",
+                    needs: Object.fromEntries(
+                        needIds.map((need) => [
+                            need,
+                            "attributed_argument_only",
+                        ]),
+                    ),
+                })),
             );
             proposedQualification = {
                 input: materialized,
@@ -709,6 +751,43 @@ export const assertActive = internalQuery({
     },
 });
 
+/** The model-visible control receipt; refused when one operation result cannot hold it. */
+function boundedControlReceipt(
+    taskId: Id<"aiTaskResults">,
+    reference: Id<"agentExecutionEvents">,
+    restrictionCount: number,
+    contributions: Array<
+        { id: string; version: number } & ReturnType<
+            typeof controlledDocumentaryUses
+        >
+    >,
+): import("convex/values").Infer<typeof documentarySubmissionValue> {
+    const needOrder = [
+        ...new Set(contributions.flatMap(({ needs }) => Object.keys(needs))),
+    ].sort();
+    const receipt = {
+        taskId,
+        controlVersion: 3 as const,
+        reference,
+        restrictionCount,
+        needOrder,
+        effectiveContributions: contributions.map(
+            ({ id, version, permittedUse, needs }) => ({
+                id,
+                version,
+                permittedUse,
+                usesByNeed: needOrder.map((need) => needs[need] ?? null),
+            }),
+        ),
+    };
+    if (
+        new TextEncoder().encode(JSON.stringify(receipt)).length >
+        MAX_OPERATION_RESULT_BYTES
+    )
+        throw executionError("sources_result_capacity");
+    return receipt;
+}
+
 async function documentaryControlReceipt(
     ctx: QueryCtx,
     preparationId: Id<"sourceSelectionProposalRebuilds">,
@@ -762,30 +841,12 @@ async function documentaryControlReceipt(
             (qualification) => qualification.contributions,
         );
     }
-    const needOrder = [
-        ...new Set(contributions.flatMap(({ needs }) => Object.keys(needs))),
-    ].sort();
-    const receipt = {
+    return boundedControlReceipt(
         taskId,
-        controlVersion: 3 as const,
         reference,
-        restrictionCount: control.restrictions.length,
-        needOrder,
-        effectiveContributions: contributions.map(
-            ({ id, version, permittedUse, needs }) => ({
-                id,
-                version,
-                permittedUse,
-                usesByNeed: needOrder.map((need) => needs[need] ?? null),
-            }),
-        ),
-    };
-    if (
-        new TextEncoder().encode(JSON.stringify(receipt)).length >
-        MAX_OPERATION_RESULT_BYTES
-    )
-        throw executionError("sources_result_capacity");
-    return receipt;
+        control.restrictions.length,
+        contributions,
+    );
 }
 
 async function retainedControlTask(

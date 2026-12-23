@@ -1,3 +1,4 @@
+import { DOCUMENTARY_DIAGNOSTIC_MAX_CHARS } from "@convex/resourcePolicy";
 import type {
     DocumentaryContribution,
     DocumentaryControlV3,
@@ -328,4 +329,29 @@ export function controlledDocumentaryUse(
     return contribution.needIds.includes(needId)
         ? (uses.needs[needId] ?? "blocked")
         : "blocked";
+}
+
+/** The largest control the examiner's schema lets back for these contributions, for retention checks before it is paid. */
+export function longestDocumentaryControl(
+    contributions: DocumentaryContribution[],
+): DocumentaryControlV3 {
+    return {
+        findings: Object.fromEntries(
+            contributions.map((contribution) => [
+                contribution.id,
+                {
+                    conclusion: "documentary_conflict",
+                    permittedUse: "attributed_argument_only",
+                    needs: Object.fromEntries(
+                        contribution.needIds.map((need) => [
+                            need,
+                            "attributed_argument_only",
+                        ]),
+                    ),
+                    diagnostic: "x".repeat(DOCUMENTARY_DIAGNOSTIC_MAX_CHARS),
+                },
+            ]),
+        ),
+        restrictions: [],
+    };
 }

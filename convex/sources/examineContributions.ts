@@ -14,6 +14,7 @@ import type { operationOutcomeValidator } from "@convex/execution/executionProto
 import { operationSuccess } from "@convex/execution/operationResults";
 import { examineDocumentaryContributions } from "@convex/integrations/documentaryControl";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
+import { SOURCE_CONTEXT_MAX_PASSAGES } from "@convex/resourcePolicy";
 import { simulatedDocumentaryControl } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
@@ -81,49 +82,65 @@ export async function examineContributions(
                 captureId,
             },
         );
-        const batch = await ctx.runAction(
-            internal.sourceRetrievalActions.readApprovedMaterialForMission,
-            {
-                runId: preparation.runId,
-                expectedGeneration: args.expectedGeneration,
-                sourceId: capture.sourceId,
-                exactCapture: {
-                    preparationId: preparation._id,
-                    captureId,
-                    contentHash: capture.contentHash,
-                },
-                request: {
-                    kind: "contexts",
-                    passageOrders: [...references.keys()],
-                },
-            },
-        );
-        if (batch.status !== "ready" || batch.kind !== "contexts") {
-            if (batch.status === "unavailable")
-                return sourcesRefusals.has(batch.reason) ||
-                    documentaryRefusals.has(batch.reason) ||
-                    commonRefusals.has(batch.reason)
-                    ? { kind: "unavailable" as const, code: batch.reason }
-                    : documentaryRefusals.unavailable("capture_unavailable");
-            return sourcesRefusals.unavailable("documentary_quote_invalid");
-        }
-        for (const reference of references.values()) {
-            const reading = batch.contexts.find(
-                (r) => r.passage.order === reference.passageOrder,
+        const cited = [...references.values()];
+        // One capture's cumulative citations can exceed what a single verified reading request names.
+        for (
+            let start = 0;
+            start < cited.length;
+            start += SOURCE_CONTEXT_MAX_PASSAGES
+        ) {
+            const page = cited.slice(
+                start,
+                start + SOURCE_CONTEXT_MAX_PASSAGES,
             );
-            if (
-                reading?.captureId !== reference.captureId ||
-                !documentaryQuotationMatches(
-                    {
-                        ...reading.passage,
-                        contentHash: reading.contentHash,
+            const batch = await ctx.runAction(
+                internal.sourceRetrievalActions.readApprovedMaterialForMission,
+                {
+                    runId: preparation.runId,
+                    expectedGeneration: args.expectedGeneration,
+                    sourceId: capture.sourceId,
+                    exactCapture: {
+                        preparationId: preparation._id,
+                        captureId,
+                        contentHash: capture.contentHash,
                     },
-                    capture.contentHash,
-                    reference.quotation,
-                )
-            )
+                    request: {
+                        kind: "contexts",
+                        passageOrders: page.map((r) => r.passageOrder),
+                    },
+                },
+            );
+            if (batch.status !== "ready" || batch.kind !== "contexts") {
+                if (batch.status === "unavailable")
+                    return sourcesRefusals.has(batch.reason) ||
+                        documentaryRefusals.has(batch.reason) ||
+                        commonRefusals.has(batch.reason)
+                        ? { kind: "unavailable" as const, code: batch.reason }
+                        : documentaryRefusals.unavailable(
+                              "capture_unavailable",
+                          );
                 return sourcesRefusals.unavailable("documentary_quote_invalid");
-            evidence.push(reading);
+            }
+            for (const reference of page) {
+                const reading = batch.contexts.find(
+                    (r) => r.passage.order === reference.passageOrder,
+                );
+                if (
+                    reading?.captureId !== reference.captureId ||
+                    !documentaryQuotationMatches(
+                        {
+                            ...reading.passage,
+                            contentHash: reading.contentHash,
+                        },
+                        capture.contentHash,
+                        reference.quotation,
+                    )
+                )
+                    return sourcesRefusals.unavailable(
+                        "documentary_quote_invalid",
+                    );
+                evidence.push(reading);
+            }
         }
     }
     const examination = { contributions, evidence, needs: needContext };

@@ -62,7 +62,7 @@ export const sourcesRefusals = defineRefusalCatalog({
     qualification_invalid: {
         defaultKind: "refused",
         nature: "permanent",
-        diagnostic: `No qualification was adopted. Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} complete contributions with known need IDs, a statement, attribution, period, modality and 1–${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references. Use a declared kind value; modality describes how the statement is expressed, not its kind.`,
+        diagnostic: `No qualification was adopted. Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} complete contributions per submission (add others of the same document in another submission) with known need IDs, a statement, attribution, period, modality and 1–${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references. Use a declared kind value; modality describes how the statement is expressed, not its kind.`,
     },
     documentary_quote_invalid: {
         defaultKind: "refused",
@@ -103,11 +103,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "The selected document is not owned by this preparation, so it was not examined. Select a document from the current preparation observations.",
-    },
-    qualification_capacity: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic: `No qualification was adopted. Supply at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} complete contributions, each with at most ${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references, and retry.`,
     },
     documentary_control_unavailable: {
         defaultKind: "unavailable",

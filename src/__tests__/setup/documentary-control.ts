@@ -127,10 +127,78 @@ export async function fixture(
     );
     return { ...f, requestId };
 }
+/** One long document whose contributions reach the examiner over several submissions. */
+export async function longDocumentFixture(
+    contributions: number,
+    blockCharacters = 1000,
+) {
+    vi.useFakeTimers();
+    const f = await readyForDocumentaryControl(
+        await seedLargeDocumentarySubmission(contributions, blockCharacters),
+        1_048_576,
+    );
+    const submit = async (
+        changes: Infer<typeof qualificationSubmissionInput>["changes"],
+    ) => {
+        const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+        const expectedTaskId =
+            preparation?.sourcesMission?.qualifications[0] ?? null;
+        const { producer, ...input } = f.input;
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                cause: `long-document-${expectedTaskId}-${changes.length}`,
+                input: {
+                    ...input,
+                    ...(expectedTaskId ? {} : { producer }),
+                    expectedTaskId,
+                    changes,
+                },
+            },
+        );
+        return dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
+    };
+    /** The stored qualification, its control and the provider calls made so far. */
+    const retained = () =>
+        f.t.run(async (ctx) => {
+            const preparation = await ctx.db.get(f.preparationId);
+            const taskId = preparation?.sourcesMission?.qualifications[0];
+            const task = taskId ? await ctx.db.get(taskId) : null;
+            assert(!task || task.output.kind === "documentary_qualification");
+            const output =
+                task?.output.kind === "documentary_qualification"
+                    ? task.output
+                    : null;
+            const control = output
+                ? await ctx.db.get(output.controlTaskId)
+                : null;
+            const calls = await ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", f.runId))
+                .collect();
+            return {
+                preparation,
+                taskId,
+                task,
+                output,
+                control,
+                calls: calls.filter(
+                    (call) => call.operation === "source_documentary_control",
+                ),
+            };
+        });
+    return { ...f, submit, retained };
+}
 export function mockControlReply(
     permittedUse: "documentary" | "context_only",
     finishReason: "stop" | "unknown-provider-reason" | null = "stop",
     generationId?: string,
+    diagnostic = "The passage supports the reported statement.",
 ) {
     vi.stubGlobal(
         "fetch",
@@ -163,8 +231,7 @@ export function mockControlReply(
                                                         permittedUse,
                                                     ]),
                                                 ),
-                                                diagnostic:
-                                                    "The passage supports the reported statement.",
+                                                diagnostic,
                                             },
                                         ],
                                     ),

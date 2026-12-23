@@ -6,9 +6,14 @@ import {
     registeredSourcesWorker,
     fixtureExaminationReply,
     lookup,
+    longDocumentFixture,
 } from "@/__tests__/setup/documentary-control";
 
-import type { DocumentaryControlV3 } from "@convex/domain/sourcesContracts";
+import type {
+    DocumentaryContribution,
+    DocumentaryControlV3,
+} from "@convex/domain/sourcesContracts";
+import { completeSources, readPreparedNeed } from "@convex/domain/sources";
 import { executePreparationModel } from "@convex/sources/preparationModel";
 import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
@@ -502,56 +507,14 @@ test("an oversized Sources submission returns the capacity field and its correct
             expectedGeneration: 4,
         }),
     ).toMatchObject({ kind: "success" });
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.qualifications).toHaveLength(1);
-    const taskId = preparation?.sourcesMission?.qualifications[0];
-    assert(taskId);
-    const overflowId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            cause: "resulting-qualification-overflow",
-            input: { ...input, expectedTaskId: taskId },
-        },
-    );
-    expect(
-        await dispatchSourcesOperation(f.t, {
-            requestId: overflowId,
-            expectedGeneration: 4,
-        }),
-    ).toMatchObject({
-        kind: "unavailable",
-        code: "qualification_capacity",
-        issues: [
-            {
-                path: "changes",
-                expected: expect.stringContaining("15"),
-            },
-        ],
+    const retained = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const taskId = preparation?.sourcesMission?.qualifications[0];
+        assert(taskId);
+        return ctx.db.get(taskId);
     });
-    const retained = await f.t.run(async (ctx) => ({
-        task: await ctx.db.get(taskId),
-        preparation: await ctx.db.get(f.preparationId),
-        calls: await ctx.db
-            .query("providerCalls")
-            .withIndex("by_run", (q) => q.eq("runId", f.runId))
-            .take(3),
-    }));
-    expect(retained.task?.output).toMatchObject({
-        kind: "documentary_qualification",
-        contributions: expect.arrayContaining([
-            expect.objectContaining({
-                statement: change.contribution.statement,
-            }),
-        ]),
-    });
-    assert(retained.task?.output.kind === "documentary_qualification");
-    expect(retained.task.output.contributions).toHaveLength(15);
-    expect(retained.preparation?.sourcesMission?.qualifications).toEqual([
-        taskId,
-    ]);
-    expect(retained.calls).toHaveLength(1);
+    assert(retained?.output.kind === "documentary_qualification");
+    expect(retained.output.contributions).toHaveLength(15);
 });
 
 test("Sources refresh reserves one new provider attempt and preserves the earlier captured bytes", async () => {
@@ -1709,4 +1672,154 @@ test("a failed reasoning write preserves the original Sources execution error", 
         ),
     ).rejects.toMatchObject({ data: { code: "stale_execution" } });
     expect(attempted).toBe(true);
+});
+
+test("contributions of one long document accumulate past one submission's bound and stay usable", async () => {
+    const f = await longDocumentFixture(40);
+    mockControlReply("documentary");
+    const changes = f.input.changes;
+    expect(await f.submit(changes.slice(0, 15))).toMatchObject({
+        kind: "success",
+    });
+    const first = (await f.retained()).output?.contributions ?? [];
+    expect(await f.submit(changes.slice(15, 30))).toMatchObject({
+        kind: "success",
+    });
+    expect(await f.submit(changes.slice(30))).toMatchObject({
+        kind: "success",
+    });
+    const all = await f.retained();
+    expect(all.output?.contributions).toHaveLength(40);
+    expect(all.output?.contributions.slice(0, 15)).toEqual(first);
+    assert(all.control?.output.kind === "documentary_control");
+    assert(all.control.output.examination.state === "examined");
+    expect(
+        Object.keys(all.control.output.examination.control.findings).sort(),
+    ).toEqual(all.output?.contributions.map((c) => c.id).sort());
+    expect(all.calls).toHaveLength(3);
+
+    const corrected = first[0];
+    const change = changes[0];
+    assert(corrected && change);
+    expect(
+        await f.submit([
+            {
+                contributionId: corrected.id,
+                expectedVersion: corrected.version,
+                contribution: {
+                    ...change.contribution,
+                    statement: "Segment group 0 is described more narrowly.",
+                },
+            },
+        ]),
+    ).toMatchObject({ kind: "success" });
+    const revised = await f.retained();
+    expect(revised.output?.contributions).toHaveLength(40);
+    expect(revised.output?.contributions[0]).toMatchObject({
+        id: corrected.id,
+        version: 2,
+        statement: "Segment group 0 is described more narrowly.",
+    });
+
+    const material = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const data = preparation?.sourcesMission;
+        assert(data);
+        return completeSources(ctx, f.preparationId, {
+            kind: "complete",
+            needListRevision: data.needListRevision,
+            needs: data.needs.map((need) => ({
+                needId: need.id,
+                gap: { kind: "none_identified" },
+                unperformed: [],
+                workRequestIds: data.work
+                    .filter((work) => work.needIds.includes(need.id))
+                    .map((work) => work.requestId),
+            })),
+        });
+    });
+    expect(material.documents[0]?.contributions).toHaveLength(40);
+    const consulted = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        return readPreparedNeed(ctx, run, "common-context");
+    });
+    assert(consulted.kind === "available", JSON.stringify(consulted));
+    expect(
+        consulted.value.controlledContributions.flatMap(
+            (qualification) => qualification.contributions,
+        ),
+    ).toHaveLength(40);
+});
+
+test("a set larger than one stored document is refused before the examination and keeps the earlier contributions", async () => {
+    const f = await longDocumentFixture(45, 3800);
+    mockControlReply("documentary");
+    for (const start of [0, 15])
+        expect(
+            await f.submit(f.input.changes.slice(start, start + 15)),
+        ).toMatchObject({ kind: "success" });
+    const before = await f.retained();
+    expect(await f.submit(f.input.changes.slice(30))).toMatchObject({
+        kind: "unavailable",
+        code: "sources_result_capacity",
+    });
+    const after = await f.retained();
+    expect(after.taskId).toBe(before.taskId);
+    expect(after.output?.contributions).toHaveLength(30);
+    expect(after.calls).toHaveLength(2);
+});
+
+/** Stands in for a long history of accepted submissions, which the controls allowance makes slow to replay. */
+async function padRetainedQualification(
+    f: Awaited<ReturnType<typeof longDocumentFixture>>,
+    pad: (contribution: DocumentaryContribution) => DocumentaryContribution[],
+) {
+    const { taskId, output } = await f.retained();
+    const template = output?.contributions[0];
+    assert(taskId && output && template);
+    await f.t.run((ctx) =>
+        ctx.db.patch(taskId, {
+            output: {
+                ...output,
+                contributions: [...output.contributions, ...pad(template)],
+            },
+        }),
+    );
+}
+
+test.each([
+    {
+        // The qualification fits one document; the control that also stores a finding per contribution may not.
+        record: "control record",
+        contributions: 340,
+        needs: 1,
+    },
+    { record: "submission receipt", contributions: 240, needs: 12 },
+])("a set whose $record cannot be retained is refused before the examination", async ({
+    contributions,
+    needs,
+}) => {
+    const f = await longDocumentFixture(2);
+    // The longest explanation the examiner's schema accepts.
+    mockControlReply("documentary", "stop", undefined, "x".repeat(2000));
+    expect(await f.submit(f.input.changes.slice(0, 1))).toMatchObject({
+        kind: "success",
+    });
+    await padRetainedQualification(f, (template) =>
+        Array.from({ length: contributions }, (_, index) => ({
+            ...template,
+            id: index.toString().padStart(64, "0"),
+            needIds: Array.from({ length: needs }, (_, n) => `need-${n}`),
+            evidence: template.evidence.slice(0, 1),
+        })),
+    );
+    const before = await f.retained();
+    expect(await f.submit(f.input.changes.slice(1))).toMatchObject({
+        kind: "unavailable",
+        code: "sources_result_capacity",
+    });
+    const after = await f.retained();
+    expect(after.taskId).toBe(before.taskId);
+    expect(after.calls).toHaveLength(1);
 });

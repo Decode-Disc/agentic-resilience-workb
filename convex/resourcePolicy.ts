@@ -396,6 +396,9 @@ export const MAX_FRAMING_AUTHORITY_REVISIONS = 128;
 // Reserve the remaining result budget for documentary permissions and observed-link previews.
 export const MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES = 30 * 1024;
 
+/** Passage contexts one verified reading request may name; a caller needing more issues several requests. */
+export const SOURCE_CONTEXT_MAX_PASSAGES = 128;
+
 // Context selection and page sizes use UTF-16 offsets in verified capture text.
 export const SOURCE_CONTEXT_NEIGHBOR_CHARACTERS = 512;
 export const SOURCE_CONTEXT_PAGE_CHARACTERS = 6000;
@@ -425,6 +428,9 @@ export const SOURCES_HANDOFF_READ_CAPACITY = {
  */
 export const SOURCES_MAX_EVIDENCE_REFERENCES = 8;
 
+/** Longest explanation the documentary examiner's output schema accepts for one finding or restriction. */
+export const DOCUMENTARY_DIAGNOSTIC_MAX_CHARS = 2000;
+
 /** Analyst reader excerpts: cited passages with one neighbour each side, or the opening of an unqualified capture. The original stays one link away. */
 export const SOURCES_READER_CONTEXT_PASSAGES = 1;
 export const SOURCES_READER_OPENING_PASSAGES = 12;
@@ -435,14 +441,13 @@ export const DOSSIER_PURGE_BATCH = 100;
 export const DOSSIER_PURGE_PARENT_SCAN_BYTES = 2 * 1024 * 1024;
 
 /**
- * Domain/anti-runaway bound: caps contribution items per `submit_documentary_qualification` call
- * and cumulative contributions retained for one capture so single-capture qualifications stay
- * analyst-readable and runaway array emissions fail cleanly.
+ * Domain/anti-runaway bound: caps the contribution changes of one `submit_documentary_qualification` call
+ * so a runaway array emission fails cleanly.
  * Source: live submissions (2026-12-09 to 2026-12-13) range 1–10 contributions per capture,
  * while a runaway `glm-5.3-flash` generation emitted 126 despite planning 7 (issue #37).
- * Exhaustion: enforced in the tool JSON Schema (`minItems`/`maxItems`) and domain validation
- * (`qualification_invalid` per submission, `qualification_capacity` for cumulative capture total).
- * Does not guarantee `CONVEX_MAX_DOCUMENT_BYTES`, which is enforced separately on `aiTaskResults` persistence.
+ * Exhaustion: enforced in the tool JSON Schema (`minItems`/`maxItems`) and domain validation (`qualification_invalid`).
+ * It is not a total per capture (issue #156): later submissions add to the same qualification, whose growth is bounded by the
+ * approved `controls` allowance and by the retention, completion, read and model capacities checked where they apply.
  */
 export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
 
