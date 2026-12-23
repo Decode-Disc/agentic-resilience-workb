@@ -103,18 +103,23 @@ test.each([
     // Keep the real native partial-write timer and delay its RPC acknowledgement
     // past generation completion, reproducing the production shutdown race.
     vi.useRealTimers();
+    let unacknowledgedPreviews = 0;
+    let unacknowledgedAtClose: number | undefined;
     await t.action((ctx) =>
         runPiMission(
             {
                 ...ctx,
                 runMutation: async (reference, ...args) => {
+                    const name = getFunctionName(reference);
+                    if (name === "execution/piControl:closeWorker")
+                        unacknowledgedAtClose = unacknowledgedPreviews;
+                    const preview = name === "execution/piStore:publishPreview";
+                    if (preview) unacknowledgedPreviews++;
                     const result = await ctx.runMutation(reference, ...args);
-                    if (
-                        getFunctionName(reference) ===
-                        "execution/piStore:publishPreview"
-                    ) {
+                    if (preview) {
                         previewStored();
                         await wait(1000);
+                        unacknowledgedPreviews--;
                     }
                     return result;
                 },
@@ -125,6 +130,8 @@ test.each([
         ),
     );
     vi.useFakeTimers();
+    // The worker waits for its preview writes before it closes.
+    expect(unacknowledgedAtClose).toBe(0);
     if (cancelled)
         await client.mutation(api.execution.conversations.stopResponse, {
             runId,
