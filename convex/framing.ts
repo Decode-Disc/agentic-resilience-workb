@@ -6,9 +6,10 @@ import {
     mutation,
     query,
 } from "@convex/_generated/server";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import {
     dropPredicateForChoice,
-    isCandidateOpenEvent,
+    isUnresolvedEvent,
     questionCandidateIds,
 } from "@convex/domain/framingCondition";
 import { framingContentValidator } from "@convex/domain/framingContracts";
@@ -19,7 +20,6 @@ import {
 } from "@convex/domain/framingCore";
 import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
@@ -188,7 +188,7 @@ export const chooseEvent = mutation({
         if (
             !original ||
             original.runId !== run._id ||
-            !isCandidateOpenEvent(original.eventBasis)
+            !isUnresolvedEvent(original.eventBasis)
         )
             throw executionError("framing_invalid");
         const candidates = original.eventBasis.candidates;

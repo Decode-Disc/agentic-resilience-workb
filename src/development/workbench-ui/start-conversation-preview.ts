@@ -56,8 +56,6 @@ const initialQuestions: StartFramingQuestion[] = [
         text: "Is its operational context durable beyond contracts?",
         rationale:
             "Examine what remains useful and difficult to reproduce across renewals.",
-        condition:
-            "The analyst means the October 15, 2026 acquisition announcement.",
     },
     {
         id: "q3",

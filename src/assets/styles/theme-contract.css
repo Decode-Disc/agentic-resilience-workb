@@ -8,8 +8,6 @@
 /* Layout geometry is product structure, identical in every theme. */
 @theme static {
     --animate-workbench-live: workbench-live 1.8s ease-out infinite;
-    --condition-font-size: 12.5px;
-    --condition-line-height: 1.45;
     --radius-full: 9999px;
     --container-max: 100rem;
     --gutter: 1rem;

@@ -506,9 +506,9 @@ function FramingExample({
     const [revealedQuestion, setRevealedQuestion] = useState<{ id: string }>();
     const questions = uncertainty?.eventPhrase
         ? [
-              ...savedQuestions
-                  .filter((q) => ["q1", "q2", "q4"].includes(q.id))
-                  .map((q) => ({ ...q, condition: undefined })),
+              ...savedQuestions.filter((q) =>
+                  ["q1", "q2", "q4"].includes(q.id),
+              ),
               ...new Map(
                   uncertainty.candidates
                       .filter((c) => !chosen || c.id === chosen)

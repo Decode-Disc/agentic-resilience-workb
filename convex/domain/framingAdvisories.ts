@@ -28,12 +28,11 @@ export function comparisonDate({ dates }: ChronologyReading) {
         : undefined;
 }
 
-/** Returns canonical documentary facts for an open candidate comparison. */
+/** Returns canonical documentary facts for a candidate comparison. */
 export function competingSearchResultFacts(
     searchResults: ChronologySearchResult[],
     readings: ChronologyReading[],
     cited: ChronologyReading[],
-    basis: "open" | "public" | "unresolved_event" = "open",
 ) {
     const citedUrls = new Set(
         cited.map((item) => canonicalFramingUrl(item.url)),
@@ -78,12 +77,7 @@ export function competingSearchResultFacts(
     for (const reading of readings) {
         const url = canonicalFramingUrl(reading.url);
         const date = comparisonDate(reading);
-        if (
-            date &&
-            url &&
-            !citedUrls.has(url) &&
-            (basis === "open" || dates.length > 0)
-        )
+        if (date && url && !citedUrls.has(url) && dates.length > 0)
             add(url, reading.title ?? url, date, "uncited");
     }
     facts.sort(

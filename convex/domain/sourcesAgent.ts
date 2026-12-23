@@ -61,10 +61,6 @@ import {
     diagnosticForDocumentary,
     documentaryRefusals,
 } from "./documentaryRefusals";
-import {
-    displayedQuestionCondition,
-    questionCandidateIds,
-} from "./framingCondition";
 import { readResearchContext } from "./researchContext";
 import { documentaryInventory } from "./savedMaterial";
 import {
@@ -680,7 +676,6 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         const { requests, complete: instructionWindowComplete } =
             await readWorkbenchInstructionWindow(ctx, run._id);
         const research = await readResearchContext(ctx, run);
-        const basis = research.framing?.eventBasis;
         const company =
             run.companySnapshot ??
             (run.companyId ? await ctx.db.get(run.companyId) : null);
@@ -751,34 +746,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                               ? { uncertainty: research.uncertainty }
                               : {}),
                           questions: research.framing.content.questions.map(
-                              (question) => {
-                                  const condition = displayedQuestionCondition(
-                                      research.framing?.eventBasis,
-                                      question.id,
-                                      question.text,
-                                  );
-                                  const historicalCandidateId =
-                                      basis?.kind === "open"
-                                          ? questionCandidateIds(
-                                                basis,
-                                                question,
-                                            )[0]
-                                          : undefined;
-                                  const { rationale: _rationale, ...fields } =
-                                      question;
-                                  return {
-                                      ...fields,
-                                      ...(condition
-                                          ? { condition: condition.hypothesis }
-                                          : {}),
-                                      ...(historicalCandidateId
-                                          ? {
-                                                candidateId:
-                                                    historicalCandidateId,
-                                            }
-                                          : {}),
-                                  };
-                              },
+                              ({ rationale: _rationale, ...fields }) => fields,
                           ),
                           fixed: true,
                       }

@@ -8,25 +8,18 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 
-test.each([
-    "open",
-    "unresolved_event",
-] as const)("the fixed %s brief preserves candidate membership", async (kind) => {
+test("the fixed unresolved_event brief preserves candidate membership", async () => {
     const f = await seedCapturedSources();
     const question = {
         id: "rights",
         shortLabel: "Rights",
         text: "Does the service withdrawal change approval rights?",
         rationale: "Identify buyer control.",
-        ...(kind === "unresolved_event"
-            ? { candidateIds: ["withdrawal", "renewal"] }
-            : {}),
+        candidateIds: ["withdrawal", "renewal"],
     };
     const scope = "Examine buyer approval.";
     const uncertainty =
-        kind === "unresolved_event"
-            ? 'The request mentions "recent news". It could refer to the service withdrawal or the renewal. The analyst has not chosen.'
-            : 'The request mentions "recent news". It could refer to the service withdrawal. The analyst has not chosen.';
+        'The request mentions "recent news". It could refer to the service withdrawal or the renewal. The analyst has not chosen.';
     await f.t.run(async (ctx) => {
         const revisionId = await ctx.db.insert("framingRevisions", {
             runId: f.runId,
@@ -36,38 +29,23 @@ test.each([
             requestKey: "candidate-projection",
             contentHash: "fixture",
             content: { scope, questions: [question] },
-            eventBasis:
-                kind === "open"
-                    ? {
-                          kind,
-                          activityExcerpt: scope,
-                          eventPhrase: "recent news",
-                          candidates: [
-                              {
-                                  id: "withdrawal",
-                                  label: "the service withdrawal",
-                                  references: ["adopted-passage"],
-                                  questionIds: ["rights"],
-                              },
-                          ],
-                      }
-                    : {
-                          kind,
-                          activityExcerpt: scope,
-                          eventPhrase: "recent news",
-                          candidates: [
-                              {
-                                  id: "withdrawal",
-                                  label: "the service withdrawal",
-                                  references: ["adopted-passage"],
-                              },
-                              {
-                                  id: "renewal",
-                                  label: "the renewal",
-                                  references: ["other-passage"],
-                              },
-                          ],
-                      },
+            eventBasis: {
+                kind: "unresolved_event",
+                activityExcerpt: scope,
+                eventPhrase: "recent news",
+                candidates: [
+                    {
+                        id: "withdrawal",
+                        label: "the service withdrawal",
+                        references: ["adopted-passage"],
+                    },
+                    {
+                        id: "renewal",
+                        label: "the renewal",
+                        references: ["other-passage"],
+                    },
+                ],
+            },
         });
         await ctx.db.patch(f.runId, {
             startMode: "framed",
@@ -81,9 +59,7 @@ test.each([
                 scope,
                 uncertainty,
                 "Framed questions:",
-                kind === "unresolved_event"
-                    ? `Only for the service withdrawal or the renewal: ${question.text}`
-                    : question.text,
+                `Only for the service withdrawal or the renewal: ${question.text}`,
             ].join("\n"),
         );
         const definition = getAgentDefinition("sources_v1");
@@ -94,11 +70,6 @@ test.each([
         expect(facts.context.framing).toMatchObject({ uncertainty });
         expect(
             (facts.context.framing as { questions: unknown[] }).questions,
-        ).toEqual([
-            {
-                ...withoutRationale,
-                ...(kind === "open" ? { candidateId: "withdrawal" } : {}),
-            },
-        ]);
+        ).toEqual([withoutRationale]);
     });
 });

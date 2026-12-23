@@ -12,7 +12,6 @@ import type { Infer } from "convex/values";
 import { documentDatesAtUrl, unambiguousDocumentTime } from "./documentDates";
 import {
     candidateQuestionLabel,
-    isCandidateOpenEvent,
     isUnresolvedEvent,
     questionCandidateIds,
     uncertaintySentence,
@@ -73,7 +72,7 @@ export function savedFramingReceipt(
     revision: Pick<Doc<"framingRevisions">, "eventBasis" | "revision">,
 ): Infer<typeof framingWriteReceipt> {
     const basis = revision.eventBasis;
-    if (isCandidateOpenEvent(basis))
+    if (isUnresolvedEvent(basis))
         return {
             revision: revision.revision,
             eventBasis: basis.kind,
@@ -91,22 +90,7 @@ export function savedFramingReceipt(
         publicCitations: {
             event:
                 basis?.kind === "public" ? [...new Set(basis.references)] : [],
-            conditions:
-                basis?.kind === "open"
-                    ? (basis.conditions ?? []).flatMap(
-                          ({ questionId, basis }) =>
-                              basis.kind === "public"
-                                  ? [
-                                        {
-                                            questionId,
-                                            references: [
-                                                ...new Set(basis.references),
-                                            ],
-                                        },
-                                    ]
-                                  : [],
-                      )
-                    : [],
+            conditions: [],
         },
     };
 }
@@ -358,7 +342,7 @@ function framingBasisRefusal(
 
 type UnresolvedRevisionBasis = Extract<
     NonNullable<Doc<"framingRevisions">["eventBasis"]>,
-    { kind: "open" | "unresolved_event" }
+    { kind: "unresolved_event" }
 >;
 
 /**
@@ -429,7 +413,7 @@ export async function prepareUnresolvedFraming(
         args.mission,
         args.messageId,
     );
-    const previous = isCandidateOpenEvent(current.eventBasis)
+    const previous = isUnresolvedEvent(current.eventBasis)
         ? current.eventBasis
         : undefined;
     const issues: { path: string; expected: string }[] = [];
@@ -563,19 +547,15 @@ export async function prepareUnresolvedFraming(
     };
 }
 
-/** Historical question evidence uses the retained association, without current-turn authorization or I/O. */
-export async function framingConditionalReferences(
+/** Candidate evidence uses the retained association, without current-turn authorization or I/O. */
+export async function framingCandidateReferences(
     ctx: QueryCtx,
     basis: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
 ) {
     if (!isUnresolvedEvent(basis)) return [];
-    const references = isCandidateOpenEvent(basis)
-        ? basis.candidates.flatMap((candidate) => candidate.references)
-        : (basis.conditions ?? []).flatMap((condition) =>
-              condition.basis.kind === "public"
-                  ? condition.basis.references
-                  : [],
-          );
+    const references = basis.candidates.flatMap(
+        (candidate) => candidate.references,
+    );
     return framingPublicReferences(ctx, {
         references: [...new Set(references)],
     });
@@ -608,7 +588,7 @@ export async function readFramingCitation(
     if (
         original?.runId !== run._id ||
         revision?.runId !== run._id ||
-        !isCandidateOpenEvent(basis) ||
+        !isUnresolvedEvent(basis) ||
         !basis.candidates.some((c) => c.references.includes(reference))
     )
         return null;
@@ -674,7 +654,7 @@ export async function readFramingCitation(
     };
 }
 
-/** Analyst projection of the passages cited by this dossier's current open revision. */
+/** Analyst projection of the passages cited by this dossier's current unresolved revision. */
 export async function analystFramingUncertainty(
     ctx: QueryCtx,
     revision: Doc<"framingRevisions"> | null,
@@ -687,7 +667,7 @@ export async function analystFramingUncertainty(
     if (
         original?.runId !== runId ||
         revision?.runId !== runId ||
-        !isCandidateOpenEvent(basis)
+        !isUnresolvedEvent(basis)
     )
         return undefined;
     const passages = new Map(
@@ -731,16 +711,17 @@ export async function analystFramingUncertainty(
                 .filter((q) =>
                     questionCandidateIds(basis, q).includes(candidate.id),
                 )
-                .map((q) => ({
-                    id: q.id,
-                    ...(basis.kind === "unresolved_event"
-                        ? { scopeLabel: candidateQuestionLabel(basis, q) }
-                        : {}),
-                    text:
-                        revision?.content.questions.find(
-                            (current) => current.id === q.id,
-                        )?.text ?? q.text,
-                })),
+                .map((q) => {
+                    const scopeLabel = candidateQuestionLabel(basis, q);
+                    return {
+                        id: q.id,
+                        ...(scopeLabel ? { scopeLabel } : {}),
+                        text:
+                            revision?.content.questions.find(
+                                (current) => current.id === q.id,
+                            )?.text ?? q.text,
+                    };
+                }),
             label: candidate.label,
             passages: candidate.references.flatMap((reference) => {
                 const passage = passages.get(reference);
@@ -750,35 +731,12 @@ export async function analystFramingUncertainty(
     };
 }
 
-/** A direct edit retains only evidence associations whose scope and question text are unchanged. */
+/** A direct edit retains the saved event basis only while the scope is unchanged. */
 export function framingBasisAfterEdit(
     previous: Doc<"framingRevisions">,
     content: Infer<typeof framingContentValidator>,
 ): Doc<"framingRevisions">["eventBasis"] {
-    if (previous.content.scope !== content.scope) return undefined;
-    const basis = previous.eventBasis;
-    if (basis?.kind !== "open") return basis;
-    const unchanged = ({ questionId }: { questionId: string }) => {
-        const oldQuestion = previous.content.questions.find(
-            (question) => question.id === questionId,
-        );
-        const newQuestion = content.questions.find(
-            (question) => question.id === questionId,
-        );
-        return (
-            oldQuestion && newQuestion && oldQuestion.text === newQuestion.text
-        );
-    };
-    if (isCandidateOpenEvent(basis))
-        return {
-            ...basis,
-            candidates: basis.candidates.map((candidate) => ({
-                ...candidate,
-                questionIds: candidate.questionIds.filter((questionId) =>
-                    unchanged({ questionId }),
-                ),
-            })),
-        };
-    if (!basis.conditions) return basis;
-    return { ...basis, conditions: basis.conditions.filter(unchanged) };
+    return previous.content.scope === content.scope
+        ? previous.eventBasis
+        : undefined;
 }

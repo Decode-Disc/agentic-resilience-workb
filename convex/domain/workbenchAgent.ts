@@ -28,7 +28,6 @@ import {
     SKILL_READ,
     TRANSMIT_SOURCE_REQUEST,
 } from "@convex/execution/operationNames";
-import { operationResultValidator } from "@convex/execution/operationResults";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
 import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
@@ -41,11 +40,7 @@ import { convexToZod } from "convex-helpers/server/zod4";
 import { agentName, phaseName } from "./agentIdentities";
 import { diagnosticForDocumentary } from "./documentaryRefusals";
 import { readFramingChronology } from "./framingChronology";
-import {
-    framingWriteReceipt,
-    framingWriteState,
-    hasFramingProgram,
-} from "./framingContracts";
+import { framingWriteState, hasFramingProgram } from "./framingContracts";
 import { framingModelInputs } from "./framingModelSchema";
 import { readResearchState } from "./researchState";
 import { acquireDocumentOperation } from "./savedMaterialAgentOperations";
@@ -795,10 +790,7 @@ export const workbenchDefinition: AgentDefinition & {
     operations: {
         ...directedWorkbenchOperations,
         [ACQUIRE_DOCUMENT]: acquireDocumentOperation,
-        [ADJUST_FRAMING]: {
-            ...adjustFramingWithReceipt,
-            resultValidator: operationResultValidator(framingWriteReceipt),
-        },
+        [ADJUST_FRAMING]: adjustFramingWithReceipt,
     },
     instructions: workbenchInstructions,
     method: workbenchMethod,

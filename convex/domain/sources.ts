@@ -43,10 +43,6 @@ import {
     controlledDocumentaryUses,
     documentaryFindingFor,
 } from "./documentaryUsePolicy";
-import {
-    formatConditionalQuestion,
-    framingQuestionCondition,
-} from "./framingCondition";
 import { readResearchContext } from "./researchContext";
 import {
     type CoveragePreset,
@@ -348,7 +344,6 @@ export function sourcesContinuationAvailable(
 function initialDocumentaryNeeds(
     scope: string | undefined,
     questions: readonly { id: string; text: string }[],
-    eventBasis?: Doc<"framingRevisions">["eventBasis"],
 ) {
     return [
         {
@@ -361,10 +356,7 @@ function initialDocumentaryNeeds(
         ...questions.map((question) => ({
             id: `question:${question.id}`,
             version: 1,
-            information: formatConditionalQuestion(
-                question.text,
-                framingQuestionCondition(eventBasis, question.id)?.hypothesis,
-            ),
+            information: question.text,
             questionIds: [question.id],
             commonContext: false,
         })),
@@ -396,7 +388,6 @@ export async function initializeSources(
     const needs = initialDocumentaryNeeds(
         research.scope ?? run.researchAngle,
         research.framing?.content.questions ?? [],
-        research.framing?.eventBasis,
     );
     if (needs.length > envelope.maxNeeds)
         throw executionError("sources_need_capacity");

@@ -47,11 +47,7 @@ import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
 import { framingAdvisoryReadLimits } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import {
-    dropPredicateForChoice,
-    isCandidateOpenEvent,
-    isUnresolvedEvent,
-} from "./framingCondition";
+import { dropPredicateForChoice, isUnresolvedEvent } from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(key))
@@ -171,7 +167,7 @@ async function prepareFramingSave(
             protectedChoice.alternativesRevisionId,
         );
         if (
-            !isCandidateOpenEvent(original?.eventBasis) ||
+            !isUnresolvedEvent(original?.eventBasis) ||
             isUnresolvedEvent(eventBasis) ||
             (origin === "workbench" && eventBasis?.kind === "public") ||
             content.questions.some((q) => {
@@ -482,7 +478,7 @@ export async function prepareWorkbenchFraming(
             const previous = currentRevision.eventBasis;
             const clarifiedRevisionId =
                 choice?.alternativesRevisionId ??
-                (isCandidateOpenEvent(previous) &&
+                (isUnresolvedEvent(previous) &&
                 Date.parse(message.receivedAt) > currentRevision.createdAt &&
                 proposedBasis.excerpt.trim().toLowerCase() !==
                     previous.eventPhrase.trim().toLowerCase()

@@ -8,7 +8,7 @@ import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { isUnresolvedEvent } from "./framingCondition";
 import { researchQuestionCapacity } from "./framingEditAuthority";
 import {
-    framingConditionalReferences,
+    framingCandidateReferences,
     framingPublicReferences,
     savedFramingReceipt,
 } from "./framingProvenance";
@@ -104,7 +104,7 @@ export async function readWorkbenchFacts(
             ? await framingPublicReferences(ctx, eventBasis)
             : undefined;
     const conditionReferences = isUnresolvedEvent(eventBasis)
-        ? await framingConditionalReferences(ctx, eventBasis)
+        ? await framingCandidateReferences(ctx, eventBasis)
         : undefined;
     function documentaryState(
         sourceId: Id<"sources">,
