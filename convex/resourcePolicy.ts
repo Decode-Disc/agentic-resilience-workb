@@ -119,6 +119,8 @@ export const MAX_RESEARCH_REQUEST_CHARACTERS = 5_000;
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.
 export const CONVERSATION_PREVIEW_MAX_BYTES = 64 * 1024;
+/** Display bound for one retained step note, so a turn's notes stay a small reactive read; the complete response stays in its invocation. */
+export const TURN_NOTE_MAX_BYTES = 8 * 1024;
 export const PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
 /** Larger screenshots remain returnable but are not retained in the preview cache. */
 export const PREVIEW_CACHE_MAX_BYTES = 700 * 1024;

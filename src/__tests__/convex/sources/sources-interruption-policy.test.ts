@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { recordMissionEvent } from "@convex/execution/authority";
 import { workflow } from "@convex/workflow";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
@@ -563,4 +564,170 @@ test.each([
         blockCode: code,
         deadlineAt: mission.deadlineAt,
     });
+});
+
+/** A dossier the analyst paused while its Sources mission still had work to do. */
+async function seedAnalystPause(options: { missionStarted?: boolean } = {}) {
+    const f = await seedCapturedSources();
+    workflowTest.register(f.t);
+    await seedTimeLimitConversation(f);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(f.runId, {
+            startMode: "framed",
+            agentExecutionVersion: 3,
+            executionStatus: "paused",
+            pauseReason: "analyst",
+            executionGeneration: 5,
+        });
+        if (options.missionStarted === false) {
+            await ctx.db.delete(f.missionId);
+            return;
+        }
+        await ctx.db.patch(f.missionId, {
+            status: "waiting",
+            blockCode: undefined,
+        });
+        const workflowId = await workflow.start(
+            ctx,
+            internal.researchWorkflow.run,
+            {
+                runId: f.runId,
+                executionGeneration: 5,
+                controlled: true,
+                reattachSources: { preparationId: f.preparationId },
+            },
+        );
+        await ctx.db.patch(f.runId, { workflowId });
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    return f;
+}
+
+test("an analyst pause waits for the analyst, then hands off prepared material on request without paid work", async () => {
+    vi.useFakeTimers();
+    const f = await seedAnalystPause();
+    const paused = await client(f).query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(paused).toMatchObject({
+        sourcesPhase: "paused",
+        sourcesSettlementAvailable: true,
+        researchResumeAvailable: true,
+    });
+    const receipts = await f.t.run((ctx) =>
+        ctx.db.query("providerCalls").collect(),
+    );
+    await client(f).mutation(api.execution.approvals.usePreparedSources, {
+        runId: f.runId,
+        expectedGeneration: 5,
+    });
+    const finishing = await client(f).query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(finishing).toMatchObject({
+        sourcesPhase: "paused",
+        sourcesSettlementAvailable: false,
+        researchResumeAvailable: false,
+    });
+    expect(finishing.sourcesWork?.interruptionDetail).toContain(
+        "Preparation is finishing",
+    );
+    expect(finishing.sourcesWork?.interruptionDetail).not.toContain(
+        "Recorded stop",
+    );
+    await expect(
+        client(f).mutation(api.execution.researchControl.resume, {
+            runId: f.runId,
+            expectedGeneration: 5,
+        }),
+    ).rejects.toBeDefined();
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
+        lifecycleState: "sources_prepared",
+        executionStatus: "idle",
+    });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.result).toBeDefined();
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual(receipts);
+});
+
+test("an analyst pause stays paused when its allowance is used up, until the analyst decides", async () => {
+    vi.useFakeTimers();
+    const f = await seedAnalystPause();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            sourcePreparationBudget: {
+                version: 2,
+                work: 1000000,
+                incidents: 0,
+                reserved: 0,
+                dispatches: 0,
+            },
+        }),
+    );
+    expect(
+        await f.t.mutation(internal.execution.researchControl.checkpoint, {
+            runId: f.runId,
+            preparationId: f.preparationId,
+        }),
+    ).toEqual({ waiting: true, generation: 5 });
+});
+
+test("an analyst pause before Source preparation began offers no prepared material", async () => {
+    vi.useFakeTimers();
+    const f = await seedAnalystPause({ missionStarted: false });
+    expect(
+        await client(f).query(api.workbench.snapshot, { runId: f.runId }),
+    ).toMatchObject({ sourcesSettlementAvailable: false });
+    await expect(
+        client(f).mutation(api.execution.approvals.usePreparedSources, {
+            runId: f.runId,
+            expectedGeneration: 5,
+        }),
+    ).rejects.toBeDefined();
+});
+
+test("a stopped Source researcher reports when it last worked, and a working one reports no end", async () => {
+    vi.useFakeTimers();
+    const f = await seedAnalystPause();
+    const lastWorkedAt = Date.now();
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        await recordMissionEvent(ctx, mission, {
+            kind: "invocation_returned",
+            cause: "fixture",
+        });
+    });
+    vi.advanceTimersByTime(3_600_000);
+    const finishedAt = async () =>
+        (await client(f).query(api.workbench.snapshot, { runId: f.runId }))
+            .sourcesWork?.finishedAt;
+    expect(await finishedAt()).toBe(lastWorkedAt);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            executionStatus: "running",
+            pauseReason: undefined,
+        }),
+    );
+    expect(await finishedAt()).toBeUndefined();
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(f.runId, {
+            executionStatus: "paused",
+            pauseReason: "execution_interrupted",
+        });
+        await ctx.db.patch(f.missionId, {
+            status: "blocked",
+            blockCode: "invalid_output",
+        });
+    });
+    expect(await finishedAt()).toBe(lastWorkedAt);
 });

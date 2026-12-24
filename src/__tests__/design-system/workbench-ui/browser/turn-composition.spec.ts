@@ -1,6 +1,6 @@
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, test } from "@playwright/test";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -9,6 +9,9 @@ import {
     editFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
+
+const liveStatus = (page: Page) =>
+    page.getByRole("status", { name: "Research partner response status" });
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
@@ -27,16 +30,9 @@ for (const width of [1440, 390])
                 .getByRole("button", { name: "Work then reply", exact: true })
                 .click();
             await page.keyboard.press("Escape");
-            await expect(
-                page.getByRole("button", {
-                    name: "Inspect Read the retained investor presentation",
-                }),
-            ).toBeVisible();
-            await expect(
-                page.getByRole("button", {
-                    name: "Inspect work for this reply",
-                }),
-            ).toHaveAttribute("aria-expanded", "false");
+            await expect(liveStatus(page)).toHaveText(
+                "Read the retained investor presentation",
+            );
             await expect(
                 page.getByRole("heading", {
                     name: "Replacing software is not replacing coordination",
@@ -46,6 +42,8 @@ for (const width of [1440, 390])
             const group = page.getByRole("button", {
                 name: "Inspect work for this reply",
             });
+            // The work folds when the answer is complete, not when it starts.
+            await expect(group).toBeVisible({ timeout: test.info().timeout });
             await expect(group).toHaveAttribute("aria-expanded", "false");
             await expect(
                 page.getByRole("columnheader", { name: "What to test" }),
@@ -205,7 +203,7 @@ test("stopping a turn retains its partial answer after reload", async ({
         .click();
     await expect(
         page.getByRole("button", { name: "Inspect work for this reply" }),
-    ).toContainText("Interrupted");
+    ).toContainText("Stopped after");
     await expect(
         page
             .getByText(
@@ -220,7 +218,7 @@ test("stopping a turn retains its partial answer after reload", async ({
     await page.reload();
     await expect(
         page.getByRole("button", { name: "Inspect work for this reply" }),
-    ).toContainText("Interrupted");
+    ).toContainText("Stopped after");
     expect(
         await page
             .locator(
@@ -253,18 +251,21 @@ test("preview tools advance and finish the same turn explicitly", async ({
     await page
         .getByRole("button", { name: "Advance illustrative turn", exact: true })
         .click();
-    await expect(
-        page.getByRole("button", {
-            name: "Inspect Compare switching dependencies",
-        }),
-    ).toBeVisible();
+    await expect(liveStatus(page)).toHaveText("Compare switching dependencies");
     await page
         .getByRole("button", { name: "Finish illustrative turn", exact: true })
         .click();
     await page.keyboard.press("Escape");
-    await expect(
-        page.getByRole("button", { name: "Inspect work for this reply" }),
-    ).toContainText("2 operations");
+    const work = page.getByRole("button", {
+        name: "Inspect work for this reply",
+    });
+    await expect(work).toContainText("Worked for");
+    await work.click();
+    for (const step of [
+        "Read the retained investor presentation",
+        "Compare switching dependencies",
+    ])
+        await expect(page.getByText(step, { exact: true })).toBeVisible();
     await expect(
         page.getByRole("columnheader", { name: "What to test" }),
     ).toBeVisible();

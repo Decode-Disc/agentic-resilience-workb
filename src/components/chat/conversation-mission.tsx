@@ -8,7 +8,10 @@ import {
 import type { ConversationAgent } from "@/components/chat/conversation-agent";
 import { Button } from "@/components/ui/button";
 import type { ConversationAgents } from "./conversation-agent";
-import { conversationWorkDuration } from "./conversation-work-duration";
+import {
+    conversationWorkDuration,
+    useWorkClock,
+} from "./conversation-work-duration";
 
 /** A mission's supplied execution snapshot; it contains no conversational messages or dispatch policy. */
 export type ConversationMissionSnapshot = {
@@ -22,6 +25,10 @@ export type ConversationMissionSnapshot = {
     operations: readonly ConversationWorkItem[];
     summary?: string;
     details?: ReactNode;
+    /** The control this work currently accepts, shown on its row and above the composer when the row is offscreen. */
+    action?: ReactNode;
+    /** A decision this work leaves to the analyst, below its summary. */
+    footer?: ReactNode;
 };
 
 /** Shows ongoing agent work independently of response generation, folding only this mission at termination. */
@@ -32,14 +39,8 @@ export function ConversationMission({
     mission: ConversationMissionSnapshot;
     agent: ConversationAgent;
 }) {
-    const [now, setNow] = useState(Date.now);
     const running = mission.state === "running";
-    useEffect(() => {
-        if (!running || !mission.startedAt) return;
-        setNow(Date.now());
-        const timer = window.setInterval(() => setNow(Date.now()), 1000);
-        return () => window.clearInterval(timer);
-    }, [running, mission.startedAt]);
+    const now = useWorkClock(running && !!mission.startedAt);
     const duration = conversationWorkDuration(
         mission.startedAt,
         running ? now : mission.finishedAt,
@@ -77,6 +78,8 @@ export function ConversationMission({
                 triggerLabel={`Inspect ${agent.name} mission: ${mission.title}`}
                 activities={mission.operations}
                 content={mission.details}
+                action={mission.action}
+                footer={mission.footer}
                 statusLabel={`${agent.name} mission status`}
             />
             {mission.state === "interrupted" && (
@@ -89,7 +92,7 @@ export function ConversationMission({
     );
 }
 
-/** Returns to an offscreen live mission; terminal history never leaves a permanent composer summary. */
+/** Returns to an offscreen live mission and keeps its control in reach; terminal history never leaves a permanent composer summary. */
 export function ConversationWorkReturn({
     missions,
     agents,
@@ -100,7 +103,10 @@ export function ConversationWorkReturn({
     const anchor = useRef<HTMLDivElement>(null);
     const [outside, setOutside] = useState<ReadonlySet<string>>(new Set());
     const active = missions.filter(
-        (m) => m.state === "running" || m.state === "waiting",
+        (m) =>
+            m.state === "running" ||
+            m.state === "waiting" ||
+            (m.state === "paused" && !!m.action),
     );
     const identities = active.map((m) => m.id).join("|");
     useEffect(() => {
@@ -143,38 +149,47 @@ export function ConversationWorkReturn({
                 .map((m) => {
                     const agent = agents[m.agentId];
                     return (
-                        <Button
-                            key={m.id}
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Return to ${agents[m.agentId]?.name ?? "Unidentified agent"} work`}
-                            onClick={() => {
-                                const target = [
-                                    ...(anchor.current
-                                        ?.closest(
-                                            '[data-slot="conversation-thread"]',
-                                        )
-                                        ?.querySelectorAll<HTMLElement>(
-                                            "[data-mission-id]",
-                                        ) ?? []),
-                                ].find(
-                                    (node) =>
-                                        node.getAttribute("data-mission-id") ===
-                                        m.id,
-                                );
-                                target?.scrollIntoView({ block: "nearest" });
-                                target?.focus({ preventScroll: true });
-                            }}>
-                            <ConversationWorkMark state={m.state} />
-                            {agent ? (
-                                <AgentIdentity agent={agent} />
-                            ) : (
-                                "Unidentified agent"
-                            )}{" "}
-                            ·{" "}
-                            {m.operations.find((o) => o.state === "running")
-                                ?.title ?? m.title}
-                        </Button>
+                        <div key={m.id}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Return to ${agents[m.agentId]?.name ?? "Unidentified agent"} work`}
+                                onClick={() => {
+                                    const target = [
+                                        ...(anchor.current
+                                            ?.closest(
+                                                '[data-slot="conversation-thread"]',
+                                            )
+                                            ?.querySelectorAll<HTMLElement>(
+                                                "[data-mission-id]",
+                                            ) ?? []),
+                                    ].find(
+                                        (node) =>
+                                            node.getAttribute(
+                                                "data-mission-id",
+                                            ) === m.id,
+                                    );
+                                    target?.scrollIntoView({
+                                        block: "nearest",
+                                    });
+                                    target?.focus({ preventScroll: true });
+                                }}>
+                                <ConversationWorkMark state={m.state} />
+                                {agent ? (
+                                    <AgentIdentity agent={agent} />
+                                ) : (
+                                    "Unidentified agent"
+                                )}
+                                <span className="chat-work-return-step">
+                                    {m.operations.find(
+                                        (o) => o.state === "running",
+                                    )?.title ??
+                                        m.stateLabel ??
+                                        m.title}
+                                </span>
+                            </Button>
+                            {m.action}
+                        </div>
                     );
                 })}
         </div>

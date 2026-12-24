@@ -25,6 +25,7 @@ const runOwned = [
     "sourceSelectionProposalRebuilds",
     "agentMissions",
     "agentOperationRequests",
+    "agentTurnNotes",
     "aiTaskResults",
     "runEvents",
 ] as const;
@@ -37,6 +38,38 @@ test("a research dossier purge removes its owned records and stored captures, re
         const run = await ctx.db.get(f.runId);
         if (!run?.ownerVisitorId) throw new Error("fixture owner");
         await ctx.db.patch(run.ownerVisitorId, { analysesReserved: 1 });
+        const conversationId = await ctx.db.insert("agentConversations", {
+            runId: f.runId,
+            queuedCount: 0,
+            queuePaused: false,
+            createdAt: 1,
+        });
+        const turnId = await ctx.db.insert("agentConversationTurns", {
+            runId: f.runId,
+            conversationId,
+            status: "published",
+            instructionVersion: 1,
+            generation: 1,
+            messageCount: 1,
+            createdAt: 1,
+        });
+        const invocationId = await ctx.db.insert("agentInvocations", {
+            runId: f.runId,
+            generation: 1,
+            definitionVersion: 1,
+            taskKey: "noted-response",
+            status: "returned",
+            provenance: "simulation",
+            inputJson: "{}",
+            createdAt: 1,
+        });
+        await ctx.db.insert("agentTurnNotes", {
+            runId: f.runId,
+            turnId,
+            invocationId,
+            text: "I will check the retained filings.",
+            createdAt: 1,
+        });
         return { storageId: capture?.storageId, owner: run.ownerVisitorId };
     });
     expect(before.storageId).toBeDefined();

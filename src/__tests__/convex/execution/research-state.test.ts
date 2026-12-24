@@ -259,7 +259,7 @@ test("a generic resource stop does not claim exhaustion of documentary authoriza
     );
 });
 
-test("temporary slot refusal does not imply settlement availability", async () => {
+test("an occupied research slot refuses resuming an analyst pause without refusing settlement", async () => {
     const f = await scenario();
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -288,7 +288,7 @@ test("temporary slot refusal does not imply settlement availability", async () =
     expect((await facts(f)).research).toMatchObject({
         actions: {
             resume: { applicable: false, reason: "execution_slot_unavailable" },
-            usePrepared: { applicable: false },
+            usePrepared: { applicable: true },
         },
     });
 });

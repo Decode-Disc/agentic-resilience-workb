@@ -34,7 +34,8 @@ export function isSourcesSettlementPause(
     return (
         run.executionStatus === "paused" &&
         (run.pauseReason === "sources_time_limit" ||
-            (run.pauseReason === "execution_interrupted" &&
+            ((run.pauseReason === "execution_interrupted" ||
+                run.pauseReason === "analyst") &&
                 run.sourcesProtocol === "sources_mission_v1" &&
                 !!run.sourcePreparationId))
     );

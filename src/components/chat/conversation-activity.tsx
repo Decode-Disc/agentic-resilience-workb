@@ -1,5 +1,6 @@
 import {
     ArrowRight01Icon,
+    ArrowTurnForwardIcon,
     Cancel01Icon,
     Loading03Icon,
     PauseIcon,
@@ -35,6 +36,8 @@ export type ConversationWorkItem = {
     state:
         | "running"
         | "completed"
+        /** Returned nothing usable, and the same step ran again later. */
+        | "retried"
         | "interrupted"
         | "waiting"
         | "blocked"
@@ -45,6 +48,7 @@ export type ConversationWorkItem = {
 export const workStateLabels = {
     running: "Working",
     completed: "Complete",
+    retried: "Retried",
     interrupted: "Interrupted",
     waiting: "Waiting",
     paused: "Paused",
@@ -126,9 +130,11 @@ export function ConversationWorkMark({
                                 ? Loading03Icon
                                 : state === "completed"
                                   ? Tick02Icon
-                                  : state === "waiting" || state === "paused"
-                                    ? PauseIcon
-                                    : Cancel01Icon
+                                  : state === "retried"
+                                    ? ArrowTurnForwardIcon
+                                    : state === "waiting" || state === "paused"
+                                      ? PauseIcon
+                                      : Cancel01Icon
                         }
                         size={16}
                     />
@@ -244,6 +250,8 @@ export function ConversationActivityGroup({
     statusLabel,
     stateLabel,
     titleContent,
+    action,
+    footer,
 }: {
     id: string;
     title: string;
@@ -256,6 +264,10 @@ export function ConversationActivityGroup({
     stateLabel?: string;
     /** Optional title material; the text title remains the accessible group identity. */
     titleContent?: ReactNode;
+    /** A control on this work, beside its state rather than inside the disclosure. */
+    action?: ReactNode;
+    /** Stays visible below the summary while the details are folded. */
+    footer?: ReactNode;
 }) {
     const [expanded, setExpanded] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -293,29 +305,34 @@ export function ConversationActivityGroup({
                     event.relatedTarget,
                 );
             }}>
-            <CollapsibleTrigger
-                ref={trigger}
-                render={
-                    <Button
-                        variant="unstyled"
-                        size="unstyled"
-                        className={styles.groupTrigger}
+            <div className={styles.header}>
+                <CollapsibleTrigger
+                    ref={trigger}
+                    render={
+                        <Button
+                            variant="unstyled"
+                            size="unstyled"
+                            className={styles.groupTrigger}
+                        />
+                    }
+                    aria-label={
+                        triggerLabel ?? `Inspect ${title.toLowerCase()}`
+                    }>
+                    <Icon iconNode={ArrowRight01Icon} size={13} />
+                    <span className={styles.groupDescription}>
+                        <strong className={styles.groupTitle}>
+                            {titleContent ?? title}
+                        </strong>
+                        <span className={styles.groupSummary}>{summary}</span>
+                    </span>
+                    <ConversationWorkStatus
+                        state={state}
+                        stateLabel={stateLabel}
+                        label={statusLabel ?? `${title} status`}
                     />
-                }
-                aria-label={triggerLabel ?? `Inspect ${title.toLowerCase()}`}>
-                <Icon iconNode={ArrowRight01Icon} size={13} />
-                <span className={styles.groupDescription}>
-                    <strong className={styles.groupTitle}>
-                        {titleContent ?? title}
-                    </strong>
-                    <span className={styles.groupSummary}>{summary}</span>
-                </span>
-                <ConversationWorkStatus
-                    state={state}
-                    stateLabel={stateLabel}
-                    label={statusLabel ?? `${title} status`}
-                />
-            </CollapsibleTrigger>
+                </CollapsibleTrigger>
+                {action}
+            </div>
             {!open && active && latest && (
                 <fieldset className={styles.latest}>
                     <legend className="sr-only">Latest operation</legend>
@@ -324,6 +341,7 @@ export function ConversationActivityGroup({
                     </ConversationActivity>
                 </fieldset>
             )}
+            {footer && <div className={styles.footer}>{footer}</div>}
             <CollapsibleContent keepMounted>
                 <div className={styles.entries}>
                     <ConversationActivityVisibility value={open}>
@@ -337,7 +355,7 @@ export function ConversationActivityGroup({
                                         title={activity.title}
                                         summary={activity.summary}
                                         state={activity.state}
-                                        compact={!running}>
+                                        compact>
                                         {activity.details}
                                     </ConversationActivity>
                                 ))}

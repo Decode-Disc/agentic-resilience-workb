@@ -35,7 +35,7 @@
 .activity {
     position: relative;
     min-width: 0;
-    padding-bottom: 18px;
+    padding-bottom: 9px;
     overflow-wrap: anywhere;
 }
 .row {
@@ -146,13 +146,26 @@
 .group > * {
     grid-column: 1;
 }
-.group:has(> button[aria-expanded="false"]) > :not(.latest) {
+.group:has(> .header > button[aria-expanded="false"]) > :not(.latest, .footer) {
     grid-row: 1;
+}
+.header {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    min-width: 0;
+}
+.header > :not(.groupTrigger) {
+    flex: none;
+    margin-top: 4px;
 }
 .groupTrigger[aria-expanded="false"] {
     z-index: 1;
     align-self: start;
     animation: work-retained 180ms ease-out both;
+}
+.footer {
+    padding: 0 0 8px 21px;
 }
 .latest {
     min-width: 0;
@@ -177,7 +190,8 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     padding: 8px 0;
     border-radius: calc(4px * var(--radius-scale));
     color: var(--muted-foreground);

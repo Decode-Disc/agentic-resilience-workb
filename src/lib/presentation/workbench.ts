@@ -2,24 +2,42 @@ import type { api } from "@convex/_generated/api";
 import { agentName } from "@convex/domain/agentIdentities";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
-import type { ConversationTurnSnapshot } from "@/components/chat/conversation-turn";
+import type {
+    ConversationTurnEntry,
+    ConversationTurnSnapshot,
+} from "@/components/chat/conversation-turn";
 
 type Work = NonNullable<
     FunctionReturnType<typeof api.workbench.snapshot>["activeWork"]
 >;
+type Operation = Work["operations"][number];
+
+/** The same step on the same subject, whatever its outcome. */
+const operationStep = (operation: Operation) =>
+    `${operation.title}\n${operation.sourceId ?? operation.subject ?? ""}`;
+
 /** One operation projection supplies both conversational turns and independent research missions. */
-export function conversationOperation(
-    operation: Work["operations"][number],
+export function conversationOperations(
+    operations: readonly Operation[],
     parentState: ConversationWorkItem["state"],
-): ConversationWorkItem {
-    return {
+): ConversationWorkItem[] {
+    return operations.map((operation, index) => ({
         id: operation.id,
         title: operation.title,
         state:
             operation.status === "completed"
                 ? operation.succeeded
                     ? "completed"
-                    : "interrupted"
+                    : // The agent ran the step again: the first attempt is a detail, not a failure to act on.
+                      operations
+                            .slice(index + 1)
+                            .some(
+                                (later) =>
+                                    operationStep(later) ===
+                                    operationStep(operation),
+                            )
+                      ? "retried"
+                      : "interrupted"
                 : parentState === "interrupted" ||
                     parentState === "blocked" ||
                     parentState === "paused"
@@ -30,8 +48,36 @@ export function conversationOperation(
         summary: [operation.subject, operation.summary]
             .filter(Boolean)
             .join(" · "),
-    };
+    }));
 }
+
+/** What the agent said and did, in the order it happened; a note precedes the steps it introduced. */
+function workbenchTurnWork(
+    work: Pick<Work, "operations" | "notes">,
+    state: ConversationWorkItem["state"],
+): ConversationTurnEntry[] {
+    const operations = conversationOperations(work.operations, state);
+    return [
+        ...work.notes.map((note) => ({
+            time: note.createdAt,
+            entry: { kind: "note" as const, id: note.id, text: note.text },
+        })),
+        ...work.operations.flatMap(({ createdAt }, index) => {
+            const operation = operations[index];
+            return operation
+                ? [
+                      {
+                          time: createdAt,
+                          entry: { kind: "operation" as const, operation },
+                      },
+                  ]
+                : [];
+        }),
+    ]
+        .sort((a, b) => a.time - b.time)
+        .map(({ entry }) => entry);
+}
+
 /** Translates persisted execution state into public work snapshots without exposing diagnostic keys. */
 export function workbenchTurn(work: Work): ConversationTurnSnapshot {
     const state =
@@ -42,13 +88,8 @@ export function workbenchTurn(work: Work): ConversationTurnSnapshot {
               ? "interrupted"
               : work.missionStatus === "blocked"
                 ? "blocked"
-                : work.missionStatus === "waiting"
-                  ? "waiting"
-                  : "running";
-    const operations = work.operations.map((operation) => ({
-        kind: "operation" as const,
-        operation: conversationOperation(operation, state),
-    }));
+                : // Waiting for its own steps to return is still working on the reply.
+                  "running";
     return {
         id: work.turn._id,
         agentId: "workbench",
@@ -58,8 +99,8 @@ export function workbenchTurn(work: Work): ConversationTurnSnapshot {
             ? new Date(work.turn.completedAt).toISOString()
             : undefined,
         entries: [
-            ...operations,
-            ...(work.turn.publishedMessageId
+            ...workbenchTurnWork(work, state),
+            ...(work.turn.publishedMessageId || work.turn.preview
                 ? [
                       {
                           kind: "message" as const,
@@ -67,15 +108,7 @@ export function workbenchTurn(work: Work): ConversationTurnSnapshot {
                           phase: "answer" as const,
                       },
                   ]
-                : work.turn.preview
-                  ? [
-                        {
-                            kind: "message" as const,
-                            id: `reply:${work.turn._id}`,
-                            phase: "answer" as const,
-                        },
-                    ]
-                  : []),
+                : []),
         ],
     };
 }

@@ -69,6 +69,7 @@ import {
 } from "./operations";
 import { requireQualificationResultDeadline } from "./providerCallReceipts";
 import { completeRetainedText } from "./retainedText";
+import { retainTurnNote } from "./turnNotes";
 
 export const finishArgsValidator = v.object({
     invocationId: v.id("agentInvocations"),
@@ -913,6 +914,7 @@ export async function adoptInvocationResponse(
             : {}),
     });
     await ctx.db.patch(mission._id, { status: "waiting" });
+    await retainTurnNote(ctx, mission, { ...invocation, ...returned });
     await recordMissionEvent(ctx, mission, {
         ...(await invocationEventObservation(
             ctx,

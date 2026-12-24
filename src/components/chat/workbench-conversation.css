@@ -1156,6 +1156,11 @@
         background-color 150ms,
         box-shadow 150ms;
 }
+[data-slot="conversation-thread"]
+    [data-slot="prompt-composer-submit"].chat-stop-control[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: default;
+}
 .chat-stop-glyph {
     fill: currentColor;
 }
@@ -1202,6 +1207,18 @@
     line-height: 18px;
     color: var(--muted-foreground);
     overflow-wrap: anywhere;
+}
+/* While the reply is under way, what the agent says reads as the reply itself. */
+[data-slot="conversation-turn"]:is(
+        [data-state="running"],
+        [data-state="waiting"],
+        [data-state="paused"]
+    )
+    [data-slot="conversation-work-note"] {
+    padding: 0;
+    font-size: var(--text-conversation);
+    line-height: 1.75;
+    color: var(--foreground);
 }
 .chat-work-result {
     margin: 0 0 6px;
@@ -1334,11 +1351,28 @@
 .chat-work-return:empty {
     display: none;
 }
-.chat-work-return > button {
-    max-width: 100%;
+.chat-work-return > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 0 6px;
+}
+.chat-work-return > div > :first-child {
+    flex: 1;
+    min-width: 0;
     justify-content: flex-start;
     overflow: hidden;
+    padding-inline: 4px;
+}
+.chat-work-return-step {
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    color: var(--muted-foreground);
 }
 /* The whole summary toggles; this pill only makes that affordance legible. */
 .chat-pending-toggle {
@@ -1369,10 +1403,6 @@ summary:hover > .chat-pending-toggle {
         clip-path: inset(50%);
         white-space: nowrap;
     }
-}
-.chat-reply-phase {
-    font-size: 11px;
-    color: var(--muted-foreground);
 }
 [data-slot="conversation-thread"]
     [data-role="assistant"]
@@ -1459,11 +1489,16 @@ summary:hover > .chat-pending-toggle {
 .chat-activity-items {
     display: flex;
     flex-direction: column;
-    gap: 4px;
     min-width: 0;
 }
-.chat-activity-item {
-    padding-bottom: 4px;
+/* A thin scrollbar beside the rows, never over their chevrons. */
+.chat-activity-list [data-slot="scroll-area-scrollbar"] {
+    width: 4px;
+    padding: 0;
+    border: 0;
+}
+.chat-activity-list .chat-activity-viewport[data-has-overflow-y] {
+    padding-right: 14px;
 }
 
 .chat-activity-items
@@ -1473,15 +1508,11 @@ summary:hover > .chat-pending-toggle {
     content: "";
     position: absolute;
     left: 7.5px;
-    top: 26px;
-    bottom: 3px;
+    top: 22px;
+    bottom: -3px;
     width: 1px;
-    background: var(--border);
-    pointer-events: none;
-}
-.chat-activity-item:not([data-last="true"])
-    > [data-slot="conversation-activity"][data-state="completed"]::before {
     background: color-mix(in oklab, var(--foreground) 24%, transparent);
+    pointer-events: none;
 }
 
 .chat-mission-duration {

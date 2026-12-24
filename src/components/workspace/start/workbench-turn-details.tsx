@@ -1,14 +1,13 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { useQuery } from "convex/react";
-import { ConversationActivity } from "@/components/chat/conversation-activity";
-import { ConversationActivityList } from "@/components/chat/conversation-activity-list";
+import { ConversationTurnWork } from "@/components/chat/conversation-turn";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { workbenchTurn } from "@/lib/presentation/workbench";
 
-/** Subscribes to retained operations only while the analyst inspects this turn. */
+/** Subscribes to retained notes and operations only while the analyst inspects this turn. */
 export function WorkbenchTurnDetails(props: {
     runId: Id<"researchRuns">;
     turnId: Id<"agentConversationTurns">;
@@ -44,26 +43,19 @@ function TurnDetailsQuery({
                 aria-label="Loading recorded work"
             />
         );
+    const entries = workbenchTurn(work).entries.filter(
+        (entry) => entry.kind !== "message",
+    );
     return (
         <>
-            {work.operations.length === 0 ? (
+            {entries.length === 0 ? (
                 <Empty className="p-2">
                     <EmptyDescription>
                         No operations were recorded for this reply.
                     </EmptyDescription>
                 </Empty>
             ) : (
-                <ConversationActivityList>
-                    {workbenchTurn(work).entries.map((entry) =>
-                        entry.kind === "operation" ? (
-                            <ConversationActivity
-                                key={entry.operation.id}
-                                {...entry.operation}
-                                compact
-                            />
-                        ) : null,
-                    )}
-                </ConversationActivityList>
+                <ConversationTurnWork entries={entries} />
             )}
             {work.operationsLimited && (
                 <p>Only the most recent operations are shown.</p>

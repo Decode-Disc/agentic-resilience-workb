@@ -238,6 +238,9 @@ export function settledSourcesPhase(
         : "completed";
 }
 
+/** Recorded on a mission the analyst ended by using what is prepared: a decision, not an interruption. */
+export const SETTLEMENT_REQUESTED_CODE = "sources_settlement_requested";
+
 /** The single reading of Sources progress for the workspace and Workbench. A settled preparation keeps its outcome when later work starts or fails; a limit never reads as interruption once material is handed off. */
 export function sourcesPreparationPhase(
     run: Pick<
@@ -291,7 +294,8 @@ export function sourcesPreparationPhase(
     if (
         mission &&
         ["blocked", "failed", "cancelled"].includes(mission.status) &&
-        mission.blockCode !== "execution_time_limit"
+        mission.blockCode !== "execution_time_limit" &&
+        mission.blockCode !== SETTLEMENT_REQUESTED_CODE
     )
         return "interrupted";
     if (

@@ -1,25 +1,96 @@
 import { expect, test } from "vitest";
 
+type Work = Parameters<
+    typeof import("@/lib/presentation/workbench").workbenchTurn
+>[0];
+type Operation = Work["operations"][number];
+
+const activeTurn: Work["turn"] = {
+    _id: "turn" as never,
+    _creationTime: 1,
+    conversationId: "conversation" as never,
+    runId: "run" as never,
+    instructionVersion: 1,
+    messageCount: 1,
+    generation: 1,
+    status: "active",
+    createdAt: 1,
+    preview: undefined,
+};
+
+const operation = (overrides: Partial<Operation> = {}): Operation => ({
+    id: "operation" as never,
+    title: "Prepare documentary contributions",
+    status: "completed",
+    succeeded: true,
+    summary: "",
+    createdAt: 1,
+    ...overrides,
+});
+
 test("an operation subject leads the visible summary", async () => {
-    const { conversationOperation } = await import(
+    const { conversationOperations } = await import(
         "@/lib/presentation/workbench"
     );
-    const operation = conversationOperation(
-        {
-            id: "operations" as never,
-            title: "Prepare documentary contributions",
-            status: "completed",
-            succeeded: true,
-            summary: "Documentary contributions recorded.",
-            sourceId: "sources" as never,
-            subject: "CCC 2025 Form 10-K",
-            createdAt: 1,
-        },
+    const [shown] = conversationOperations(
+        [
+            operation({
+                summary: "Documentary contributions recorded.",
+                sourceId: "sources" as never,
+                subject: "CCC 2025 Form 10-K",
+            }),
+        ],
         "running",
     );
-    expect(operation.summary).toBe(
+    expect(shown?.summary).toBe(
         "CCC 2025 Form 10-K · Documentary contributions recorded.",
     );
+});
+
+test("a failed step reads as retried only when the same step ran again on the same subject", async () => {
+    const { conversationOperations } = await import(
+        "@/lib/presentation/workbench"
+    );
+    const failed = { succeeded: false, subject: "Form 10-K" };
+    const states = (...operations: Operation[]) =>
+        conversationOperations(operations, "running").map(({ state }) => state);
+    expect(
+        states(operation(failed), operation({ subject: "Form 10-K" })),
+    ).toEqual(["retried", "completed"]);
+    expect(
+        states(operation(failed), operation({ subject: "Form 10-Q" })),
+    ).toEqual(["interrupted", "completed"]);
+    expect(states(operation(), operation(failed))).toEqual([
+        "completed",
+        "interrupted",
+    ]);
+});
+
+test("a reply lists what the agent said and did in the order it happened", async () => {
+    const { workbenchTurn } = await import("@/lib/presentation/workbench");
+    const turn = workbenchTurn({
+        turn: activeTurn,
+        missionStatus: "waiting",
+        operations: [
+            operation({ id: "first" as never, createdAt: 3 }),
+            operation({ id: "second" as never, createdAt: 6 }),
+        ],
+        notes: [
+            {
+                id: "opening" as never,
+                text: "I will read the filing.",
+                createdAt: 3,
+            },
+            { id: "next" as never, text: "One gap remains.", createdAt: 5 },
+        ],
+        operationsLimited: false,
+    });
+    expect(turn.state).toBe("running");
+    expect(
+        turn.entries.map((entry) =>
+            entry.kind === "operation" ? entry.operation.id : entry.id,
+        ),
+    ).toEqual(["opening", "first", "next", "second"]);
 });
 
 test("a full conversation journal explains preservation without inviting a futile new request", async () => {

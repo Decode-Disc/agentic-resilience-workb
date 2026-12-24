@@ -46,12 +46,12 @@ it("discloses work on demand, then folds the finished group while preserving ret
     expect(liveGroup.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(liveGroup);
     expect(liveGroup.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText(reference.summary)).toBeTruthy();
-    expect(screen.getByText(reporting.summary)).toBeTruthy();
+    expect(screen.getByText(reporting.title)).toBeTruthy();
     const retainedReference = screen.getByRole("button", {
         name: "Inspect Check supplied reference",
     });
     fireEvent.click(retainedReference);
+    expect(screen.getByText(reference.summary)).toBeTruthy();
     const link = screen.getByRole("link", {
         name: "Inspect reference context",
     });
@@ -76,7 +76,6 @@ it("discloses work on demand, then folds the finished group while preserving ret
             />
         </div>,
     );
-    expect(screen.getByText("Company reporting found.")).toBeTruthy();
     expect(
         screen.getByRole("link", { name: "Inspect reference context" }),
     ).toBe(link);
@@ -227,7 +226,7 @@ it("keeps direct response work free of repeated agent identity and leaves the an
         screen.getByRole("status", {
             name: "Dossier specialist response status",
         }).textContent,
-    ).toBe("Working");
+    ).toBe("Reading your question");
     view.rerender(
         <ConversationTurn
             agent={agent}
@@ -237,17 +236,11 @@ it("keeps direct response work free of repeated agent identity and leaves the an
             )}
         />,
     );
-    const group = screen.getByRole("button", {
-        name: "Inspect work for this reply",
-    });
-    expect(group.textContent).not.toContain("Dossier specialist");
-    expect(group.textContent).toContain("Work in progress");
     expect(
         screen.getByRole("status", {
             name: "Dossier specialist response status",
         }).textContent,
-    ).toBe("Working");
-    fireEvent.click(group);
+    ).toBe(reporting.title);
     view.rerender(
         <ConversationTurn
             agent={agent}
@@ -257,12 +250,15 @@ it("keeps direct response work free of repeated agent identity and leaves the an
             )}
         />,
     );
+    const group = screen.getByRole("button", {
+        name: /Inspect work for this reply$/,
+    });
     expect(group.getAttribute("aria-expanded")).toBe("false");
     expect(group.textContent).not.toContain("Dossier specialist");
     expect(group.textContent).toContain("Work completed");
     expect(
         screen
             .getByText("The material leaves workflow control unresolved.")
-            .closest('[data-slot="conversation-work-group"]'),
+            .closest('[data-slot="conversation-folded-work"]'),
     ).toBeNull();
 });

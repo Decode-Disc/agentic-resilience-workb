@@ -1,0 +1,73 @@
+import type { Doc } from "@convex/_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
+import {
+    TURN_NOTE_MAX_BYTES,
+    WORKBENCH_OPERATION_PREVIEW_SIZE,
+} from "@convex/resourcePolicy";
+import { sessionForMission } from "./piSession";
+
+/** The visible prose of a response; a response retained in fragments falls back to its live preview. */
+function visibleProse(
+    invocation: Doc<"agentInvocations">,
+    preview: Doc<"piSessions">["publicPreview"],
+) {
+    if (invocation.rawOutputJson !== undefined) {
+        const raw: unknown = JSON.parse(invocation.rawOutputJson);
+        return raw &&
+            typeof raw === "object" &&
+            "assistantOutput" in raw &&
+            typeof raw.assistantOutput === "string"
+            ? raw.assistantOutput
+            : "";
+    }
+    return preview?.invocationId === invocation._id ? preview.text : "";
+}
+
+/** Keeps what a conversation response said before the operations it requested; a response without operations is a reply, never a note. */
+export async function retainTurnNote(
+    ctx: MutationCtx,
+    mission: Doc<"agentMissions">,
+    invocation: Doc<"agentInvocations">,
+) {
+    const turn = mission.conversationTurnId
+        ? await ctx.db.get(mission.conversationTurnId)
+        : null;
+    if (
+        turn?.status !== "active" ||
+        invocation.purpose ||
+        invocation.instructionVersion !== turn.instructionVersion
+    )
+        return;
+    const session = await sessionForMission(ctx, mission);
+    const text = visibleProse(invocation, session?.publicPreview).trim();
+    if (!text) return;
+    const bytes = new TextEncoder().encode(text);
+    await ctx.db.insert("agentTurnNotes", {
+        runId: turn.runId,
+        turnId: turn._id,
+        invocationId: invocation._id,
+        text:
+            bytes.length > TURN_NOTE_MAX_BYTES
+                ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
+                : text,
+        createdAt: Date.now(),
+    });
+    // The note replaces the live preview, so an interrupted turn never shows the same words twice.
+    if (session?.publicPreview?.invocationId === invocation._id)
+        await ctx.db.patch(session._id, { publicPreview: undefined });
+}
+
+/** The latest notes of a turn in the order they were written, bounded like its operations. */
+export async function readTurnNotes(
+    ctx: QueryCtx,
+    turnId: Doc<"agentConversationTurns">["_id"],
+) {
+    const notes = await ctx.db
+        .query("agentTurnNotes")
+        .withIndex("by_turn", (q) => q.eq("turnId", turnId))
+        .order("desc")
+        .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
+    return notes
+        .reverse()
+        .map(({ _id, text, createdAt }) => ({ id: _id, text, createdAt }));
+}

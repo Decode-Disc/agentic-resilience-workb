@@ -14,6 +14,7 @@ import {
     projectPreparedMaterial,
     projectSourcesPreparationProgress,
     readSourcesMission,
+    SETTLEMENT_REQUESTED_CODE,
     sourcesInstructionTreatment,
     sourcesPreparationPhase,
 } from "./sources";
@@ -105,7 +106,8 @@ async function readState(
                   .first()
             : null;
     const executionStop =
-        mission?.status === "blocked"
+        mission?.status === "blocked" &&
+        mission.blockCode !== SETTLEMENT_REQUESTED_CODE
             ? {
                   missionId: mission._id,
                   blockCode: mission.blockCode ?? null,

@@ -3,6 +3,7 @@ import {
     ComposerPrimitive,
     type ExternalThreadQueueAdapter,
     MessagePrimitive,
+    TextMessagePartProvider,
     type ThreadMessageLike,
     ThreadPrimitive,
     type ToolCallMessagePartProps,
@@ -275,6 +276,8 @@ function ConversationComposerContent({
     pending = false,
     submission,
     onResumeQueue,
+    stopping,
+    stopHint,
     onCommand,
     onOpenModels,
     modelSelector,
@@ -283,6 +286,10 @@ function ConversationComposerContent({
 }: {
     inputRef?: Ref<HTMLTextAreaElement>;
     onResumeQueue?: () => void;
+    /** The analyst asked to stop and the reply has not ended yet. */
+    stopping?: boolean;
+    /** Says what Stop leaves running, when another agent is also at work. */
+    stopHint?: string;
     onCommand?: (command: ResearchControlCommand) => Promise<void>;
     onOpenModels?: () => void;
     modelSelector?: ReactNode;
@@ -595,6 +602,8 @@ function ConversationComposerContent({
                                         <ConversationComposerActions
                                             actionLabel={actionLabel}
                                             onResumeQueue={onResumeQueue}
+                                            stopping={stopping}
+                                            stopHint={stopHint}
                                             onSendCommand={
                                                 onCommand
                                                     ? sendCommand
@@ -664,7 +673,7 @@ function ConversationApprovalPart(
 }
 
 const CONVERSATION_PART_COMPONENTS = {
-    Text: ConversationMarkdown,
+    Text: () => <ConversationMarkdown />,
     tools: { by_name: { approval: ConversationApprovalPart } },
 };
 
@@ -760,7 +769,7 @@ function ConversationMessage({
             <MessageBody>
                 {attributionError}
                 {streaming && (
-                    <span className="chat-reply-phase" role="status">
+                    <span className="sr-only" role="status">
                         Draft reply
                     </span>
                 )}
@@ -798,10 +807,30 @@ function ConversationMessage({
     );
 }
 
-function ConversationMarkdown() {
+/** What the agent said before a step, once it is no longer a live message. */
+export function ConversationWorkNote({
+    text,
+    agentName = WORKBENCH_AGENT_NAME,
+}: {
+    text: string;
+    agentName?: string;
+}) {
+    return (
+        <div
+            role="note"
+            aria-label={`${agentName} progress note`}
+            data-slot="conversation-work-note">
+            <TextMessagePartProvider text={text}>
+                <ConversationMarkdown smooth={false} />
+            </TextMessagePartProvider>
+        </div>
+    );
+}
+
+function ConversationMarkdown({ smooth = true }: { smooth?: boolean }) {
     return (
         <MarkdownTextPrimitive
-            smooth
+            smooth={smooth}
             remarkPlugins={[remarkGfm]}
             className="min-w-0 wrap-anywhere [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_a]:text-accent-foreground [&_a]:underline [&_a]:underline-offset-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
         />

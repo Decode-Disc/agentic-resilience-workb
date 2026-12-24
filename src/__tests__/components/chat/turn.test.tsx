@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import {
     ConversationTurn,
     type ConversationTurnSnapshot,
@@ -31,10 +31,10 @@ it("folds intermediate commentary and operations only when the turn ends, keepin
     const { rerender } = render(
         <ConversationTurn turn={turn} renderMessage={renderMessage} />,
     );
-    fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this reply" }),
-    );
     expect(screen.getByRole("link", { name: "Public progress" })).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /Inspect work for this reply$/ }),
+    ).toBeNull();
     rerender(
         <ConversationTurn
             turn={{ ...turn, state: "completed" }}
@@ -44,7 +44,7 @@ it("folds intermediate commentary and operations only when the turn ends, keepin
     expect(screen.queryByRole("link", { name: "Public progress" })).toBeNull();
     expect(screen.getByText("Final interpretation")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this reply" }),
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
     expect(screen.getByText("Public progress")).toBeTruthy();
 });
@@ -52,7 +52,7 @@ it("folds intermediate commentary and operations only when the turn ends, keepin
 it("keeps intermediate work inside its disclosure and the final answer outside it", () => {
     const turn: ConversationTurnSnapshot = {
         id: "mixed-turn",
-        state: "running",
+        state: "completed",
         entries: [
             { kind: "message", id: "comment", phase: "commentary" },
             {
@@ -84,7 +84,7 @@ it("keeps intermediate work inside its disclosure and the final answer outside i
         screen.queryByRole("region", { name: "Agent activities" }),
     ).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this reply" }),
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
     expect(
         screen
@@ -119,7 +119,82 @@ it("formats retained response duration in hours, minutes and seconds", () => {
         />,
     );
     expect(
-        screen.getByRole("button", { name: "Inspect work for this reply" })
+        screen.getByRole("button", { name: /Inspect work for this reply$/ })
             .textContent,
     ).toContain("Worked for 1h 02m 05s");
+});
+
+const step = (
+    id: string,
+    title: string,
+    state: "running" | "completed" = "completed",
+) => ({
+    kind: "operation" as const,
+    operation: { id, title, summary: "", state },
+});
+
+it("shows live work as notes in place, folded finished steps and one moving line with its seconds", () => {
+    vi.useFakeTimers();
+    try {
+        vi.setSystemTime(new Date("2026-11-17T10:00:12Z"));
+        render(
+            <ConversationTurn
+                turn={{
+                    id: "live-turn",
+                    state: "running",
+                    startedAt: "2026-11-17T10:00:00Z",
+                    entries: [
+                        {
+                            kind: "note",
+                            id: "note",
+                            text: "I will check the saved documents first.",
+                        },
+                        step("a", "Check run state"),
+                        step("b", "Read filing"),
+                        step("c", "Search public context", "running"),
+                    ],
+                }}
+                renderMessage={() => null}
+            />,
+        );
+        expect(
+            screen.getByText("I will check the saved documents first."),
+        ).toBeTruthy();
+        const finished = screen.getByRole("button", {
+            name: /^Check run state and 1 more/,
+        });
+        expect(finished.getAttribute("aria-expanded")).toBe("false");
+        expect(screen.getByRole("status").textContent).toBe(
+            "Search public context",
+        );
+        expect(screen.getByRole("timer").textContent).toBe("12s");
+        act(() => vi.advanceTimersByTime(3000));
+        expect(screen.getByRole("timer").textContent).toBe("15s");
+        fireEvent.click(finished);
+        expect(finished.getAttribute("aria-expanded")).toBe("true");
+        expect(screen.getByText("Read filing")).toBeTruthy();
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it("hands focus from live work to the folded line when the reply ends", () => {
+    const turn: ConversationTurnSnapshot = {
+        id: "focused-turn",
+        state: "running",
+        entries: [step("a", "Check run state")],
+    };
+    const { rerender } = render(
+        <ConversationTurn turn={turn} renderMessage={() => null} />,
+    );
+    act(() => screen.getByRole("button", { name: /^Check run state/ }).focus());
+    rerender(
+        <ConversationTurn
+            turn={{ ...turn, state: "completed" }}
+            renderMessage={() => null}
+        />,
+    );
+    expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
+    );
 });

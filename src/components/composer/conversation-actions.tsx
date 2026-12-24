@@ -12,7 +12,7 @@ import {
     Playlist02Icon,
     StopIcon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,13 +23,19 @@ import {
 } from "@/components/ui/tooltip";
 import { ComposerToolItem } from "./tools-menu";
 
+const STOP_CLICK_GUARD_MS = 500;
+
 /** The runtime owns draft, queue and cancellation; this surface selects the corresponding primary action. */
 export function ConversationComposerActions({
     actionLabel,
     onResumeQueue,
     onSendCommand,
+    stopping = false,
+    stopHint = "Stop this reply",
 }: {
     actionLabel?: string;
+    stopping?: boolean;
+    stopHint?: string;
     onResumeQueue?: () => void;
     onSendCommand?: () => boolean;
 }) {
@@ -40,6 +46,7 @@ export function ConversationComposerActions({
     const text = useAuiState((s) => s.composer.text);
     const canSend = useAuiState((s) => s.composer.canSend);
     const [alternate, setAlternate] = useState(false);
+    const stoppedAt = useRef(0);
     useEffect(() => {
         const modifiers = (event: KeyboardEvent) =>
             setAlternate(event.ctrlKey || event.metaKey);
@@ -56,11 +63,15 @@ export function ConversationComposerActions({
     const stop = running && cancel && !text.trim() && !actionLabel;
     const resume = !running && !text.trim() && onResumeQueue;
     const dispatch = (steer: boolean) => {
+        // Send takes Stop's place: the second click of a double click must not send the restored draft.
+        if (Date.now() - stoppedAt.current < STOP_CLICK_GUARD_MS) return;
         if (onSendCommand?.()) return;
         aui.composer().send({ steer });
     };
     const label = stop
-        ? "Stop generation"
+        ? stopping
+            ? "Stopping…"
+            : "Stop generation"
         : resume
           ? "Resume queue"
           : (actionLabel ??
@@ -82,10 +93,14 @@ export function ConversationComposerActions({
                             data-slot="prompt-composer-submit"
                             className={stop ? "chat-stop-control" : undefined}
                             aria-label={label}
+                            aria-disabled={(stop && stopping) || undefined}
                             disabled={!stop && !resume && !canSend}
                             onClick={(event) => {
-                                if (stop) aui.thread().cancelRun();
-                                else if (resume) onResumeQueue?.();
+                                if (stop) {
+                                    if (stopping) return;
+                                    stoppedAt.current = Date.now();
+                                    aui.thread().cancelRun();
+                                } else if (resume) onResumeQueue?.();
                                 else
                                     dispatch(
                                         !actionLabel &&
@@ -119,7 +134,9 @@ export function ConversationComposerActions({
                 </TooltipTrigger>
                 <TooltipContent>
                     {stop
-                        ? "Interrupt"
+                        ? stopping
+                            ? "Stopping…"
+                            : stopHint
                         : running && queue
                           ? "Queue message · Ctrl/Cmd-click or Ctrl/Cmd+Enter to steer"
                           : label}

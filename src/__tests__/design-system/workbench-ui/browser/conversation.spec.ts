@@ -1,5 +1,5 @@
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 
 test("a growing framing dock keeps the latest alert visible without pulling a history reader down", async ({
     page,
@@ -415,8 +415,7 @@ test("START grouped work precedes the assistant answer and keeps details optiona
         .click();
     await page.keyboard.press("Escape");
     const group = page.getByRole("button", {
-        name: "Inspect work for this reply",
-        exact: true,
+        name: /Inspect work for this reply$/,
     });
     await expect(group).toHaveAttribute("aria-expanded", "false");
     const operation = page.getByRole("button", {
@@ -517,6 +516,12 @@ for (const width of [390, 1440])
             }),
         ).toBeVisible();
         await group.click();
+        await log
+            .getByRole("button", {
+                name: "Inspect Find company reporting",
+                exact: true,
+            })
+            .click();
         await expect(
             log.getByText(
                 "Filing and earnings search results listed; contents remain unverified.",
@@ -611,10 +616,13 @@ for (const width of [390, 1440])
             ),
         ).toHaveCount(1);
         await expect(group).toHaveAttribute("aria-expanded", "false");
-        const restartedOperation = group.locator("..").getByRole("button", {
-            name: "Inspect Find company reporting",
-            exact: true,
-        });
+        const restartedOperation = log
+            .locator('[data-slot="conversation-mission"]')
+            .last()
+            .getByRole("button", {
+                name: "Inspect Find company reporting",
+                exact: true,
+            });
         await restartedOperation.click();
         await expect(
             restartedOperation
