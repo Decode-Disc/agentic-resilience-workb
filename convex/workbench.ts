@@ -21,6 +21,11 @@ import {
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
+import {
+    findCaptureIndex,
+    sourcePublishedAt,
+} from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     readSourcesMission,
@@ -686,6 +691,8 @@ export const snapshot = query({
                     v.literal("captured"),
                 ),
                 unavailable: v.boolean(),
+                passagesAvailable: v.boolean(),
+                publishedAt: v.optional(v.number()),
             }),
         ),
     }),
@@ -765,11 +772,23 @@ export const snapshot = query({
                           : mediaType === "text/plain"
                             ? "Text"
                             : "URL";
+                const publishedAt = sourcePublishedAt(source);
+                // The Documents reader shows only passages indexed for an agent's search or reading.
+                const index =
+                    capture.committed && hasSourcesLibrary(run, preparation)
+                        ? await findCaptureIndex(
+                              ctx.db,
+                              preparation,
+                              capture.committed._id,
+                          )
+                        : null;
                 return {
                     id: source._id,
                     title: source.title,
                     url: source.canonicalUrl,
                     format,
+                    passagesAvailable: !!index?.candidateCount,
+                    ...(publishedAt !== undefined ? { publishedAt } : {}),
                     state: capture.committed
                         ? ("captured" as const)
                         : capture.capturing

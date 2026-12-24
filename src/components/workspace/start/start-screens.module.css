@@ -902,6 +902,16 @@
 .citationSheet header p {
     @apply mt-2;
 }
+/* The sheet's own close button ends the reader's title line: same line and same quiet look as the original link beside it. */
+.citationSheet > [data-slot="sheet-close"]:last-child {
+    @apply top-3 right-3.5 bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground;
+}
+.citationSheet:has(> [data-slot="sheet-close"]:last-child) [data-title-row] {
+    @apply pr-[34px];
+}
+.citationSheet:has(> [data-slot="sheet-close"]:last-child) > a {
+    @apply mr-10;
+}
 .candidateList {
     @apply m-0 min-h-0 list-none overflow-y-auto px-5;
 }
@@ -1109,4 +1119,57 @@
 }
 .scopeOption:not(:has([data-checked])) .scopeOptionDetail {
     display: none;
+}
+
+.documents {
+    @apply grid gap-1.5;
+}
+.documentSearch {
+    @apply mx-1.5 mt-2 h-8 w-auto text-xs;
+}
+.documentSearch input {
+    @apply text-xs;
+}
+/* The field carries its own clear button. */
+.documentSearch input::-webkit-search-cancel-button {
+    display: none;
+}
+.documentList {
+    @apply m-0 grid max-h-[300px] list-none gap-0.5 overflow-y-auto overscroll-contain p-0;
+    scrollbar-width: thin;
+}
+.document {
+    @apply flex w-full cursor-pointer items-center gap-2.5 px-1.5 py-[7px] text-left text-xs leading-[17px] text-foreground no-underline radius-8;
+    transition: background-color 120ms ease-out;
+}
+.document:hover {
+    background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.document:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.document > svg {
+    @apply shrink-0 text-muted-foreground;
+}
+.document:hover > svg {
+    @apply text-foreground;
+}
+.documentText {
+    @apply grid min-w-0 flex-1 gap-px;
+    overflow-wrap: anywhere;
+}
+.documentText small {
+    @apply text-[11px] text-muted-foreground;
+}
+.documentTitle {
+    @apply line-clamp-2 font-medium;
+}
+@media (max-width: 640px) {
+    .document {
+        @apply min-h-11;
+    }
+    .documentSearch {
+        @apply h-11;
+    }
 }

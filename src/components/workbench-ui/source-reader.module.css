@@ -186,6 +186,9 @@
 .empty {
     @apply m-[0] text-[13.5px] text-muted-foreground;
 }
+.empty a {
+    @apply text-foreground underline underline-offset-2;
+}
 .unplaced {
     @apply mx-auto mb-[18px] max-w-[860px] flex flex-col gap-[10px] radius-14 py-[12px] px-[14px];
     border: 1px dashed color-mix(in oklab, var(--foreground) 18%, transparent);

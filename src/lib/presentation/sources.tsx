@@ -240,13 +240,14 @@ const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
+    unavailable: "Could not be read",
 };
 
 function plural(count: number, [one, many]: readonly [string, string]) {
     return `${count} ${count === 1 ? one : many}`;
 }
 
-function dateLabel(value?: number) {
+export function dateLabel(value?: number) {
     return value === undefined
         ? undefined
         : new Intl.DateTimeFormat("en", {

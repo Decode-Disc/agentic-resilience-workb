@@ -33,7 +33,6 @@ import {
     ConversationBodyRetryProvider,
     ConversationComposer,
     ConversationContext,
-    ConversationReference,
     useWorkbenchConversation,
 } from "@/components/chat/workbench-conversation";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
@@ -48,7 +47,6 @@ import {
     EmptyHeader,
     EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { LoadErrorAlert } from "@/components/ui/load-error-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
@@ -83,6 +81,10 @@ import {
     clearWorkbenchDraft,
     peekWorkbenchDraft,
 } from "@/lib/workspace/workbench-draft";
+import {
+    ConnectedDossierDocuments,
+    documentCountLabel,
+} from "./dossier-documents";
 import { CitedSource, FramingCitationReader } from "./framing-citations";
 import { programLabels } from "./program-slots";
 import {
@@ -942,7 +944,6 @@ function StartWorkspaceContent({
                         "workbench_agent",
                         "public_context_search",
                         "sources_mission",
-                        "source_previews",
                     ]}
                 />
             </LoadErrorBoundary>
@@ -1123,11 +1124,13 @@ function StartWorkspaceContent({
                     </Button>
                 ) : undefined
             }
-            sourcesSummary={`${snapshot.sources.length} references · ${captured} ${captured === 1 ? "capture" : "captures"}`}
+            sourcesSummary={documentCountLabel(snapshot.sources.length)}
+            sourcesHelp="References and saved captures do not establish factual support."
             sources={
-                <DossierContextSources
+                <ConnectedDossierDocuments
                     sources={snapshot.sources}
-                    runId={launched ? runId : undefined}
+                    runId={runId}
+                    launched={launched}
                 />
             }
         />
@@ -1560,74 +1563,5 @@ function StartWorkspaceContent({
                 </WorkbenchUiRoot>
             </motion.div>
         </MotionConfig>
-    );
-}
-
-/** The context indexes research inputs without implying that an available capture establishes support. */
-function DossierContextSources({
-    sources,
-    runId,
-}: {
-    sources: Snapshot["sources"];
-    runId?: Id<"researchRuns">;
-}) {
-    const [search, setSearch] = useState("");
-    const navigate = useNavigate();
-    const matches = sources.filter((source) =>
-        source.title
-            .toLocaleLowerCase()
-            .includes(search.trim().toLocaleLowerCase()),
-    );
-    return (
-        <div className="chat-context-source-list">
-            <p className="chat-context-meta">
-                References and saved captures do not establish factual support.
-            </p>
-            {sources.length > 0 && (
-                <Input
-                    type="search"
-                    aria-label="Find a document"
-                    placeholder="Find a document"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                />
-            )}
-            {matches.map((source) => (
-                <ConversationReference
-                    key={source.id}
-                    title={source.title}
-                    description={
-                        source.state === "captured"
-                            ? "Saved capture"
-                            : "Research input"
-                    }>
-                    <a href={source.url} target="_blank" rel="noreferrer">
-                        Open original
-                    </a>
-                </ConversationReference>
-            ))}
-            {!matches.length && (
-                <p className="chat-context-empty">
-                    {sources.length
-                        ? "No matching document. Try another title."
-                        : "No references supplied."}
-                </p>
-            )}
-            {runId && (
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                        void navigate({
-                            to: "/workspace/$runId",
-                            params: { runId },
-                            search: { section: "sources" },
-                        })
-                    }>
-                    Inspect documents
-                    <Icon iconNode={ArrowRight01Icon} size={14} />
-                </Button>
-            )}
-        </div>
     );
 }

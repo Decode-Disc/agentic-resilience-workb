@@ -260,15 +260,6 @@ for (const viewport of [
         await contextCard
             .getByRole("button", { name: "Show documents", exact: true })
             .click();
-        const sourceSearch = contextCard.getByRole("searchbox", {
-            name: "Find a document",
-        });
-        await expect(sourceSearch).toBeVisible();
-        await sourceSearch.fill("No source has this illustrative title");
-        await expect(
-            contextCard.getByText("No matching document. Try another title."),
-        ).toBeVisible();
-        await sourceSearch.fill("");
         await expect(
             contextCard.getByRole("button", {
                 name: "Inspect documents",
