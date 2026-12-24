@@ -31,6 +31,8 @@ import {
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
+const packageId = getAgentDefinition("workbench_v1").skills?.packageId;
+
 afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -1255,7 +1257,7 @@ test("the native provider request receives the exact rejected draft with current
                     "@/__tests__/setup/pi-native"
                 );
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
+                    path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
                 });
             }
             const replyIndex = requests.length - 1;
