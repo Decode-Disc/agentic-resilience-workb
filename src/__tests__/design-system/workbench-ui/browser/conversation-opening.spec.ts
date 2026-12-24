@@ -33,21 +33,18 @@ for (const width of [390, 1440]) {
         await showSources.click();
         await expect(showSources).toHaveAttribute("aria-expanded", "true");
         await expect(
-            context.getByRole("button", { name: /^Inspect reference:/ }),
-        ).toBeVisible();
-        await expect(
             context.getByRole("region", {
                 name: "Framed questions",
                 exact: true,
             }),
         ).toContainText("4 questions");
         await expect(context).toBeInViewport({ ratio: 1 });
-        const reference = context.getByRole("button", {
-            name: /^Inspect reference:/,
+        const entry = context.getByRole("button", {
+            name: /^Investor day 2025 deck/,
         });
-        await reference.scrollIntoViewIfNeeded();
-        await expect(reference).toBeInViewport({ ratio: 1 });
-        await reference.click({ trial: true });
+        await entry.scrollIntoViewIfNeeded();
+        await expect(entry).toBeInViewport({ ratio: 1 });
+        await entry.click({ trial: true });
         const close = context.getByRole("button", {
             name: "Close research context",
         });
