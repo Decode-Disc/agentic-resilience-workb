@@ -430,11 +430,6 @@ async function readWorkbenchReplyState(
         editable && framingReceipt?.current
             ? await readFramingChronology(ctx, run, requests, instructions)
             : undefined;
-    if (chronology?.requiresReview)
-        return {
-            kind: "correct" as const,
-            feedback: chronology.requiresReview,
-        };
     if (framingReceipt) confirmations.push(framingReceipt.confirmation);
     for (const request of requests) {
         if (
@@ -457,7 +452,7 @@ async function readWorkbenchReplyState(
         review: {
             run,
             confirmationOnly,
-            chronology: chronology?.summary,
+            chronology,
             requests,
             framingReceipt,
         },

@@ -473,10 +473,6 @@ export const executionTables = {
         completedAt: v.optional(v.number()),
     })
         .index("by_mission", ["missionId"])
-        .index("by_mission_and_correction", [
-            "missionId",
-            "correction.fingerprint",
-        ])
         .index("by_mission_and_status", ["missionId", "status"])
         .index("by_run_and_task_key", ["runId", "taskKey"]),
     agentOperationRequests: defineTable({

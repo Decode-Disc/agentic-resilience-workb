@@ -3,7 +3,6 @@ import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
-    nativeToolReply,
 } from "@/__tests__/setup/pi-native";
 
 const dnsLookup = vi.hoisted(() =>
@@ -19,6 +18,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     retainedTextParts,
@@ -344,7 +344,7 @@ async function saveAmbiguousProgram(simulation: boolean) {
     return { f, message, id };
 }
 
-test("a documentary read after an unresolved save requires one private chronology correction before publication", async () => {
+test("a read after the save does not refuse the reply", async () => {
     const { f, message, id } = await saveAmbiguousProgram(true);
     // Replay an adopted reading whose wall clock precedes the write but whose journal sequence follows it.
     const addReading = (
@@ -409,44 +409,6 @@ test("a documentary read after an unresolved save requires one private chronolog
             });
         });
     await addReading(1);
-    const result = await complete(f, "first-chronology-review");
-    expect(result).toMatchObject({
-        kind: "blocked",
-        correction: { code: "framing_chronology_review_required" },
-    });
-    expect(result.correction).not.toHaveProperty("fingerprint");
-    const prior = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    expect(
-        prior.find(
-            (i) => i.correction?.code === "framing_chronology_review_required",
-        )?.correction,
-    ).toHaveProperty("fingerprint");
-    const refusals = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentExecutionEvents")
-            .withIndex("by_mission_and_sequence", (q) =>
-                q.eq("missionId", f.missionId),
-            )
-            .collect(),
-    );
-    expect(
-        refusals.filter((event) => event.kind === "invocation_refused").length,
-    ).toBeGreaterThan(0);
-    expect(
-        JSON.stringify(
-            refusals.filter((event) => event.kind === "invocation_refused"),
-        ),
-    ).not.toContain("fingerprint");
-    const nextInput = await f.t.query(internal.execution.context.build, {
-        missionId: f.missionId,
-        expectedGeneration: 1,
-    });
-    expect(JSON.stringify(nextInput)).not.toContain("fingerprint");
     await addReading(2, "acquire_document");
     await addReading(3, "read_in_context");
     const facts = await f.t.run(async (ctx) => {
@@ -460,12 +422,7 @@ test("a documentary read after an unresolved save requires one private chronolog
     expect(new TextEncoder().encode(facts.factsJson).length).toBeLessThan(
         32 * 1024,
     );
-
-    expect(await complete(f, "changed-chronology")).toMatchObject({
-        kind: "blocked",
-        correction: { code: "framing_chronology_review_required" },
-    });
-    expect(await complete(f, "second-chronology-review")).toMatchObject({
+    expect(await complete(f, "reply-after-reading")).toMatchObject({
         kind: "completed",
     });
     const audit = internal.execution.fixtures;
@@ -475,19 +432,6 @@ test("a documentary read after an unresolved save requires one private chronolog
             reservationKey: "qualification:native-workbench",
         }),
     );
-    const diagnostic = prior.find(
-        (row) => row.correction?.code === "framing_chronology_review_required",
-    );
-    assert(diagnostic);
-    const exportPage = await f.t.query(audit.inspectSourcesInvocations, {
-        ...scope,
-        invocationId: diagnostic._id,
-        paginationOpts: { cursor: null, numItems: 1 },
-    });
-    expect(JSON.stringify(exportPage)).toContain(
-        "framing_chronology_review_required",
-    );
-    expect(JSON.stringify(exportPage)).not.toContain("fingerprint");
     const published = (
         await f.t.query(audit.qualificationSnapshot, {
             ...scope,
@@ -592,7 +536,7 @@ test("a documentary read after an unresolved save requires one private chronolog
             messages: [{ messageId: message._id }],
         });
         return {
-            summary: result?.summary,
+            summary: result,
             raw: requests.reduce(
                 (sum, r) =>
                     sum +
@@ -614,7 +558,7 @@ test.each([
     "editable",
     "preserved",
     "fixed",
-])("an authorized documentary read after a steer respects %s framing authority", async (mode) => {
+])("an authorized documentary read after a steer leaves the reply publishable with %s framing", async (mode) => {
     const { f, id } = await saveAmbiguousProgram(false);
     const steerId = await f.client.mutation(
         api.execution.conversations.submit,
@@ -728,7 +672,7 @@ test.each([
                 fixedFramingRevisionId: run.currentFramingRevisionId,
             });
         });
-    await verifyFramingPublication(f, mode === "editable" ? 1 : null);
+    await verifyFramingPublication(f);
 }, 30000);
 
 type FramingInput = Extract<
@@ -1450,6 +1394,48 @@ test("a newer document read but not cited is reported with the save", async () =
     expect(await currentRevision(f)).toBe(3);
 });
 
+async function chronologySummary(
+    f: Awaited<ReturnType<typeof initialFraming>>,
+    messageId: Id<"agentMessageDeliveries">,
+) {
+    return f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const requests = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect();
+        return readFramingChronology(ctx, run, requests, {
+            instructionVersion: 1,
+            messages: [{ messageId }],
+        });
+    });
+}
+
+test("the chronology summary counts readings after the save and names newer uncited documents", async () => {
+    const { f, message, searchResults, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary();
+    await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: setAside(searchResults, "commentary"),
+    });
+    expect(await chronologySummary(f, message._id)).toEqual({
+        postSaveReads: 0,
+        citedDates: ["2026-06-18 (day)"],
+        observedDates: ["2026-06-18 (day)"],
+        competingSearchResults: 1,
+    });
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect(await chronologySummary(f, message._id)).toEqual({
+        postSaveReads: 2,
+        citedDates: ["2026-06-18 (day)"],
+        observedDates: ["2026-06-18 (day)", "2026-09-03 (day)"],
+        competingSearchResults: 0,
+        newerObservedDocuments: [
+            { date: "2026-09-03", title: "Financial monetization thesis" },
+        ],
+    });
+});
+
 test("pre-save read of a newer uncited document does not refuse publication", async () => {
     const { f, acquireAndOpen, savePublic } = await setupChronologyDocuments();
     const releaseRef = await acquireAndOpen(
@@ -1464,7 +1450,7 @@ test("pre-save read of a newer uncited document does not refuse publication", as
             "Workflow assistant update (June 2026)",
         ),
     ).toMatchObject({ kind: "success" });
-    await verifyFramingPublication(f, null);
+    await verifyFramingPublication(f);
 }, 30000);
 
 test("rereading an already-read document post-save and re-saving adjust_framing does not loop", async () => {
@@ -1485,158 +1471,7 @@ test("rereading an already-read document post-save and re-saving adjust_framing 
     expect(
         await savePublic(2, releaseRef, "Reconciled June event only"),
     ).toMatchObject({ kind: "success" });
-    await verifyFramingPublication(f, null);
-}, 30000);
-
-test("an unread newer search result refuses once on framing, and reading it post-save publishes without citing it", async () => {
-    const { f, searchResults, acquireAndOpen, savePublic, setOpenRouter } =
-        await setupChronologyDocuments();
-    const releaseRef = await acquireAndOpen(
-        "https://example.org/release",
-        "release",
-    );
-    expect(
-        await savePublic(
-            1,
-            releaseRef,
-            "Workflow assistant update (June 2026)",
-            {
-                setAsideResults: setAside(searchResults, "commentary"),
-            },
-        ),
-    ).toMatchObject({ kind: "success" });
-    const commentarySearchResult = searchResults.find(
-        (c) => c.url === "https://example.org/commentary",
-    );
-    assert(commentarySearchResult);
-    let generation = 0;
-    setOpenRouter((body) => {
-        generation++;
-        if (generation === 1)
-            return nativeTextReply("Saved June workflow program.");
-        if (generation === 2) {
-            expect(JSON.stringify(body)).not.toContain("fingerprint");
-            return nativeToolReply("acquire_document", {
-                reference: commentarySearchResult.reference,
-            });
-        }
-        if (generation === 3)
-            return nativeTextReply(
-                "Confirmed commentary is financial context; June event still applies.",
-            );
-        throw new Error("Unexpected fourth generation");
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
-        500,
-    );
-    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
-    expect(turn?.status).toBe("published");
-    expect(generation).toBe(3);
-    const invocations = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    const corrections = invocations.flatMap((i) =>
-        i.correction ? [i.correction] : [],
-    );
-    expect(corrections).toHaveLength(1);
-    expect(corrections[0]).toMatchObject({
-        code: "framing_chronology_review_required",
-        issues: [{ path: "framing" }],
-    });
-}, 30000);
-
-test("framing chronology correction surfaces newer observed documents by default without invoking semantic control", async () => {
-    const { f, searchResults, acquireAndOpen, savePublic, setOpenRouter } =
-        await setupChronologyDocuments();
-    const releaseRef = await acquireAndOpen(
-        "https://example.org/release",
-        "release",
-    );
-    expect(
-        await savePublic(
-            1,
-            releaseRef,
-            "Workflow assistant update (June 2026)",
-            {
-                setAsideResults: setAside(searchResults, "commentary"),
-            },
-        ),
-    ).toMatchObject({ kind: "success" });
-    await acquireAndOpen("https://example.org/commentary", "commentary-post");
-    let generation = 0;
-    const decisionsCalls: unknown[] = [];
-    setOpenRouter((body, url) => {
-        if (url.includes("/decisions")) {
-            decisionsCalls.push(body);
-            throw new Error(
-                "Semantic controller must not run while disabled by default",
-            );
-        }
-        generation++;
-        if (generation === 1)
-            return nativeTextReply(
-                "The June 18 update is the newest dated announcement.",
-            );
-        if (generation === 2)
-            return nativeTextReply(
-                "Reconciled the September 3 financial commentary as context; June 18 update remains the workflow anchor.",
-            );
-        throw new Error(`Unexpected generation ${generation}`);
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
-        500,
-    );
-    expect(decisionsCalls).toHaveLength(0);
-    expect(generation).toBe(2);
-    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
-    expect(turn?.status).toBe("published");
-    expect(turn?.responseControl?.summary).toEqual({ status: "not_checked" });
-    const invocations = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    const correction = invocations.find(
-        (i) => i.correction?.code === "framing_chronology_review_required",
-    )?.correction;
-    assert(correction);
-    expect(correction.issues[0]?.expected).toContain("2026-09-03");
-    expect(correction.issues[0]?.expected).toContain(
-        "Financial monetization thesis",
-    );
-    expect(correction.issues[0]?.expected).toContain("2026-06-18");
-    const summary = await f.t.run(async (ctx) => {
-        const run = await ctx.db.get(f.runId);
-        const message = await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_turn", (q) => q.eq("turnId", f.turnId))
-            .first();
-        assert(run && message);
-        const requests = await ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect();
-        return (
-            await readFramingChronology(ctx, run, requests, {
-                instructionVersion: 1,
-                messages: [{ messageId: message._id }],
-            })
-        )?.summary;
-    });
-    expect(summary).toMatchObject({
-        newerObservedDocuments: [
-            {
-                date: expect.stringContaining("2026-09-03"),
-                title: "Financial monetization thesis",
-            },
-        ],
-    });
+    await verifyFramingPublication(f);
 }, 30000);
 
 test("enabled semantic response control receives newerObservedDocuments and guides one corrective pass on a recency contradiction", async () => {

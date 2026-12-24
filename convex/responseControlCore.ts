@@ -149,9 +149,7 @@ export async function recoverCorrectionDraft(
 }
 
 type TurnOperationFacts = {
-    chronology?: NonNullable<
-        Awaited<ReturnType<typeof readFramingChronology>>
-    >["summary"];
+    chronology?: Awaited<ReturnType<typeof readFramingChronology>>;
     requests: readonly Doc<"agentOperationRequests">[];
     framingReceipt: Awaited<ReturnType<typeof framingTurnReceipt>>;
 };
@@ -286,14 +284,7 @@ export async function readResponseFacts(
             : !run.fixedFramingRevisionId &&
                 framingWrite?.current &&
                 instructions
-              ? (
-                    await readFramingChronology(
-                        ctx,
-                        run,
-                        operations,
-                        instructions,
-                    )
-                )?.summary
+              ? await readFramingChronology(ctx, run, operations, instructions)
               : undefined;
     const factsJson = stableStringify(
         withContextListTotals({

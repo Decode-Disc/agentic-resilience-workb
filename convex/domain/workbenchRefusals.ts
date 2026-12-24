@@ -161,12 +161,6 @@ export const workbenchRefusals = defineRefusalCatalog({
         diagnostic:
             "The active instructions exceed the retained capacity for a single proposal. Narrow the proposal and retry; no change was applied.",
     },
-    framing_chronology_review_required: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The event chronology needs analyst review before this framing can be saved. Explain the open chronology instead of settling it without displayed evidence.",
-    },
     framing_program_required: {
         defaultKind: "refused",
         nature: "permanent",

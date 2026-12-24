@@ -16,7 +16,6 @@ import { readOperationCause } from "@convex/execution/authority";
 import { executionError } from "@convex/execution/errors";
 import {
     ACQUIRE_DOCUMENT,
-    ADJUST_FRAMING,
     READ_IN_CONTEXT,
     SEARCH_PUBLIC_CONTEXT,
 } from "@convex/execution/operationNames";
@@ -27,8 +26,6 @@ import {
     compareFramingEvidence,
     comparisonDate,
 } from "./framingAdvisories";
-import { canonicalFramingUrl } from "./framingUrls";
-import { sha256Hex, stableStringify } from "./sourcePassages";
 
 type Request = Doc<"agentOperationRequests">;
 type Basis = NonNullable<Doc<"framingRevisions">["eventBasis"]>;
@@ -117,12 +114,7 @@ export async function readFramingChronology(
         throw executionError("framing_receipt_unavailable");
     const searchResults: ChronologySearchResult[] = [],
         readings: ChronologyReading[] = [];
-    const preSaveReadUrls = new Set<string>();
-    const postSaveReads: {
-        requestId: Id<"agentOperationRequests">;
-        sequence: number;
-        urls: string[];
-    }[] = [];
+    let postSaveReads = 0;
     const activeMessages = new Set(
         instructions.messages.map((m) => m.messageId),
     );
@@ -141,7 +133,6 @@ export async function readFramingChronology(
             instructionVersion: instructions.instructionVersion,
             messageId,
         };
-        const priorReadCount = readings.length;
         if (
             !appendChronologyEvidence(
                 request,
@@ -151,10 +142,6 @@ export async function readFramingChronology(
             )
         )
             continue;
-        const addedUrls = readings.slice(priorReadCount).flatMap((reading) => {
-            const url = canonicalFramingUrl(reading.url);
-            return url ? [url] : [];
-        });
         const cause = await readOperationCause(
             ctx,
             request,
@@ -162,23 +149,8 @@ export async function readFramingChronology(
         );
         if (cause?.sequence === undefined)
             throw executionError("framing_receipt_unavailable");
-        if (cause.sequence <= saveCause.sequence) {
-            for (const url of addedUrls) preSaveReadUrls.add(url);
-        } else
-            postSaveReads.push({
-                requestId: request._id,
-                sequence: cause.sequence,
-                urls: addedUrls,
-            });
+        if (cause.sequence > saveCause.sequence) postSaveReads++;
     }
-    postSaveReads.sort((a, b) => a.sequence - b.sequence);
-    const newPostSaveUrls = [
-        ...new Set(
-            postSaveReads.flatMap((read) =>
-                read.urls.filter((url) => !preSaveReadUrls.has(url)),
-            ),
-        ),
-    ].sort();
     const cited = await citedChronologyReadings(ctx, basis);
     const { unread, newerRead } = compareFramingEvidence(
         searchResults,
@@ -204,48 +176,11 @@ export async function readFramingChronology(
                 }),
             ),
         ].sort();
-    const summary = {
-        postSaveReads: postSaveReads.length,
+    return {
+        postSaveReads,
         citedDates: datesOf(cited),
         observedDates: datesOf(readings),
         competingSearchResults: unread.length,
         ...(newerObservedDocuments.length ? { newerObservedDocuments } : {}),
-    };
-    const gateUrls = [
-        ...new Set([
-            ...unread.map((searchResult) => searchResult.url),
-            ...newPostSaveUrls,
-        ]),
-    ].sort();
-    if (!gateUrls.length) return { summary };
-    const fingerprint = sha256Hex(stableStringify({ gateUrls }));
-    const missionId = write.missionId;
-    const prior = await ctx.db
-        .query("agentInvocations")
-        .withIndex("by_mission_and_correction", (q) =>
-            q
-                .eq("missionId", missionId)
-                .eq("correction.fingerprint", fingerprint),
-        )
-        .first();
-    const newerSummary = newerObservedDocuments.length
-        ? ` Newer dated documents were observed after the cited candidates (${newerObservedDocuments.map((doc) => `${doc.date}: ${doc.title}`).join("; ")} vs cited ${summary.citedDates.join(", ") || "none"}); do not describe an older cited candidate as the newest or latest dated issuer announcement even when those newer documents remain economic context.`
-        : "";
-    return {
-        summary,
-        ...(!prior
-            ? {
-                  requiresReview: {
-                      code: "framing_chronology_review_required",
-                      fingerprint,
-                      issues: [
-                          {
-                              path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unread.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
-                          },
-                      ],
-                  },
-              }
-            : {}),
     };
 }
