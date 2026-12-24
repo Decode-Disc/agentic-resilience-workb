@@ -107,6 +107,14 @@ export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;
  * Source: get-convex/convex-backend@1868d1bc crates/value/src/id_v6.rs (MAX_BASE32_LEN).
  */
 export const MAX_CONVEX_DOCUMENT_ID_CHARS = 37;
+/**
+ * Domain bound, in characters, on the research question that opens a dossier; the start screen states it and
+ * dossier creation refuses above it as `message_capacity`.
+ * The Research partner's dossier consultation can repeat the question three times (original request, analyst
+ * request and conversation instruction) inside one result bounded by MAX_OPERATION_RESULT_BYTES. At three UTF-8
+ * bytes per character those copies take at most 45,000 of its 65,536 bytes, leaving room for framing and sources.
+ */
+export const MAX_RESEARCH_REQUEST_CHARACTERS = 5_000;
 // Storage layout only: larger logical responses are retained as verified fragments.
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.

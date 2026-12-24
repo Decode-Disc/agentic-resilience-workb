@@ -13,7 +13,6 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { ConvexError } from "convex/values";
 import { MotionConfig, motion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentByline } from "@/components/chat/agent-identity";
@@ -59,6 +58,7 @@ import { DeploymentReadinessWarning } from "@/components/workspace/deployment-re
 import { RunHistoryDisclosure } from "@/components/workspace/run-history";
 import { UsePreparedSourcesButton } from "@/components/workspace/use-prepared-sources-button";
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
+import { convexErrorCode } from "@/lib/convex-error";
 import {
     dossierStages,
     sourcesHandedOff,
@@ -126,15 +126,6 @@ function OpenDecisionButton({
             Open decision
         </Button>
     );
-}
-
-function convexErrorCode(error: unknown) {
-    return error instanceof ConvexError &&
-        typeof error.data === "object" &&
-        error.data &&
-        "code" in error.data
-        ? error.data.code
-        : undefined;
 }
 
 type StartWorkspaceProps = {

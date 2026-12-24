@@ -49,6 +49,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { researchRequestLengthNotice } from "@/lib/presentation/research-copy";
 import { cn } from "@/lib/utils";
 import styles from "./research-composer.module.css";
 import type { CompanyCandidate, CompanySearch } from "./use-company-search";
@@ -141,6 +142,9 @@ export function ResearchComposerView({
         [runtime],
     );
 
+    const lengthNotice = researchRequestLengthNotice(
+        researchRequestText(value).length,
+    );
     const [pendingCik, setPendingCik] = useState<string | null>(null);
     const [mentionOpen, setMentionOpen] = useState(false);
     const fieldRef = useRef<HTMLDivElement>(null);
@@ -224,8 +228,7 @@ export function ResearchComposerView({
                                     placeholder={placeholder}
                                     aria-label="Research request"
                                     directiveChip={CompanyBlock}
-                                    className={styles.editor}
-                                    style={{ overflowY: "visible" }}>
+                                    className={styles.editor}>
                                     <CompanyBlockPlugin
                                         allowedCik={
                                             pendingCik ?? company?.cik ?? null
@@ -245,6 +248,23 @@ export function ResearchComposerView({
                                     }
                                 />
                             </div>
+                            {lengthNotice ? (
+                                <div className={styles.lengthNotice}>
+                                    {lengthNotice.correction ? (
+                                        <p role="alert">
+                                            {lengthNotice.correction}
+                                        </p>
+                                    ) : null}
+                                    <span
+                                        data-over={
+                                            lengthNotice.correction
+                                                ? true
+                                                : undefined
+                                        }>
+                                        {lengthNotice.count}
+                                    </span>
+                                </div>
+                            ) : null}
                         </>
                     }
                 />

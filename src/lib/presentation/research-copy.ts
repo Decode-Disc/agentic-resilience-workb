@@ -3,7 +3,9 @@ import type { Doc } from "@convex/_generated/dataModel";
 import { phaseName } from "@convex/domain/agentIdentities";
 import { dimensionLabel as domainDimensionLabel } from "@convex/domain/researchPlan";
 import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
+import { MAX_RESEARCH_REQUEST_CHARACTERS } from "@convex/resourcePolicy";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { convexErrorCode } from "@/lib/convex-error";
 import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
 
 export type CoveragePreset = FunctionArgs<
@@ -94,6 +96,32 @@ export function companyLookupErrorMessage(error: unknown): string {
     return "We couldn't verify that company. Try again.";
 }
 
+const requestLimit = MAX_RESEARCH_REQUEST_CHARACTERS.toLocaleString("en");
+
+/** What the start screen says about the question's length: a count near the limit, a correction above it. */
+export function researchRequestLengthNotice(length: number) {
+    if (length < MAX_RESEARCH_REQUEST_CHARACTERS * 0.9) return null;
+    return {
+        count: `${length.toLocaleString("en")} / ${requestLimit}`,
+        correction:
+            length > MAX_RESEARCH_REQUEST_CHARACTERS
+                ? `Shorten your question to ${requestLimit} characters or fewer to continue.`
+                : null,
+    };
+}
+
+/** Explains why a dossier could not be created; retrying is offered only when the same request could succeed. */
+export function dossierStartErrorMessage(error: unknown): string {
+    if (convexErrorCode(error) === "message_capacity")
+        return `Your question is too long to start a dossier. Go back and shorten it to ${requestLimit} characters or fewer.`;
+    const sourceMessage = sourceAddErrorMessage(error);
+    return sourceMessage === unexplainedSourceFailure
+        ? "We couldn't start this research dossier. Try again."
+        : sourceMessage;
+}
+
+const unexplainedSourceFailure = "We couldn't add that document. Try again.";
+
 /** Translates source intake failures without exposing backend configuration. */
 export function sourceAddErrorMessage(error: unknown): string {
     const code = manualSourceErrorCode(error);
@@ -153,7 +181,7 @@ export function sourceAddErrorMessage(error: unknown): string {
     if (errorText(error).includes("source candidate limit")) {
         return "This dossier has reached its document review limit. Review the existing search results before continuing.";
     }
-    return "We couldn't add that document. Try again.";
+    return unexplainedSourceFailure;
 }
 
 const lifecycleLabels = {

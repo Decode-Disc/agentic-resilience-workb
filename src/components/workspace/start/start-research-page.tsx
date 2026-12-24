@@ -44,7 +44,8 @@ import { useAnonymousSession } from "@/hooks/use-anonymous-session";
 import { useQuickTextFill } from "@/hooks/use-quick-text-fill";
 import {
     companyLookupErrorMessage,
-    sourceAddErrorMessage,
+    dossierStartErrorMessage,
+    researchRequestLengthNotice,
 } from "@/lib/presentation/research-copy";
 import { cn } from "@/lib/utils";
 import styles from "./start-screens.module.css";
@@ -126,6 +127,9 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
     }, [isSessionReady, warmUpCompanySearch]);
     const [coveragePreset, setCoveragePreset] =
         useState<CoveragePreset>("balanced");
+    const requestText = researchRequestText(researchAngle);
+    const requestTooLong = !!researchRequestLengthNotice(requestText.length)
+        ?.correction;
     const [resolution, setResolution] = useState<PreflightResult | null>(null);
     const [view, setView] = useState<"compose" | "confirm">("compose");
     const [slotOpen, setSlotOpen] = useState(false);
@@ -190,7 +194,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                 idempotencyKey: creationKey.current,
                 coveragePreset,
                 ...(modelChoice ? { modelSelection: modelChoice } : {}),
-                researchAngle: researchRequestText(researchAngle) || undefined,
+                researchAngle: requestText || undefined,
                 manualSourcePreparationIds:
                     manualSources.length > 0
                         ? manualSources.map(
@@ -204,13 +208,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                 search: { section: "overview" },
             });
         } catch (error) {
-            const sourceErrorMessage = sourceAddErrorMessage(error);
-            setCreationError(
-                sourceErrorMessage ===
-                    "We couldn't add that document. Try again."
-                    ? "We couldn't start this research dossier. Try again."
-                    : sourceErrorMessage,
-            );
+            setCreationError(dossierStartErrorMessage(error));
             setIsCreatingDossier(false);
         }
     };
@@ -311,6 +309,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                                                     ? "Continue"
                                                     : "Choose the company to continue"
                                             }
+                                            disabled={requestTooLong}
                                             aria-busy={
                                                 continueRequested || undefined
                                             }
