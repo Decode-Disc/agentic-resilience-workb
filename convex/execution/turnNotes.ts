@@ -23,11 +23,14 @@ function visibleProse(
     return preview?.invocationId === invocation._id ? preview.text : "";
 }
 
-/** Keeps what a conversation response said before the operations it requested; a response without operations is a reply, never a note. */
+/**
+ * Keeps what a conversation response said when it will not be published: the prose before the operations it requested, or, with `replacedFor`, a reply that code refused and is about to have rewritten. Display-only, never model input.
+ */
 export async function retainTurnNote(
     ctx: MutationCtx,
     mission: Doc<"agentMissions">,
     invocation: Doc<"agentInvocations">,
+    replacedFor?: string,
 ) {
     const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
@@ -40,7 +43,8 @@ export async function retainTurnNote(
         return;
     const session = await sessionForMission(ctx, mission);
     const text = visibleProse(invocation, session?.publicPreview).trim();
-    if (!text) return;
+    // A refused structured completion is not prose the analyst can reread.
+    if (!text || (replacedFor && /^(```\w*\s*)?\{/.test(text))) return;
     const bytes = new TextEncoder().encode(text);
     await ctx.db.insert("agentTurnNotes", {
         runId: turn.runId,
@@ -50,6 +54,7 @@ export async function retainTurnNote(
             bytes.length > TURN_NOTE_MAX_BYTES
                 ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
                 : text,
+        ...(replacedFor ? { replacedFor } : {}),
         createdAt: Date.now(),
     });
     // The note replaces the live preview, so an interrupted turn never shows the same words twice.
@@ -67,7 +72,10 @@ export async function readTurnNotes(
         .withIndex("by_turn", (q) => q.eq("turnId", turnId))
         .order("desc")
         .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
-    return notes
-        .reverse()
-        .map(({ _id, text, createdAt }) => ({ id: _id, text, createdAt }));
+    return notes.reverse().map(({ _id, text, createdAt, replacedFor }) => ({
+        id: _id,
+        text,
+        createdAt,
+        ...(replacedFor ? { replacedFor } : {}),
+    }));
 }

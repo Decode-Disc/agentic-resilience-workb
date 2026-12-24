@@ -1,7 +1,10 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { useQuery } from "convex/react";
-import { ConversationTurnWork } from "@/components/chat/conversation-turn";
+import {
+    ConversationTurnWork,
+    splitReplacedNote,
+} from "@/components/chat/conversation-turn";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,7 +46,8 @@ function TurnDetailsQuery({
                 aria-label="Loading recorded work"
             />
         );
-    const entries = workbenchTurn(work).entries.filter(
+    const turn = workbenchTurn(work);
+    const entries = splitReplacedNote(turn.entries, turn.state).rest.filter(
         (entry) => entry.kind !== "message",
     );
     return (

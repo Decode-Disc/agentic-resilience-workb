@@ -1591,6 +1591,15 @@ test("enabled semantic response control receives newerObservedDocuments and guid
         status: "checked",
         support: 0.97,
     });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("agentTurnNotes").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            turnId: f.turnId,
+            text: "The June 18 update is the newest dated issuer announcement observed.",
+            replacedFor: "response_contradiction",
+        }),
+    ]);
 }, 30000);
 
 test("configurable campaign policy allows response controller on live workbench campaigns and rejects deterministic mode", async () => {

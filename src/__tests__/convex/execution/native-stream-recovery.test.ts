@@ -1,8 +1,15 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { program } from "@/__tests__/setup/native-state-observations";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import {
+    nativePiFixtureRoute,
+    nativeTextReply,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
+import {
+    readConversationPageWithBodies,
+    readWorkbenchPageWithBodies,
+} from "@/__tests__/setup/retained-messages";
 import {
     saveUsableFramingProgram,
     seedWorkbench,
@@ -702,4 +709,68 @@ test("what the agent says before a step stays readable with that step after the 
     const [firstStep] = work.operations;
     assert(firstNote && firstStep);
     expect(firstNote.createdAt).toBeLessThanOrEqual(firstStep.createdAt);
+});
+
+test("a refused reply is kept once with its reason and leaves the live preview", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-replaced-reply");
+    const refused = "I propose looking at who approves a payment batch.";
+    const answer = "The program is saved for your review.";
+    let calls = 0;
+    const whileRevising: unknown[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            calls++;
+            if (calls === 1) return nativeTextReply(refused);
+            if (calls === 2) {
+                const work = (
+                    await client.query(api.workbench.snapshot, { runId })
+                ).activeWork;
+                whileRevising.push(
+                    work?.notes,
+                    await t.run(
+                        async (ctx) =>
+                            (await ctx.db.query("piSessions").first())
+                                ?.publicPreview ?? null,
+                    ),
+                );
+                return nativeToolReply(
+                    "adjust_framing",
+                    {
+                        content: program(1),
+                        eventBasis: { kind: "none" },
+                    },
+                    { text: "" },
+                );
+            }
+            return nativeTextReply(answer);
+        }),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    expect(calls).toBe(3);
+    const kept = expect.objectContaining({
+        text: refused,
+        replacedFor: "framing_program_required",
+    });
+    expect(whileRevising).toEqual([[kept], null]);
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    const replies = history.page.filter(
+        (message) => message.role === "assistant",
+    );
+    expect(replies).toEqual([
+        expect.objectContaining({ text: expect.stringContaining(answer) }),
+    ]);
+    expect(replies[0]?.text).not.toContain(refused);
+    expect(replies[0]?.work?.notes).toEqual([kept]);
+    const stored = await t.run((ctx) =>
+        ctx.db.query("agentTurnNotes").collect(),
+    );
+    expect(stored).toEqual([kept]);
 });

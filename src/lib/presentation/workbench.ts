@@ -51,6 +51,14 @@ export function conversationOperations(
     }));
 }
 
+function replacedReason(code: string) {
+    if (code === "framing_program_required")
+        return "The first answer came before the research program was saved.";
+    if (code === "response_contradiction")
+        return "The first answer did not match the current state of the dossier.";
+    return "The first answer could not be published as written.";
+}
+
 /** What the agent said and did, in the order it happened; a note precedes the steps it introduced. */
 function workbenchTurnWork(
     work: Pick<Work, "operations" | "notes">,
@@ -60,7 +68,14 @@ function workbenchTurnWork(
     return [
         ...work.notes.map((note) => ({
             time: note.createdAt,
-            entry: { kind: "note" as const, id: note.id, text: note.text },
+            entry: {
+                kind: "note" as const,
+                id: note.id,
+                text: note.text,
+                ...(note.replacedFor
+                    ? { replacedReason: replacedReason(note.replacedFor) }
+                    : {}),
+            },
         })),
         ...work.operations.flatMap(({ createdAt }, index) => {
             const operation = operations[index];

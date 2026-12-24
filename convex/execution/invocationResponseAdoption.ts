@@ -327,6 +327,12 @@ export async function adoptInvocationResponse(
         await ctx.db.patch(invocation._id, {
             correction: feedback,
         });
+        await retainTurnNote(
+            ctx,
+            mission,
+            { ...invocation, ...returned },
+            feedback.code,
+        );
         await ctx.db.patch(mission._id, {
             workingNotes: mission.workingNotes,
             lastSettledInvocationId: invocation._id,

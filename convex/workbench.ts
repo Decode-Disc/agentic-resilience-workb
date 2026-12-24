@@ -429,6 +429,7 @@ const turnView = v.object({
             id: v.id("agentTurnNotes"),
             text: v.string(),
             createdAt: v.number(),
+            replacedFor: v.optional(v.string()),
         }),
     ),
     deferred: v.optional(v.boolean()),
@@ -992,7 +993,13 @@ export const history = query({
                         missionStatus: undefined,
                         operations: [],
                         operationsLimited: false,
-                        notes: [],
+                        // A published reply shows its replaced one without opening the work.
+                        notes:
+                            turn.status === "published"
+                                ? (await readTurnNotes(ctx, turn._id))
+                                      .filter((note) => note.replacedFor)
+                                      .slice(-1)
+                                : [],
                         deferred: hasOperations,
                     });
                     if (turnMissionId) {

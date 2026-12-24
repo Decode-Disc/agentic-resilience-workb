@@ -40,6 +40,7 @@ import {
 } from "@convex/execution/journal";
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
 import { verifyRetainedText } from "@convex/execution/retainedText";
+import { retainTurnNote } from "@convex/execution/turnNotes";
 import { validate } from "convex-helpers/validators";
 import { projectWorkbenchCompletionAdmission } from "./domain/workbenchCompletionAdmission";
 export async function activeResponseControl(
@@ -446,6 +447,14 @@ export async function completeResponseControl(
             await ctx.db.patch(turn._id, { responseControl: state });
             return { kind: "completed" };
         }
+        const refused = await ctx.db.get(invocation._id);
+        if (refused)
+            await retainTurnNote(
+                ctx,
+                mission,
+                refused,
+                "response_contradiction",
+            );
         return { kind: "continue" };
     };
     if (conflict && !state.correction) return requestCorrection();

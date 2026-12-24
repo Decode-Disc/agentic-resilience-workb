@@ -198,3 +198,107 @@ it("hands focus from live work to the folded line when the reply ends", () => {
         screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
 });
+
+const replaced = (id: string, text: string, reason: string) =>
+    ({ kind: "note", id, text, replacedReason: reason }) as const;
+
+const revisedTurn: ConversationTurnSnapshot = {
+    id: "revised-turn",
+    state: "completed",
+    entries: [
+        replaced("earlier", "Earliest draft about vendors.", "Earlier reason."),
+        step("a", "Save the program"),
+        replaced(
+            "latest",
+            "Latest draft about approvals.",
+            "The first answer came before the research program was saved.",
+        ),
+        { kind: "message", id: "answer", phase: "answer" },
+    ],
+};
+
+it("shows the revised answer with its reason and keeps the previous one closed and out of the work", () => {
+    render(
+        <ConversationTurn
+            turn={revisedTurn}
+            renderMessage={() => <a href="#answer">Final answer</a>}
+        />,
+    );
+    expect(screen.getByText("Revised answer")).toBeTruthy();
+    expect(
+        screen.getByText(
+            "The first answer came before the research program was saved.",
+        ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Latest draft about approvals.")).toBeNull();
+    const previous = screen.getByRole("button", { name: "Previous answer" });
+    expect(previous.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
+    );
+    expect(screen.queryByText("Latest draft about approvals.")).toBeNull();
+    // Only the latest replaced reply gets the card; an earlier one stays a note in the work.
+    expect(screen.getByText("Earliest draft about vendors.")).toBeTruthy();
+    expect(screen.queryByText("Earlier reason.")).toBeNull();
+    const answer = screen.getByRole("link", { name: "Final answer" });
+    previous.focus();
+    fireEvent.click(previous);
+    expect(previous.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByText("Latest draft about approvals.")).toHaveLength(
+        1,
+    );
+    expect(screen.getByRole("link", { name: "Final answer" })).toBe(answer);
+    expect(document.activeElement).toBe(previous);
+});
+
+it("keeps the same card while the new answer is being written", () => {
+    const { rerender } = render(
+        <ConversationTurn
+            turn={{
+                ...revisedTurn,
+                state: "running",
+                entries: revisedTurn.entries.slice(0, -1),
+            }}
+            renderMessage={() => null}
+        />,
+    );
+    expect(screen.getByText("Revising the answer")).toBeTruthy();
+    expect(screen.queryByText("Latest draft about approvals.")).toBeNull();
+    const previous = screen.getByRole("button", { name: "Previous answer" });
+    fireEvent.click(previous);
+    previous.focus();
+    rerender(
+        <ConversationTurn turn={revisedTurn} renderMessage={() => null} />,
+    );
+    expect(screen.getByText("Revised answer")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Previous answer" })).toBe(
+        previous,
+    );
+    expect(previous.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(previous);
+});
+
+it.each([
+    "interrupted",
+    "blocked",
+] as const)("keeps the replaced text as an ordinary note when the reply was %s before a new answer", (state) => {
+    render(
+        <ConversationTurn
+            turn={{
+                ...revisedTurn,
+                state,
+                entries: revisedTurn.entries.slice(0, -1),
+            }}
+            renderMessage={() => null}
+        />,
+    );
+    expect(
+        screen.queryByRole("button", { name: "Previous answer" }),
+    ).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", {
+            name: /Inspect work for this reply$/,
+        }),
+    );
+    expect(screen.getByText("Latest draft about approvals.")).toBeTruthy();
+});

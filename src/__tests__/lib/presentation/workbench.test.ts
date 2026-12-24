@@ -93,6 +93,61 @@ test("a reply lists what the agent said and did in the order it happened", async
     ).toEqual(["opening", "first", "next", "second"]);
 });
 
+test("a replaced reply carries analyst copy for its reason and never the recorded code", async () => {
+    const { workbenchTurn } = await import("@/lib/presentation/workbench");
+    const turn = workbenchTurn({
+        turn: activeTurn,
+        missionStatus: "waiting",
+        operations: [],
+        notes: [
+            {
+                id: "program" as never,
+                text: "First draft.",
+                createdAt: 1,
+                replacedFor: "framing_program_required",
+            },
+            {
+                id: "facts" as never,
+                text: "Second draft.",
+                createdAt: 2,
+                replacedFor: "response_contradiction",
+            },
+            {
+                id: "form" as never,
+                text: "Third draft.",
+                createdAt: 3,
+                replacedFor: "invalid_completion",
+            },
+            { id: "step" as never, text: "I will read.", createdAt: 4 },
+        ],
+        operationsLimited: false,
+    });
+    expect(turn.entries).toEqual([
+        {
+            kind: "note",
+            id: "program",
+            text: "First draft.",
+            replacedReason:
+                "The first answer came before the research program was saved.",
+        },
+        {
+            kind: "note",
+            id: "facts",
+            text: "Second draft.",
+            replacedReason:
+                "The first answer did not match the current state of the dossier.",
+        },
+        {
+            kind: "note",
+            id: "form",
+            text: "Third draft.",
+            replacedReason:
+                "The first answer could not be published as written.",
+        },
+        { kind: "note", id: "step", text: "I will read." },
+    ]);
+});
+
 test("a full conversation journal explains preservation without inviting a futile new request", async () => {
     const { workbenchFailureCopy } = await import(
         "@/lib/presentation/workbench"
