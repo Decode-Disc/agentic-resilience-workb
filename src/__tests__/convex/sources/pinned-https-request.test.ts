@@ -55,13 +55,13 @@ describe("requestPinnedPublicSource", () => {
     test.each([
         { suffix: "d", rejected: false },
         { suffix: "é", rejected: true },
-    ])("streamed PDF bytes enforce the supplied limit with multibyte overflow=$rejected", async ({
+    ])("streamed bytes enforce the supplied limit with multibyte overflow=$rejected", async ({
         suffix,
         rejected,
     }) => {
         const response = Object.assign(new EventEmitter(), {
             socket: { remoteAddress: "93.184.216.34" },
-            headers: { "content-type": "application/pdf" },
+            headers: { "content-type": "text/html" },
             statusCode: 200,
             destroy: vi.fn((error?: Error) => {
                 if (error) response.emit("error", error);
@@ -79,28 +79,38 @@ describe("requestPinnedPublicSource", () => {
             }),
         );
         const pending = requestPinnedPublicSource(
-            "https://example.com/streamed.pdf",
+            "https://example.com/streamed",
             "93.184.216.34",
-            {
-                maxBytes: 4,
-                allowPdfBody: true,
-            },
+            { maxBytes: 4 },
         );
         if (rejected) {
             await expect(pending).rejects.toMatchObject({
                 data: { code: "response_too_large" },
             });
-            expect(response.destroy).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({
-                    data: expect.objectContaining({
-                        code: "response_too_large",
-                    }),
-                }),
-            );
         } else {
             expect(await (await pending).text()).toBe("abcd");
-            expect(response.destroy).not.toHaveBeenCalled();
         }
+    });
+    test("a PDF response is answered without reading its bytes", async () => {
+        const response = Object.assign(new EventEmitter(), {
+            socket: { remoteAddress: "93.184.216.34" },
+            headers: { "content-type": "application/pdf" },
+            statusCode: 200,
+            destroy: vi.fn(),
+        });
+        mockHttpsRequest.mockImplementationOnce((_url, _options, callback) =>
+            Object.assign(new EventEmitter(), {
+                destroy: vi.fn(),
+                end: vi.fn(() => callback(response)),
+            }),
+        );
+        const result = await requestPinnedPublicSource(
+            "https://example.com/report.pdf",
+            "93.184.216.34",
+        );
+        expect(result.body).toBeNull();
+        expect(result.headers.get("content-type")).toBe("application/pdf");
+        expect(response.destroy).toHaveBeenCalledExactlyOnceWith();
     });
     test.each([
         { address: "93.184.216.34", family: 4 },

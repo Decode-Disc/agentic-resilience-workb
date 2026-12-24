@@ -50,7 +50,7 @@ export function exceededQualificationAllowance(
 
 type QualificationCall = Pick<Doc<"providerCalls">, "service" | "operation">;
 
-/** Only model and Exa calls are billed; SEC, publisher and PDF reads cost nothing whatever their outcome. */
+/** Only model and Exa calls are billed; SEC and publisher reads cost nothing whatever their outcome. */
 function billedQualificationCall(call: Pick<QualificationCall, "service">) {
     return call.service === "model" || call.service === "exa";
 }

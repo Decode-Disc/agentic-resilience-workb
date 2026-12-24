@@ -4,6 +4,8 @@ Status update — 2026-11-24: the aggregate 64 KiB generated-response refusal de
 
 Supersession note — 2026-12-20: the rows below that name `convex/domain/sourceQualification.ts`, `convex/domain/sourceComparison.ts` or the `scripts/evaluations/source-selection/` study runners describe retired code. The one-shot `source_qualification` and `source_comparison` operations and their runnable study scripts were deleted when documentary control replaced them; Git history keeps the retired code, and the frozen evidence under `scripts/evaluations/**/runs/**` and `archives/**` is unchanged. No current bound should be taken from those rows.
 
+Supersession note — 2026-12-24: the fixture-only PDF reader named below is deleted, with its provider lease, its 400-page bound and `normalizer_unavailable`. PDF documents are read through Exa; the current contract is in [TECH](../../context/TECH.md#public-url-intake-and-analytical-materialization).
+
 ## Result and evidence boundary
 
 The project has an existing resource-limits module, but effective policy is distributed across domain constants, environment resolvers, schemas, SDK settings, provider receipts, qualification relays, browser-service configuration and tooling. Moving their numbers into one file would not, by itself, correct premature termination. The first correction must distinguish actual authority and capacity from conservative proxies and caller-local cutoffs, then preserve those distinctions through transport, persistence and recovery.

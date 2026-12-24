@@ -8,7 +8,6 @@ import {
     claimPolicyLabel,
     dimensionLabel,
     evidenceRelationLabel,
-    locatorLabel,
     sourceOriginLabel,
 } from "@/lib/presentation/research-copy";
 
@@ -106,7 +105,7 @@ export function EvidenceClaimDetail({
                                         {evidenceRelationLabel(entry.relation)}
                                     </Badge>
                                     <span className="text-xs text-muted-foreground">
-                                        {locatorLabel(entry.locator)}
+                                        Web page
                                     </span>
                                 </div>
                                 <blockquote className="border-l-2 pl-4 text-sm leading-6 text-foreground">

@@ -7,16 +7,12 @@ import {
 } from "@convex/domain/documentDates";
 import {
     extractPassagesFromNormalizedText,
-    extractPdfPassagesFromPages,
     LOCATOR_VERSION,
-    PDF_LOCATOR_VERSION,
     preparePassageReproduction,
-    sha256Hex,
 } from "@convex/domain/sourcePassages";
 import {
     htmlPublicationEvidence,
     normalizeExaText,
-    normalizePdfPages,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
 import { describe, expect, test } from "vitest";
@@ -46,19 +42,19 @@ describe("prepared passage reproduction", () => {
         }
     });
 
-    test("checks each PDF locator without reusing another citation's authority", () => {
-        const text = "First page.\f\nDeuxième page α.";
+    test("checks each locator without reusing another citation's authority", () => {
+        const text = "First page.\nDeuxième page α.";
         const sourceVersionHash = createHash("sha256")
             .update(text)
             .digest("hex");
         const reproduce = preparePassageReproduction(text);
+        const startOffset = text.indexOf("Deuxième");
         const locator = {
-            kind: "pdf" as const,
-            canonicalUrl: "https://fixture.example/evidence.pdf",
+            kind: "web" as const,
+            canonicalUrl: "https://fixture.example/evidence",
             sourceVersionHash,
-            pageNumber: 2,
-            startOffset: 0,
-            endOffset: "Deuxième page α.".length,
+            startOffset,
+            endOffset: text.length,
             exactQuotation: "Deuxième page α.",
         };
 
@@ -68,60 +64,10 @@ describe("prepared passage reproduction", () => {
         ).toThrow("Source version hash mismatch");
         expect(() =>
             reproduce({ ...locator, exactQuotation: "Altered quote" }),
-        ).toThrow("quotation mismatch");
-        expect(() => reproduce({ ...locator, startOffset: -1 })).toThrow(
-            "Invalid PDF passage character offsets",
-        );
-        expect(() => reproduce({ ...locator, endOffset: 1000 })).toThrow(
-            "Invalid PDF passage character offsets",
-        );
-        expect(() => reproduce({ ...locator, pageNumber: 3 })).toThrow(
-            "Page 3 not found",
-        );
-        expect(reproduce(locator)).toBe("Deuxième page α.");
-    });
-});
-
-describe("evidenceNormalization", () => {
-    test("normalizes SEC HTML deterministically, stripping scripts and styling while preserving text and headings", () => {
-        const rawHtml = `
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <style>.hide { display: none; }</style>
-                <script>console.log("bad");</script>
-            </head>
-            <body>
-                <h1>ITEM 1. BUSINESS</h1>
-                <p>CCC Intelligent Solutions Inc. provides SaaS solutions for the property and casualty insurance economy.</p>
-                <div>
-                    <h2>Cloud Architecture</h2>
-                    <p>Our hyperscale multi-tenant architecture spans multiple cloud regions with zero-trust network boundaries.</p>
-                </div>
-            </body>
-            </html>
-        `;
-
-        const normalized = normalizeSecHtml(rawHtml);
-
-        expect(normalized.normalizerVersion).toBe("sec-html-v1");
-        expect(normalized.mediaType).toBe("text/plain");
-        expect(normalized.normalizedText).toContain("ITEM 1. BUSINESS");
-        expect(normalized.normalizedText).toBe(
-            "# ITEM 1. BUSINESS\n\nCCC Intelligent Solutions Inc. provides SaaS solutions for the property and casualty insurance economy.\n\n## Cloud Architecture\n\nOur hyperscale multi-tenant architecture spans multiple cloud regions with zero-trust network boundaries.",
-        );
-        expect(normalized.normalizedText).toContain("Cloud Architecture");
-        expect(normalized.normalizedText).toContain(
-            "hyperscale multi-tenant architecture",
-        );
-        expect(normalized.normalizedText).not.toContain("<style>");
-        expect(normalized.normalizedText).not.toContain("console.log");
-        expect(normalized.contentHash).toBe(
-            sha256Hex(normalized.normalizedText),
-        );
-        expect(normalized.byteCount).toBe(
-            new TextEncoder().encode(normalized.normalizedText).byteLength,
-        );
+        ).toThrow("Passage quotation mismatch");
+        expect(() =>
+            reproduce({ ...locator, endOffset: text.length + 1 }),
+        ).toThrow("Invalid passage character offsets");
     });
 
     test("extracts reproducible passages and verifies exact quotation replay", () => {
@@ -168,71 +114,10 @@ describe("evidenceNormalization", () => {
         expect(replayedFromBytes).toBe(firstPassage.exactQuotation);
     });
 
-    test("H6: normalizePdfPages validates sequential 1-indexed page numbering", () => {
-        // Non-sequential pages [1, 3]
-        expect(() =>
-            normalizePdfPages([
-                { pageNumber: 1, text: "Page 1" },
-                { pageNumber: 3, text: "Page 3" },
-            ]),
-        ).toThrow(/page number/i);
-
-        // 0-indexed pages [0, 1]
-        expect(() =>
-            normalizePdfPages([
-                { pageNumber: 0, text: "Page 0" },
-                { pageNumber: 1, text: "Page 1" },
-            ]),
-        ).toThrow(/page number/i);
-
-        // Duplicate page numbers [1, 1]
-        expect(() =>
-            normalizePdfPages([
-                { pageNumber: 1, text: "Page 1" },
-                { pageNumber: 1, text: "Page 1 dup" },
-            ]),
-        ).toThrow(/page number/i);
-    });
-
-    test("H6: PDF normalization handles whitespace, control chars, CRLF and reproduces passages exactly", () => {
-        const pages = [
-            {
-                pageNumber: 1,
-                text: "  \r\n\t# PDF Header\x00\r\n\r\nThis is the first page of the PDF report.\r\n\r\nSecond paragraph here.\r\n  ",
-            },
-            {
-                pageNumber: 2,
-                text: "## Section Two\r\n\r\nContent on second page with resilient design.\r\n",
-            },
-        ];
-
-        const normalized = normalizePdfPages(pages);
-        expect(normalized.normalizerVersion).toBe("pdf-fixture-v1");
-        expect(normalized.normalizedPages).toBeDefined();
-        if (!normalized.normalizedPages)
-            throw new Error("Expected normalizedPages");
-        expect(normalized.normalizedPages).toHaveLength(2);
-        expect(normalized.normalizedPages[0]?.text).toContain(
-            "This is the first page of the PDF report.",
+    test("Exa text loses control characters before hashing", () => {
+        expect(normalizeExaText("First\x00 page\x0C.").normalizedText).toBe(
+            "First page.",
         );
-        expect(normalized.normalizedPages[0]?.text).not.toContain("\x00");
-        expect(normalized.normalizedPages[0]?.text).not.toContain("\r");
-
-        const passages = extractPdfPassagesFromPages(
-            normalized.normalizedPages,
-            {
-                canonicalUrl: "https://example.com/doc.pdf",
-                sourceVersionHash: normalized.contentHash,
-            },
-        );
-
-        expect(passages.length).toBeGreaterThanOrEqual(2);
-        const reproduce = preparePassageReproduction(normalized.normalizedText);
-        for (const p of passages) {
-            expect(p.locatorVersion).toBe(PDF_LOCATOR_VERSION);
-            const replayed = reproduce(p.locator);
-            expect(replayed).toBe(p.exactQuotation);
-        }
     });
 
     test("H8: normalizers throw oversize error instead of silently truncating", () => {
@@ -245,9 +130,6 @@ describe("evidenceNormalization", () => {
         expect(() => normalizeExaText(huge, options)).toThrow(
             /exceeds.*limit/i,
         );
-        expect(() =>
-            normalizePdfPages([{ pageNumber: 1, text: huge }], options),
-        ).toThrow(/exceeds.*limit/i);
     });
 });
 

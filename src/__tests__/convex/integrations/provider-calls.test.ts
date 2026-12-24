@@ -71,7 +71,7 @@ const recordAttempt = makeFunctionReference<
         executionGeneration?: number;
         workflowVersion?: number;
         stepKey?: string;
-        service: "sec" | "exa" | "url_metadata" | "pdf";
+        service: "sec" | "exa" | "url_metadata";
         operation: string;
         operationKey: string;
         status: "started" | "succeeded" | "failed";
@@ -521,7 +521,7 @@ test("limits Exa website enrichment to twelve calls per session window", async (
     ).rejects.toThrow("rate limit reached");
 });
 
-test("records pdf direct-retrieval telemetry without paid work gate", async () => {
+test("records direct URL inspection telemetry without paid work gate", async () => {
     const t = convexTest(schema, modules);
     // Disable paid work globally
     await t.run(async (ctx) => {
@@ -543,30 +543,30 @@ test("records pdf direct-retrieval telemetry without paid work gate", async () =
     expect(exaAttempt.shouldExecute).toBe(false);
     expect(exaAttempt.status).toBe("failed");
 
-    // PDF service is direct HTTPS retrieval, NOT paid work, so it should succeed
-    const pdfAttempt = await t.mutation(recordAttempt, {
-        service: "pdf",
-        operation: "retrieve_pdf",
-        operationKey: "pdf:direct:url",
+    // URL inspection is direct HTTPS retrieval, NOT paid work, so it should succeed
+    const directAttempt = await t.mutation(recordAttempt, {
+        service: "url_metadata",
+        operation: "inspect_approved_manual_source",
+        operationKey: "url_metadata:direct:url",
         status: "started",
         attempt: 1,
     });
-    expect(pdfAttempt.shouldExecute).toBe(true);
-    expect(pdfAttempt.status).toBe("started");
+    expect(directAttempt.shouldExecute).toBe(true);
+    expect(directAttempt.status).toBe("started");
 
     await t.mutation(recordAttempt, {
-        service: "pdf",
-        operation: "retrieve_pdf",
-        operationKey: "pdf:direct:url",
+        service: "url_metadata",
+        operation: "inspect_approved_manual_source",
+        operationKey: "url_metadata:direct:url",
         status: "succeeded",
         attempt: 1,
         latencyMs: 88,
     });
 
     await expect(
-        t.run(async (ctx) => ctx.db.get(pdfAttempt.providerCallId)),
+        t.run(async (ctx) => ctx.db.get(directAttempt.providerCallId)),
     ).resolves.toMatchObject({
-        service: "pdf",
+        service: "url_metadata",
         status: "succeeded",
         latencyMs: 88,
     });

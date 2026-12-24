@@ -173,10 +173,9 @@ function detailBy(item: ClaimItem): ClaimDetail {
                   exactQuotation:
                       "Our platform connects participants across the property and casualty economy.",
                   locator: {
-                      kind: "pdf",
-                      canonicalUrl: "https://example.com/report.pdf",
+                      kind: "web",
+                      canonicalUrl: "https://example.com/report",
                       sourceVersionHash: "hash-1",
-                      pageNumber: 8,
                       exactQuotation:
                           "Our platform connects participants across the property and casualty economy.",
                   },
@@ -565,7 +564,7 @@ test("shows an exact quote and a reproducible locator for a cited passage", asyn
             ),
         ).toBeTruthy(),
     );
-    expect(screen.getByText(/PDF page 8/i)).toBeTruthy();
+    expect(screen.getByText(/Web page/)).toBeTruthy();
 });
 
 test("queries with owner scoping and never renders decision controls", async () => {

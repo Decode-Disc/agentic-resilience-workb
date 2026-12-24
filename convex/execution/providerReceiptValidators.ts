@@ -39,7 +39,6 @@ export const providerCallsTable = defineTable({
         v.literal("exa"),
         v.literal("wikidata"),
         v.literal("url_metadata"),
-        v.literal("pdf"),
         v.literal("firecrawl"),
     ),
     operation: v.string(),
@@ -160,7 +159,6 @@ export const serviceValidator = v.union(
     v.literal("exa"),
     v.literal("wikidata"),
     v.literal("url_metadata"),
-    v.literal("pdf"),
     v.literal("firecrawl"),
 );
 const providerCallStatusValidator = v.union(

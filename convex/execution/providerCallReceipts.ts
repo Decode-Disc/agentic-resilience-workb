@@ -315,7 +315,6 @@ export function providerLeaseDurationMs(
         | "exa"
         | "wikidata"
         | "url_metadata"
-        | "pdf"
         | "model"
         | "firecrawl",
     operation: string,

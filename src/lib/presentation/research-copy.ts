@@ -356,18 +356,6 @@ export function evidenceRelationLabel(relation: EvidenceRelation): string {
     return evidenceRelationLabels[relation];
 }
 
-/** Renders a reproducible locator summary without exposing storage internals. */
-export function locatorLabel(
-    locator: EvidenceClaimDetail["evidence"][number]["locator"],
-): string {
-    if (locator.kind === "pdf") {
-        return locator.pageNumber
-            ? `PDF page ${locator.pageNumber}`
-            : "PDF document";
-    }
-    return "Web page";
-}
-
 interface EvidenceStatusCopy {
     eyebrow: string;
     title: string;

@@ -13,7 +13,6 @@ import {
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
 export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v4";
-export const PDF_NORMALIZER_VERSION = "pdf-fixture-v1";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
 
 /**
@@ -183,11 +182,6 @@ export type NormalizedArtifact = {
     normalizerVersion: string;
     mediaType: "text/plain";
     byteCount: number;
-    normalizedPages?: ReadonlyArray<{
-        pageNumber: number;
-        text: string;
-        headingPath?: string[];
-    }>;
 };
 
 function replaceClosedHtml(
@@ -385,96 +379,6 @@ export function normalizeQualificationText(
     return normalizeExaText(text, {
         normalizerVersion: QUALIFICATION_NORMALIZER_VERSION,
     });
-}
-
-/**
- * Normalizes PDF pages into a deterministic UTF-8 text representation separated by form-feed (`\f\n`).
- */
-export function normalizePdfPages(
-    pages: ReadonlyArray<{
-        pageNumber: number;
-        text: string;
-        headingPath?: string[];
-    }>,
-    options: { maxBytes?: number; normalizerVersion?: string } = {},
-): NormalizedArtifact {
-    const maxBytes = options.maxBytes ?? MAX_NORMALIZED_ARTIFACT_BYTES;
-    const normalizerVersion =
-        options.normalizerVersion ?? PDF_NORMALIZER_VERSION;
-
-    if (pages.length === 0) {
-        throw new Error("PDF page normalization requires at least one page");
-    }
-
-    const normalizedPages: Array<{
-        pageNumber: number;
-        text: string;
-        headingPath?: string[];
-    }> = [];
-
-    for (let index = 0; index < pages.length; index += 1) {
-        const page = pages[index];
-        if (!page || page.pageNumber !== index + 1) {
-            throw new Error(
-                `Invalid PDF page numbers: page at index ${index} has pageNumber ${page?.pageNumber}, expected ${index + 1}`,
-            );
-        }
-
-        const text = stripControlCharacters(
-            page.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n"),
-        );
-
-        const lines = text
-            .split("\n")
-            .map((line) => line.replace(/[ \t]+/g, " ").trim());
-
-        const resultLines: string[] = [];
-        let consecutiveBlanks = 0;
-
-        for (const line of lines) {
-            if (line.length === 0) {
-                consecutiveBlanks += 1;
-                if (consecutiveBlanks <= 1 && resultLines.length > 0) {
-                    resultLines.push("");
-                }
-            } else {
-                consecutiveBlanks = 0;
-                resultLines.push(line);
-            }
-        }
-
-        const normalizedPageText = resultLines.join("\n").trim();
-        normalizedPages.push({
-            pageNumber: page.pageNumber,
-            text: normalizedPageText,
-            headingPath: page.headingPath,
-        });
-    }
-
-    const normalizedText = normalizedPages
-        .map((p) => p.text)
-        .join("\f\n")
-        .trim();
-
-    const encoder = new TextEncoder();
-    const encoded = encoder.encode(normalizedText);
-
-    if (encoded.byteLength > maxBytes) {
-        throw new Error(
-            `Normalized PDF text byte size ${encoded.byteLength} exceeds limit of ${maxBytes} bytes`,
-        );
-    }
-
-    const contentHash = sha256Hex(encoded);
-
-    return {
-        normalizedText,
-        normalizedPages,
-        contentHash,
-        normalizerVersion,
-        mediaType: "text/plain",
-        byteCount: encoded.byteLength,
-    };
 }
 
 /** Retains only literal destinations in the acquired representation; resolution grants no retrieval authority. */
