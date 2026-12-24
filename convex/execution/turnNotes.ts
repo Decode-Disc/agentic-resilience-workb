@@ -6,6 +6,14 @@ import {
 } from "@convex/resourcePolicy";
 import { sessionForMission } from "./piSession";
 
+/** Model text shown to the analyst as part of a turn stays a small reactive read. */
+export function boundTurnText(text: string) {
+    const bytes = new TextEncoder().encode(text);
+    return bytes.length > TURN_NOTE_MAX_BYTES
+        ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
+        : text;
+}
+
 /** The visible prose of a response; a response retained in fragments falls back to its live preview. */
 function visibleProse(
     invocation: Doc<"agentInvocations">,
@@ -45,15 +53,11 @@ export async function retainTurnNote(
     const text = visibleProse(invocation, session?.publicPreview).trim();
     // A refused structured completion is not prose the analyst can reread.
     if (!text || (replacedFor && /^(```\w*\s*)?\{/.test(text))) return;
-    const bytes = new TextEncoder().encode(text);
     await ctx.db.insert("agentTurnNotes", {
         runId: turn.runId,
         turnId: turn._id,
         invocationId: invocation._id,
-        text:
-            bytes.length > TURN_NOTE_MAX_BYTES
-                ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
-                : text,
+        text: boundTurnText(text),
         ...(replacedFor ? { replacedFor } : {}),
         createdAt: Date.now(),
     });

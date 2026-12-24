@@ -1675,3 +1675,62 @@ test("configurable campaign policy allows response controller on live workbench 
         }).success,
     ).toBe(false);
 });
+
+test("the saved step shows why results were set aside, and a refused save says what is checked", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    const references = [referenceOf(searchResults, "commentary")];
+    const save = (
+        revision: number,
+        cause: string,
+        setAsideResults?: SaveOptions["setAsideResults"],
+    ) =>
+        savePublic(revision, release, `Event ${cause}`, {
+            cause,
+            setAsideResults,
+        });
+    const savedSteps = async () => {
+        const work = await f.client.query(api.workbench.turnWork, {
+            runId: f.runId,
+            turnId: f.turnId,
+        });
+        return work.operations.filter(
+            ({ title }) => title === "Adjust the research program",
+        );
+    };
+
+    expect(await save(1, "unhandled")).toMatchObject(UNHANDLED);
+    await save(1, "set-aside", [
+        { references, reason: "  They repeat the June announcement " },
+        { references, reason: "They repeat the June announcement" },
+        { references, reason: "   " },
+        { references: [], reason: "Covers no result" },
+        { references: ["unknown:9"], reason: "Pricing pages only" },
+    ]);
+    await save(2, "nothing-to-show", [
+        { references, reason: " " },
+        { references: [], reason: "Covers no result" },
+    ]);
+    await save(3, "punctuated", [{ references, reason: "Already covered." }]);
+    await save(4, "oversized", [{ references, reason: "é".repeat(10_000) }]);
+
+    const steps = await savedSteps();
+    const [refused, saved, unchanged, punctuated, oversized] = steps.map(
+        ({ summary }) => summary,
+    );
+    expect(refused).toBe(
+        "Some search results still need checking. The program is saved once each one is read or set aside.",
+    );
+    expect(saved).toBe(
+        "Research program updated. Results set aside: They repeat the June announcement; Pricing pages only.",
+    );
+    expect(unchanged).toBe("Research program updated.");
+    expect(punctuated).toBe(
+        "Research program updated. Results set aside: Already covered.",
+    );
+    expect(oversized?.endsWith("é…")).toBe(true);
+    expect(new TextEncoder().encode(oversized).length).toBeLessThan(9_000);
+    expect(JSON.stringify(steps.map(({ summary }) => summary))).not.toMatch(
+        /framing_search_results_unhandled|setAsideResults|unknown:9/,
+    );
+}, 30000);

@@ -94,7 +94,7 @@ import {
     researchControlConfirmation,
     resumeResearch,
 } from "@convex/execution/researchControlCore";
-import { readTurnNotes } from "@convex/execution/turnNotes";
+import { boundTurnText, readTurnNotes } from "@convex/execution/turnNotes";
 import { reasoningChoices } from "@convex/integrations/modelRouting";
 import { reasoningEffort } from "@convex/modelConfigurationSchema";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
@@ -455,7 +455,6 @@ const operationTitles: Partial<
 const operationResults: Partial<
     Record<Doc<"agentOperationRequests">["input"]["kind"], string>
 > = {
-    adjust_framing: "Research program updated.",
     consult_run_state: "Current dossier state inspected.",
     consult_mission_state: "Recorded work inspected.",
     consult_prepared_material:
@@ -478,6 +477,27 @@ const operationResults: Partial<
         "A documentary check returned its findings and limits.",
     check_response_coherence: "Response consistency assessment returned.",
 };
+
+/** The save step's result, with the model's reasons for leaving search results unread. */
+function savedFramingSummary(
+    input: Extract<
+        Doc<"agentOperationRequests">["input"],
+        { kind: "adjust_framing" }
+    >,
+) {
+    const reasons = [
+        ...new Set(
+            (input.setAsideResults ?? [])
+                .filter(({ references }) => references.length > 0)
+                .map(({ reason }) => reason.trim())
+                .filter(Boolean),
+        ),
+    ];
+    const saved = "Research program updated.";
+    if (!reasons.length) return saved;
+    const listed = boundTurnText(reasons.join("; "));
+    return `${saved} Results set aside: ${listed}${/[.!?…]$/.test(listed) ? "" : "."}`;
+}
 
 async function readMissionOperations(
     ctx: QueryCtx,
@@ -504,12 +524,16 @@ async function readMissionOperations(
                 const summary = r.adoptionRefusalCode
                     ? "This result needs review because the dossier changed."
                     : r.outcome?.kind === "refused"
-                      ? "This request could not be applied. Review the current dossier before trying again."
+                      ? r.outcome.code === "framing_search_results_unhandled"
+                          ? "Some search results still need checking. The program is saved once each one is read or set aside."
+                          : "This request could not be applied. Review the current dossier before trying again."
                       : r.outcome?.kind === "unavailable"
                         ? "This work cannot continue yet. Available material remains inspectable."
                         : succeeded
-                          ? (operationResults[r.input.kind] ??
-                            "The operation returned a result. Inspect the related dossier material.")
+                          ? r.input.kind === "adjust_framing"
+                              ? savedFramingSummary(r.input)
+                              : (operationResults[r.input.kind] ??
+                                "The operation returned a result. Inspect the related dossier material.")
                           : r.status === "unknown"
                             ? "The outcome is not confirmed. The request has not been repeated."
                             : r.status === "waiting"
