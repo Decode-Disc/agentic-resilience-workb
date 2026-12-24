@@ -1270,6 +1270,166 @@ test("evidence volume never makes a save fail, whatever document budget remains"
     ]);
 }, 60000);
 
+async function requestCount(f: Awaited<ReturnType<typeof initialFraming>>) {
+    return (
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+                .collect(),
+        )
+    ).length;
+}
+
+async function saveRequests(f: Awaited<ReturnType<typeof initialFraming>>) {
+    return (
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_input_kind", (q) =>
+                    q
+                        .eq("missionId", f.missionId)
+                        .eq("input.kind", "adjust_framing"),
+                )
+                .collect(),
+        )
+    ).map(({ _id, cause, effect }) => ({ _id, cause, applied: !!effect }));
+}
+
+test("the same program is saved once the missing result has been read, and replays keep their outcome", async () => {
+    const { f, release, acquireAndOpen, enqueueSave, savePublic } =
+        await setupUnreadCommentary();
+    const enqueue = (cause: string) =>
+        enqueueSave(1, {
+            cause,
+            eventBasis: {
+                kind: "public",
+                label: "Workflow update",
+                references: [release],
+            },
+        });
+    const dispatch = async (cause: string) => {
+        const requestId = await enqueue(cause);
+        return {
+            requestId,
+            outcome: await dispatchFixtureOperation(f.t, {
+                requestId,
+                expectedGeneration: 1,
+            }),
+        };
+    };
+    const first = await dispatch("first");
+    expect(first.outcome).toMatchObject(UNHANDLED);
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+
+    const rows = await requestCount(f);
+    const replayedFirst = await dispatch("first");
+    expect(replayedFirst.requestId).toBe(first.requestId);
+    expect(replayedFirst.outcome).toMatchObject(UNHANDLED);
+    expect(await requestCount(f)).toBe(rows);
+
+    const second = await dispatch("second");
+    expect(second.outcome).toMatchObject({ kind: "success" });
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(await currentRevision(f)).toBe(2);
+
+    // The saved revision has moved on, so admission refuses the replay before any effect.
+    expect(
+        await savePublic(1, release, "Workflow update", { cause: "second" }),
+    ).toMatchObject({ code: "framing_version_conflict" });
+    expect(await currentRevision(f)).toBe(2);
+    expect((await saveRequests(f)).filter((row) => row.applied)).toEqual([
+        { _id: second.requestId, cause: "second", applied: true },
+    ]);
+});
+
+test("a third call is evaluated after two refusals, and a replayed second call keeps its own row", async () => {
+    const { f, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary();
+    const save = (cause: string) =>
+        savePublic(1, release, "Workflow update", { cause });
+    expect(await save("first")).toMatchObject(UNHANDLED);
+    expect(await save("second")).toMatchObject(UNHANDLED);
+    const refused = await saveRequests(f);
+    expect(refused.map((row) => row.cause)).toEqual(["first", "second"]);
+    expect(await save("second")).toMatchObject(UNHANDLED);
+    expect(await saveRequests(f)).toEqual(refused);
+
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect(await save("third")).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("a repeated provider call id in a later invocation is evaluated again, and the identical refusals still stop", async () => {
+    const { f, release, acquireAndOpen } = await setupUnreadCommentary();
+    const saveInNewInvocation = async (taskKey: string) => {
+        // Only a simulated mission runs the repetition stop.
+        await f.t.run((ctx) =>
+            ctx.db.patch(f.missionId, { provenance: "simulation" }),
+        );
+        const begun = await beginFixtureInvocation(f.t, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            taskKey,
+            provenance: "simulation",
+            nativeInput: await workbenchAdmissionInput(f.t, f.missionId),
+        });
+        assert(begun.kind === "ready");
+        const finished = await f.t.mutation(
+            internal.execution.invocations.finish,
+            {
+                invocationId: begun.invocationId,
+                expectedGeneration: 1,
+                response: {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: "save",
+                            name: "adjust_framing",
+                            inputJson: JSON.stringify({
+                                content,
+                                eventBasis: {
+                                    kind: "public",
+                                    label: "Workflow update",
+                                    references: [release],
+                                },
+                            }),
+                        },
+                    ],
+                },
+            },
+        );
+        const [requestId] = finished.requestIds;
+        assert(requestId, JSON.stringify(finished));
+        const outcome = await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 1,
+        });
+        await f.t.mutation(internal.execution.invocationLifecycle.settle, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 1,
+        });
+        return { requestId, outcome };
+    };
+    const repeated = () =>
+        f.t.query(internal.execution.piControlReads.simulationRepetition, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+        });
+    const first = await saveInNewInvocation("first");
+    expect(first.outcome).toMatchObject(UNHANDLED);
+    expect(await repeated()).toBe(false);
+    const second = await saveInNewInvocation("second");
+    expect(second.outcome).toMatchObject(UNHANDLED);
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(await repeated()).toBe(true);
+
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect((await saveInNewInvocation("third")).outcome).toMatchObject({
+        kind: "success",
+    });
+});
+
 test("a newer document read but not cited is reported with the save", async () => {
     const { f, release, acquireAndOpen, savePublic } =
         await setupUnreadCommentary();

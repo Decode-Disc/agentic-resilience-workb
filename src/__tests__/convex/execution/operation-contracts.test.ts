@@ -140,6 +140,21 @@ test("an operation that pays for a model call cannot ask for it again on its own
     ).toThrow("operation_contract_invalid");
 });
 
+test("only an atomic effect may evaluate a refused input again", () => {
+    for (const operation of registeredAgentDefinitions().flatMap(
+        ({ operations }) => Object.values(operations),
+    )) {
+        const declare = () =>
+            Reflect.apply(assertOperationContract, undefined, [
+                "again",
+                { ...operation, reevaluateRefusal: true },
+            ]);
+        if (operation.effectKind === "atomic_effect")
+            expect(declare).not.toThrow();
+        else expect(declare).toThrow("operation_contract_invalid");
+    }
+});
+
 test("read_cannot_wait_or_receive_mutation_capabilities", async () => {
     const operation = commonOperations.consult_run_state;
     type Read = typeof operation;

@@ -58,6 +58,9 @@ export function assertOperationContract(
             (typeof operation.retryUnavailable !== "function" ||
                 operation.scheduledAction === undefined ||
                 operation.scheduledRecovery !== undefined)) ||
+        (operation.reevaluateRefusal !== undefined &&
+            (operation.effectKind !== "atomic_effect" ||
+                operation.reevaluateRefusal !== true)) ||
         (operation.executeInTransaction !== undefined &&
             ((operation.effectKind !== "read" &&
                 operation.effectKind !== "atomic_effect") ||
