@@ -201,74 +201,59 @@ function PreviewTools({ children }: { children: ReactNode }) {
 const galleryDocument = (
     id: string,
     title: string,
-    reading: DossierDocument["reading"],
     host: string,
-    extra: Partial<DossierDocument> = {},
+    passagesAvailable: boolean,
+    publishedAt?: number,
 ): DossierDocument => ({
     id: id as DossierDocument["id"],
     title,
     url: `https://${host}/illustrative`,
-    reading,
-    analystSupplied: false,
-    ...extra,
+    passagesAvailable,
+    publishedAt,
 });
 const galleryDocuments = [
-    galleryDocument(
-        "deck",
-        "Investor day 2025 deck",
-        "full",
-        "company.example",
-        {
-            analystSupplied: true,
-        },
-    ),
+    galleryDocument("deck", "Investor day 2025 deck", "company.example", true),
     galleryDocument(
         "estimates",
         "Insurers route photo claims to partner-run estimating agents",
-        "full",
         "tradejournal.example",
-        { publishedAt: Date.UTC(2026, 11, 8) },
+        true,
+        Date.UTC(2026, 11, 8),
     ),
     galleryDocument(
         "links",
         "Repairers test direct links that skip the claims platform",
-        "partial",
         "dailyledger.example",
+        true,
     ),
-    galleryDocument("interim", "10-Q · 2026-11-04", "not_captured", "sec.gov", {
-        publishedAt: Date.UTC(2026, 10, 4),
-    }),
+    galleryDocument(
+        "interim",
+        "10-Q · 2026-11-04",
+        "sec.gov",
+        false,
+        Date.UTC(2026, 10, 4),
+    ),
     galleryDocument(
         "buyers",
         "Claims software buyers ask for open integrations across insurers, repair networks and the estimating tools they already run",
-        "not_captured",
         "buyersguide.example",
+        false,
     ),
-    galleryDocument("annual", "Annual report 2025", "full", "company.example", {
-        publishedAt: Date.UTC(2026, 1, 20),
-    }),
+    galleryDocument(
+        "annual",
+        "Annual report 2025",
+        "company.example",
+        true,
+        Date.UTC(2026, 1, 20),
+    ),
     galleryDocument(
         "network",
         "How repair networks choose their estimating tools",
-        "full",
         "repairweekly.example",
-        { publishedAt: Date.UTC(2026, 8, 3) },
+        true,
+        Date.UTC(2026, 8, 3),
     ),
 ];
-const readGalleryDocument = async () => ({
-    status: "ready" as const,
-    sections: [
-        {
-            id: "estimates",
-            heading: "Partner-run estimates",
-            passages: [
-                "Two insurers now send a share of photo-led claims to estimating agents run by their repair partners. The agents read the photos, propose a repair cost and return the estimate to the insurer.",
-                "The claims platform still records the assignment and the approval. Both insurers said they had not replaced it, and neither gave a date for doing so.",
-                "Repairers described the change as a way to shorten the first estimate, not as a new system of record.",
-            ].map((quotation, order) => ({ order, quotation })),
-        },
-    ],
-});
 const announce = (detail: string) =>
     window.dispatchEvent(
         new CustomEvent("workbench-example-action", {
@@ -336,7 +321,6 @@ function PreviewResearchContext({
             sources={
                 <DossierDocuments
                     sources={documents}
-                    readDocument={readGalleryDocument}
                     afterLaunch={
                         launched
                             ? {

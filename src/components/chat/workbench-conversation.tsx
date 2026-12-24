@@ -1277,7 +1277,6 @@ export function ConversationContext({
         top: number;
         width: number;
         height: number;
-        inSheet: boolean;
     } | null>(null);
     // biome-ignore lint/correctness/useExhaustiveDependencies: the initial placement decides the default once; later resizes never reopen a dismissed card.
     useLayoutEffect(() => {
@@ -1309,7 +1308,6 @@ export function ConversationContext({
                 top: bounds.top + headerHeight,
                 width: bounds.width,
                 height: bounds.height - headerHeight,
-                inSheet: host.closest('[data-slot="sheet-content"]') !== null,
             });
         };
         measure();
@@ -1352,8 +1350,7 @@ export function ConversationContext({
                 <Icon iconNode={Task01Icon} size={19} />
             </PopoverTrigger>
             <PopoverContent
-                // Above the sheet that holds a phone conversation; otherwise below modals, so a document opened from the card covers it.
-                layer={frame?.inSheet ? "popup" : "context"}
+                layer={side ? "context" : "popup"}
                 side="bottom"
                 align="end"
                 sideOffset={10}

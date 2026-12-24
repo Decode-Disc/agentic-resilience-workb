@@ -1,28 +1,12 @@
-import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import {
-    act,
-    fireEvent,
-    render,
-    screen,
-    waitFor,
-    within,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
-import { deferred } from "@/__tests__/setup/deferred";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import { ConversationContext } from "@/components/chat/workbench-conversation";
 import {
     ConnectedDossierDocuments,
     type DossierDocument,
 } from "@/components/workspace/start/dossier-documents";
 
-vi.mock(
-    "convex/react",
-    async () =>
-        (await import("@/__tests__/helpers/convex-react-harness"))
-            .convexReactHarness.module,
-);
 const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
@@ -30,50 +14,22 @@ const runId = "run-documents" as Id<"researchRuns">;
 const source = (
     id: string,
     title: string,
-    reading: DossierDocument["reading"],
-    extra: Partial<DossierDocument> = {},
+    passagesAvailable: boolean,
+    publishedAt?: number,
 ): DossierDocument => ({
     id: id as Id<"sources">,
     title,
     url: `https://www.${id}.example/article`,
-    reading,
-    analystSupplied: false,
-    ...extra,
-});
-const deck = source("deck", "Investor deck", "full", {
-    analystSupplied: true,
+    passagesAvailable,
+    publishedAt,
 });
 const sources = [
-    source("filing", "Annual filing", "not_captured"),
-    deck,
-    source("ledger", "Ledger article", "partial", {
-        publishedAt: Date.UTC(2026, 11, 15),
-    }),
-    source("notes", "Panel notes", "unknown"),
-    source("pending", "Pending page", "capturing"),
-    source("gone", "Removed page", "unavailable"),
+    source("filing", "Annual filing", false),
+    source("deck", "Investor deck", true),
+    source("ledger", "Ledger article", true, Date.UTC(2026, 11, 15)),
 ];
-const saved = (quotation: string) => ({
-    status: "ready" as const,
-    sections: [
-        {
-            id: "excerpt-1",
-            heading: "Estimates",
-            passages: [{ order: 1, quotation }],
-        },
-    ],
-});
-const read = vi.fn();
 
-beforeEach(() => {
-    convexReactHarness.reset();
-    navigate.mockReset();
-    read.mockReset().mockResolvedValue(saved("Saved first passage."));
-    convexReactHarness
-        .action(api.sourceRetrievalActions.readSavedDocument)
-        .uses(read);
-});
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => navigate.mockReset());
 
 const renderDocuments = (
     props: Partial<Parameters<typeof ConnectedDossierDocuments>[0]> = {},
@@ -83,7 +39,6 @@ const renderDocuments = (
             runId={runId}
             sources={sources}
             launched={false}
-            libraryAvailable={false}
             {...props}
         />,
     );
@@ -91,25 +46,24 @@ const titles = () =>
     within(screen.getByRole("list", { name: "Documents" }))
         .getAllByRole("listitem")
         .map((item) => item.textContent);
-const open = (title: string) =>
-    screen.getByRole("button", { name: new RegExp(`^${title}`) });
 
-test("lists every document as one control, readable ones first and without their status", () => {
-    renderDocuments();
+test("lists every document as one control, those the reader can show first and without their status", () => {
+    renderDocuments({ launched: true });
     expect(titles()).toEqual([
         "Investor deckdeck.example",
         "Ledger articleledger.example · Dec 2026",
-        "Panel notesnotes.example",
         "Annual filingfiling.example(opens in a new tab)",
-        "Pending pagepending.example(opens in a new tab)",
-        "Removed pagegone.example(opens in a new tab)",
     ]);
     for (const item of screen.getAllByRole("listitem"))
         expect(item.querySelectorAll("a, button")).toHaveLength(1);
 });
 
-test("a document without a saved text opens at its source", () => {
-    renderDocuments();
+test.each([
+    ["before launch", false, 3],
+    ["after launch without passages", true, 1],
+])("a document opens at its source %s", (_, launched, links) => {
+    renderDocuments({ launched });
+    expect(screen.getAllByRole("link")).toHaveLength(links);
     const original = screen.getByRole("link", { name: /^Annual filing/ });
     expect(original.getAttribute("href")).toBe(
         "https://www.filing.example/article",
@@ -123,83 +77,9 @@ test("says when the dossier has no document", () => {
     expect(screen.queryByRole("list")).toBeNull();
 });
 
-test("opens a saved document in the reader and returns focus to its entry", async () => {
-    renderDocuments();
-    const entry = open("Ledger article");
-    entry.focus();
-    fireEvent.click(entry);
-    const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByText("Saved first passage.")).toBeTruthy();
-    expect(read).toHaveBeenCalledWith({ runId, sourceId: "ledger" });
-    expect(
-        within(sheet).getByText(/Excerpt only · ledger\.example/),
-    ).toBeTruthy();
-    expect(within(sheet).getByText("Estimates")).toBeTruthy();
-    expect(
-        within(sheet).queryByRole("button", { name: "Full text" }),
-    ).toBeNull();
-    expect(
-        within(sheet)
-            .getByRole("link", { name: "Open original document" })
-            .getAttribute("href"),
-    ).toBe("https://www.ledger.example/article");
-    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(document.activeElement).toBe(entry));
-    expect(navigate).not.toHaveBeenCalled();
-});
-
-test.each([
-    ["no saved text", { status: "unavailable" }],
-    ["no document", null],
-])("says the saved text cannot be shown when there is %s", async (_, result) => {
-    read.mockResolvedValue(result);
-    renderDocuments();
-    fireEvent.click(open("Investor deck"));
-    const sheet = await screen.findByRole("dialog");
-    expect(
-        await within(sheet).findByText("The saved text cannot be shown here."),
-    ).toBeTruthy();
-    expect(
-        within(sheet).getByRole("link", { name: "Open original document" }),
-    ).toBeTruthy();
-});
-
-test("retries a failed reading without showing its cause", async () => {
-    read.mockRejectedValueOnce(new Error("storage_debug_id"));
-    renderDocuments();
-    fireEvent.click(open("Investor deck"));
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(
-        await within(sheet).findByRole("button", { name: "Try again" }),
-    );
-    expect(await within(sheet).findByText("Saved first passage.")).toBeTruthy();
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(document.body.textContent).not.toContain("storage_debug_id");
-});
-
-test("a late reading does not replace the document opened since", async () => {
-    const first = deferred<ReturnType<typeof saved>>();
-    read.mockReturnValueOnce(first.promise).mockResolvedValue(
-        saved("Second document text."),
-    );
-    renderDocuments();
-    fireEvent.click(open("Investor deck"));
-    const sheet = await screen.findByRole("dialog");
-    expect(
-        within(sheet).getByRole("status", { name: "Loading document" }),
-    ).toBeTruthy();
-    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(open("Ledger article"));
-    expect(await screen.findByText("Second document text.")).toBeTruthy();
-    await act(async () => first.resolve(saved("Late first text.")));
-    expect(screen.queryByText("Late first text.")).toBeNull();
-    expect(screen.getByText("Second document text.")).toBeTruthy();
-});
-
-test("after launch a saved title opens the Documents reader instead", () => {
-    renderDocuments({ launched: true, libraryAvailable: true });
-    fireEvent.click(open("Ledger article"));
+test("after launch a document with passages opens the Documents reader", () => {
+    renderDocuments({ launched: true });
+    fireEvent.click(screen.getByRole("button", { name: /^Ledger article/ }));
     expect(navigate).toHaveBeenLastCalledWith({
         to: "/workspace/$runId",
         params: { runId },
@@ -209,22 +89,12 @@ test("after launch a saved title opens the Documents reader instead", () => {
             source: "ledger",
         },
     });
-    expect(read).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
     expect(navigate).toHaveBeenLastCalledWith({
         to: "/workspace/$runId",
         params: { runId },
         search: { section: "sources" },
     });
-});
-
-test("after a launch that recorded no document library, a saved title still opens over the conversation", async () => {
-    renderDocuments({ launched: true });
-    fireEvent.click(open("Ledger article"));
-    const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByText("Saved first passage.")).toBeTruthy();
-    expect(navigate).not.toHaveBeenCalled();
 });
 
 test("offers no search for a short list", () => {
@@ -239,9 +109,13 @@ test("searches a long list by title and Escape clears the search without closing
         <div onKeyDown={onKeyDown}>
             <ConnectedDossierDocuments
                 runId={runId}
-                sources={[...sources, source("extra", "Extra page", "full")]}
-                launched={false}
-                libraryAvailable={false}
+                sources={[
+                    ...sources,
+                    ...["a", "b", "c", "d"].map((id) =>
+                        source(id, `Extra page ${id}`, false),
+                    ),
+                ]}
+                launched
             />
         </div>,
     );

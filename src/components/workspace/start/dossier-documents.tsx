@@ -1,4 +1,4 @@
-import { api } from "@convex/_generated/api";
+import type { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
     ArrowRight01Icon,
@@ -7,9 +7,8 @@ import {
     Search01Icon,
 } from "@hugeicons/core-free-icons";
 import { useNavigate } from "@tanstack/react-router";
-import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Icon from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,38 +17,17 @@ import {
     InputGroupButton,
     InputGroupInput,
 } from "@/components/ui/input-group";
-import { LoadErrorAlert } from "@/components/ui/load-error-alert";
-import {
-    Sheet,
-    SheetContent,
-    SheetTitle,
-    SheetTrigger,
-} from "@/components/ui/sheet";
-import { SourceReader } from "@/components/workbench-ui/source-reader";
-import { addedByAnalystLabel } from "@/lib/presentation/research-copy";
-import {
-    dateLabel,
-    readingLabels,
-    readingState,
-} from "@/lib/presentation/sources";
-import { DocumentLoading } from "./framing-citations";
+import { dateLabel } from "@/lib/presentation/sources";
 import styles from "./start-screens.module.css";
 
 export type DossierDocument = Pick<
     FunctionReturnType<typeof api.workbench.snapshot>["sources"][number],
-    "id" | "title" | "url" | "reading" | "analystSupplied" | "publishedAt"
+    "id" | "title" | "url" | "passagesAvailable" | "publishedAt"
 >;
-type SavedDocument = FunctionReturnType<
-    typeof api.sourceRetrievalActions.readSavedDocument
->;
-type ReadDocument = (sourceId: Id<"sources">) => Promise<SavedDocument>;
 
 export function documentCountLabel(count: number) {
     return `${count} ${count === 1 ? "document" : "documents"}`;
 }
-
-const isReadable = (source: DossierDocument) =>
-    readingState(source.reading) !== "unavailable";
 
 const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
 
@@ -65,47 +43,30 @@ export function ConnectedDossierDocuments({
     sources,
     runId,
     launched,
-    libraryAvailable,
 }: {
     sources: readonly DossierDocument[];
     runId: Id<"researchRuns">;
     launched: boolean;
-    /** Whether Source preparation has a document library to open a document in. */
-    libraryAvailable: boolean;
 }) {
-    const read = useAction(api.sourceRetrievalActions.readSavedDocument);
-    const readDocument = useCallback(
-        (sourceId: Id<"sources">) => read({ runId, sourceId }),
-        [read, runId],
-    );
     const navigate = useNavigate();
-    const toDocuments = (search: {
-        section: "sources";
-        sourcesView?: "reader";
-        source?: Id<"sources">;
+    const toDocuments = (reader?: {
+        sourcesView: "reader";
+        source: Id<"sources">;
     }) =>
         void navigate({
             to: "/workspace/$runId",
             params: { runId },
-            search,
+            search: { section: "sources", ...reader },
         });
     return (
         <DossierDocuments
             sources={sources}
-            readDocument={readDocument}
             afterLaunch={
                 launched
                     ? {
-                          openDocument: libraryAvailable
-                              ? (source) =>
-                                    toDocuments({
-                                        section: "sources",
-                                        sourcesView: "reader",
-                                        source,
-                                    })
-                              : undefined,
-                          inspectDocuments: () =>
-                              toDocuments({ section: "sources" }),
+                          openDocument: (source) =>
+                              toDocuments({ sourcesView: "reader", source }),
+                          inspectDocuments: () => toDocuments(),
                       }
                     : undefined
             }
@@ -115,18 +76,16 @@ export function ConnectedDossierDocuments({
 
 /**
  * The dossier's documents, to open one while discussing; the document matrix
- * owns their status. A saved text opens in the app: over the conversation
- * until Source preparation has a library, in Documents from then on. Any other opens at its source.
+ * owns their status. A document with passages to show opens in the Documents
+ * reader; any other opens at its source.
  */
 export function DossierDocuments({
     sources,
-    readDocument,
     afterLaunch,
 }: {
     sources: readonly DossierDocument[];
-    readDocument: ReadDocument;
     afterLaunch?: {
-        openDocument?: (sourceId: Id<"sources">) => void;
+        openDocument: (sourceId: Id<"sources">) => void;
         inspectDocuments: () => void;
     };
 }) {
@@ -135,7 +94,9 @@ export function DossierDocuments({
     const needle = query.trim().toLocaleLowerCase();
     const matches = sources
         .filter((source) => source.title.toLocaleLowerCase().includes(needle))
-        .sort((a, b) => Number(isReadable(b)) - Number(isReadable(a)));
+        .sort(
+            (a, b) => Number(b.passagesAvailable) - Number(a.passagesAvailable),
+        );
     return (
         <div className={styles.documents}>
             {sources.length >= searchedFrom && (
@@ -179,7 +140,6 @@ export function DossierDocuments({
                         <li key={source.id}>
                             <DocumentRow
                                 source={source}
-                                readDocument={readDocument}
                                 openDocument={afterLaunch?.openDocument}
                             />
                         </li>
@@ -207,14 +167,12 @@ export function DossierDocuments({
 
 function DocumentRow({
     source,
-    readDocument,
     openDocument,
 }: {
     source: DossierDocument;
-    readDocument: ReadDocument;
     openDocument?: (sourceId: Id<"sources">) => void;
 }) {
-    const readable = isReadable(source);
+    const inApp = source.passagesAvailable && openDocument;
     const body = (
         <>
             <span className={styles.documentText}>
@@ -222,126 +180,27 @@ function DocumentRow({
                 <small>{origin(source)}</small>
             </span>
             <Icon
-                iconNode={readable ? ArrowRight01Icon : LinkSquare02Icon}
+                iconNode={inApp ? ArrowRight01Icon : LinkSquare02Icon}
                 size={14}
             />
         </>
     );
-    if (!readable)
-        return (
-            <a
-                href={source.url}
-                target="_blank"
-                rel="noreferrer"
-                title="Open original in a new tab"
-                className={styles.document}>
-                {body}
-                <span className="sr-only">(opens in a new tab)</span>
-            </a>
-        );
-    if (openDocument)
-        return (
-            <button
-                type="button"
-                className={styles.document}
-                onClick={() => openDocument(source.id)}>
-                {body}
-            </button>
-        );
-    return (
-        <Sheet>
-            <SheetTrigger className={styles.document}>{body}</SheetTrigger>
-            <SheetContent className={styles.citationSheet}>
-                <SheetTitle className="sr-only">{source.title}</SheetTitle>
-                <SavedDocumentReader
-                    source={source}
-                    readDocument={readDocument}
-                />
-            </SheetContent>
-        </Sheet>
-    );
-}
-
-/** Reads the stored text when the sheet opens; a result arriving after it closed is dropped. */
-function SavedDocumentReader({
-    source,
-    readDocument,
-}: {
-    source: DossierDocument;
-    readDocument: ReadDocument;
-}) {
-    const [attempt, setAttempt] = useState(0);
-    const [reading, setReading] = useState<
-        { document: SavedDocument } | "failed"
-    >();
-    // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt reads again.
-    useEffect(() => {
-        let current = true;
-        setReading(undefined);
-        readDocument(source.id).then(
-            (document) => current && setReading({ document }),
-            () => current && setReading("failed"),
-        );
-        return () => {
-            current = false;
-        };
-    }, [readDocument, source.id, attempt]);
-    if (!reading) return <DocumentLoading />;
-    if (reading === "failed")
-        return (
-            <LoadErrorAlert
-                variant="inline"
-                className="m-5 mt-16"
-                title="Document unavailable"
-                description="The saved text could not be loaded."
-                onRetry={() => setAttempt(attempt + 1)}
-            />
-        );
-    if (
-        reading.document?.status !== "ready" ||
-        !reading.document.sections.length
-    )
-        return (
-            <div className="grid gap-3 p-5 pr-14">
-                <p>The saved text cannot be shown here.</p>
-                <a
-                    href={source.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline">
-                    Open original document
-                </a>
-            </div>
-        );
-    return (
-        <div className="min-h-0 flex-1 [&_[data-passage-id]]:whitespace-pre-line">
-            <SourceReader
-                initialFullText
-                title={source.title}
-                meta={[
-                    origin(source),
-                    source.analystSupplied ? addedByAnalystLabel : undefined,
-                ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                originalHref={source.url}
-                contributionLabel={
-                    source.reading === "not_captured"
-                        ? undefined
-                        : readingLabels[source.reading]
-                }
-                noteMode="inline"
-                pages={reading.document.sections.map((section) => ({
-                    id: section.id,
-                    label: "",
-                    section: section.heading ?? "Document",
-                    passages: section.passages.map((passage) => ({
-                        id: `p${passage.order}`,
-                        text: passage.quotation,
-                    })),
-                }))}
-                contributions={[]}
-            />
-        </div>
+    return inApp ? (
+        <button
+            type="button"
+            className={styles.document}
+            onClick={() => openDocument(source.id)}>
+            {body}
+        </button>
+    ) : (
+        <a
+            href={source.url}
+            target="_blank"
+            rel="noreferrer"
+            title="Open original in a new tab"
+            className={styles.document}>
+            {body}
+            <span className="sr-only">(opens in a new tab)</span>
+        </a>
     );
 }

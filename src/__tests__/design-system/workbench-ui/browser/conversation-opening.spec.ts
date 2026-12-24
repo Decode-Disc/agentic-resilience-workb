@@ -39,7 +39,7 @@ for (const width of [390, 1440]) {
             }),
         ).toContainText("4 questions");
         await expect(context).toBeInViewport({ ratio: 1 });
-        const entry = context.getByRole("button", {
+        const entry = context.getByRole("link", {
             name: /^Investor day 2025 deck/,
         });
         await entry.scrollIntoViewIfNeeded();

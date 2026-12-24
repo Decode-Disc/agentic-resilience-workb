@@ -236,7 +236,7 @@ const kindOrder: readonly ContributionKind[] = [
 ];
 
 /** Capture completeness, not agent reading; mirrors the library's reading labels. */
-export const readingLabels: Record<SourcesRow["reading"], string> = {
+const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
@@ -268,7 +268,7 @@ function unreadDateLabel(value?: number) {
           }).format(value);
 }
 
-export function readingState(reading: SourcesRow["reading"]) {
+function readingState(reading: SourcesRow["reading"]) {
     return reading === "full" || reading === "partial" || reading === "unknown"
         ? reading
         : ("unavailable" as const);

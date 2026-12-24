@@ -354,7 +354,7 @@ for (const width of [390, 1440]) {
                 .click();
         const log = page.getByRole("log");
         await expect(
-            log.getByRole("button", { name: /Investor day 2025 deck/ }),
+            log.getByRole("link", { name: /Investor day 2025 deck/ }),
         ).toHaveCount(0);
         await expect(
             page.getByRole("region", { name: "Scope", exact: true }),
@@ -384,7 +384,7 @@ for (const width of [390, 1440]) {
         await expect(
             page.getByRole("region", { name: "Outputs", exact: true }),
         ).toHaveCount(0);
-        const source = page.getByRole("button", {
+        const source = page.getByRole("link", {
             name: /^Investor day 2025 deck/,
         });
         await expect(source).toHaveCount(0);
@@ -392,17 +392,8 @@ for (const width of [390, 1440]) {
             .locator(".chat-context-card")
             .getByRole("button", { name: "Show documents", exact: true })
             .click();
-        await source.click();
-        const reader = page.getByRole("dialog", {
-            name: "Investor day 2025 deck",
-            exact: true,
-        });
-        await expect(
-            reader.getByRole("link", { name: "Open original document" }),
-        ).toBeVisible();
-        await page.keyboard.press("Escape");
-        await expect(reader).toBeHidden();
-        await expect(source).toBeFocused();
+        await expect(source).toHaveAttribute("target", "_blank");
+        await source.focus();
         await page.keyboard.press("Escape");
         await expect(context).toBeFocused();
         await expect(input).toHaveValue("Preserve this draft.");

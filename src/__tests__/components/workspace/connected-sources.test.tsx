@@ -539,6 +539,11 @@ test.each([
         screen.getAllByText(new RegExp(`sec.gov · ${label}`)).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText(/sec.gov · not read/)).toBeNull();
+    expect(
+        screen
+            .getByRole("link", { name: "Read it at its source" })
+            .getAttribute("href"),
+    ).toBe(reading.source.url);
 });
 
 test("the reader shows effective use apart from the reported one and hands a follow-up to Workbench", () => {

@@ -7,7 +7,6 @@ import {
     captureRepresentationCompleteness,
     referencedSavedMaterialOperation,
 } from "@convex/domain/savedMaterialOperations";
-import { sourceCaptureState } from "@convex/domain/sourceCaptureState";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     assertPreparationExecutionFence,
@@ -26,7 +25,6 @@ import {
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
-import { requireWorkspaceRun } from "@convex/runWorkspace";
 import type { PaginationResult } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -1378,25 +1376,6 @@ export const approvedPassageForMission = internalQuery({
         const passage = result.passages[0];
         if (!passage) throw sourcePreparationError("capture_identity_conflict");
         return { status: "ready" as const, capture: result.capture, passage };
-    },
-});
-
-/** The committed capture of one dossier source, for its owner; null when the source is not in that dossier. */
-export const getSavedCapture = internalQuery({
-    args: { runId: v.id("researchRuns"), sourceId: v.id("sources") },
-    returns: v.union(
-        v.null(),
-        v.object({
-            capture: v.union(v.null(), schema.doc("sourceCaptures")),
-        }),
-    ),
-    handler: async (ctx, args) => {
-        const { run } = await requireWorkspaceRun(ctx, args.runId);
-        const source = await ctx.db.get(args.sourceId);
-        if (source?.runId !== run._id) return null;
-        return {
-            capture: (await sourceCaptureState(ctx, source._id)).committed,
-        };
     },
 });
 

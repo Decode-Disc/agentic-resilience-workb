@@ -1,16 +1,16 @@
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import {
     editFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
-import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
+import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 
 for (const viewport of [
     { name: "desktop", width: 1440, height: 1000 },

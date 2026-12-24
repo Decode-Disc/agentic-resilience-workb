@@ -20,15 +20,13 @@ import {
 } from "@convex/domain/researchState";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
-import {
-    captureAvailability,
-    sourceCaptureAvailabilityValidator,
-} from "@convex/domain/sourceCaptureState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
-import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    findCaptureIndex,
+    sourcePublishedAt,
+} from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
-import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import {
     readSourcesMission,
     sourcesPhaseValidator,
@@ -615,7 +613,6 @@ export const snapshot = query({
         researchResumeAvailable: v.boolean(),
         sourcesSettlementAvailable: v.boolean(),
         sourcesPhase: sourcesPhaseValidator,
-        documentsAvailable: v.boolean(),
         sourcesDecisionRequestId: v.union(v.id("approvalRequests"), v.null()),
         availableCommands: v.array(workbenchCommand),
         company: v.union(companySnapshotValidator, v.null()),
@@ -694,8 +691,7 @@ export const snapshot = query({
                     v.literal("captured"),
                 ),
                 unavailable: v.boolean(),
-                reading: sourceCaptureAvailabilityValidator,
-                analystSupplied: v.boolean(),
+                passagesAvailable: v.boolean(),
                 publishedAt: v.optional(v.number()),
             }),
         ),
@@ -777,13 +773,21 @@ export const snapshot = query({
                             ? "Text"
                             : "URL";
                 const publishedAt = sourcePublishedAt(source);
+                // The Documents reader shows only passages indexed for an agent's search or reading.
+                const index =
+                    capture.committed && hasSourcesLibrary(run, preparation)
+                        ? await findCaptureIndex(
+                              ctx.db,
+                              preparation,
+                              capture.committed._id,
+                          )
+                        : null;
                 return {
                     id: source._id,
                     title: source.title,
                     url: source.canonicalUrl,
                     format,
-                    reading: captureAvailability(capture),
-                    analystSupplied: hasAnalystSourceProvenance(source),
+                    passagesAvailable: !!index?.candidateCount,
                     ...(publishedAt !== undefined ? { publishedAt } : {}),
                     state: capture.committed
                         ? ("captured" as const)
@@ -834,7 +838,6 @@ export const snapshot = query({
             researchResumeAvailable: resumeReadiness.block === null,
             sourcesSettlementAvailable: research.actions.usePrepared.applicable,
             sourcesPhase,
-            documentsAvailable: hasSourcesLibrary(run, preparation),
             sourcesDecisionRequestId: await readSourcesDecisionRequestId(
                 ctx,
                 run,

@@ -322,8 +322,6 @@ function ReaderDocument({
     const [ownShown, setOwnShown] = useState(noteMode === "margin");
     // Uncited paragraphs fold so the citations come first; Full text restores them.
     const [fullText, setFullText] = useState(initialFullText);
-    // A text opened in full without any citation has nothing to bring forward.
-    const foldsUncited = citations.length > 0 || !initialFullText;
     const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
     const shown = shownProp ?? ownShown;
     const setShown = (next: boolean) => {
@@ -565,7 +563,7 @@ function ReaderDocument({
                                     {shown ? "Hide notes" : "Show notes"}
                                 </Button>
                             )}
-                            {pages.length > 0 && foldsUncited && (
+                            {pages.length > 0 && (
                                 <Button
                                     variant="outline"
                                     size="sm"
@@ -694,7 +692,18 @@ function ReaderDocument({
                     )}
                     {pages.length === 0 && (
                         <p className={styles.empty}>
-                            No document passages available.
+                            No passages to show for this document.
+                            {originalHref && (
+                                <>
+                                    {" "}
+                                    <a
+                                        href={originalHref}
+                                        target="_blank"
+                                        rel="noreferrer">
+                                        Read it at its source
+                                    </a>
+                                </>
+                            )}
                         </p>
                     )}
                     {pages.map((page) => {

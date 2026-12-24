@@ -42,15 +42,20 @@ test("a retained committed capture takes priority over newer failed and orphaned
     });
 });
 
-test("source cards say how much of each document is saved, who supplied it and when it was published", async () => {
-    const { seedInspectedEvidence } = await import(
-        "@/__tests__/setup/source-preparation"
+test("source cards give the publication date and offer passages only while the document library can show them", async () => {
+    const { seedCapturedSources } = await import(
+        "@/__tests__/setup/sources-mission"
     );
-    const { t, runId, userId, sourceId, captureId } =
-        await seedInspectedEvidence();
-    await t.run(async (ctx) => {
-        await ctx.db.patch(captureId, { readingCompleteness: "partial" });
-        await ctx.db.patch(sourceId, {
+    const { t, runId, userId, preparationId, sourceId, captureId } =
+        await seedCapturedSources();
+    const card = async () =>
+        (
+            await t
+                .withIdentity({ subject: userId })
+                .query(api.workbench.snapshot, { runId })
+        ).sources.find((source) => source.id === sourceId);
+    await t.run((ctx) =>
+        ctx.db.patch(sourceId, {
             dateEvidence: [
                 {
                     kind: "publication",
@@ -64,49 +69,35 @@ test("source cards say how much of each document is saved, who supplied it and w
                     captureId,
                 },
             ],
-        });
-        await ctx.db.insert("sources", {
-            runId,
-            canonicalUrl: "https://example.com/analyst-reference",
-            title: "Analyst reference",
-            origin: "analyst_url",
-            category: "analyst_supplied",
-            dateEvidence: [],
-            createdAt: 2,
-        });
-    });
-    const snapshot = await t
-        .withIdentity({ subject: userId })
-        .query(api.workbench.snapshot, { runId });
-    const byTitle = new Map(snapshot.sources.map((s) => [s.title, s]));
-    expect(byTitle.get("Workflow products")).toMatchObject({
-        reading: "partial",
-        analystSupplied: false,
+        }),
+    );
+    expect(await card()).toMatchObject({
+        state: "captured",
+        passagesAvailable: true,
         publishedAt: Date.UTC(2026, 4, 7),
     });
-    const supplied = byTitle.get("Analyst reference");
-    expect(supplied).toMatchObject({
-        reading: "not_captured",
-        analystSupplied: true,
-        state: "found",
+    const mission = await t.run(async (ctx) => {
+        const preparation = await ctx.db.get(preparationId);
+        await ctx.db.patch(preparationId, { sourcesMission: undefined });
+        return preparation?.sourcesMission;
     });
-    expect(supplied).not.toHaveProperty("publishedAt");
-});
-
-test("the dossier announces a document library only once Source preparation owns one", async () => {
-    const { seedCapturedSources } = await import(
-        "@/__tests__/setup/sources-mission"
-    );
-    const { t, runId, userId, preparationId } = await seedCapturedSources();
-    const available = async () =>
-        (
-            await t
-                .withIdentity({ subject: userId })
-                .query(api.workbench.snapshot, { runId })
-        ).documentsAvailable;
-    expect(await available()).toBe(true);
-    await t.run((ctx) =>
-        ctx.db.patch(preparationId, { sourcesMission: undefined }),
-    );
-    expect(await available()).toBe(false);
+    expect(await card()).toMatchObject({ passagesAvailable: false });
+    await t.run(async (ctx) => {
+        await ctx.db.patch(preparationId, { sourcesMission: mission });
+        // A saved document that no agent has searched or read yet.
+        for (const table of [
+            "sourceSearchCaptures",
+            "sourceSearchPassages",
+        ] as const)
+            for (const row of await ctx.db.query(table).collect())
+                await ctx.db.delete(row._id);
+    });
+    expect(await card()).toMatchObject({
+        state: "captured",
+        passagesAvailable: false,
+    });
+    const reader = await t
+        .withIdentity({ subject: userId })
+        .query(api.sourcesWorkspace.getSource, { runId, sourceId });
+    expect(reader?.excerpts).toBe("none");
 });
