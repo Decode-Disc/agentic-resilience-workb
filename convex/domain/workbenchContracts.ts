@@ -130,6 +130,11 @@ export const adjustFramingInput = v.object({
     expectedRevision: v.number(),
     content: framingContentValidator,
     eventBasis: v.optional(framingEventBasisInput),
+    setAsideResults: v.optional(
+        v.array(
+            v.object({ references: v.array(v.string()), reason: v.string() }),
+        ),
+    ),
 });
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),

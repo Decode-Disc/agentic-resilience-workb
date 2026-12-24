@@ -1,23 +1,37 @@
 import {
     type ChronologyReading,
     type ChronologySearchResult,
-    competingSearchResultFacts,
+    compareFramingEvidence,
 } from "@convex/domain/framingAdvisories";
 import {
     appendChronologyEvidence,
     citedChronologyReadings,
 } from "@convex/domain/framingChronology";
 import { framingEventBasis } from "@convex/domain/framingContracts";
+import { canonicalFramingUrl } from "@convex/domain/framingUrls";
 import { advisoryValidator } from "@convex/execution/operationContracts";
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { internalQuery } from "./_generated/server";
 
-export const competingSearchResultAdvisory = internalQuery({
+const ADVISORY_CODE = "newer_documents_not_cited";
+
+/** Compares the adopted evidence of the current instruction with the basis that a save proposes. */
+export const reviewFramingEvidence = internalQuery({
     args: {
         requestId: v.id("agentOperationRequests"),
         basis: framingEventBasis,
     },
-    returns: v.union(advisoryValidator, v.null()),
+    returns: v.object({
+        unhandled: v.array(
+            v.object({
+                url: v.string(),
+                reference: v.optional(v.string()),
+                publishedAt: v.union(v.string(), v.null()),
+            }),
+        ),
+        advisory: v.union(advisoryValidator, v.null()),
+    }),
     handler: async (ctx, { requestId, basis }) => {
         const request = await ctx.db.get(requestId);
         if (
@@ -25,13 +39,20 @@ export const competingSearchResultAdvisory = internalQuery({
             request.input.kind !== "adjust_framing" ||
             (basis.kind !== "unresolved_event" && basis.kind !== "public")
         )
-            return null;
+            return { unhandled: [], advisory: null };
         const missionId = request.missionId;
         const authority = { ...request, messageId: request.input.messageId };
         const searchResults: ChronologySearchResult[] = [];
         const readings: ChronologyReading[] = [];
-        const previous = new Set<string>();
-        const code = "unread_competing_search_results";
+        const previousAdvice = new Set<string>();
+        const setAside = new Set<string>();
+        const addSetAside = (input: Doc<"agentOperationRequests">["input"]) => {
+            if (input.kind !== "adjust_framing") return;
+            for (const { references, reason } of input.setAsideResults ?? [])
+                if (reason.trim())
+                    for (const reference of references) setAside.add(reference);
+        };
+        addSetAside(request.input);
         for (const kind of [
             "search_public_context",
             "acquire_document",
@@ -57,34 +78,51 @@ export const competingSearchResultAdvisory = internalQuery({
                 });
             for await (const row of rows) {
                 if (row.outcome?.kind !== "success") continue;
-                if (kind === "adjust_framing") {
-                    if (
-                        row.runId === request.runId &&
-                        row.status === "completed" &&
-                        row.adoptedAt !== undefined &&
-                        !row.adoptionRefusalCode &&
-                        "advisories" in row.outcome
-                    )
-                        for (const advisory of row.outcome.advisories ?? [])
-                            if (advisory.code === code)
-                                previous.add(advisory.factsJson);
+                if (kind !== "adjust_framing") {
+                    appendChronologyEvidence(
+                        row,
+                        authority,
+                        searchResults,
+                        readings,
+                    );
                     continue;
                 }
-                appendChronologyEvidence(
-                    row,
-                    authority,
-                    searchResults,
-                    readings,
-                );
+                if (
+                    row.runId !== request.runId ||
+                    row.adoptedAt === undefined ||
+                    row.adoptionRefusalCode
+                )
+                    continue;
+                if (row.instructionVersion === request.instructionVersion)
+                    addSetAside(row.input);
+                if ("advisories" in row.outcome)
+                    for (const advisory of row.outcome.advisories ?? [])
+                        if (advisory.code === ADVISORY_CODE)
+                            previousAdvice.add(advisory.factsJson);
             }
         }
-        const facts = competingSearchResultFacts(
+        const { citedDates, unread, newerRead } = compareFramingEvidence(
             searchResults,
             readings,
             await citedChronologyReadings(ctx, basis),
         );
-        if (!facts) return null;
-        const factsJson = JSON.stringify(facts);
-        return previous.has(factsJson) ? null : { code, factsJson };
+        // Handling one reference of a page handles the page.
+        const handledUrls = new Set(
+            searchResults
+                .filter(({ reference }) => reference && setAside.has(reference))
+                .map(({ url }) => canonicalFramingUrl(url)),
+        );
+        const factsJson = JSON.stringify({
+            citedDates,
+            total: newerRead.length,
+            documents: newerRead,
+        });
+        return {
+            unhandled: unread.filter(({ url }) => !handledUrls.has(url)),
+            advisory:
+                newerRead.length && !previousAdvice.has(factsJson)
+                    ? { code: ADVISORY_CODE, factsJson }
+                    : null,
+        };
     },
 });

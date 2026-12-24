@@ -453,6 +453,14 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         kind: "adjust_framing",
         messageId: message._id,
         expectedRevision: 1,
+        setAsideResults: [
+            {
+                references: search.searchResults.map(
+                    ({ reference }: { reference: string }) => reference,
+                ),
+                reason: "These results do not change the launch under study.",
+            },
+        ],
         content: {
             scope: scenario.framingRequest.text,
             questions: [

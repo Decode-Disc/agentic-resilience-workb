@@ -774,34 +774,26 @@ export function resolveSourceRecommendedTarget(
 export const MIN_AUDIT_REASON_CHARS = 12;
 export const MAX_AUDIT_REASON_CHARS = 500;
 
-/** Leave the observed cost of the enclosing save and one maximum-sized crossing row for settlement. */
+/** Evidence volume never makes a save fail: the read budget of its review excludes what the rest of the transaction needs. */
 export function framingAdvisoryReadLimits(
     metrics: import("convex/server").TransactionMetrics,
 ) {
-    // Settlement still writes the request, retained receipt and journal after this query.
-    // If even a full-size document cannot fit beyond work already done, keep the base save.
+    // The review runs after preparation and before the framing writes and settlement, which read authority,
+    // pin and journal again. Twice the observed reads stays reserved for them (measured at about 1.2 times).
+    // A review that exceeds its limit has consumed all of it, including the crossing row. If even a full-size document cannot fit beyond work already done, keep the base save.
     if (
         metrics.bytesWritten.remaining - metrics.bytesWritten.used <=
             CONVEX_MAX_DOCUMENT_BYTES ||
         metrics.documentsWritten.remaining <= metrics.documentsWritten.used
     )
         return { documentsRead: 0, bytesRead: 0, databaseQueries: 0 };
+    const spare = (
+        { used, remaining }: { used: number; remaining: number },
+        crossingRow: number,
+    ) => Math.max(0, remaining - 2 * used - crossingRow);
     return {
-        documentsRead: Math.max(
-            0,
-            metrics.documentsRead.remaining - metrics.documentsRead.used - 1,
-        ),
-        bytesRead: Math.max(
-            0,
-            metrics.bytesRead.remaining -
-                metrics.bytesRead.used -
-                CONVEX_MAX_DOCUMENT_BYTES,
-        ),
-        databaseQueries: Math.max(
-            0,
-            metrics.databaseQueries.remaining -
-                metrics.databaseQueries.used -
-                1,
-        ),
+        documentsRead: spare(metrics.documentsRead, 1),
+        bytesRead: spare(metrics.bytesRead, CONVEX_MAX_DOCUMENT_BYTES),
+        databaseQueries: spare(metrics.databaseQueries, 1),
     };
 }

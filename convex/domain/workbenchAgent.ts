@@ -709,7 +709,7 @@ export const workbenchDefinition: AgentDefinition & {
         catalogue: false,
     },
     advisoryMethods: {
-        unread_competing_search_results: "references/event-chronology.md",
+        newer_documents_not_cited: "references/event-chronology.md",
     },
     initialState() {
         return {

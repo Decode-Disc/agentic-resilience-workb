@@ -2,6 +2,10 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
+    type UnreadResult,
+    unhandledResultIssues,
+} from "@convex/domain/framingAdvisories";
+import {
     type framingContentValidator,
     unresolvedEventInput,
 } from "@convex/domain/framingContracts";
@@ -273,6 +277,42 @@ type WorkbenchFramingScope = {
     expectedGeneration: number;
 };
 
+/** A save whose evidence cannot be read within the transaction is kept, with a protected diagnostic. */
+async function reviewEvidence(
+    ctx: MutationCtx,
+    requestId: Id<"agentOperationRequests">,
+    basis: Doc<"framingRevisions">["eventBasis"],
+) {
+    const unreviewed = {
+        unhandled: [],
+        advisory: null,
+        diagnostic: undefined,
+    };
+    if (basis?.kind !== "unresolved_event" && basis?.kind !== "public")
+        return unreviewed;
+    try {
+        const limits = framingAdvisoryReadLimits(
+            await ctx.meta.getTransactionMetrics(),
+        );
+        if (!Object.values(limits).every((limit) => limit > 0))
+            return unreviewed;
+        const review: {
+            unhandled: UnreadResult[];
+            advisory: OperationAdvisory | null;
+        } = await ctx.runQuery(
+            internal.framingAdvisories.reviewFramingEvidence,
+            { requestId, basis },
+            { transactionLimits: limits },
+        );
+        return { ...review, diagnostic: undefined };
+    } catch (error) {
+        return {
+            ...unreviewed,
+            diagnostic: protectedDiagnostic(error, "effect_callback"),
+        };
+    }
+}
+
 /** Resolves authorization, framing validation and receipt capacity before a Workbench write. */
 export async function prepareWorkbenchFraming(
     ctx: MutationCtx,
@@ -516,7 +556,10 @@ export async function prepareWorkbenchFraming(
             [...issues, ...fieldIssues],
         );
     }
-    if (fieldIssues.length) throw executionError(contentCode, fieldIssues);
+    const review = await reviewEvidence(ctx, request._id, eventBasis);
+    const unhandledIssues = unhandledResultIssues(review.unhandled);
+    if (fieldIssues.length)
+        throw executionError(contentCode, [...fieldIssues, ...unhandledIssues]);
     const prepared = await prepareFramingSave(
         ctx,
         {
@@ -531,6 +574,12 @@ export async function prepareWorkbenchFraming(
     );
     if (prepared.kind !== "ready")
         throw executionError("operation_result_conflict");
+    // Thrown after every other check so that their refusal codes keep priority.
+    if (unhandledIssues.length)
+        throw executionError(
+            "framing_search_results_unhandled",
+            unhandledIssues,
+        );
     const value = savedFramingReceipt(prepared.draft);
     await prepareOperationEffect(ctx, request, value);
     return {
@@ -539,6 +588,8 @@ export async function prepareWorkbenchFraming(
         missionId: mission._id,
         request,
         value,
+        advisory: review.advisory,
+        diagnostic: review.diagnostic,
         definitionVersion: mission.definitionVersion,
     };
 }
@@ -553,45 +604,20 @@ export async function persistWorkbenchFraming(
         type: "agent",
         missionId,
     });
-    let advisories: OperationAdvisory[] | undefined;
-    let diagnostic: ReturnType<typeof protectedDiagnostic> | undefined;
-    const definition = getAgentDefinition(
-        "workbench_v1",
-        state.definitionVersion,
-    );
-    const basis = prepared.draft.eventBasis;
-    if (
-        basis &&
-        (basis?.kind === "unresolved_event" || basis?.kind === "public") &&
-        definition.advisoryMethods?.unread_competing_search_results
-    ) {
-        try {
-            const limits = framingAdvisoryReadLimits(
-                await ctx.meta.getTransactionMetrics(),
-            );
-            const advisory: OperationAdvisory | null = Object.values(
-                limits,
-            ).every((limit) => limit > 0)
-                ? await ctx.runQuery(
-                      internal.framingAdvisories.competingSearchResultAdvisory,
-                      { requestId: request._id, basis },
-                      { transactionLimits: limits },
-                  )
-                : null;
-            if (
-                advisory &&
-                renderedOutcomeFits(definition, request._id, {
-                    kind: "success",
-                    valueJson: JSON.stringify(value),
-                    advisories: [advisory],
-                })
-            ) {
-                advisories = [advisory];
-            }
-        } catch (error) {
-            diagnostic = protectedDiagnostic(error, "effect_callback");
-        }
-    }
+    const { advisory, diagnostic } = state;
+    const advisories =
+        advisory &&
+        renderedOutcomeFits(
+            getAgentDefinition("workbench_v1", state.definitionVersion),
+            request._id,
+            {
+                kind: "success",
+                valueJson: JSON.stringify(value),
+                advisories: [advisory],
+            },
+        )
+            ? [advisory]
+            : undefined;
     const valueJson = await retainOperationEffect(
         ctx,
         request,

@@ -24,8 +24,8 @@ import { validate } from "convex-helpers/validators";
 import {
     type ChronologyReading,
     type ChronologySearchResult,
+    compareFramingEvidence,
     comparisonDate,
-    competingSearchResultFacts,
 } from "./framingAdvisories";
 import { canonicalFramingUrl } from "./framingUrls";
 import { sha256Hex, stableStringify } from "./sourcePassages";
@@ -180,29 +180,15 @@ export async function readFramingChronology(
         ),
     ].sort();
     const cited = await citedChronologyReadings(ctx, basis);
-    const competingFacts = competingSearchResultFacts(
+    const { unread, newerRead } = compareFramingEvidence(
         searchResults,
         readings,
         cited,
     );
-    const unreadOrUndatedSearchResults =
-        competingFacts?.searchResults.filter(
-            (searchResult) => searchResult.reason !== "uncited",
-        ) ?? [];
-    const newerObservedDocuments = (competingFacts?.searchResults ?? [])
-        .filter(
-            (
-                searchResult,
-            ): searchResult is typeof searchResult & { publishedAt: string } =>
-                searchResult.reason === "uncited" &&
-                searchResult.publishedAt !== null,
-        )
-        .map((searchResult) => ({
-            date: searchResult.publishedAt,
-            title:
-                searchResult.title.length > 96
-                    ? `${searchResult.title.slice(0, 93)}...`
-                    : searchResult.title,
+    const newerObservedDocuments = newerRead
+        .map(({ publishedAt, title }) => ({
+            date: publishedAt,
+            title: title.length > 96 ? `${title.slice(0, 93)}...` : title,
         }))
         .sort(
             (a, b) =>
@@ -222,14 +208,12 @@ export async function readFramingChronology(
         postSaveReads: postSaveReads.length,
         citedDates: datesOf(cited),
         observedDates: datesOf(readings),
-        competingSearchResults: unreadOrUndatedSearchResults.length,
+        competingSearchResults: unread.length,
         ...(newerObservedDocuments.length ? { newerObservedDocuments } : {}),
     };
     const gateUrls = [
         ...new Set([
-            ...unreadOrUndatedSearchResults.map(
-                (searchResult) => searchResult.url,
-            ),
+            ...unread.map((searchResult) => searchResult.url),
             ...newPostSaveUrls,
         ]),
     ].sort();
@@ -257,7 +241,7 @@ export async function readFramingChronology(
                       issues: [
                           {
                               path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedSearchResults.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unread.length} unread or undated competing search results before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
                           },
                       ],
                   },

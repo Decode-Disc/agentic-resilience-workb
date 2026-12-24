@@ -193,7 +193,7 @@ test("a pinned advisory resolves its method and result contract through its pinn
     const binding = definition.skills;
     assert(binding);
     const pkg = skillPackage(binding).pkg;
-    const path = definition.advisoryMethods?.unread_competing_search_results;
+    const path = definition.advisoryMethods?.newer_documents_not_cited;
     assert(path);
     const method = skillResource(
         binding,
@@ -204,8 +204,8 @@ test("a pinned advisory resolves its method and result contract through its pinn
         valueJson: '{"revision":2}',
         advisories: [
             {
-                code: "unread_competing_search_results",
-                factsJson: '{"searchResults":[]}',
+                code: "newer_documents_not_cited",
+                factsJson: '{"documents":[]}',
             },
         ],
     };
@@ -216,8 +216,8 @@ test("a pinned advisory resolves its method and result contract through its pinn
     );
     expect(JSON.parse(rendered).advisories).toEqual([
         {
-            code: "unread_competing_search_results",
-            facts: { searchResults: [] },
+            code: "newer_documents_not_cited",
+            facts: { documents: [] },
             method,
         },
     ]);
