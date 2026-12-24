@@ -112,7 +112,7 @@ Impeccable uses the permanent development-only root entry, enabled per page load
 
 ### Planning
 
-- For planning requests, apply [planning](.agents/skills/planning/SKILL.md) using the harness's native planning facilities. Use `writing-plans` only when explicitly requested, as the detailed alternative.
+- For planning requests, apply [planning](.agents/skills/planning/SKILL.md) using the harness's native planning facilities.
 - Planning and implementation are separate authorizations. A request to diagnose, brainstorm, review, or revise a plan does not authorize production code, dependency, schema, environment, deployment, or data changes.
 
 ### Existing-Surface Preservation

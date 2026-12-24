@@ -1,6 +1,6 @@
 ---
 name: planning
-description: Prepare, revise, or review actionable plans grounded in existing behavior and ownership. Use for requests to plan a change, sequence implementation work, revise an active plan, or work in native Plan mode. Scale detail to risk and uncertainty. Do not trigger merely because an implementation request spans multiple files; explicitly requested writing-plans owns detailed plan drafting instead.
+description: Prepare, revise, or review actionable plans grounded in existing behavior and ownership. Use for requests to plan a change, sequence implementation work, revise an active plan, or work in native Plan mode. Scale detail to risk and uncertainty. Do not trigger merely because an implementation request spans multiple files; explicitly requested planning skill owns detailed plan drafting instead.
 ---
 
 # Planning
@@ -15,7 +15,7 @@ Use for planning requests, native planning sessions, and revisions or audits of 
 
 Carry out a direct, already-decided correction or an authorized implementation through its relevant workflow; task complexity alone does not require a separate planning phase. Use the selected conception or diagnosis workflow to resolve an unsettled product choice or unexplained defect before decomposing the dependent work.
 
-When the user explicitly requests `writing-plans`, follow that detailed procedure instead. This skill does not depend on or automatically load it. Inspecting or editing either skill is not a request to use its plan-creation workflow.
+When the user explicitly requests another planning skill, follow that detailed procedure instead. This skill does not depend on or automatically load it. Inspecting or editing either skill is not a request to use its plan-creation workflow.
 
 ## 1. Define the Outcome and Planning Depth
 
