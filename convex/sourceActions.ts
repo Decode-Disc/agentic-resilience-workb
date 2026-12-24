@@ -402,7 +402,6 @@ export function requestPinnedPublicSource(
     pinnedAddress: string,
     options?: {
         maxBytes?: number;
-        allowPdfBody?: boolean;
         timeoutMs?: number;
         headers?: Record<string, string>;
         signal?: AbortSignal;
@@ -412,7 +411,6 @@ export function requestPinnedPublicSource(
     const url = new URL(rawUrl);
     const maxBytes = options?.maxBytes ?? MAX_RESPONSE_BYTES;
     const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
-    const allowPdfBody = options?.allowPdfBody ?? false;
     const callerHeaders = options?.headers ?? {};
     const callerSendsUserAgent = Object.keys(callerHeaders).some(
         (name) => name.toLowerCase() === "user-agent",
@@ -542,12 +540,11 @@ export function requestPinnedPublicSource(
                 }
                 const contentType =
                     headers.get("content-type")?.toLowerCase() ?? "";
+                // Nothing here reads PDF bytes: the media type is the answer.
                 if (contentType.startsWith("application/pdf")) {
-                    if (!allowPdfBody) {
-                        response.destroy();
-                        safeResolve(new Response(null, { status, headers }));
-                        return;
-                    }
+                    response.destroy();
+                    safeResolve(new Response(null, { status, headers }));
+                    return;
                 }
                 const declaredLength = Number(headers.get("content-length"));
                 if (

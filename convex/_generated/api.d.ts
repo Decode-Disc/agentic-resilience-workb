@@ -255,7 +255,6 @@ import type * as integrations_piToolArguments from "../integrations/piToolArgume
 import type * as integrations_piTurnPreparation from "../integrations/piTurnPreparation.js";
 import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
 import type * as integrations_previewConfiguration from "../integrations/previewConfiguration.js";
-import type * as integrations_publicPdfEvidence from "../integrations/publicPdfEvidence.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
 import type * as integrations_responseContract from "../integrations/responseContract.js";
 import type * as integrations_sec from "../integrations/sec.js";
@@ -583,7 +582,6 @@ declare const fullApi: ApiFromModules<{
   "integrations/piTurnPreparation": typeof integrations_piTurnPreparation;
   "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;
   "integrations/previewConfiguration": typeof integrations_previewConfiguration;
-  "integrations/publicPdfEvidence": typeof integrations_publicPdfEvidence;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
   "integrations/responseContract": typeof integrations_responseContract;
   "integrations/sec": typeof integrations_sec;

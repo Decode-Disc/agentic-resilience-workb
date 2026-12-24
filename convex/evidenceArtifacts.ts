@@ -35,27 +35,13 @@ const webLocatorValidator = v.object({
     contextAfter: v.optional(v.string()),
 });
 
-const pdfLocatorValidator = v.object({
-    kind: v.literal("pdf"),
-    canonicalUrl: v.string(),
-    sourceVersionHash: v.string(),
-    pageNumber: v.number(),
-    headingPath: v.optional(v.array(v.string())),
-    exactQuotation: v.string(),
-    startOffset: v.optional(v.number()),
-    endOffset: v.optional(v.number()),
-    boundingText: v.optional(v.string()),
-    contextBefore: v.optional(v.string()),
-    contextAfter: v.optional(v.string()),
-});
-
 const sourcePassageInputValidator = v.object({
     order: v.number(),
     exactQuotation: v.string(),
     quotationHash: v.string(),
     passageKey: v.optional(v.string()),
     locatorVersion: v.string(),
-    locator: v.union(webLocatorValidator, pdfLocatorValidator),
+    locator: webLocatorValidator,
     contextBefore: v.optional(v.string()),
     contextAfter: v.optional(v.string()),
     headingPath: v.optional(v.array(v.string())),
@@ -69,9 +55,6 @@ const retrievalMetadataValidator = v.object({
     providerReference: v.optional(v.string()),
     searchTime: v.optional(v.number()),
     costDollars: v.optional(v.number()),
-    contentType: v.optional(v.string()),
-    pageCount: v.optional(v.number()),
-    pdfFingerprint: v.optional(v.string()),
 });
 
 const statusDocValidator = doc(schema, "evidenceSourceStatuses");
@@ -539,7 +522,6 @@ type SourceVersionContent = Pick<
     | "storageId"
     | "mediaType"
     | "byteCount"
-    | "pageCount"
     | "canonicalUrl"
     | "retrievalVersion"
     | "retrievalMetadata"
@@ -562,7 +544,6 @@ async function insertSourceVersionWithPassages(
         storageId: args.storageId,
         mediaType: args.mediaType,
         byteCount: args.byteCount,
-        pageCount: args.pageCount,
         canonicalUrl: args.canonicalUrl,
         retrievalVersion: args.retrievalVersion,
         retrievalMetadata: args.retrievalMetadata,
@@ -704,7 +685,6 @@ export const finalizeSourceVersion = internalMutation({
         normalizerVersion: v.string(),
         mediaType: v.string(),
         byteCount: v.number(),
-        pageCount: v.optional(v.number()),
         canonicalUrl: v.string(),
         retrievalVersion: v.string(),
         retrievalMetadata: v.optional(retrievalMetadataValidator),
@@ -859,7 +839,7 @@ export const listSourcePassages = internalQuery({
             quotationHash: v.string(),
             order: v.number(),
             exactQuotation: v.string(),
-            locator: v.union(webLocatorValidator, pdfLocatorValidator),
+            locator: webLocatorValidator,
             contextBefore: v.optional(v.string()),
             contextAfter: v.optional(v.string()),
             headingPath: v.optional(v.array(v.string())),

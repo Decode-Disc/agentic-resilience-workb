@@ -29,7 +29,6 @@ export type ApprovedSourceRetrievalResult = {
     retrievalVersion?: string;
     mediaType?: string;
     byteCount?: number;
-    pageCount?: number;
     passages?: NormalizedPassage[];
     retrievalMetadata?: Record<string, unknown>;
     failureReason?: string;

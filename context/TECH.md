@@ -280,7 +280,7 @@ New preparations snapshot their retrieval identity (`structured-v1` indexing, `s
 
 ### Public URL intake and analytical materialization
 
-Canonicalize HTTPS URLs; block private/loopback/link-local/reserved/metadata IPs, credentials, non-standard ports, and fragments; validate DNS before connect and every redirect (pinning validated numeric IP with Host/SNI). Materialization checks SHA/offsets strictly; Unstructured PDF Pipeline Jobs and live analytical adapters remain unfinished. Showcase fixtures require exact normalized-input manifest matches.
+Canonicalize HTTPS URLs; block private/loopback/link-local/reserved/metadata IPs, credentials, non-standard ports, and fragments; validate DNS before connect and every redirect (pinning validated numeric IP with Host/SNI). Materialization checks SHA/offsets strictly. No server path downloads PDF bytes: PDF documents are read through Exa, without page positions. Unstructured PDF Pipeline Jobs and live analytical adapters remain unfinished. Showcase fixtures require exact normalized-input manifest matches.
 
 ### Typed analytical tasks and policy
 
@@ -346,7 +346,7 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 | Visual preview | 1 h cache; 2 renders per visitor/run/source per 30 s. |
 | Search result scope | 48 initial search results; 60 retained/frozen (prepared) or 48 (legacy). |
 | Discovered recommendations | Legacy `ceil(initial / 2)` (24 at 48); prepared dossiers maximum 24; analyst refs excluded. |
-| Acquisition & normalized | 16 MiB each (declared/decompressed); max 400 PDF pages and 5 redirects. |
+| Acquisition & normalized | 16 MiB each (declared/decompressed); max 5 redirects. |
 | Analytical passages | 512 per source; quotations max 4,000 chars; fail explicitly on broken pins. |
 | Source acquisition attempts | 2 initial (+1 explicit recovery for preparation); [SEC retry admission](#sec-retry-admission) and 10s abortable timeout; Exa Contents 120s timeout; one Firecrawl attempt under its [scrape timeout](../convex/resourcePolicy.ts). |
 | Producer official-site lookup | One document at a time; 2 attempts per document and delivery, 60s for all the requests of one lookup and 60s wait after a failure (a valid Retry-After replaces it): [lookup policy](../convex/resourcePolicy.ts). |
