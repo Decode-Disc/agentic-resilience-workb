@@ -322,6 +322,9 @@ function ReaderDocument({
     const [ownShown, setOwnShown] = useState(noteMode === "margin");
     // Uncited paragraphs fold so the citations come first; Full text restores them.
     const [fullText, setFullText] = useState(initialFullText);
+    // Without any citation there is nothing to bring forward, so nothing folds.
+    const folds = citations.length > 0;
+    const unfoldsAll = fullText || !folds;
     const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
     const shown = shownProp ?? ownShown;
     const setShown = (next: boolean) => {
@@ -563,7 +566,7 @@ function ReaderDocument({
                                     {shown ? "Hide notes" : "Show notes"}
                                 </Button>
                             )}
-                            {pages.length > 0 && (
+                            {pages.length > 0 && folds && (
                                 <Button
                                     variant="outline"
                                     size="sm"
@@ -846,7 +849,10 @@ function ReaderDocument({
                                 ).map((segment) => {
                                     if (segment.kind === "run") {
                                         const runKey = `${page.id}/${segment.passages[0]?.id}`;
-                                        if (!fullText && !unfolded.has(runKey))
+                                        if (
+                                            !unfoldsAll &&
+                                            !unfolded.has(runKey)
+                                        )
                                             return (
                                                 <button
                                                     key={runKey}
@@ -868,7 +874,7 @@ function ReaderDocument({
                                                 </button>
                                             );
                                         return [
-                                            fullText ? null : (
+                                            unfoldsAll ? null : (
                                                 <button
                                                     key={`${runKey}-fold`}
                                                     type="button"

@@ -218,6 +218,13 @@ test("uncited text folds so the citations come first, and Full text restores it"
     expect(second.getByText("An uncited opening passage.")).toBeTruthy();
 });
 
+test("a document without any citation shows its passages unfolded", () => {
+    renderReader({ contributions: [] });
+    expect(screen.getByText("An uncited opening passage.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /not cited/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Full text" })).toBeNull();
+});
+
 test("follow-up actions sit in the header menu", () => {
     const check = vi.fn();
     renderReader({
