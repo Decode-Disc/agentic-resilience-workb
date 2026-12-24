@@ -1960,7 +1960,40 @@ async function markOperationUnknown(
     );
 }
 
-/** Settles a scheduled execution whose job ended without a result, instead of waiting for the mission's deadline, and asks once more for its result where its owner admits it. */
+/** Runs a lost execution once more under the same request, where its owner admits it. */
+async function resumeLostExecution(
+    ctx: MutationCtx,
+    request: Doc<"agentOperationRequests">,
+    operation: AgentOperationDefinition,
+) {
+    const execution = request.scheduledExecution;
+    if (
+        operation.effectKind !== "durable_effect" ||
+        !operation.scheduledAction ||
+        !operation.resumeInterrupted ||
+        execution?.epoch !== 1 ||
+        (await ctx.db.get(request.runId))?.researchPauseRequested ||
+        !(await operation.resumeInterrupted(ctx, request))
+    )
+        return false;
+    const epoch = execution.epoch + 1;
+    const jobId = await ctx.scheduler.runAfter(0, operation.scheduledAction, {
+        requestId: request._id,
+        expectedGeneration: execution.dispatchGeneration,
+        epoch,
+    });
+    await ctx.db.patch(request._id, {
+        scheduledExecution: {
+            phase: "queued",
+            epoch,
+            dispatchGeneration: execution.dispatchGeneration,
+            jobId,
+        },
+    });
+    return true;
+}
+
+/** Settles a scheduled execution whose job ended without a result, instead of waiting for the mission's deadline: it runs once more, or is reported and asked for again, as its owner admits. */
 async function settleInterruptedExecution(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
@@ -1977,6 +2010,8 @@ async function settleInterruptedExecution(
         !("jobId" in execution) ||
         !(await scheduledJobIsOver(ctx, execution.jobId))
     )
+        return null;
+    if (operation && (await resumeLostExecution(ctx, request, operation)))
         return null;
     await markOperationUnknown(ctx, request);
     if (request.cause !== UNAVAILABLE_RESULT_RETRY)

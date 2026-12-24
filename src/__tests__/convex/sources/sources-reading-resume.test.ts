@@ -4,7 +4,6 @@ import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { run as runWorker } from "@convex/execution/piWorker";
 import { runPiMission } from "@convex/integrations/piMission";
 import {
     IO_PROVIDER_LEASE_MS,
@@ -36,6 +35,10 @@ import {
     registeredHandler,
 } from "@/__tests__/setup/process-death";
 import {
+    elapse as elapseScheduled,
+    freezeScheduledWork,
+} from "@/__tests__/setup/scheduled-work";
+import {
     dispatchSourcesOperation,
     rejectFixtureSource,
     seedSecFilingAcquisition,
@@ -65,9 +68,7 @@ async function framedReading(
     seed: () => ReturnType<typeof seedSourcesAcquisition> = () =>
         seedSourcesAcquisition({ canonicalUrl: url }),
 ) {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.spyOn(registeredHandler(runWorker), "_handler").mockResolvedValue(null);
+    freezeScheduledWork();
     const f = await seed();
     await f.t.run(async ({ db }) => {
         const fixedFramingRevisionId = await db.insert("framingRevisions", {
@@ -91,27 +92,7 @@ async function framedReading(
         return current;
     };
     const analyst = f.t.withIdentity({ subject: f.userId });
-    /** Lets time pass and the scheduler run everything that becomes due. */
-    const elapse = async (delay: number) => {
-        await vi.advanceTimersByTimeAsync(delay);
-        for (;;) {
-            await f.t.finishInProgressScheduledFunctions();
-            const due = await f.t.run(({ db }) =>
-                db.system
-                    .query("_scheduled_functions")
-                    .filter((q) =>
-                        q.and(
-                            q.eq(q.field("state.kind"), "pending"),
-                            // Scheduled times carry a rounding below one millisecond.
-                            q.lt(q.field("scheduledTime"), Date.now() + 1),
-                        ),
-                    )
-                    .first(),
-            );
-            if (!due) return;
-            await vi.advanceTimersToNextTimerAsync();
-        }
-    };
+    const elapse = (delay: number) => elapseScheduled(f.t, delay);
     const resume = async (
         delay = PROVIDER_RECOVERY_COOLDOWN_MS,
         whilePausing: () => Promise<unknown> = async () => {},

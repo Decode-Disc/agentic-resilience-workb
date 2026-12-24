@@ -89,6 +89,7 @@ import {
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import {
+    isResumedExecution,
     operationHasStarted,
     operationOutcomeValidator,
     ownsScheduledEpoch,
@@ -315,7 +316,10 @@ export const reserve = internalMutation({
                 ? scheduled.firstInvocationId
                 : undefined;
         const priorWork = data.work.find((w) => w.requestId === request._id);
-        if (priorWork && !firstInvocationId)
+        // The resumed run of a lost acquisition keeps the work its first run reserved.
+        const resumedAcquisition =
+            input.kind === "acquire_document" && isResumedExecution(request);
+        if (priorWork && !firstInvocationId && !resumedAcquisition)
             throw executionError("operation_outcome_unknown");
         if (
             input.kind === "submit_documentary_qualification" ||

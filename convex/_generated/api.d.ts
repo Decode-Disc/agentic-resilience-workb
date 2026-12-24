@@ -64,6 +64,7 @@ import type * as domain_framingModelSchema from "../domain/framingModelSchema.js
 import type * as domain_framingProvenance from "../domain/framingProvenance.js";
 import type * as domain_framingUrls from "../domain/framingUrls.js";
 import type * as domain_hashing from "../domain/hashing.js";
+import type * as domain_interruptedAcquisition from "../domain/interruptedAcquisition.js";
 import type * as domain_invitationCodes from "../domain/invitationCodes.js";
 import type * as domain_manualSourceIntake from "../domain/manualSourceIntake.js";
 import type * as domain_preparedAnalystWording from "../domain/preparedAnalystWording.js";
@@ -391,6 +392,7 @@ declare const fullApi: ApiFromModules<{
   "domain/framingProvenance": typeof domain_framingProvenance;
   "domain/framingUrls": typeof domain_framingUrls;
   "domain/hashing": typeof domain_hashing;
+  "domain/interruptedAcquisition": typeof domain_interruptedAcquisition;
   "domain/invitationCodes": typeof domain_invitationCodes;
   "domain/manualSourceIntake": typeof domain_manualSourceIntake;
   "domain/preparedAnalystWording": typeof domain_preparedAnalystWording;

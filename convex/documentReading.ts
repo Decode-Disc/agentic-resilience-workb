@@ -33,6 +33,7 @@ import {
     validatePublicSourceUrl,
 } from "@convex/domain/publicSourceUrl";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     INITIAL_PREPARATION_ATTEMPTS,
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
@@ -45,7 +46,10 @@ import { filingTitle } from "@convex/domain/sourceTitle";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
-import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
+import type {
+    providerAttemptValidator,
+    recordAttemptResultValidator,
+} from "@convex/execution/providerReceiptValidators";
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     EXA_NORMALIZER_VERSION,
@@ -128,6 +132,25 @@ export function documentaryProviderFailureCode(error: unknown) {
     return executionFailureCode(error);
 }
 
+/** A resumed run finds the receipts its lost run left: each stands for its answer, never for a second call. */
+function recordedReading({
+    status,
+    recorded,
+}: Infer<typeof recordAttemptResultValidator>): ReadingFailure {
+    if (status === "failed" && recorded?.errorCode)
+        return {
+            kind: "unavailable",
+            code: recorded.errorCode,
+            dispatchOutcome: recorded.dispatchOutcome,
+            continueReading: recorded.errorCode === ACCOUNTED_UNKNOWN_OUTCOME,
+        };
+    const unknown = commonRefusals.unavailable("operation_outcome_unknown");
+    // A cut text is lost with its process, yet the next reader still follows it.
+    return status === "succeeded" && recorded?.textCut
+        ? { ...unknown, continueReading: true }
+        : unknown;
+}
+
 export async function observeFramingDocumentaryProvider<T>(
     ctx: ActionCtx,
     { piLease, ...request }: DocumentaryProviderRequest,
@@ -171,7 +194,7 @@ export async function observeFramingDocumentaryProvider<T>(
             ? { searchQuery: authority.query }
             : {}),
     };
-    let admitted: { shouldExecute: boolean };
+    let admitted: Infer<typeof recordAttemptResultValidator>;
     try {
         admitted = await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
@@ -189,8 +212,7 @@ export async function observeFramingDocumentaryProvider<T>(
             return documentaryRefusals.unavailable(code);
         throw error;
     }
-    if (!admitted.shouldExecute)
-        return commonRefusals.unavailable("operation_outcome_unknown");
+    if (!admitted.shouldExecute) return recordedReading(admitted);
     const startedAt = Date.now();
     const available = Math.min(deadlineAt, authority.deadlineAt) - startedAt;
     if (available <= 0) {
@@ -397,7 +419,7 @@ export function framingReadingAuthority(
                 },
             );
             return outcome.kind === "unavailable"
-                ? { ...outcome, dispatchOutcome }
+                ? { dispatchOutcome, ...outcome }
                 : outcome;
         },
     };

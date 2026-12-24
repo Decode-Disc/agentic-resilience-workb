@@ -535,7 +535,9 @@ function hasFallbackDirectReceipt(
 ) {
     return hasReadingReceipt(ctx, args, direct, inputHash, (receipt) =>
         receipt.status === "failed"
-            ? qualifiesForExaFallback(
+            ? // A read lost with its process is never made again; the next reader goes on.
+              receipt.errorCode === ACCOUNTED_UNKNOWN_OUTCOME ||
+              qualifiesForExaFallback(
                   receipt.dispatchOutcome,
                   receipt.errorCode,
               )
