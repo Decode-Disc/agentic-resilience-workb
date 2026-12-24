@@ -436,6 +436,14 @@ const steps: Record<
         await drop(ctx, deliveries);
         return !isDone;
     },
+    agentTurnNotes: async (ctx, runId) =>
+        drop(
+            ctx,
+            await ctx.db
+                .query("agentTurnNotes")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .take(DOSSIER_PURGE_BATCH),
+        ),
     agentConversationTurns: async (ctx, runId) => {
         const { page, isDone } = await ctx.db
             .query("agentConversationTurns")

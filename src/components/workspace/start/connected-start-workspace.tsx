@@ -2,14 +2,8 @@ import type { ExternalThreadQueueAdapter } from "@assistant-ui/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { approvalActionCopy } from "@convex/domain/approvalCopy";
-import { isResumableResearchPause } from "@convex/domain/transitions";
 import { HISTORY_PAGE_SIZE } from "@convex/resourcePolicy";
-import {
-    ArrowRight01Icon,
-    Loading03Icon,
-    PauseIcon,
-    PlayIcon,
-} from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Loading03Icon } from "@hugeicons/core-free-icons";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -26,6 +20,7 @@ import {
     type ConversationMissionSnapshot,
     ConversationWorkReturn,
 } from "@/components/chat/conversation-mission";
+import type { ConversationTurnSnapshot } from "@/components/chat/conversation-turn";
 import {
     ConversationActivity,
     ConversationApprovalProvider,
@@ -65,7 +60,7 @@ import {
     sourcesPhasePresentation,
 } from "@/lib/presentation/sources";
 import {
-    conversationOperation,
+    conversationOperations,
     questionCapacityCopy,
     researchProgramReadiness,
     researchStartRefusalCopy,
@@ -75,6 +70,7 @@ import {
 import { conversationMessageContent } from "@/lib/workspace/conversation-approvals";
 import {
     insertOptimisticConversationMessage,
+    isRecordedMessage,
     WORKBENCH_HISTORY_BODY_ACCESS,
 } from "@/lib/workspace/conversation-delivery";
 import {
@@ -88,6 +84,10 @@ import {
 import { CitedSource, FramingCitationReader } from "./framing-citations";
 import { programLabels } from "./program-slots";
 import {
+    availableResearchControl,
+    ResearchControlButton,
+} from "./research-controls";
+import {
     FramingProposal,
     StageOverview,
     StartFramingScreen,
@@ -96,8 +96,8 @@ import {
     StartSourcesHeader,
     useRevealInConversation,
 } from "./start-screens";
+import { useReplyStop } from "./use-reply-stop";
 import { useRetainedReplyBodies } from "./use-retained-reply-bodies";
-
 import { WorkbenchTurnDetails } from "./workbench-turn-details";
 
 type Snapshot = FunctionReturnType<typeof api.workbench.snapshot>;
@@ -309,6 +309,8 @@ function StartWorkspaceContent({
         delivery: "queue" | "steer";
         turnId?: Id<"agentConversationTurns">;
     } | null>(null);
+    /** Kept so a message stopped before its reply starts returns to the field. */
+    const lastSent = useRef<{ text: string; key: string } | null>(null);
     const commandDelivery = useRef<{
         command: ResearchControlCommand;
         generation: number;
@@ -362,9 +364,7 @@ function StartWorkspaceContent({
     );
     const inspecting = !launched || detail === "framing";
     const running =
-        !!state?.activeTurn &&
-        (state.execution?.status === "running" ||
-            state.execution?.status === "ready");
+        !!state?.activeTurn && state.execution?.status !== "blocked";
     const control = (operation: Promise<unknown>) => {
         void operation.catch(() =>
             setError(
@@ -481,6 +481,7 @@ function StartWorkspaceContent({
         }
         if (delivery.current?.text !== text || delivery.current?.mode !== mode)
             delivery.current = { text, mode, key: crypto.randomUUID() };
+        lastSent.current = { text, key: delivery.current.key };
         await submit({
             runId,
             requestKey: delivery.current.key,
@@ -497,6 +498,45 @@ function StartWorkspaceContent({
                   .filter((message) => message.status === "queued")
                   .at(-1)?._id
             : undefined;
+    const awaitingMessage = history.results.find(
+        (message) => message._id === awaitingAdmission,
+    );
+    const retainedReplies = useRetainedReplyBodies(
+        runId,
+        history.results.filter((message) => message.status !== "removed"),
+    );
+    const messageText = (message: (typeof history.results)[number]) => {
+        const body = message.body ? retainedReplies.get(message) : undefined;
+        return body?.kind === "ready" ? body.text : message.text;
+    };
+    const replyStop = useReplyStop({
+        turnId: running ? activeTurnId : undefined,
+        messageId:
+            awaitingMessage && isRecordedMessage(awaitingMessage)
+                ? awaitingMessage._id
+                : undefined,
+        awaiting: running || awaitingAdmission !== undefined,
+        stopTurn: async () => {
+            if (activeTurnId) await stop({ runId, turnId: activeTurnId });
+        },
+        withdraw: async () => {
+            if (!awaitingMessage) return false;
+            try {
+                await remove({ runId, messageId: awaitingMessage._id });
+            } catch (error) {
+                if (convexErrorCode(error) === "message_not_queued")
+                    return false;
+                throw error;
+            }
+            const text =
+                lastSent.current?.key === awaitingMessage.requestKey
+                    ? lastSent.current?.text
+                    : messageText(awaitingMessage);
+            if (text) setDraft((current) => current || text);
+            return true;
+        },
+        onFailure: () => setError("The reply could not be stopped. Try again."),
+    });
     const queue: Omit<ExternalThreadQueueAdapter, "enqueue" | "steer"> = {
         items: history.results
             .filter((m) => m.status === "queued" && m._id !== awaitingAdmission)
@@ -504,8 +544,8 @@ function StartWorkspaceContent({
             .reverse()
             .map((m) => ({
                 id: m._id,
-                prompt: m.text,
-                parts: [{ type: "text", text: m.text }],
+                prompt: messageText(m),
+                parts: [{ type: "text", text: messageText(m) }],
             })),
         steerItems: [],
         remove: (id) =>
@@ -561,7 +601,6 @@ function StartWorkspaceContent({
             (m.status !== "queued" || m._id === awaitingAdmission) &&
             m.status !== "removed",
     );
-    const retainedReplies = useRetainedReplyBodies(runId, deliveries);
     const messages = deliveries
         .slice()
         .reverse()
@@ -598,6 +637,15 @@ function StartWorkspaceContent({
                         approvalIds,
                     ),
                     createdAt: new Date(m.createdAt),
+                    // A published reply is over even while the next one runs; the runtime would otherwise mark the last one as still writing.
+                    ...(m.role === "assistant"
+                        ? {
+                              status: {
+                                  type: "complete" as const,
+                                  reason: "stop" as const,
+                              },
+                          }
+                        : {}),
                     metadata: {
                         custom: {
                             agentId:
@@ -621,7 +669,7 @@ function StartWorkspaceContent({
                 status:
                     turn.status === "active" &&
                     snapshot.activeWork?.turn._id === turn._id &&
-                    snapshot.activeWork.missionStatus === "running"
+                    snapshot.activeWork.missionStatus !== "blocked"
                         ? { type: "running" as const }
                         : {
                               type: "incomplete" as const,
@@ -642,9 +690,7 @@ function StartWorkspaceContent({
         onSend: send,
         isRunning: running || awaitingAdmission !== undefined,
         queue: composerEdit ? undefined : queue,
-        onStop: activeTurnId
-            ? () => stop({ runId, turnId: activeTurnId }).then(() => {})
-            : undefined,
+        onStop: replyStop.stop,
     });
     const wasEditing = useRef(false);
     useEffect(() => {
@@ -652,7 +698,21 @@ function StartWorkspaceContent({
         else if (wasEditing.current) trigger.current?.focus();
         wasEditing.current = Boolean(editKey);
     }, [editKey]);
-    const work = new Map(
+    const stoppingLabel = replyStop.stopping
+        ? { liveLabel: "Stopping…" }
+        : undefined;
+    /** A sent message shows its reply starting before the server admits a turn. */
+    const startingTurn: ConversationTurnSnapshot | undefined =
+        awaitingMessage && {
+            // The provisional and recorded forms of one message share its request key.
+            id: `starting:${awaitingMessage.requestKey ?? awaitingMessage._id}`,
+            agentId: "workbench",
+            state: "running",
+            liveLabel: "Starting…",
+            entries: [],
+            ...stoppingLabel,
+        };
+    const work = new Map<string, ConversationTurnSnapshot>(
         history.results.flatMap(({ work }) => {
             if (!work) return [];
             return [
@@ -680,15 +740,15 @@ function StartWorkspaceContent({
         snapshot.activeWork &&
         !publishedTurns.has(snapshot.activeWork.turn._id)
     )
-        work.set(
-            snapshot.activeWork.turn._id,
-            workbenchTurn({
+        work.set(snapshot.activeWork.turn._id, {
+            ...workbenchTurn({
                 ...snapshot.activeWork,
                 turn:
                     previewTurns.get(snapshot.activeWork.turn._id) ??
                     snapshot.activeWork.turn,
             }),
-        );
+            ...stoppingLabel,
+        });
     const captured = snapshot.sources.filter(
         (s) => s.state === "captured",
     ).length;
@@ -710,10 +770,46 @@ function StartWorkspaceContent({
     const sourceDetail =
         snapshot.sourcesWork?.interruptionDetail ?? sourcePresentation.detail;
     const sourceState = sourcePresentation.workState;
-    const sourceOperations =
-        snapshot.sourcesWork?.operations.map((operation) =>
-            conversationOperation(operation, sourceState),
-        ) ?? [];
+    const sourceOperations = conversationOperations(
+        snapshot.sourcesWork?.operations ?? [],
+        sourceState,
+    );
+    const researchControl = launched
+        ? availableResearchControl(snapshot)
+        : null;
+    const researchControlButton = (agentName?: string) =>
+        researchControl && (
+            <ResearchControlButton
+                control={researchControl}
+                agentName={agentName}
+                onPause={() =>
+                    control(
+                        pauseResearch({
+                            runId,
+                            expectedGeneration: run.executionGeneration,
+                        }),
+                    )
+                }
+                onResume={() =>
+                    control(
+                        resumeResearch({
+                            runId,
+                            expectedGeneration: run.executionGeneration,
+                        }),
+                    )
+                }
+            />
+        );
+    const settlementOffered =
+        launched &&
+        snapshot.sourcesSettlementAvailable &&
+        snapshot.sourcesPhase !== "time_limit";
+    const pausing = researchControl === "keep";
+    // The analyst chose what is prepared; the paused work only has to hand it off.
+    const handingOff =
+        snapshot.sourcesPhase === "paused" &&
+        snapshot.sourcesWork?.interruptionDetail !== undefined;
+    const operationCount = `${sourceOperations.length}${snapshot.sourcesWork?.operationsLimited ? "+" : ""} ${sourceOperations.length === 1 ? "operation" : "operations"}`;
     const missions: ConversationMissionSnapshot[] = launched
         ? [
               {
@@ -721,7 +817,11 @@ function StartWorkspaceContent({
                   agentId: "sources",
                   title: "Source preparation",
                   state: sourceState,
-                  stateLabel: sourcePresentation.label,
+                  stateLabel: pausing
+                      ? "Pausing"
+                      : handingOff
+                        ? "Finishing"
+                        : sourcePresentation.label,
                   startedAt:
                       (snapshot.sourcesWork?.startedAt ?? run.researchStartedAt)
                           ? new Date(
@@ -734,7 +834,29 @@ function StartWorkspaceContent({
                   finishedAt: snapshot.sourcesWork?.finishedAt
                       ? new Date(snapshot.sourcesWork.finishedAt).toISOString()
                       : undefined,
-                  summary: `${snapshot.sources.length} references · ${captured} captures`,
+                  summary: pausing
+                      ? "Finishing the current step"
+                      : handingOff
+                        ? "Handing off what's prepared"
+                        : [
+                              sourceOperations.length > 0 && operationCount,
+                              captured &&
+                                  `${captured} ${captured === 1 ? "document" : "documents"} ready`,
+                          ]
+                              .filter(Boolean)
+                              .join(" · "),
+                  action: researchControlButton(SOURCES_AGENT.name),
+                  // A pending decision card in the conversation already offers this choice.
+                  footer:
+                      settlementOffered &&
+                      !snapshot.sourcesDecisionRequestId ? (
+                          <UsePreparedSourcesButton
+                              runId={runId}
+                              expectedGeneration={run.executionGeneration}
+                              size="xs"
+                              variant="outline"
+                          />
+                      ) : undefined,
                   details: (
                       <>
                           <p>{sourceDetail}</p>
@@ -743,6 +865,7 @@ function StartWorkspaceContent({
                                   <ConversationActivity
                                       key={operation.id}
                                       {...operation}
+                                      compact
                                   />
                               ))}
                           </ConversationActivityList>
@@ -760,76 +883,33 @@ function StartWorkspaceContent({
     const researchControls =
         launched && snapshot.researchControlAvailable ? (
             <div className="flex flex-wrap items-center gap-2">
-                {run.researchPauseRequested ? (
-                    <>
-                        <p
-                            role="status"
-                            className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                            <Icon
-                                iconNode={Loading03Icon}
-                                size={14}
-                                className="animate-spin motion-reduce:animate-none"
-                            />
-                            Pausing after the current step
-                        </p>
-                        <Button
-                            variant="outline"
-                            onClick={() =>
-                                control(
-                                    resumeResearch({
-                                        runId,
-                                        expectedGeneration:
-                                            run.executionGeneration,
-                                    }),
-                                )
-                            }>
-                            <Icon iconNode={PlayIcon} size={15} />
-                            Keep researching
-                        </Button>
-                    </>
-                ) : snapshot.sourcesPhase === "time_limit" ? (
-                    // The time-limit decision is only made on its approval card in the conversation; a generic Resume would renew the window unasked.
-                    snapshot.sourcesDecisionRequestId ? (
+                {pausing && (
+                    <p
+                        role="status"
+                        className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <Icon
+                            iconNode={Loading03Icon}
+                            size={14}
+                            className="animate-spin motion-reduce:animate-none"
+                        />
+                        Pausing after the current step
+                    </p>
+                )}
+                {snapshot.sourcesPhase === "time_limit" &&
+                    !pausing &&
+                    snapshot.sourcesDecisionRequestId && (
                         <OpenDecisionButton
                             requestId={snapshot.sourcesDecisionRequestId}
                         />
-                    ) : null
-                ) : isResumableResearchPause(run) &&
-                  snapshot.researchResumeAvailable ? (
-                    <Button
-                        onClick={() =>
-                            control(
-                                resumeResearch({
-                                    runId,
-                                    expectedGeneration: run.executionGeneration,
-                                }),
-                            )
-                        }>
-                        <Icon iconNode={PlayIcon} size={15} />
-                        Resume research
-                    </Button>
-                ) : run.executionStatus === "running" ? (
-                    <Button
-                        variant="outline"
-                        onClick={() =>
-                            control(
-                                pauseResearch({
-                                    runId,
-                                    expectedGeneration: run.executionGeneration,
-                                }),
-                            )
-                        }>
-                        <Icon iconNode={PauseIcon} size={15} />
-                        Pause research
-                    </Button>
-                ) : null}
-                {snapshot.sourcesSettlementAvailable &&
-                snapshot.sourcesPhase !== "time_limit" ? (
+                    )}
+                {researchControlButton()}
+                {settlementOffered && (
                     <UsePreparedSourcesButton
                         runId={runId}
                         expectedGeneration={run.executionGeneration}
+                        variant={researchControl ? "outline" : undefined}
                     />
-                ) : null}
+                )}
             </div>
         ) : null;
     const grants = activeGrants?.map((grant) => ({
@@ -911,6 +991,15 @@ function StartWorkspaceContent({
                                             Date.parse(turn.startedAt ?? "") ||
                                             0,
                                     })),
+                                ...(startingTurn && awaitingMessage
+                                    ? [
+                                          {
+                                              kind: "turn" as const,
+                                              id: startingTurn.id,
+                                              time: awaitingMessage.createdAt,
+                                          },
+                                      ]
+                                    : []),
                                 ...missions.map((m) => ({
                                     kind: "mission" as const,
                                     id: m.id,
@@ -918,7 +1007,11 @@ function StartWorkspaceContent({
                                         run.researchStartedAt ?? run.updatedAt,
                                 })),
                             ].sort((a, b) => a.time - b.time)}
-                            turns={[...work.values()]}
+                            turns={
+                                startingTurn
+                                    ? [...work.values(), startingTurn]
+                                    : [...work.values()]
+                            }
                             missions={missions}
                             agents={agents}
                         />
@@ -1056,6 +1149,12 @@ function StartWorkspaceContent({
                 pending={conversation.sending || saving || modelPending}
                 failed={conversation.failed}
                 compact={launched && !inspecting}
+                stopping={replyStop.stopping}
+                stopHint={
+                    sourceState === "running" && launched
+                        ? "Stop this reply. Source preparation continues."
+                        : undefined
+                }
                 onResumeQueue={
                     state?.queuePaused &&
                     state.queuedCount &&

@@ -363,8 +363,11 @@ function validStoredTurn(value: unknown): value is ConversationTurnSnapshot {
                 (entry.kind === "message"
                     ? typeof entry.id === "string" &&
                       (entry.phase === "commentary" || entry.phase === "answer")
-                    : entry.kind === "operation" &&
-                      validOperation(entry.operation)),
+                    : entry.kind === "note"
+                      ? typeof entry.id === "string" &&
+                        typeof entry.text === "string"
+                      : entry.kind === "operation" &&
+                        validOperation(entry.operation)),
         )
     );
 }
@@ -515,7 +518,7 @@ function validateConversation(value: unknown): PreviewConversation {
                 if (!ids.has(entry.id) || referenced.has(entry.id))
                     throw new Error("Invalid response reference");
                 referenced.add(entry.id);
-            } else {
+            } else if (entry.kind === "operation") {
                 if (operationIds.has(entry.operation.id))
                     throw new Error("Duplicate operation");
                 operationIds.add(entry.operation.id);

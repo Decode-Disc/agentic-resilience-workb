@@ -287,6 +287,16 @@ export const executionTables = {
         createdAt: v.number(),
         completedAt: v.optional(v.number()),
     }).index("by_run", ["runId"]),
+    /** What the agent told the analyst before running operations, kept beside those steps. */
+    agentTurnNotes: defineTable({
+        runId: v.id("researchRuns"),
+        turnId: v.id("agentConversationTurns"),
+        invocationId: v.id("agentInvocations"),
+        text: v.string(),
+        createdAt: v.number(),
+    })
+        .index("by_turn", ["turnId"])
+        .index("by_run", ["runId"]),
     agentMessageDeliveries: defineTable({
         instructionOrigin: v.optional(
             v.union(v.literal("event_selection"), v.literal("analyst_text")),

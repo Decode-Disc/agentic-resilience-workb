@@ -593,3 +593,113 @@ test("the admitted local simulation respects the current Sources question capaci
         await t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);
 });
+
+/** One streamed reply carrying visible prose and, optionally, a dossier consultation. */
+function replyWithProse(prose: string, consultation?: string) {
+    return new Response(
+        `data: ${JSON.stringify({
+            id: `reply-${consultation ?? "final"}`,
+            choices: [
+                {
+                    index: 0,
+                    delta: {
+                        role: "assistant",
+                        content: prose,
+                        ...(consultation
+                            ? {
+                                  tool_calls: [
+                                      {
+                                          index: 0,
+                                          id: consultation,
+                                          type: "function",
+                                          function: {
+                                              name: "consult_run_state",
+                                              arguments: "{}",
+                                          },
+                                      },
+                                  ],
+                              }
+                            : {}),
+                    },
+                    finish_reason: null,
+                },
+            ],
+        })}\n\ndata: ${JSON.stringify({
+            choices: [
+                {
+                    index: 0,
+                    delta: {},
+                    finish_reason: consultation ? "tool_calls" : "stop",
+                },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.000001 },
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+    );
+}
+
+test("what the agent says before a step stays readable with that step after the answer is published", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-step-notes");
+    const said = "I will check where the dossier stands.";
+    const long = `${"Reading the dossier. ".repeat(1000)}`;
+    const answer = "The program is ready for your review.";
+    let calls = 0;
+    const duringSecondCall: unknown[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            calls++;
+            if (calls === 1) return replyWithProse(said, "first-consultation");
+            if (calls === 2) {
+                const work = (
+                    await client.query(api.workbench.snapshot, { runId })
+                ).activeWork;
+                duringSecondCall.push(
+                    work?.notes,
+                    // The words now read as a note, so no live preview repeats them.
+                    await t.run(
+                        async (ctx) =>
+                            (await ctx.db.query("piSessions").first())
+                                ?.publicPreview ?? null,
+                    ),
+                );
+                return replyWithProse(long, "second-consultation");
+            }
+            return replyWithProse(answer);
+        }),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    expect(calls).toBe(3);
+    expect(duringSecondCall).toEqual([
+        [expect.objectContaining({ text: said })],
+        null,
+    ]);
+    const turn = await t.run((ctx) =>
+        ctx.db
+            .query("agentConversationTurns")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .order("desc")
+            .first(),
+    );
+    assert(turn);
+    expect(turn.status).toBe("published");
+    const work = await client.query(api.workbench.turnWork, {
+        runId,
+        turnId: turn._id,
+    });
+    expect(work.notes.map((note) => note.text)[0]).toBe(said);
+    expect(work.notes).toHaveLength(2);
+    // A long note is shortened for display, and says so.
+    expect(work.notes[1]?.text.length).toBeLessThan(long.length);
+    expect(work.notes[1]?.text.endsWith("…")).toBe(true);
+    expect(JSON.stringify(work.notes)).not.toContain(answer);
+    const [firstNote] = work.notes;
+    const [firstStep] = work.operations;
+    assert(firstNote && firstStep);
+    expect(firstNote.createdAt).toBeLessThanOrEqual(firstStep.createdAt);
+});

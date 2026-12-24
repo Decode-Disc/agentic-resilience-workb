@@ -94,6 +94,7 @@ import {
     researchControlConfirmation,
     resumeResearch,
 } from "@convex/execution/researchControlCore";
+import { readTurnNotes } from "@convex/execution/turnNotes";
 import { reasoningChoices } from "@convex/integrations/modelRouting";
 import { reasoningEffort } from "@convex/modelConfigurationSchema";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
@@ -423,6 +424,13 @@ const turnView = v.object({
     missionStatus: v.optional(v.string()),
     operations: v.array(operationView),
     operationsLimited: v.boolean(),
+    notes: v.array(
+        v.object({
+            id: v.id("agentTurnNotes"),
+            text: v.string(),
+            createdAt: v.number(),
+        }),
+    ),
     deferred: v.optional(v.boolean()),
 });
 const operationTitles: Partial<
@@ -531,6 +539,7 @@ async function readTurn(ctx: QueryCtx, turn: Doc<"agentConversationTurns">) {
     return {
         turn: conversationTurnForAnalyst(turn),
         missionStatus: mission?.status,
+        notes: await readTurnNotes(ctx, turn._id),
         ...(await readMissionOperations(ctx, mission?._id)),
     };
 }
@@ -815,17 +824,19 @@ export const snapshot = query({
         const sourcesPhase =
             research.sources?.phase ??
             sourcesPreparationPhase(run, preparation, sourcesMission);
-        const sourcesCompletion = sourcesMission
-            ? await ctx.db
-                  .query("agentExecutionEvents")
-                  .withIndex("by_mission_and_kind", (q) =>
-                      q
-                          .eq("missionId", sourcesMission._id)
-                          .eq("kind", "mission_completed"),
-                  )
-                  .order("desc")
-                  .first()
-            : null;
+        // The last recorded event ends the working time, so waiting for the analyst never counts as work.
+        const sourcesLastEvent =
+            sourcesMission &&
+            (sourcesMission.status === "completed" ||
+                (sourcesPhase !== "collecting" && sourcesPhase !== "waiting"))
+                ? await ctx.db
+                      .query("agentExecutionEvents")
+                      .withIndex("by_mission_and_sequence", (q) =>
+                          q.eq("missionId", sourcesMission._id),
+                      )
+                      .order("desc")
+                      .first()
+                : null;
         const resumeReadiness = await readResearchControlReadiness(
             ctx,
             run,
@@ -882,12 +893,14 @@ export const snapshot = query({
                       missionId: sourcesMission._id,
                       interruptionDetail:
                           sourcesPhase === "interrupted" ||
-                          sourcesPhase === "failed"
+                          sourcesPhase === "failed" ||
+                          (sourcesPhase === "paused" &&
+                              preparation?.settlementRequestedAt !== undefined)
                               ? formatResearchSummary(research)
                               : undefined,
                       startedAt: sourcesMission.createdAt,
-                      ...(sourcesCompletion
-                          ? { finishedAt: sourcesCompletion.occurredAt }
+                      ...(sourcesLastEvent
+                          ? { finishedAt: sourcesLastEvent.occurredAt }
                           : {}),
                       ...(await readMissionOperations(ctx, sourcesMission._id)),
                   }
@@ -979,6 +992,7 @@ export const history = query({
                         missionStatus: undefined,
                         operations: [],
                         operationsLimited: false,
+                        notes: [],
                         deferred: hasOperations,
                     });
                     if (turnMissionId) {

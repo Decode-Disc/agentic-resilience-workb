@@ -364,7 +364,13 @@ test("partial handoff explains a model stop without claiming time exhaustion", a
         );
     });
 });
-test("unavailable resume does not advertise unavailable settlement", async () => {
+test.each([
+    { settlement: "available", sourcesProtocol: "sources_mission_v1" as const },
+    { settlement: "unavailable", sourcesProtocol: undefined },
+])("an analyst pause without resume names only an $settlement settlement truthfully", async ({
+    settlement,
+    sourcesProtocol,
+}) => {
     const { seedResearchStateScenario } = await import(
         "@/__tests__/setup/research-state"
     );
@@ -386,6 +392,7 @@ test("unavailable resume does not advertise unavailable settlement", async () =>
             lifecycleState: "discovering_sources",
             executionStatus: "paused",
             pauseReason: "analyst",
+            sourcesProtocol,
         });
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -406,10 +413,12 @@ test("unavailable resume does not advertise unavailable settlement", async () =>
             current,
         );
         assert(facts.kind === "ready");
-        expect(
-            (facts.context.research as { summary: string }).summary,
-        ).not.toMatch(
-            /resume research to continue|use what's prepared|continue preparation to/i,
+        const { summary } = facts.context.research as { summary: string };
+        expect(summary).not.toMatch(
+            /resume research to continue|continue preparation to/i,
+        );
+        expect(/use what's prepared/i.test(summary)).toBe(
+            settlement === "available",
         );
     });
 });

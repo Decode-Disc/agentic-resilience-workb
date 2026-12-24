@@ -324,6 +324,8 @@ export const publishPreview = internalMutation({
             !invocation ||
             invocation.missionId !== mission?._id ||
             invocation.purpose ||
+            // Once its operations are adopted, the response already reads as a step note.
+            invocation.requestIds?.length ||
             turn.status !== "active" ||
             invocation.instructionVersion !== turn.instructionVersion ||
             mission?.lastInvocationId !== invocation._id ||

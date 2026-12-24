@@ -14,7 +14,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 /** Pauses DOM observation while the containing disclosure is hidden, retaining measured sizes and reading position. */
 export const ConversationActivityVisibility = createContext(true);
 
-const ESTIMATED_ACTIVITY_HEIGHT = 48;
+const ESTIMATED_ACTIVITY_HEIGHT = 34;
 const UNVIRTUALIZED_ACTIVITY_COUNT = 6;
 
 /** A continuous activity reader. Stable child keys preserve the inspected entry as the live window changes; the virtualizer owns measurement and conditional end-following. */

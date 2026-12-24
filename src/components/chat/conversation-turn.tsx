@@ -1,26 +1,270 @@
-import { Fragment, type ReactNode } from "react";
+import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import {
+    Fragment,
+    type ReactNode,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 import {
     ConversationActivity,
-    ConversationActivityGroup,
     type ConversationWorkItem,
     ConversationWorkStatus,
 } from "@/components/chat/conversation-activity";
 import type { ConversationAgent } from "@/components/chat/conversation-agent";
-import { ConversationActivityList } from "./conversation-activity-list";
-import { conversationWorkDuration } from "./conversation-work-duration";
+import { ConversationWorkNote } from "@/components/chat/workbench-conversation";
+import Icon from "@/components/icon";
+import { Button } from "@/components/ui/button";
+import {
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+    ConversationActivityList,
+    ConversationActivityVisibility,
+} from "./conversation-activity-list";
+import styles from "./conversation-turn.module.css";
+import {
+    conversationWorkDuration,
+    useWorkClock,
+} from "./conversation-work-duration";
+
+export type ConversationTurnEntry =
+    | { kind: "message"; id: string; phase: "commentary" | "answer" }
+    /** What the agent said before a step, retained outside the message history. */
+    | { kind: "note"; id: string; text: string }
+    | { kind: "operation"; operation: ConversationWorkItem };
 export type ConversationTurnSnapshot = {
     id: string;
     agentId?: string;
     state: ConversationWorkItem["state"];
+    /** Replaces the derived live line, for a turn that is starting or stopping. */
+    liveLabel?: string;
     workDetails?: (open: boolean) => ReactNode;
     startedAt?: string;
     finishedAt?: string;
-    entries: readonly (
-        | { kind: "message"; id: string; phase: "commentary" | "answer" }
-        | { kind: "operation"; operation: ConversationWorkItem }
-    )[];
+    entries: readonly ConversationTurnEntry[];
 };
-/** Orders supplied message and operation entries; the shared work group owns disclosure and focus. */
+
+const unfinished = (operation: ConversationWorkItem) =>
+    operation.state === "running" || operation.state === "waiting";
+
+const entryKey = (entry: ConversationTurnEntry) =>
+    entry.kind === "operation" ? entry.operation.id : entry.id;
+
+/** Names a finished run of steps by its first one, so the folded line stays readable. */
+function stepsTitle([first, ...rest]: readonly ConversationWorkItem[]) {
+    if (!first) return "";
+    if (!rest.length) return first.title;
+    return rest.every((step) => step.title === first.title)
+        ? `${first.title} · ${rest.length + 1} times`
+        : `${first.title} and ${rest.length} more`;
+}
+
+/** A muted line that opens work already done. */
+function FoldedWork({
+    label,
+    description,
+    initialFocus = false,
+    children,
+}: {
+    label: string;
+    description: string;
+    /** Takes over focus that was inside the live work this line replaces. */
+    initialFocus?: boolean;
+    children: (open: boolean) => ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const takesFocus = useRef(initialFocus);
+    useLayoutEffect(() => {
+        if (takesFocus.current) trigger.current?.focus();
+    }, []);
+    return (
+        <Collapsible
+            open={open}
+            onOpenChange={setOpen}
+            className={styles.folded}
+            data-slot="conversation-folded-work">
+            <CollapsibleTrigger
+                ref={trigger}
+                render={
+                    <Button
+                        variant="unstyled"
+                        size="unstyled"
+                        className={styles.fold}
+                    />
+                }
+                aria-label={`${label}. ${description}`}>
+                <span>{label}</span>
+                <Icon iconNode={ArrowRight01Icon} size={12} />
+            </CollapsibleTrigger>
+            <CollapsibleContent keepMounted>
+                <div className={styles.rail}>
+                    <ConversationActivityVisibility value={open}>
+                        {children(open)}
+                    </ConversationActivityVisibility>
+                </div>
+            </CollapsibleContent>
+        </Collapsible>
+    );
+}
+
+/** Notes and steps in the order they happened, for a turn whose work is over. */
+export function ConversationTurnWork({
+    entries,
+    agentName,
+    renderMessage = () => null,
+}: {
+    entries: readonly ConversationTurnEntry[];
+    agentName?: string;
+    renderMessage?: (id: string, presentation?: "work-note") => ReactNode;
+}) {
+    return (
+        <ConversationActivityList>
+            {entries.map((entry) =>
+                entry.kind === "operation" ? (
+                    <ConversationActivity
+                        key={entry.operation.id}
+                        {...entry.operation}
+                        compact>
+                        {entry.operation.details}
+                    </ConversationActivity>
+                ) : entry.kind === "note" ? (
+                    <ConversationWorkNote
+                        key={entry.id}
+                        text={entry.text}
+                        agentName={agentName}
+                    />
+                ) : (
+                    <Fragment key={entry.id}>
+                        {renderMessage(entry.id, "work-note")}
+                    </Fragment>
+                ),
+            )}
+        </ConversationActivityList>
+    );
+}
+
+/** Work still under way: what the agent says stays in place, and each finished run of steps folds into one line. */
+function LiveWork({
+    entries,
+    agentName,
+    renderMessage,
+}: {
+    entries: readonly ConversationTurnEntry[];
+    agentName?: string;
+    renderMessage: (id: string, presentation?: "work-note") => ReactNode;
+}) {
+    const blocks: (
+        | Exclude<ConversationTurnEntry, { kind: "operation" }>
+        | { kind: "steps"; id: string; steps: ConversationWorkItem[] }
+    )[] = [];
+    for (const entry of entries) {
+        if (entry.kind !== "operation") {
+            blocks.push(entry);
+            continue;
+        }
+        if (unfinished(entry.operation)) continue;
+        const last = blocks.at(-1);
+        if (last?.kind === "steps") last.steps.push(entry.operation);
+        else
+            blocks.push({
+                kind: "steps",
+                id: `steps:${entry.operation.id}`,
+                steps: [entry.operation],
+            });
+    }
+    return blocks.map((block) =>
+        block.kind === "steps" ? (
+            <FoldedWork
+                key={block.id}
+                label={stepsTitle(block.steps)}
+                description="Inspect these steps">
+                {() => (
+                    <ConversationTurnWork
+                        entries={block.steps.map((operation) => ({
+                            kind: "operation",
+                            operation,
+                        }))}
+                    />
+                )}
+            </FoldedWork>
+        ) : block.kind === "note" ? (
+            <ConversationWorkNote
+                key={block.id}
+                text={block.text}
+                agentName={agentName}
+            />
+        ) : (
+            <Fragment key={block.id}>
+                {renderMessage(block.id, "work-note")}
+            </Fragment>
+        ),
+    );
+}
+
+/** The one moving line of a reply: what the agent is doing now and how long the reply has taken. */
+function LiveLine({
+    turn,
+    agent,
+}: {
+    turn: ConversationTurnSnapshot;
+    agent?: ConversationAgent;
+}) {
+    const now = useWorkClock(turn.state !== "paused" && !!turn.startedAt);
+    const duration = conversationWorkDuration(turn.startedAt, now);
+    const current = turn.entries
+        .flatMap((entry) =>
+            entry.kind === "operation" && unfinished(entry.operation)
+                ? [entry.operation]
+                : [],
+        )
+        .at(-1);
+    const label =
+        turn.liveLabel ??
+        (turn.state === "paused"
+            ? "Work paused"
+            : current
+              ? current.title
+              : turn.state === "waiting"
+                ? "Waiting for work to continue"
+                : turn.entries.length
+                  ? "Working"
+                  : "Reading your question");
+    return (
+        <div className={styles.live} data-slot="conversation-live-work">
+            <ConversationWorkStatus
+                state={turn.state}
+                stateLabel={label}
+                label={`${agent ? `${agent.name} response` : "Response"} status`}
+            />
+            {duration && (
+                <time
+                    role="timer"
+                    className={styles.elapsed}
+                    dateTime={`PT${duration.seconds}S`}
+                    aria-label="Time on this reply">
+                    {duration.label}
+                </time>
+            )}
+        </div>
+    );
+}
+
+function settledTitle(turn: ConversationTurnSnapshot) {
+    const duration = conversationWorkDuration(
+        turn.startedAt,
+        turn.finishedAt,
+    )?.label;
+    if (turn.state === "blocked") return "Work unavailable";
+    if (turn.state === "interrupted")
+        return duration ? `Stopped after ${duration}` : "Work stopped";
+    return duration ? `Worked for ${duration}` : "Work completed";
+}
+
+/** One reply from its first second to its answer. The answer keeps its place while the work above it folds. */
 export function ConversationTurn({
     turn,
     renderMessage,
@@ -30,118 +274,84 @@ export function ConversationTurn({
     renderMessage: (id: string, presentation?: "work-note") => ReactNode;
     agent?: ConversationAgent;
 }) {
-    const running =
+    const live =
         turn.state === "running" ||
         turn.state === "waiting" ||
         turn.state === "paused";
-    const activities = turn.entries.flatMap((e) =>
-        e.kind === "operation" ? [e.operation] : [],
+    const liveWorkHasFocus = useRef(false);
+    const work = turn.entries.filter(
+        (e) => e.kind !== "message" || e.phase !== "answer",
     );
-    const render = (entry: ConversationTurnSnapshot["entries"][number]) =>
-        entry.kind === "operation" ? (
-            <ConversationActivity
-                key={entry.operation.id}
-                {...entry.operation}
-                compact={!running}>
-                {entry.operation.details}
-            </ConversationActivity>
-        ) : (
-            <Fragment key={entry.id}>
-                {renderMessage(
-                    entry.id,
-                    activities.length && entry.phase === "commentary"
-                        ? "work-note"
-                        : undefined,
-                )}
-            </Fragment>
-        );
-    const duration = conversationWorkDuration(turn.startedAt, turn.finishedAt);
-    const answerEntries = turn.entries.filter(
-        (e) => e.kind === "message" && e.phase === "answer",
+    const answers = turn.entries.flatMap((e) =>
+        e.kind === "message" && e.phase === "answer" ? [e] : [],
     );
+    // A lone message is the reply itself; only recorded steps make work worth inspecting.
+    const hasWork =
+        !!turn.workDetails || work.some((entry) => entry.kind !== "message");
     return (
         <section
+            className={styles.turn}
             data-message-id={turn.id}
             data-slot="conversation-turn"
             data-state={turn.state}>
-            {activities.length || turn.workDetails ? (
-                <>
-                    <ConversationActivityGroup
-                        id={turn.id}
-                        state={turn.state}
-                        title={
-                            turn.state === "waiting"
-                                ? "Waiting for work to continue"
-                                : turn.state === "paused"
-                                  ? "Work paused"
-                                  : turn.state === "blocked"
-                                    ? "Work unavailable"
-                                    : running
-                                      ? "Work in progress"
-                                      : turn.state === "interrupted"
-                                        ? "Work stopped"
-                                        : duration
-                                          ? `Worked for ${duration.label}`
-                                          : "Work completed"
-                        }
-                        summary={
-                            turn.workDetails
-                                ? "Inspect recorded operations"
-                                : `${activities.length} ${activities.length === 1 ? "operation" : "operations"}`
-                        }
-                        triggerLabel="Inspect work for this reply"
-                        statusLabel={
-                            agent ? `${agent.name} response status` : undefined
-                        }
-                        activities={activities}
-                        content={(open) => (
-                            <>
-                                <ConversationActivityList>
-                                    {turn.entries
-                                        .filter(
-                                            (e) =>
-                                                e.kind !== "message" ||
-                                                e.phase !== "answer",
-                                        )
-                                        .map(render)}
-                                </ConversationActivityList>
-                                {turn.workDetails?.(open)}
-                            </>
-                        )}
+            {!hasWork ? (
+                work.map((entry) => (
+                    <Fragment key={entryKey(entry)}>
+                        {entry.kind === "message" && renderMessage(entry.id)}
+                    </Fragment>
+                ))
+            ) : live ? (
+                <div
+                    className={styles.liveWork}
+                    onFocusCapture={() => {
+                        liveWorkHasFocus.current = true;
+                    }}
+                    onBlurCapture={(event) => {
+                        // Removing the focused element also blurs it; only a move elsewhere gives focus up.
+                        if (event.relatedTarget)
+                            liveWorkHasFocus.current =
+                                event.currentTarget.contains(
+                                    event.relatedTarget,
+                                );
+                    }}>
+                    <LiveWork
+                        entries={work}
+                        agentName={agent?.name}
+                        renderMessage={renderMessage}
                     />
-                    {answerEntries.map(render)}
-                </>
+                </div>
             ) : (
-                turn.entries.map(render)
+                <FoldedWork
+                    label={settledTitle(turn)}
+                    description="Inspect work for this reply"
+                    initialFocus={liveWorkHasFocus.current}>
+                    {(open) => (
+                        <>
+                            <ConversationTurnWork
+                                entries={work}
+                                agentName={agent?.name}
+                                renderMessage={renderMessage}
+                            />
+                            {turn.workDetails?.(open)}
+                        </>
+                    )}
+                </FoldedWork>
             )}
-            {turn.entries.length === 0 &&
-                !turn.workDetails &&
-                turn.state !== "interrupted" &&
-                (turn.state === "running" ? (
-                    <ConversationWorkStatus
-                        state={turn.state}
-                        label={
-                            agent
-                                ? `${agent.name} response status`
-                                : "Response status"
-                        }
-                    />
-                ) : (
-                    <p role="status">
-                        {turn.state === "blocked"
-                            ? "Response unavailable. Recorded work remains available."
-                            : turn.state === "paused"
-                              ? "Response paused. Recorded work remains available."
-                              : turn.state === "waiting"
-                                ? "Waiting for work to continue."
-                                : "Response completed."}
+            {answers.map((entry) => (
+                <Fragment key={entry.id}>{renderMessage(entry.id)}</Fragment>
+            ))}
+            {live && <LiveLine turn={turn} agent={agent} />}
+            {!answers.length &&
+                !hasWork &&
+                (turn.state === "interrupted" ? (
+                    <p role="status" className={styles.outcome}>
+                        Response interrupted before any work was recorded.
                     </p>
-                ))}
-            {turn.state === "interrupted" && answerEntries.length === 0 && (
-                <p role="status">
-                    Response interrupted. Recorded work remains available.
-                </p>
-            )}
+                ) : turn.state === "blocked" ? (
+                    <p role="status" className={styles.outcome}>
+                        Response unavailable. Recorded work remains available.
+                    </p>
+                ) : null)}
         </section>
     );
 }

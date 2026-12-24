@@ -84,7 +84,7 @@ it("keeps a later completion after the analyst's intervening message", () => {
 it("renders retained commentary as an activity note without message actions, keeping the answer outside the work details", () => {
     render(<InterleavedHistory />);
     const trigger = screen.getByRole("button", {
-        name: "Inspect work for this reply",
+        name: /Inspect work for this reply$/,
     });
     fireEvent.click(trigger);
     const note = screen.getByRole("note", {
@@ -186,19 +186,16 @@ it("renders the answer when the first turn message is outside the supplied histo
 
 it("renders running work before the turn has any public message", () => {
     render(<PartialHistory withoutMessages />);
-    expect(
-        screen.getByRole("button", { name: "Inspect Inspect company context" }),
-    ).toBeTruthy();
-    expect(
-        screen.getByRole("region", { name: "Work in progress" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+        "Inspect company context",
+    );
 });
 
 it("keeps running work visible when its commentary is outside the supplied page", () => {
     render(<PartialHistory withoutMessages outsideCommentary />);
-    expect(
-        screen.getByRole("button", { name: "Inspect Inspect company context" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+        "Inspect company context",
+    );
 });
 
 it("keeps a newly admitted turn visible before its first operation or public message", () => {
@@ -208,7 +205,9 @@ it("keeps a newly admitted turn visible before its first operation or public mes
             renderMessage={() => null}
         />,
     );
-    expect(screen.getByRole("status").textContent).toBe("Working");
+    expect(screen.getByRole("status").textContent).toBe(
+        "Reading your question",
+    );
 });
 it("shows a blocked turn without implying ongoing generation", () => {
     render(
@@ -237,11 +236,11 @@ it("loads retained work only while its disclosure is open", () => {
     );
     expect(screen.queryByText("Retained operation detail")).toBeNull();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this reply" }),
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
     expect(screen.getByText("Retained operation detail")).toBeTruthy();
     fireEvent.click(
-        screen.getByRole("button", { name: "Inspect work for this reply" }),
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
     expect(screen.queryByText("Retained operation detail")).toBeNull();
 });

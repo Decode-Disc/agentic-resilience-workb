@@ -152,7 +152,7 @@ test("pause and resume apply through the catalogue in normal execution", async (
                 ctx,
                 pausedRun,
             ),
-        ).toBe("stale_execution");
+        ).toBeNull();
 
         await approvalCatalog.resume_research.apply(ctx, {
             run: pausedRun,

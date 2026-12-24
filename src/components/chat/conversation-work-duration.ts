@@ -1,3 +1,17 @@
+import { useEffect, useState } from "react";
+
+/** The current time, refreshed every second while work is counted. */
+export function useWorkClock(ticking: boolean) {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        if (!ticking) return;
+        setNow(Date.now());
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [ticking]);
+    return now;
+}
+
 /** Computes elapsed work once for live mission timers and retained response summaries. Invalid or missing timestamps have no displayed duration. */
 export function conversationWorkDuration(
     startedAt: string | undefined,

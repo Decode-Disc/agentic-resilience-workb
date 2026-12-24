@@ -3,12 +3,13 @@ import type { Doc } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import type { AuditActor } from "@convex/execution/approvalContracts";
 import { executionError } from "@convex/execution/errors";
+import { cancelPendingWake } from "@convex/execution/executionProtocol";
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     notifyResearchControlWaits,
     recordResearchObservation,
 } from "@convex/execution/researchControlCore";
-import { readSourcesMission } from "./sources";
+import { readSourcesMission, SETTLEMENT_REQUESTED_CODE } from "./sources";
 import { isSourcesSettlementPause } from "./transitions";
 export async function sourcesSettlementBlock(
     ctx: QueryCtx,
@@ -22,6 +23,9 @@ export async function sourcesSettlementBlock(
         preparation.settlementRequestedAt !== undefined
     )
         return "stale_execution";
+    // An analyst can pause before the Source researcher starts; nothing is prepared yet.
+    if (run.pauseReason === "analyst" && !(await readSourcesMission(ctx, run)))
+        return "action_not_applicable";
     return null;
 }
 
@@ -44,7 +48,19 @@ export async function requestSourcesSettlement(
     await ctx.db.patch(run.sourcePreparationId, {
         settlementRequestedAt: Date.now(),
     });
-    if (mission?.status === "blocked") {
+    if (mission && ["ready", "running", "waiting"].includes(mission.status)) {
+        // An analyst pause leaves the mission able to wake; the decision ends its work before the handoff.
+        if (mission.piWakeId) await cancelPendingWake(ctx, mission.piWakeId);
+        await ctx.db.patch(mission._id, {
+            status: "blocked",
+            blockCode: SETTLEMENT_REQUESTED_CODE,
+            piWakeId: undefined,
+            piWakeAt: undefined,
+            piWakeToken: undefined,
+            updatedAt: Date.now(),
+        });
+    }
+    if (mission && mission.status !== "completed") {
         // Settlement eligibility comes from the recorded decision; preserve the actual stop reason.
         await ctx.runMutation(internal.execution.handoffs.finishChild, {
             missionId: mission._id,

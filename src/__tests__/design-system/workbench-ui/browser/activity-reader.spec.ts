@@ -1,7 +1,7 @@
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import { join } from "node:path";
 import { expect, type Locator, test } from "@playwright/test";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 
 for (const width of [1440, 1024, 768, 390, 320]) {
     test(`agent activity stays compact and preserves continuous reading at ${width}px`, async ({
@@ -119,6 +119,10 @@ for (const width of [1440, 1024, 768, 390, 320]) {
         await expect(anchor).toBeFocused();
         await page
             .getByRole("button", { name: "Revise latest result", exact: true })
+            .click();
+        await reader
+            .getByRole("button", { name: /^Inspect Inspect documentary/ })
+            .last()
             .click();
         await expect(
             sources.getByText(

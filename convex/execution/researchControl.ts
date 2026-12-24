@@ -182,7 +182,9 @@ export const checkpoint = internalMutation({
             if (
                 currentPreparation &&
                 (currentPreparation.settlementRequestedAt !== undefined ||
-                    !sourcesContinuationAvailable(run, currentPreparation))
+                    // An explicit analyst pause lasts until the analyst decides, even with nothing left to spend.
+                    (run.pauseReason !== "analyst" &&
+                        !sourcesContinuationAvailable(run, currentPreparation)))
             )
                 return { waiting: false, generation: run.executionGeneration };
         }

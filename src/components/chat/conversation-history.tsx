@@ -18,7 +18,7 @@ export type ConversationHistoryEntry = {
     id: string;
 };
 
-/** Renders the shared chronological transcript, keeping each message in exactly one turn or standalone position. */
+/** Renders the shared chronological transcript, keeping one turn mounted from its first second to its published answer and each message in exactly one turn or standalone position. */
 export function ConversationHistory({
     entries,
     missions = [],
@@ -118,7 +118,7 @@ export function ConversationHistory({
                 const turn = firstIds.get(id);
                 return turn ? (
                     <ConversationTurn
-                        key={turn.id}
+                        key={`turn:${turn.id}`}
                         turn={turn}
                         agent={agents[turn.agentId ?? "workbench"]}
                         renderMessage={(id, presentation) =>
@@ -152,7 +152,7 @@ export function ConversationHistory({
                 )
                 .map((turn) => (
                     <ConversationTurn
-                        key={turn.id}
+                        key={`turn:${turn.id}`}
                         turn={turn}
                         agent={agents[turn.agentId ?? "workbench"]}
                         renderMessage={() => null}

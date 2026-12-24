@@ -1,0 +1,79 @@
+.turn,
+.liveWork {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    min-width: 0;
+}
+.live {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 20px;
+}
+.live > [role="status"] {
+    gap: 8px;
+    min-width: 0;
+    font-size: inherit;
+    line-height: inherit;
+    white-space: normal;
+}
+.elapsed {
+    flex: none;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+.folded {
+    min-width: 0;
+}
+.fold {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 20px;
+    text-align: left;
+    color: var(--muted-foreground);
+    border-radius: calc(4px * var(--radius-scale));
+    transition: color 120ms ease-out;
+}
+.fold:hover,
+.fold[aria-expanded="true"] {
+    color: var(--foreground);
+}
+.fold > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.fold > svg {
+    flex: none;
+    transition: transform 160ms ease-out;
+}
+.fold[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
+}
+.rail {
+    margin: 8px 0 0 5px;
+    padding-left: 14px;
+    border-left: 1px solid var(--border);
+}
+/* The rail already joins the steps. */
+.rail [data-slot="conversation-activity"]::before {
+    content: none;
+}
+.outcome {
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--muted-foreground);
+}
+@media (prefers-reduced-motion: reduce) {
+    .fold,
+    .fold > svg {
+        transition: none;
+    }
+}
