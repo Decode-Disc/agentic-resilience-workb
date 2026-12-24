@@ -178,6 +178,14 @@ export const recordAttemptResultValidator = v.object({
     status: providerCallStatusValidator,
     errorCode: v.optional(v.string()),
     retryable: v.optional(v.boolean()),
+    /** What an existing retrieval receipt already holds, for a run that finds it. */
+    recorded: v.optional(
+        v.object({
+            errorCode: v.optional(v.string()),
+            dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
+            textCut: v.optional(v.boolean()),
+        }),
+    ),
 });
 
 export const providerAttemptValidator = v.object({

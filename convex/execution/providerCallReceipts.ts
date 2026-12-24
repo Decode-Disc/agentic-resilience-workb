@@ -609,6 +609,23 @@ function accountedUnknownSettlement(now: number) {
 }
 
 /**
+ * Settles a call whose process is known to be gone and that will not be made
+ * again: whatever its lease still allows, nothing can receive its answer.
+ */
+export async function settleLostProviderAttempt(
+    ctx: MutationCtx,
+    call: Doc<"providerCalls">,
+    now: number,
+) {
+    if (call.status === "started")
+        await patchQualificationReceipt(
+            ctx,
+            call,
+            accountedUnknownSettlement(now),
+        );
+}
+
+/**
  * Settles a reservation whose owner can no longer dispatch it. Without an observed
  * dispatch boundary the reservation remains the conservative accounted cost.
  */
@@ -677,7 +694,15 @@ export async function existingProviderAttempt(
                   errorCode: existing.errorCode,
                   retryable: existing.retryable,
               }
-            : {}),
+            : existing.status === "started"
+              ? {}
+              : {
+                    recorded: {
+                        errorCode: existing.errorCode,
+                        dispatchOutcome: existing.dispatchOutcome,
+                        textCut: existing.textCut,
+                    },
+                }),
     };
 }
 
