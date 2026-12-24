@@ -1,4 +1,5 @@
 import { api } from "@convex/_generated/api";
+import { MAX_RESEARCH_REQUEST_CHARACTERS } from "@convex/resourcePolicy";
 import {
     act,
     fireEvent,
@@ -10,8 +11,10 @@ import { ConvexError } from "convex/values";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    insertInResearchRequest,
     pressBackspaceInResearchRequest,
     pressKeyInResearchRequest,
+    removeLastResearchRequestCharacter,
     researchRequest,
     typeInResearchRequest,
 } from "@/__tests__/helpers/research-composer";
@@ -460,6 +463,79 @@ describe("StartResearchPage", () => {
                 }),
             ),
         );
+    });
+
+    it("explains a question over the length limit at the field, keeps the text, and continues once it is shortened", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockResolvedValue(resolvedCompany);
+        renderWithInvitationAccess(<StartResearchPage />);
+        const limit = MAX_RESEARCH_REQUEST_CHARACTERS;
+        const counted = (length: number) =>
+            `${length.toLocaleString("en")} / ${limit.toLocaleString("en")}`;
+
+        await typeInResearchRequest("Who controls claims?");
+        expect(screen.queryByText(/ \/ 5,000/)).toBeNull();
+
+        const filler = "a".repeat(limit - "Who controls claims?".length);
+        await insertInResearchRequest(filler);
+        expect(await screen.findByText(counted(limit))).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+
+        await insertInResearchRequest("b");
+        expect((await screen.findByRole("alert")).textContent).toBe(
+            "Shorten your question to 5,000 characters or fewer to continue.",
+        );
+        expect(screen.getByText(counted(limit + 1))).toBeTruthy();
+        expect(researchRequest().textContent).toBe(
+            `Who controls claims?${filler}b`,
+        );
+
+        await chooseCompanyFromSlot();
+        const next = screen.getByRole<HTMLButtonElement>("button", {
+            name: "Continue",
+        });
+        expect(next.disabled).toBe(true);
+
+        await removeLastResearchRequestCharacter();
+        await waitFor(() => expect(next.disabled).toBe(false));
+        expect(screen.queryByRole("alert")).toBeNull();
+        fireEvent.click(next);
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: /Confirm and propose framing/i,
+            }),
+        );
+        await waitFor(() =>
+            expect(confirmCompany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    researchAngle: `Who controls claims?${filler}`,
+                }),
+            ),
+        );
+    });
+
+    it("names the cause when the server refuses the question's length", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockResolvedValue(resolvedCompany);
+        confirmCompany.mockRejectedValue(
+            new ConvexError({ code: "message_capacity" }),
+        );
+        renderWithInvitationAccess(<StartResearchPage />);
+        await typeInResearchRequest("Who controls claims?");
+        await searchAndSelectCompany();
+        fireEvent.click(
+            screen.getByRole("button", {
+                name: /Confirm and propose framing/i,
+            }),
+        );
+
+        expect(
+            await screen.findByText(
+                "Your question is too long to start a dossier. Go back and shorten it to 5,000 characters or fewer.",
+            ),
+        ).toBeTruthy();
+        expect(screen.queryByText(/try again/i)).toBeNull();
+        expect(screen.queryByText(/message_capacity/)).toBeNull();
     });
 
     it("replaces the company when the analyst mentions another one", async () => {

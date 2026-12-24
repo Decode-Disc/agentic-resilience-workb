@@ -88,7 +88,7 @@ function hostname(url: string | undefined): string | undefined {
 
 /**
  * Builds the immutable, versioned semantic questions for a research plan.
- * One question per assessment dimension, plus a bounded research-angle question
+ * One question per assessment dimension, plus a research-angle question
  * when a nonempty angle was supplied. Prompts use the confirmed company name
  * and a human-readable dimension label so question text never leaks raw keys.
  */
@@ -96,18 +96,17 @@ export function buildResearchPlanQuestions(input: {
     company: { legalName: string };
     researchAngle?: string;
 }): Array<ResearchPlanQuestionInput> {
-    const trimmedAngle = input.researchAngle?.trim();
-    const boundedAngle = trimmedAngle ? trimmedAngle.slice(0, 500) : undefined;
+    const researchAngle = input.researchAngle?.trim();
     const questions: Array<ResearchPlanQuestionInput> =
         ASSESSMENT_DIMENSION_KEYS.map((dimensionKey) => ({
             questionKey: `dimension:${dimensionKey}`,
             prompt: `What public evidence supports or challenges ${dimensionLabel(dimensionKey)} for ${input.company.legalName}?`,
             dimensionKeys: [dimensionKey],
         }));
-    if (boundedAngle) {
+    if (researchAngle) {
         questions.push({
             questionKey: "research-angle",
-            prompt: `What public evidence addresses this research focus: ${boundedAngle}?`,
+            prompt: `What public evidence addresses this research focus: ${researchAngle}?`,
             dimensionKeys: [...ASSESSMENT_DIMENSION_KEYS],
         });
     }
@@ -123,7 +122,7 @@ export function buildResearchPlan(input: ResearchPlanInput): {
     researchAngle?: string;
     queries: Array<ResearchPlanQuery>;
 } {
-    const researchAngle = input.researchAngle?.trim().slice(0, 500);
+    const researchAngle = input.researchAngle?.trim();
     const categories: Array<readonly [string, string]> = [
         ...balancedCategories,
     ];

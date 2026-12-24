@@ -5,8 +5,10 @@ import { internalMutation } from "./_generated/server";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
 import { coveragePresetValidator } from "./domain/validators";
+import { executionError } from "./execution/errors";
 import {
     MAX_ANALYSES_PER_VISITOR,
+    MAX_RESEARCH_REQUEST_CHARACTERS,
     SOURCE_CANDIDATE_LIMIT,
 } from "./resourcePolicy";
 import { readWorkspace } from "./runWorkspace";
@@ -35,9 +37,11 @@ export const createFramingDossier = internalMutation({
             throw new Error("Invalid idempotency key");
         }
         const researchAngle = args.researchAngle?.trim();
-        if (researchAngle && researchAngle.length > 500) {
-            throw new Error("Research angle cannot exceed 500 characters");
-        }
+        if (
+            researchAngle &&
+            researchAngle.length > MAX_RESEARCH_REQUEST_CHARACTERS
+        )
+            throw executionError("message_capacity");
         assertSourceCandidateRequestFits(
             args.manualSourcePreparationIds?.length ?? 0,
             SOURCE_CANDIDATE_LIMIT,

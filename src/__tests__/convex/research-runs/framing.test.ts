@@ -4,10 +4,11 @@ import {
     formatResearchSummary,
     readResearchState,
 } from "@convex/domain/researchState";
+import { MAX_RESEARCH_REQUEST_CHARACTERS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
@@ -67,6 +68,62 @@ test("company confirmation retains a framing dossier without consuming an analys
             coveragePreset: "balanced",
         }),
     ).toEqual(result);
+});
+
+test("a research question at the length limit opens the dossier with its full text", async () => {
+    const t = convexTest(schema, modules);
+    workflowTest.register(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    const question = "é".repeat(MAX_RESEARCH_REQUEST_CHARACTERS);
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+        preflightId,
+        idempotencyKey: "question-at-limit",
+        researchAngle: `  ${question}  `,
+        coveragePreset: "balanced",
+    });
+    expect((await t.run((ctx) => ctx.db.get(runId)))?.researchAngle).toBe(
+        question,
+    );
+    const { page } = await analyst.query(
+        api.execution.conversations.listMessages,
+        {
+            runId,
+            paginationOpts: { numItems: 5, cursor: null },
+            bodyAccess: "separate",
+        },
+    );
+    const message = page[0];
+    assert(message?.body);
+    expect(
+        await analyst.query(api.execution.conversations.readMessageBody, {
+            runId,
+            messageId: message._id,
+            contentHash: message.body.contentHash,
+            index: 0,
+        }),
+    ).toMatchObject({ content: question, nextIndex: null });
+});
+
+test("a research question over the length limit is refused with its cause and leaves the company ready to confirm", async () => {
+    const t = convexTest(schema, modules);
+    workflowTest.register(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    await expect(
+        analyst.mutation(api.framing.confirmCompany, {
+            preflightId,
+            idempotencyKey: "question-over-limit",
+            researchAngle: "a".repeat(MAX_RESEARCH_REQUEST_CHARACTERS + 1),
+            coveragePreset: "balanced",
+        }),
+    ).rejects.toMatchObject({ data: { code: "message_capacity" } });
+    const saved = await t.run(async (ctx) => ({
+        runs: await ctx.db.query("researchRuns").collect(),
+        preflight: await ctx.db.get(preflightId),
+    }));
+    expect(saved.runs).toEqual([]);
+    expect(saved.preflight?.status).toBe("resolved");
 });
 
 test("framing edits use revisions and explicit research start consumes one analysis in the same dossier", async () => {

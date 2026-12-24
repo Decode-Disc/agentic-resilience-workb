@@ -172,6 +172,27 @@ test("START public reference controls stage and remove links locally", async ({
     ).toBeVisible();
 });
 
+test("START keeps the length correction and the company slot on screen with a question over the limit", async ({
+    page,
+    context,
+}) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/?layout=start&screen=composer&theme=light");
+    const question = page.getByRole("textbox", { name: "Research request" });
+    await question.click();
+    await page.evaluate(
+        (text) => navigator.clipboard.writeText(text),
+        "Who controls the workflow? ".repeat(200),
+    );
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(
+        page.getByText(/^Shorten your question to .+ characters or fewer/),
+    ).toBeInViewport();
+    await expect(
+        page.getByRole("button", { name: "Choose the company to investigate" }),
+    ).toBeInViewport();
+});
+
 test("START Back returns to the company picker and search filters the illustrative company", async ({
     page,
 }) => {

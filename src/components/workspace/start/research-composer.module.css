@@ -156,6 +156,28 @@
     font-size: 12px;
 }
 
+.lengthNotice {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 8px 22px 4px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 18px;
+}
+.lengthNotice p {
+    margin: 0;
+    color: var(--destructive-text);
+}
+.lengthNotice span {
+    flex: none;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+}
+.lengthNotice span[data-over] {
+    color: var(--destructive-text);
+}
+
 .slotPanel {
     width: min(26rem, calc(100vw - 32px));
     gap: 10px;
@@ -246,7 +268,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 4px 0;
+    padding: 8px 22px 4px;
     border-top: 1px solid var(--divider);
     color: var(--muted-foreground);
     font-size: 12px;
@@ -260,6 +282,10 @@
 
     .editor [class~="aui-lexical-input"] {
         min-height: var(--composer-field-min-height, 84px);
+    }
+
+    .lengthNotice {
+        padding-inline: 16px;
     }
 }
 
