@@ -10,7 +10,10 @@ import {
 import { runPiMission } from "@convex/integrations/piMission";
 import { createNativeInputDelivery } from "@convex/integrations/piNativeInput";
 import { openMissionPiStorage } from "@convex/integrations/piStorage";
-import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import {
+    nodeActionGenerationDeadline,
+    TEXT_FRAGMENT_CHARACTERS,
+} from "@convex/resourcePolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -1110,9 +1113,11 @@ test("an observation queued behind an active Pi generation is not acknowledged o
         expect(after.acknowledged).toBe(before.acknowledged);
         expect(after.throughSequence).toBeGreaterThan(after.acknowledged ?? -1);
         expect(
-            await delivery.observationProof(root, BACKGROUND_CONTEXT, {
-                cutoff: entries.at(-1)?.id ?? 0,
-            }),
+            (
+                await delivery.proof(root, BACKGROUND_CONTEXT, {
+                    cutoff: entries.at(-1)?.id ?? 0,
+                })
+            ).observationSequence,
         ).toBe(before.acknowledged);
     });
 });
@@ -1411,12 +1416,12 @@ test("one observation synchronization freezes its frontier while later changes r
         let changed = false;
         const concurrent: ActionCtx = {
             ...ctx,
-            runQuery: async (reference, ...args) => {
-                const result = await ctx.runQuery(reference, ...args);
+            runMutation: async (reference, ...args) => {
+                const result = await ctx.runMutation(reference, ...args);
                 if (
                     !changed &&
                     getFunctionName(reference) ===
-                        "execution/piStore:pendingObservations"
+                        "execution/piStore:inputSnapshot"
                 ) {
                     changed = true;
                     await f.client.mutation(api.framing.save, {
@@ -1970,3 +1975,305 @@ test("native Workbench consultation preserves captured and retained sets through
     });
     expect(after.calls).toHaveLength(3);
 }, 30000);
+
+test("a tool round reads new input in grouped calls", async () => {
+    const calls = new Map<string, number>();
+    let requests = 0;
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
+    vi.stubGlobal(
+        "fetch",
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async () =>
+                ++requests === 1
+                    ? toolResponse(
+                          "adjust_framing",
+                          {
+                              content: program(2),
+                              eventBasis: { kind: "none" },
+                          },
+                          "save-program",
+                      )
+                    : response("The saved research program is ready."),
+            ),
+        ),
+    );
+    const f = await seedWorkbench(false, nativePiFixtureRoute);
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(active);
+    await f.t.action((ctx) => {
+        const count = (name: string) => {
+            const [module, fn] = name.split(":");
+            if (module === "execution/piStore" && fn)
+                calls.set(fn, (calls.get(fn) ?? 0) + 1);
+        };
+        return runPiMission(
+            {
+                ...ctx,
+                runQuery: (reference, ...args) => {
+                    count(getFunctionName(reference));
+                    return ctx.runQuery(reference, ...args);
+                },
+                runMutation: (reference, ...args) => {
+                    count(getFunctionName(reference));
+                    return ctx.runMutation(reference, ...args);
+                },
+            },
+            { missionId: active.missionId, expectedGeneration: 1 },
+            "grouped-input-reads",
+            nodeActionGenerationDeadline(Date.now()),
+        );
+    });
+    expect(requests).toBe(2);
+    const inputReads = Object.fromEntries(
+        [
+            "pendingControlInputs",
+            "readObservationFragment",
+            "controlFrontier",
+            "pendingObservations",
+            "nativeInputFragment",
+            "preparationFrontier",
+            "recordObservationInput",
+        ].map((name) => [name, calls.get(name) ?? 0]),
+    );
+    expect(inputReads).toEqual({
+        pendingControlInputs: 0,
+        readObservationFragment: 0,
+        controlFrontier: 0,
+        // The yield check that asks whether anything is still unread.
+        pendingObservations: 1,
+        // The analyst message, read once for the whole slice.
+        nativeInputFragment: 1,
+        preparationFrontier: 2,
+        recordObservationInput: 1,
+    });
+}, 30000);
+
+/** Each arrival lands while the request that follows a tool round is being prepared. */
+const ARRIVAL_POINTS = {
+    "between the two synchronizations": "execution/piStore:inputSnapshot",
+    "after the last snapshot and before the proof":
+        "execution/piStore:preparationFrontier",
+    "between the proof and begin": "execution/invocations:begin",
+    "between begin and the provider call": "execution/invocations:begin",
+} as const;
+
+test.each(
+    Object.keys(ARRIVAL_POINTS).flatMap((point) =>
+        (["message", "control", "observation"] as const).map(
+            (kind) => [kind, point as keyof typeof ARRIVAL_POINTS] as const,
+        ),
+    ),
+)(
+    "a %s arriving %s reaches the model",
+    async (kind, point) => {
+        const requests: NativeWireRequest[] = [];
+        vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
+        vi.stubGlobal(
+            "fetch",
+            ignoringFirstReply(
+                vi.fn<typeof fetch>(async (_url, init) => {
+                    requests.push(JSON.parse(String(init?.body)));
+                    return requests.length === 1
+                        ? toolResponse(
+                              "adjust_framing",
+                              {
+                                  content: program(2),
+                                  eventBasis: { kind: "none" },
+                              },
+                              "save-program",
+                          )
+                        : response("The saved research program is ready.");
+                }),
+            ),
+        );
+        const f = await seedWorkbench(false, nativePiFixtureRoute);
+        const active = await f.t.mutation(
+            internal.execution.conversations.startTurn,
+            {
+                runId: f.runId,
+                definitionId: "workbench_v1",
+                scope: { kind: "workbench_v1" },
+                simulation: false,
+            },
+        );
+        assert(active);
+        const arrive = async () => {
+            if (kind === "message")
+                await f.client.mutation(api.execution.conversations.submit, {
+                    runId: f.runId,
+                    turnId: active.turnId,
+                    requestKey: "arrival",
+                    text: "Keep the arrival boundary.",
+                    delivery: "steer",
+                });
+            else if (kind === "control")
+                await f.client.mutation(api.workbench.command, {
+                    runId: f.runId,
+                    requestKey: "arrival",
+                    command: "/pause",
+                    expectedGeneration: 1,
+                });
+            else
+                await f.client.mutation(api.framing.save, {
+                    runId: f.runId,
+                    expectedRevision: 2,
+                    requestKey: "arrival",
+                    content: program(3),
+                });
+        };
+        let afterTool = false;
+        let snapshots = 0;
+        let arrived = false;
+        const at = async (name: string, moment: "before" | "after") => {
+            if (
+                name === "execution/operations:executeLocal" &&
+                moment === "after"
+            )
+                afterTool = true;
+            if (!afterTool || arrived || name !== ARRIVAL_POINTS[point]) return;
+            if (name === "execution/piStore:inputSnapshot") {
+                if (moment === "before" || ++snapshots !== 1) return;
+            } else if (
+                moment !==
+                (point === "between begin and the provider call"
+                    ? "after"
+                    : "before")
+            )
+                return;
+            arrived = true;
+            await arrive();
+        };
+        await f.t.action((ctx) =>
+            runPiMission(
+                {
+                    ...ctx,
+                    runQuery: async (reference, ...args) => {
+                        const name = getFunctionName(reference);
+                        await at(name, "before");
+                        return ctx.runQuery(reference, ...args);
+                    },
+                    runMutation: async (reference, ...args) => {
+                        const name = getFunctionName(reference);
+                        await at(name, "before");
+                        const result = await ctx.runMutation(
+                            reference,
+                            ...args,
+                        );
+                        await at(name, "after");
+                        return result;
+                    },
+                },
+                { missionId: active.missionId, expectedGeneration: 1 },
+                "arrival-during-preparation",
+                nodeActionGenerationDeadline(Date.now()),
+            ),
+        );
+        expect(arrived).toBe(true);
+        const carries = (request: NativeWireRequest) =>
+            request.messages.filter(({ content }) =>
+                kind === "message"
+                    ? content === "Keep the arrival boundary."
+                    : kind === "control"
+                      ? content === "/pause"
+                      : typeof content === "string" &&
+                        content.startsWith("Application observation") &&
+                        content.includes('"revision":3'),
+            ).length;
+        // The request after the tool round is the first that can carry it.
+        expect(requests.map(carries)).toEqual(
+            requests.map((_, index) => (index === 0 ? 0 : 1)),
+        );
+        expect(requests.length).toBeGreaterThan(1);
+    },
+    30000,
+);
+
+test("a delivery reads each long retained text once and keeps different texts apart", async () => {
+    const f = await seedWorkbench(true);
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    await nativeSession(f, active.missionId, async () => null);
+    const value = { detail: "界".repeat(TEXT_FRAGMENT_CHARACTERS + 10) };
+    await f.t.run((ctx) =>
+        recordContextObservation(ctx, f.runId, {
+            key: "long-observation",
+            topic: "research",
+            value,
+            actor: { type: "system" },
+        }),
+    );
+    await nativeSession(f, active.missionId, async (ctx, root, storage) => {
+        const reads: string[] = [];
+        const counted: ActionCtx = {
+            ...ctx,
+            runQuery: (reference, ...args) => {
+                const name = getFunctionName(reference).split(":")[1];
+                if (name?.endsWith("Fragment")) reads.push(name);
+                return ctx.runQuery(reference, ...args);
+            },
+        };
+        const args = { missionId: active.missionId, expectedGeneration: 1 };
+        const delivery = createNativeInputDelivery(counted, args, storage);
+        // The analyst message starts a generation, so the observation stays
+        // queued and every synchronization offers it again.
+        const queued = { hadQueued: true };
+        const once = ["nativeInputFragment", "readObservationFragment"];
+        expect(
+            await delivery.synchronize(root, BACKGROUND_CONTEXT),
+        ).toMatchObject(queued);
+        // The snapshot carries the observation's first fragment.
+        expect(reads).toEqual(once);
+        expect(
+            await delivery.synchronize(root, BACKGROUND_CONTEXT),
+        ).toMatchObject(queued);
+        expect(reads).toEqual(once);
+        // Verified texts belong to one delivery object.
+        await createNativeInputDelivery(counted, args, storage).synchronize(
+            root,
+            BACKGROUND_CONTEXT,
+        );
+        expect(reads).toEqual([...once, ...once]);
+    });
+});
+
+test("grouped input reads refuse a superseded writer", async () => {
+    const f = await seedWorkbench(true);
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    const lease = await f.t.mutation(internal.execution.piStore.claim, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        writer: "current-writer",
+    });
+    const stale = { ...lease, writer: "superseded-writer" };
+    await expect(
+        f.t.mutation(internal.execution.piStore.inputSnapshot, stale),
+    ).rejects.toThrow("pi_writer_fenced");
+    await expect(
+        f.t.query(internal.execution.piStore.preparationFrontier, stale),
+    ).rejects.toThrow("pi_writer_fenced");
+});

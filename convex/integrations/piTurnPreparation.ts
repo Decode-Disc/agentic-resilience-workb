@@ -261,7 +261,7 @@ export function createPiTurnPreparation({
         }: {
             auxiliary: boolean;
             transcript: TranscriptContext;
-            checkpoint: Parameters<NativeInputDelivery["observationProof"]>[2];
+            checkpoint: Parameters<NativeInputDelivery["proof"]>[2];
         }) {
             const skipSettle = afterToolsPrepared;
             const skipSync = afterToolsPrepared && !afterToolsHadQueuedInputs;
@@ -279,22 +279,16 @@ export function createPiTurnPreparation({
                       definition.nativeConversation,
                       definition.contextRendering,
                   );
-            const preparedObservationSequence = prepared
-                ? await delivery.observationProof(
+            const proven = prepared
+                ? await delivery.proof(
                       conversation(),
                       context,
                       checkpoint,
+                      definition.nativeConversation ? transcript : undefined,
                   )
                 : undefined;
-            const nativeInput =
-                definition.nativeConversation && !auxiliary
-                    ? await delivery.proof(
-                          conversation(),
-                          context,
-                          transcript,
-                          checkpoint,
-                      )
-                    : undefined;
+            const preparedObservationSequence = proven?.observationSequence;
+            const nativeInput = proven?.nativeInput;
             if (prepared) {
                 const messages = nativeInput?.messageIds.length ?? 0;
                 const observations = Math.max(

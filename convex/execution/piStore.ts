@@ -12,10 +12,12 @@ import {
 import {
     CONVERSATION_PREVIEW_MAX_BYTES,
     PI_SESSION_LEASE_MS as LEASE_MS,
+    PERSISTENCE_PAGE_SIZE,
     PI_COMMIT_MAX_BYTES,
     PI_SESSION_MAX_BYTES,
 } from "@convex/resourcePolicy";
 import {
+    type PaginationOptions,
     paginationOptsValidator,
     paginationResultValidator,
 } from "convex/server";
@@ -189,6 +191,67 @@ async function controlConfirmation(
     return confirmation;
 }
 
+const controlPageValidator = v.object({
+    cursor: v.union(v.string(), v.null()),
+    entries: v.array(
+        v.object({
+            messageId: v.id("agentMessageDeliveries"),
+            nativeInputSequence: v.number(),
+            confirmationMessageId: v.id("agentMessageDeliveries"),
+            command: nativeInputBodyValidator,
+            confirmation: nativeInputBodyValidator,
+            expectedCommand: v.optional(v.string()),
+            createdAt: v.number(),
+            confirmedAt: v.number(),
+        }),
+    ),
+});
+
+/** One page of unsynchronized exchanges for a session whose writer the caller has verified. */
+async function pendingControlPage(
+    ctx: QueryCtx,
+    session: Doc<"piSessions">,
+    paginationOpts: PaginationOptions,
+    throughCreationTime?: number,
+): Promise<Infer<typeof controlPageValidator>> {
+    if (!session.conversationId)
+        throw executionError("native_conversation_required");
+    const conversation = await ctx.db.get(session.conversationId);
+    if (!conversation) throw executionError("conversation_unavailable");
+    if (paginationOpts.numItems > 20)
+        throw executionError("native_control_capacity");
+    const page = await ctx.db
+        .query("agentMessageDeliveries")
+        .withIndex("by_run_and_native_control", (q) => {
+            const pending = q
+                .eq("runId", conversation.runId)
+                .eq("nativeControlStatus", "pending");
+            return throughCreationTime === undefined
+                ? pending
+                : pending.lte("_creationTime", throughCreationTime);
+        })
+        .paginate(paginationOpts);
+    const entries = [];
+    for (const message of page.page) {
+        const confirmation = await controlConfirmation(
+            ctx,
+            conversation._id,
+            message,
+        );
+        entries.push({
+            messageId: message._id,
+            nativeInputSequence: message.nativeInputSequence ?? 0,
+            confirmationMessageId: confirmation._id,
+            command: nativeInputBody(message),
+            confirmation: nativeInputBody(confirmation),
+            expectedCommand: message.controlCommand?.name,
+            createdAt: message.createdAt,
+            confirmedAt: confirmation.createdAt,
+        });
+    }
+    return { entries, cursor: page.isDone ? null : page.continueCursor };
+}
+
 /** Reads only unsynchronized, server-owned exchanges for this fenced native conversation. */
 export const pendingControlInputs = internalQuery({
     args: {
@@ -196,60 +259,14 @@ export const pendingControlInputs = internalQuery({
         paginationOpts: paginationOptsValidator,
         throughCreationTime: v.optional(v.number()),
     },
-    returns: v.object({
-        cursor: v.union(v.string(), v.null()),
-        entries: v.array(
-            v.object({
-                messageId: v.id("agentMessageDeliveries"),
-                nativeInputSequence: v.number(),
-                confirmationMessageId: v.id("agentMessageDeliveries"),
-                command: nativeInputBodyValidator,
-                confirmation: nativeInputBodyValidator,
-                expectedCommand: v.optional(v.string()),
-                createdAt: v.number(),
-                confirmedAt: v.number(),
-            }),
+    returns: controlPageValidator,
+    handler: async (ctx, lease) =>
+        pendingControlPage(
+            ctx,
+            await requirePiWriter(ctx, lease, Date.now()),
+            lease.paginationOpts,
+            lease.throughCreationTime,
         ),
-    }),
-    handler: async (ctx, lease) => {
-        const session = await requirePiWriter(ctx, lease, Date.now());
-        if (!session.conversationId)
-            throw executionError("native_conversation_required");
-        const conversation = await ctx.db.get(session.conversationId);
-        if (!conversation) throw executionError("conversation_unavailable");
-        if (lease.paginationOpts.numItems > 20)
-            throw executionError("native_control_capacity");
-        const page = await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_native_control", (q) => {
-                const pending = q
-                    .eq("runId", conversation.runId)
-                    .eq("nativeControlStatus", "pending");
-                return lease.throughCreationTime === undefined
-                    ? pending
-                    : pending.lte("_creationTime", lease.throughCreationTime);
-            })
-            .paginate(lease.paginationOpts);
-        const entries = [];
-        for (const message of page.page) {
-            const confirmation = await controlConfirmation(
-                ctx,
-                conversation._id,
-                message,
-            );
-            entries.push({
-                messageId: message._id,
-                nativeInputSequence: message.nativeInputSequence ?? 0,
-                confirmationMessageId: confirmation._id,
-                command: nativeInputBody(message),
-                confirmation: nativeInputBody(confirmation),
-                expectedCommand: message.controlCommand?.name,
-                createdAt: message.createdAt,
-                confirmedAt: confirmation.createdAt,
-            });
-        }
-        return { entries, cursor: page.isDone ? null : page.continueCursor };
-    },
 });
 
 /** Acknowledgement can be replayed, but only the original live lease may advance it. */
@@ -615,7 +632,87 @@ export const nativeInputFragment = internalQuery({
     },
 });
 
-/** Pins admitted inputs and both record frontiers in one transaction. */
+const observationEntryValidator = v.object({
+    eventId: v.id("agentExecutionEvents"),
+    sequence: v.number(),
+    topic: nativeContextObservationValidator.fields.topic,
+    actor: executionEventActorValidator,
+    contentHash: v.string(),
+    sizeBytes: v.number(),
+    characters: v.number(),
+    fragmentCount: v.number(),
+    occurredAt: v.number(),
+});
+const observationPageValidator = v.object({
+    acknowledged: v.union(v.number(), v.null()),
+    acknowledgedEntry: v.union(v.number(), v.null()),
+    throughSequence: v.number(),
+    entries: v.array(observationEntryValidator),
+});
+
+/** The observation frontier of a verified writer and, after `after`, the next retained identity. */
+async function observationPage(
+    ctx: QueryCtx,
+    session: Doc<"piSessions">,
+    args: { after?: number; through?: number },
+) {
+    const mission = await ctx.db.get(session.missionId);
+    if (!mission) throw executionError("mission_unavailable");
+    const latest = await contextObservationSequence(ctx, mission.runId);
+    const throughSequence = args.through ?? latest;
+    if (
+        !Number.isSafeInteger(throughSequence) ||
+        throughSequence < 0 ||
+        throughSequence > latest ||
+        (args.after !== undefined &&
+            (!Number.isSafeInteger(args.after) || args.after < 0))
+    )
+        throw executionError("native_observation_invalid");
+    const after = args.after;
+    const event =
+        after === undefined || after >= throughSequence
+            ? null
+            : await ctx.db
+                  .query("agentExecutionEvents")
+                  .withIndex("by_run_and_native_input_sequence", (q) =>
+                      q
+                          .eq("runId", mission.runId)
+                          .gt("nativeInputSequence", after)
+                          .lte("nativeInputSequence", throughSequence),
+                  )
+                  .first();
+    const entries = [];
+    if (event) {
+        if (
+            !event.contextObservation ||
+            event.nativeInputSequence === undefined
+        )
+            throw executionError("journal_payload_invalid");
+        const text = await completeRetainedText(
+            ctx,
+            event.contextObservation.textId,
+        );
+        entries.push({
+            eventId: event._id,
+            sequence: event.nativeInputSequence,
+            occurredAt: event.occurredAt,
+            topic: event.contextObservation.topic,
+            actor: event.actor,
+            contentHash: text.contentHash,
+            sizeBytes: text.sizeBytes,
+            characters: text.characters,
+            fragmentCount: text.fragmentHashes.length,
+        });
+    }
+    return {
+        acknowledged: session.observationSequence ?? null,
+        acknowledgedEntry: session.observationEntry ?? null,
+        throughSequence,
+        entries,
+    };
+}
+
+/** Pins admitted inputs and both record frontiers in one transaction, with the first records to deliver. */
 export const inputSnapshot = internalMutation({
     args: leaseValidator.fields,
     returns: v.object({
@@ -623,6 +720,15 @@ export const inputSnapshot = internalMutation({
         acknowledged: v.union(v.number(), v.null()),
         throughSequence: v.number(),
         controlsThroughCreationTime: v.number(),
+        /** Null outside a native conversation. */
+        controls: v.union(controlPageValidator, v.null()),
+        observation: v.union(
+            v.object({
+                ...observationEntryValidator.fields,
+                firstFragment: v.string(),
+            }),
+            v.null(),
+        ),
     }),
     handler: async (ctx, args) => {
         const session = await requirePiWriter(ctx, args, Date.now());
@@ -649,15 +755,39 @@ export const inputSnapshot = internalMutation({
                   .order("desc")
                   .first()
             : null;
-        const throughSequence = await contextObservationSequence(
-            ctx,
-            mission.runId,
-        );
+        const controlsThroughCreationTime = lastControl?._creationTime ?? 0;
+        const observed = await observationPage(ctx, session, {
+            after: session.observationSequence,
+        });
+        const event = observed.entries[0];
         return {
             inputs,
-            acknowledged: session.observationSequence ?? null,
-            throughSequence,
-            controlsThroughCreationTime: lastControl?._creationTime ?? 0,
+            acknowledged: observed.acknowledged,
+            throughSequence: observed.throughSequence,
+            controlsThroughCreationTime,
+            controls: session.conversationId
+                ? await pendingControlPage(
+                      ctx,
+                      session,
+                      {
+                          numItems: PERSISTENCE_PAGE_SIZE.nativeInputs,
+                          cursor: null,
+                      },
+                      controlsThroughCreationTime,
+                  )
+                : null,
+            observation: event
+                ? {
+                      ...event,
+                      firstFragment: await observationFragment(
+                          ctx,
+                          session,
+                          event.eventId,
+                          event.contentHash,
+                          0,
+                      ),
+                  }
+                : null,
         };
     },
 });
@@ -669,82 +799,40 @@ export const pendingObservations = internalQuery({
         after: v.optional(v.number()),
         through: v.optional(v.number()),
     },
-    returns: v.object({
-        acknowledged: v.union(v.number(), v.null()),
-        acknowledgedEntry: v.union(v.number(), v.null()),
-        throughSequence: v.number(),
-        entries: v.array(
-            v.object({
-                eventId: v.id("agentExecutionEvents"),
-                sequence: v.number(),
-                topic: nativeContextObservationValidator.fields.topic,
-                actor: executionEventActorValidator,
-                contentHash: v.string(),
-                sizeBytes: v.number(),
-                characters: v.number(),
-                fragmentCount: v.number(),
-                occurredAt: v.number(),
-            }),
+    returns: observationPageValidator,
+    handler: async (ctx, args) =>
+        observationPage(
+            ctx,
+            await requirePiWriter(ctx, args, Date.now()),
+            args,
         ),
-    }),
-    handler: async (ctx, args) => {
-        const session = await requirePiWriter(ctx, args, Date.now());
-        const mission = await ctx.db.get(session.missionId);
-        if (!mission) throw executionError("mission_unavailable");
-        const latest = await contextObservationSequence(ctx, mission.runId);
-        const throughSequence = args.through ?? latest;
-        if (
-            !Number.isSafeInteger(throughSequence) ||
-            throughSequence < 0 ||
-            throughSequence > latest ||
-            (args.after !== undefined &&
-                (!Number.isSafeInteger(args.after) || args.after < 0))
-        )
-            throw executionError("native_observation_invalid");
-        const after = args.after;
-        const event =
-            after === undefined || after >= throughSequence
-                ? null
-                : await ctx.db
-                      .query("agentExecutionEvents")
-                      .withIndex("by_run_and_native_input_sequence", (q) =>
-                          q
-                              .eq("runId", mission.runId)
-                              .gt("nativeInputSequence", after)
-                              .lte("nativeInputSequence", throughSequence),
-                      )
-                      .first();
-        const entries = [];
-        if (event) {
-            if (
-                !event.contextObservation ||
-                event.nativeInputSequence === undefined
-            )
-                throw executionError("journal_payload_invalid");
-            const text = await completeRetainedText(
-                ctx,
-                event.contextObservation.textId,
-            );
-            entries.push({
-                eventId: event._id,
-                sequence: event.nativeInputSequence,
-                occurredAt: event.occurredAt,
-                topic: event.contextObservation.topic,
-                actor: event.actor,
-                contentHash: text.contentHash,
-                sizeBytes: text.sizeBytes,
-                characters: text.characters,
-                fragmentCount: text.fragmentHashes.length,
-            });
-        }
-        return {
-            acknowledged: session.observationSequence ?? null,
-            acknowledgedEntry: session.observationEntry ?? null,
-            throughSequence,
-            entries,
-        };
-    },
 });
+
+/** Resolves a fragment through the event's owning run, for a session whose writer the caller has verified. */
+async function observationFragment(
+    ctx: QueryCtx,
+    session: Doc<"piSessions">,
+    eventId: Id<"agentExecutionEvents">,
+    expectedHash: string,
+    index: number,
+) {
+    const mission = await ctx.db.get(session.missionId);
+    const event = await ctx.db.get(eventId);
+    if (
+        !mission ||
+        !event?.contextObservation ||
+        event.nativeInputSequence === undefined ||
+        event.runId !== mission.runId
+    )
+        throw executionError("native_observation_invalid");
+    const text = await completeRetainedText(
+        ctx,
+        event.contextObservation.textId,
+    );
+    if (text.contentHash !== expectedHash)
+        throw executionError("native_observation_invalid");
+    return retainedTextFragment(ctx, text, index);
+}
 
 /** Fragment reads recheck the active writer and resolve text through the event's owning run. */
 export const readObservationFragment = internalQuery({
@@ -757,22 +845,13 @@ export const readObservationFragment = internalQuery({
     returns: v.string(),
     handler: async (ctx, args) => {
         const session = await requirePiWriter(ctx, args, Date.now());
-        const mission = await ctx.db.get(session.missionId);
-        const event = await ctx.db.get(args.eventId);
-        if (
-            !mission ||
-            !event?.contextObservation ||
-            event.nativeInputSequence === undefined ||
-            event.runId !== mission.runId
-        )
-            throw executionError("native_observation_invalid");
-        const text = await completeRetainedText(
+        return observationFragment(
             ctx,
-            event.contextObservation.textId,
+            session,
+            args.eventId,
+            args.expectedHash,
+            args.index,
         );
-        if (text.contentHash !== args.expectedHash)
-            throw executionError("native_observation_invalid");
-        return retainedTextFragment(ctx, text, args.index);
     },
 });
 
@@ -825,26 +904,35 @@ export const recordObservationInput = internalMutation({
     },
 });
 
-/** A command receipt must be placed in the same durable context as the active analyst inputs. */
-export const controlFrontier = internalQuery({
+/** Both delivery frontiers from one read, taken after delivery, to prove what a request contains. */
+export const preparationFrontier = internalQuery({
     args: leaseValidator.fields,
-    returns: v.union(
-        v.object({
-            messageId: v.id("agentMessageDeliveries"),
-            sequence: v.number(),
-        }),
-        v.null(),
-    ),
+    returns: v.object({
+        acknowledged: v.union(v.number(), v.null()),
+        acknowledgedEntry: v.union(v.number(), v.null()),
+        control: v.union(
+            v.object({
+                messageId: v.id("agentMessageDeliveries"),
+                sequence: v.number(),
+            }),
+            v.null(),
+        ),
+    }),
     handler: async (ctx, args) => {
         const session = await requirePiWriter(ctx, args, Date.now());
         const mission = await ctx.db.get(session.missionId);
         if (!mission) throw executionError("mission_unavailable");
+        // A command receipt must be placed in the same durable context as the active analyst inputs.
         const command = await latestNativeControl(ctx, mission.runId);
-        return command
-            ? {
-                  messageId: command._id,
-                  sequence: command.nativeInputSequence ?? 0,
-              }
-            : null;
+        return {
+            acknowledged: session.observationSequence ?? null,
+            acknowledgedEntry: session.observationEntry ?? null,
+            control: command
+                ? {
+                      messageId: command._id,
+                      sequence: command.nativeInputSequence ?? 0,
+                  }
+                : null,
+        };
     },
 });
