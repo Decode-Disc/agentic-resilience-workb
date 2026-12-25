@@ -181,7 +181,10 @@ export const sourcesPhaseValidator = v.union(
     v.literal("paused"),
     v.literal("time_limit"),
     v.literal("completed"),
-    v.literal("completed_with_limits"),
+    /** Handed off with its work carried out, but a need states a documentary gap. */
+    v.literal("completed_with_gaps"),
+    /** Handed off while some documentary work was not carried out, whether or not gaps are stated too. */
+    v.literal("partly_prepared"),
     v.literal("ended_without_material"),
     v.literal("interrupted"),
     v.literal("failed"),

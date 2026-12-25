@@ -523,7 +523,8 @@ const allSourcesPhases = [
     "paused",
     "time_limit",
     "completed",
-    "completed_with_limits",
+    "completed_with_gaps",
+    "partly_prepared",
     "ended_without_material",
     "interrupted",
     "failed",
@@ -534,7 +535,7 @@ test.each(
     allSourcesPhases,
 )("the %s Sources phase reads as analyst copy", (phase) => {
     const copy = sourcesPhasePresentation(phase);
-    for (const text of [copy.label, copy.outcome, copy.title, copy.detail]) {
+    for (const text of [copy.label, copy.title, copy.detail]) {
         expect(text).not.toMatch(/_|sources_prepared|execution|mission/i);
         expect(text).not.toMatch(
             /^Sources (is|used|handed|stopped|continues|reached)/,
@@ -550,7 +551,6 @@ test.each(
         expect(copy).toMatchObject({
             workState: "blocked",
             label: "No material",
-            outcome: "No material",
             title: "No usable material prepared",
         });
 });

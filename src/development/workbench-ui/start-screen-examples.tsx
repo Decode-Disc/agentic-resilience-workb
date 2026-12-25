@@ -75,7 +75,10 @@ import {
 import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { useQuickTextFill } from "@/hooks/use-quick-text-fill";
 import { useResponsive } from "@/hooks/use-responsive";
-import { dossierStages } from "@/lib/presentation/sources";
+import {
+    dossierStages,
+    sourcesPhasePresentation,
+} from "@/lib/presentation/sources";
 import { preparationView } from "./sources-fixture-data";
 import {
     activityClarification,
@@ -937,6 +940,9 @@ function ResearchExample({
                 entry.kind === "operation" ? [entry.operation] : [],
             ),
         ) ?? [];
+    const sourcesHeader = sourcesPhasePresentation(
+        done ? "partly_prepared" : interrupted ? "interrupted" : "collecting",
+    );
     return (
         <StartResearchScreen
             overview={
@@ -945,7 +951,7 @@ function ResearchExample({
                     scope={state.scope}
                     question="Does CCC control the photo-led claim workflow, or supply modules an agent could replace?"
                     stages={dossierStages(
-                        done ? "completed_with_limits" : "collecting",
+                        done ? "partly_prepared" : "collecting",
                     )}
                 />
             }
@@ -1080,29 +1086,9 @@ function ResearchExample({
             }
             heading={
                 <StartSourcesHeader
-                    mark={
-                        workState === "running"
-                            ? "live"
-                            : done
-                              ? "check"
-                              : interrupted
-                                ? "unperformed"
-                                : "clock"
-                    }
-                    tone={
-                        workState === "running"
-                            ? "accent"
-                            : done
-                              ? "review"
-                              : "muted"
-                    }
-                    label={
-                        done
-                            ? "Complete with limits"
-                            : interrupted
-                              ? "Interrupted"
-                              : "Working"
-                    }
+                    label={sourcesHeader.label}
+                    mark={sourcesHeader.mark}
+                    tone={sourcesHeader.tone}
                     actions={
                         done ? (
                             <Button>

@@ -114,7 +114,7 @@ test.each([
     "cancelled",
     "failed",
     "paused",
-] as const)("later %s preserves the partial documentary outcome and completed-with-limits Sources phase", async (executionStatus) => {
+] as const)("later %s preserves the partial documentary outcome and partly prepared Sources phase", async (executionStatus) => {
     const f = await scenario();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
@@ -129,7 +129,7 @@ test.each([
     });
     expect(research).toMatchObject({
         status: executionStatus,
-        sources: { outcome: "partial", phase: "completed_with_limits" },
+        sources: { outcome: "partial", phase: "partly_prepared" },
     });
     const overview = await f.t
         .withIdentity({ subject: f.userId })
@@ -138,7 +138,7 @@ test.each([
         materialOutcome: "partial",
         research: {
             status: executionStatus,
-            sources: { phase: "completed_with_limits" },
+            sources: { phase: "partly_prepared" },
         },
     });
     expect(
@@ -192,7 +192,7 @@ test.each([
         status: "cancelled",
         sources: {
             outcome: "partial",
-            phase: "completed_with_limits",
+            phase: "partly_prepared",
             executionStop: {
                 missionId: f.missionId,
                 blockCode: blockCode ?? null,
@@ -598,9 +598,22 @@ test.each([
     expect(projected.summary).not.toContain("Research is complete.");
 });
 
-test("a complete handoff with a stated gap settles with limits without reading as partial material", async () => {
+test.each([
+    [
+        "complete",
+        "completed_with_gaps",
+        "Source preparation is complete with stated documentary gaps.",
+        "not carried out",
+    ],
+    [
+        "partial",
+        "partly_prepared",
+        "Source preparation handed off its material, but some documentary work was not carried out.",
+        "is complete",
+    ],
+] as const)("a %s handoff with a stated gap reads as %s", async (outcome, phase, summary, excluded) => {
     const f = await seedResearchStateScenario({
-        outcome: "complete",
+        outcome,
         retainedDocumentCount: 1,
         capturedDocumentCount: 1,
     });
@@ -625,13 +638,11 @@ test("a complete handoff with a stated gap settles with limits without reading a
     });
     const context = await facts(f);
     expect(context.research).toMatchObject({
-        sources: { outcome: "complete", phase: "completed_with_limits" },
-        summary: expect.stringContaining(
-            "Source preparation is complete with stated documentary gaps.",
-        ),
+        sources: { outcome, phase },
+        summary: expect.stringContaining(summary),
     });
     expect((context.research as { summary: string }).summary).not.toContain(
-        "partial material",
+        excluded,
     );
 });
 
@@ -1026,7 +1037,7 @@ test("dossier reads distinguish a settled partial handoff from pending settlemen
     const settled = await owner.query(api.researchRuns.getMine, {
         runId: f.runId,
     });
-    expect(settled.sourcesPhase).toBe("completed_with_limits");
+    expect(settled.sourcesPhase).toBe("partly_prepared");
     const visitor = await owner.query(api.visitors.current, {});
     assert(visitor?.workspace);
     const { page } = await owner.query(api.researchRuns.listMine, {
@@ -1034,7 +1045,7 @@ test("dossier reads distinguish a settled partial handoff from pending settlemen
         paginationOpts: { numItems: 10, cursor: null },
     });
     expect(page.find((run) => run.runId === f.runId)).toMatchObject({
-        sourcesPhase: "completed_with_limits",
+        sourcesPhase: "partly_prepared",
     });
     await f.t.run(async (ctx) => {
         await ctx.db.patch(f.runId, {

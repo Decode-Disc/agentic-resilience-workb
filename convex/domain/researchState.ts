@@ -336,17 +336,18 @@ export function formatResearchSummary(state: ResearchState): string {
     if (
         state.sources?.outcome &&
         (sourcePhase === "completed" ||
-            sourcePhase === "completed_with_limits" ||
+            sourcePhase === "completed_with_gaps" ||
+            sourcePhase === "partly_prepared" ||
             sourcePhase === "ended_without_material")
     ) {
         const outcome =
             sourcePhase === "ended_without_material"
                 ? `${phaseName("sourcePreparation")} ended without usable material.`
-                : sourcePhase !== "completed_with_limits"
-                  ? `${phaseName("sourcePreparation")} is complete.`
-                  : state.sources.outcome === "partial"
-                    ? `${phaseName("sourcePreparation")} ended with partial material.`
-                    : `${phaseName("sourcePreparation")} is complete with stated documentary gaps.`;
+                : sourcePhase === "partly_prepared"
+                  ? `${phaseName("sourcePreparation")} handed off its material, but some documentary work was not carried out.`
+                  : sourcePhase === "completed_with_gaps"
+                    ? `${phaseName("sourcePreparation")} is complete with stated documentary gaps.`
+                    : `${phaseName("sourcePreparation")} is complete.`;
         summary =
             terminal || status === "running" || status === "paused"
                 ? `${summary} ${outcome}`

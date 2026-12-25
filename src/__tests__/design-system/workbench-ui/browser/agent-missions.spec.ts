@@ -146,7 +146,7 @@ for (const theme of ["dark", "light"] as const) {
                         name: "Documentary progress",
                         exact: true,
                     })
-                    .getByText("Complete with limits", { exact: true }),
+                    .getByText("Partly prepared", { exact: true }),
             ).toBeVisible();
             if (width === 390) {
                 await page.screenshot({

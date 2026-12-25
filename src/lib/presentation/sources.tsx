@@ -75,85 +75,68 @@ const phaseCopy: Record<
     SourcesPhase,
     {
         workState: ConversationWorkItem["state"];
-        label: string;
-        outcome: string;
         title: string;
         detail: string;
     }
 > = {
     collecting: {
         workState: "running",
-        label: "Working",
-        outcome: "In progress",
         title: "Collecting the documentary material",
         detail: `${sourcesAgent} is reading and checking documents. Outcomes settle when it hands off.`,
     },
     waiting: {
         workState: "waiting",
-        label: "Waiting",
-        outcome: "Waiting",
         title: "Source preparation is waiting",
         detail: `${sourcesAgent} is waiting before its next step. Captured material remains inspectable.`,
     },
     paused: {
         workState: "paused",
-        label: "Paused",
-        outcome: "Paused",
         title: "Source preparation paused",
         detail: "Research is paused. Captured material remains inspectable.",
     },
     time_limit: {
         workState: "paused",
-        label: "Decision needed",
-        outcome: "Decision needed",
         title: `${sourcesAgent} reached its time limit`,
         detail: `${sourcesAgent} used its time window before finishing.`,
     },
     completed: {
         workState: "completed",
-        label: "Complete",
-        outcome: "Prepared",
         title: "Documentary material ready",
         detail: "Inspect the retained material before continuing. Investigation is not available yet.",
     },
-    completed_with_limits: {
+    completed_with_gaps: {
         workState: "completed",
-        label: "Complete with limits",
-        outcome: "Prepared with limits",
-        title: "Source preparation completed with limits",
-        detail: `${sourcesAgent} handed off its material. Some needs have gaps or unperformed work. Investigation is not available yet.`,
+        title: "Documentary material ready, with gaps",
+        detail: `${sourcesAgent} handed off its material. Some information is still missing after it was sought. Investigation is not available yet.`,
+    },
+    partly_prepared: {
+        workState: "completed",
+        title: "Documentary material partly prepared",
+        detail: `${sourcesAgent} handed off its material, but some documentary work was not carried out. That does not show the evidence is insufficient. Investigation is not available yet.`,
     },
     ended_without_material: {
         workState: "blocked",
-        label: "No material",
-        outcome: "No material",
         title: "No usable material prepared",
         detail: `${sourcesAgent} handed off without retaining any document. You can inspect any available captures and search results in Documents. Investigation is not available yet.`,
     },
     interrupted: {
         workState: "interrupted",
-        label: "Interrupted",
-        outcome: "Interrupted",
         title: "Source preparation interrupted",
         detail: `${sourcesAgent} stopped before handing off its material. Captured documents remain visible.`,
     },
     failed: {
         workState: "interrupted",
-        label: "Stopped",
-        outcome: "Stopped",
         title: "Source preparation stopped",
         detail: "Preparation stopped before handing off its material. Captured documents remain available for inspection.",
     },
     insufficient_evidence: {
         workState: "blocked",
-        label: "Limited material",
-        outcome: "Limited material",
         title: "Public evidence is insufficient",
         detail: "Public evidence was not sufficient to prepare documentary material for this program.",
     },
 };
 
-/** A phase's copy with its shared tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
+/** A phase's copy with its shared label, tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
 export function sourcesPhasePresentation(phase: SourcesPhase) {
     return { ...phaseCopy[phase], ...sourcesPhaseState[phase] };
 }
@@ -161,7 +144,8 @@ export function sourcesPhasePresentation(phase: SourcesPhase) {
 /** Phases in which Sources has handed its result back; later dossier activity never reopens them. */
 const handedOffPhases: ReadonlySet<SourcesPhase> = new Set([
     "completed",
-    "completed_with_limits",
+    "completed_with_gaps",
+    "partly_prepared",
     "ended_without_material",
     "insufficient_evidence",
 ]);

@@ -1100,7 +1100,7 @@ test("the Progress Sources result states the stop in its own notice, not in the 
     render(
         <ProgressSourcesResult
             runId={runId}
-            run={{ ...run, sourcesPhase: "completed_with_limits" }}
+            run={{ ...run, sourcesPhase: "partly_prepared" }}
             onOpenSource={vi.fn()}
         />,
     );
@@ -1146,7 +1146,7 @@ test.each([
             runId={runId}
             run={{
                 ...run,
-                sourcesPhase: "completed_with_limits",
+                sourcesPhase: "partly_prepared",
                 executionStatus: status,
                 lifecycleState: "extracting_evidence",
             }}
