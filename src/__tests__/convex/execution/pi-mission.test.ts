@@ -875,29 +875,40 @@ test("Pi prepares the next tool round with one shared context read", async () =>
     let renewCalls = 0;
     let localOperations = 0;
     let dispatchedActions = 0;
-    let mutationCalls = 0;
+    const calls = { queries: 0, mutations: 0, actions: 0 };
+    /** Calls made before the first admission, between admissions, and after the last. */
+    const segments = [{ queries: 0, mutations: 0, actions: 0 }];
+    const names: string[] = [];
+    function count(kind: keyof typeof calls, name: string) {
+        names.push(name);
+        if (name === admission)
+            segments.push({ queries: 0, mutations: 0, actions: 0 });
+        calls[kind]++;
+        const segment = segments.at(-1);
+        assert(segment);
+        segment[kind]++;
+    }
+    const admission = getFunctionName(internal.execution.invocations.begin);
     const readsAtAdmission: number[] = [];
     await t.action((ctx) =>
         runPiMission(
             {
                 ...ctx,
                 runMutation: (ref, ...args) => {
-                    mutationCalls++;
                     const name = getFunctionName(ref);
-                    if (
-                        name ===
-                        getFunctionName(internal.execution.invocations.begin)
-                    )
-                        readsAtAdmission.push(contextReads);
+                    count("mutations", name);
+                    if (name === admission) readsAtAdmission.push(contextReads);
                     if (name === renewLease) renewCalls++;
                     if (name === executeLocal) localOperations++;
                     return ctx.runMutation(ref, ...args);
                 },
                 runQuery: (ref, ...args) => {
+                    count("queries", getFunctionName(ref));
                     if (getFunctionName(ref) === readContext) contextReads++;
                     return ctx.runQuery(ref, ...args);
                 },
                 runAction: (ref, ...args) => {
+                    count("actions", getFunctionName(ref));
                     if (getFunctionName(ref) === dispatchOperation)
                         dispatchedActions++;
                     return ctx.runAction(ref, ...args);
@@ -956,7 +967,38 @@ test("Pi prepares the next tool round with one shared context read", async () =>
         localOperations: 1,
         dispatchedActions: 2,
     });
-    expect(mutationCalls).toBeLessThanOrEqual(90);
+    // Admission returns what the worker needs, so it is not read again.
+    const invocationRead = getFunctionName(
+        internal.execution.piControlReads.invocation,
+    );
+    expect(
+        names.filter(
+            (name, index) =>
+                name === admission && names[index + 1] === invocationRead,
+        ),
+    ).toEqual([]);
+    const ceiling = (queries: number, mutations: number, actions: number) => ({
+        queries,
+        mutations,
+        actions,
+    });
+    const ceilings = [
+        ceiling(7, 19, 0),
+        ceiling(9, 20, 2),
+        ceiling(9, 19, 3),
+        ceiling(9, 19, 3),
+        ceiling(6, 14, 2),
+    ];
+    expect(segments).toHaveLength(ceilings.length);
+    for (const [index, limit] of ceilings.entries()) {
+        const segment = segments[index];
+        assert(segment);
+        for (const kind of ["queries", "mutations", "actions"] as const)
+            expect(segment[kind]).toBeLessThanOrEqual(limit[kind]);
+    }
+    expect(calls.queries).toBeLessThanOrEqual(40);
+    expect(calls.mutations).toBeLessThanOrEqual(91);
+    expect(calls.actions).toBeLessThanOrEqual(10);
 });
 
 test("a superseded Pi writer cannot retain a refusal on the replacement epoch's invocation", async () => {

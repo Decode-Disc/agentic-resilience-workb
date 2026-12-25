@@ -1909,6 +1909,10 @@ test("simulation executes an admitted snapshot above the transaction read limit"
         kind: "ready_reference",
         invocationId: begun.invocationId,
         inputHash: manifest.contentHash,
+        // The retained state travels with the reference, without the input body.
+        retained: expect.not.objectContaining({
+            inputJson: expect.anything(),
+        }),
     });
 });
 

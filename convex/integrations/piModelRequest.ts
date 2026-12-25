@@ -1,7 +1,7 @@
 "use node";
 
 import { internal } from "@convex/_generated/api";
-import type { Doc, Id } from "@convex/_generated/dataModel";
+import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
@@ -10,6 +10,7 @@ import {
     executionFailureCode,
     persistedExecutionError,
 } from "@convex/execution/errors";
+import type { RetainedInvocation } from "@convex/execution/invocationLifecycle";
 import { RELINQUISHED_CALL } from "@convex/execution/journalReads";
 import { generationInterruption } from "@convex/execution/missionData";
 import {
@@ -46,7 +47,7 @@ type Answer = { answer: AssistantMessage };
 /** What admission hands to recovery, generation and adoption. */
 type Admitted = {
     invocationArgs: InvocationArgs;
-    retained: Doc<"agentInvocations">;
+    retained: RetainedInvocation;
     retainedResponseJson: string | undefined;
 };
 
@@ -282,17 +283,14 @@ export function createPiModelRequest({
             }
             throw persistedExecutionError(begun.code, "mission_blocked");
         }
-        if (begun.kind !== "ready_reference")
+        if (begun.kind !== "ready_reference" || !begun.retained)
             throw executionError("native_state_unavailable");
         turn.admitted();
         const invocationArgs = {
             invocationId: begun.invocationId,
             expectedGeneration: args.expectedGeneration,
         };
-        const retained = await ctx.runQuery(
-            internal.execution.piControlReads.invocation,
-            invocationArgs,
-        );
+        const retained: RetainedInvocation = begun.retained;
         const retainedResponseJson = await recoverPiInvocationBody(
             ctx,
             retained,
@@ -390,7 +388,7 @@ export function createPiModelRequest({
 
     /** The reply already received for this invocation, without dispatching again. */
     async function retainedReply(
-        retained: Doc<"agentInvocations">,
+        retained: RetainedInvocation,
         retainedResponseJson: string,
     ): Promise<Answer | { message: AssistantMessage }> {
         const response = JSON.parse(retainedResponseJson);

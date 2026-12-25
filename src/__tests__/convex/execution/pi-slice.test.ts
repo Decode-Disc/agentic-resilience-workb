@@ -319,3 +319,48 @@ test("a reopened worker does not adopt a preparation that was retired before it 
     expect(finished.length).toBeGreaterThan(0);
     expect(completed.providerCalls).toEqual([]);
 });
+
+test("a worker that stopped after receiving a reply reuses it without calling the model again", async () => {
+    const f = await slicedMission({
+        name: "consult_run_state",
+        inputJson: "{}",
+    });
+    const retainOutput = getFunctionName(
+        internal.execution.invocationLifecycle.retainOutput,
+    );
+    await expect(
+        f.runWorker(
+            "stopped-worker",
+            () => {},
+            async (name) => name === retainOutput,
+        ),
+    ).rejects.toThrow("worker_process_stopped");
+    const [received] = (await f.persisted()).invocations;
+    assert(received?.receivedOutputJson);
+
+    vi.setSystemTime(Date.now() + PI_SESSION_LEASE_MS + 1);
+    await f.t.mutation(internal.execution.piStore.claim, {
+        ...f.scope,
+        writer: "reopened-worker",
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.missionId, { piActiveWriter: "reopened-worker" }),
+    );
+    const resumed = await f.runClaimedWorker("reopened-worker");
+
+    const completed = await f.persisted();
+    expect(completed.mission?.status).toBe("completed");
+    // Only the completion turn reached the model; the received reply ran its operation once.
+    expect(
+        resumed.filter(
+            (name) =>
+                name ===
+                getFunctionName(
+                    internal.execution.invocationLifecycle.forExecutionBundle,
+                ),
+        ),
+    ).toHaveLength(1);
+    expect(completed.invocations).toHaveLength(2);
+    expect(completed.requests).toHaveLength(1);
+    expect(completed.providerCalls).toEqual([]);
+});

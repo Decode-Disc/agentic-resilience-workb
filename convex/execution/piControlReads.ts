@@ -374,7 +374,7 @@ const recoveryInvocationValidator = v.object({
     expectedGeneration: v.number(),
 });
 
-async function requireRecoveryInvocation(
+export async function requireRecoveryInvocation(
     ctx: QueryCtx,
     {
         invocationId,
@@ -462,6 +462,29 @@ export const invocationFragment = internalQuery({
     },
 });
 
+/** The retained operation a mission still has to see through, oldest unsettled state first. */
+export async function nextPendingOperation(
+    ctx: QueryCtx,
+    missionId: Id<"agentMissions">,
+) {
+    for (const status of [
+        "observed",
+        "waiting",
+        "running",
+        "pending",
+        "unknown",
+    ] as const) {
+        const request = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_status", (q) =>
+                q.eq("missionId", missionId).eq("status", status),
+            )
+            .first();
+        if (request) return request;
+    }
+    return null;
+}
+
 export const nextOperation = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
     returns: v.union(operationRequestDocument, v.null()),
@@ -471,22 +494,7 @@ export const nextOperation = internalQuery({
             args.missionId,
             args.expectedGeneration,
         );
-        for (const status of [
-            "observed",
-            "waiting",
-            "running",
-            "pending",
-            "unknown",
-        ] as const) {
-            const request = await ctx.db
-                .query("agentOperationRequests")
-                .withIndex("by_mission_and_status", (q) =>
-                    q.eq("missionId", args.missionId).eq("status", status),
-                )
-                .first();
-            if (request) return request;
-        }
-        return null;
+        return nextPendingOperation(ctx, args.missionId);
     },
 });
 
