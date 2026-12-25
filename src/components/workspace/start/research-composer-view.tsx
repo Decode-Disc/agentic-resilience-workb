@@ -51,6 +51,11 @@ import {
 } from "@/components/ui/tooltip";
 import { researchRequestLengthNotice } from "@/lib/presentation/research-copy";
 import { cn } from "@/lib/utils";
+import {
+    EarlyQuestionField,
+    ResumeCaret,
+    useEarlyQuestionField,
+} from "./early-question-field";
 import styles from "./research-composer.module.css";
 import type { CompanyCandidate, CompanySearch } from "./use-company-search";
 
@@ -145,6 +150,7 @@ export function ResearchComposerView({
     const lengthNotice = researchRequestLengthNotice(
         researchRequestText(value).length,
     );
+    const early = useEarlyQuestionField(onValueChange);
     const [pendingCik, setPendingCik] = useState<string | null>(null);
     const [mentionOpen, setMentionOpen] = useState(false);
     const fieldRef = useRef<HTMLDivElement>(null);
@@ -215,27 +221,38 @@ export function ResearchComposerView({
                                     )
                                         dismissMention();
                                 }}>
-                                <LexicalComposerInput
-                                    ref={(wrapper) => {
-                                        if (inputRef)
-                                            inputRef.current =
-                                                wrapper?.querySelector<HTMLElement>(
-                                                    "[contenteditable]",
-                                                ) ?? null;
-                                    }}
-                                    submitMode="none"
-                                    cancelOnEscape={false}
-                                    placeholder={placeholder}
-                                    aria-label="Research request"
-                                    directiveChip={CompanyBlock}
-                                    className={styles.editor}>
-                                    <CompanyBlockPlugin
-                                        allowedCik={
-                                            pendingCik ?? company?.cik ?? null
-                                        }
-                                        onAnalystRemoved={onRemoveCompany}
+                                {early.editorReady ? (
+                                    <LexicalComposerInput
+                                        ref={(wrapper) => {
+                                            if (inputRef)
+                                                inputRef.current =
+                                                    wrapper?.querySelector<HTMLElement>(
+                                                        "[contenteditable]",
+                                                    ) ?? null;
+                                        }}
+                                        submitMode="none"
+                                        cancelOnEscape={false}
+                                        placeholder={placeholder}
+                                        aria-label="Research request"
+                                        directiveChip={CompanyBlock}
+                                        className={styles.editor}>
+                                        <CompanyBlockPlugin
+                                            allowedCik={
+                                                pendingCik ??
+                                                company?.cik ??
+                                                null
+                                            }
+                                            onAnalystRemoved={onRemoveCompany}
+                                        />
+                                        <ResumeCaret caret={early.caret} />
+                                    </LexicalComposerInput>
+                                ) : (
+                                    <EarlyQuestionField
+                                        fieldRef={early.fieldRef}
+                                        placeholder={placeholder}
+                                        defaultValue={value}
                                     />
-                                </LexicalComposerInput>
+                                )}
                                 <CompanyMentionPopover
                                     company={company}
                                     search={search}

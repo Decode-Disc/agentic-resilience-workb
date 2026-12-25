@@ -39,6 +39,28 @@
     user-select: none;
 }
 
+/* The textarea shown until the editor takes over; keep its metrics equal to the editor's. */
+.earlyInput {
+    display: block;
+    width: 100%;
+    field-sizing: content;
+    min-height: var(--composer-field-min-height, 96px);
+    padding: var(--composer-field-padding, 20px 22px 12px);
+    border: 0;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 15px;
+    line-height: 24px;
+    outline: none;
+    resize: none;
+    overflow-wrap: anywhere;
+}
+
+.earlyInput::placeholder {
+    color: var(--muted-foreground);
+}
+
 .block {
     display: inline;
     padding: 1px 5px;
