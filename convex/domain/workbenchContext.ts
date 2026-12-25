@@ -28,6 +28,7 @@ import {
     readUnreadSearchResults,
     summarizeSourcesPreparation,
 } from "./sources";
+import { projectUnopenedSuppliedDocuments } from "./suppliedLinks";
 import {
     projectWorkbenchInstructions,
     readWorkbenchInstructionWindow,
@@ -97,6 +98,10 @@ export async function readWorkbenchFacts(
     const unreadSearchResults =
         reads && preparation?.sourcesMission
             ? await readUnreadSearchResults(reads, preparation, controlled)
+            : [];
+    const unopenedSuppliedDocuments =
+        reads && preparation
+            ? await projectUnopenedSuppliedDocuments(reads, preparation)
             : [];
     const eventBasis = framing?.eventBasis;
     const eventReferences =
@@ -210,6 +215,7 @@ export async function readWorkbenchFacts(
                           reads,
                       ),
                       unreadSearchResults,
+                      unopenedSuppliedDocuments,
                       controlledContributions: controlled,
                   },
               }

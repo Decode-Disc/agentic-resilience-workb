@@ -78,7 +78,7 @@ export function framingReadingEntry(
           : "analyst_page";
 }
 
-export function readingEntryForOrigin(origin: (typeof origins)[ReadingEntry]) {
+function readingEntryForOrigin(origin: (typeof origins)[ReadingEntry]) {
     return origin === origins.sec_filing
         ? "sec_filing"
         : origin === origins.exa_search_result

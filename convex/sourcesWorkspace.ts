@@ -58,6 +58,10 @@ import {
     sourceDocumentStateValidator,
     sourcesCoverage,
 } from "@convex/domain/sourcesContracts";
+import {
+    projectUnopenedSuppliedDocuments,
+    unopenedSuppliedDocumentValidator,
+} from "@convex/domain/suppliedLinks";
 import { isResumableResearchPause } from "@convex/domain/transitions";
 import { executionError } from "@convex/execution/errors";
 import { missionStatusValidator } from "@convex/execution/executionProtocol";
@@ -150,6 +154,14 @@ const overviewValidator = v.object({
             title: v.string(),
             url: v.string(),
             publishedAt: v.optional(v.number()),
+        }),
+    ),
+    /** Documents the analyst supplied that the handoff left unopened or could not read. */
+    unopenedSuppliedDocuments: v.array(
+        v.object({
+            ...unopenedSuppliedDocumentValidator.fields,
+            title: v.string(),
+            url: v.string(),
         }),
     ),
     /** Every control performed, including documents later not retained. */
@@ -553,6 +565,8 @@ export const overview = query({
                 ).length,
             };
         });
+        const unopenedSuppliedDocuments =
+            await projectUnopenedSuppliedDocuments(reads, preparation);
         const count = (predicate: (row: (typeof rows)[number]) => boolean) =>
             rows.filter(predicate).length;
         return {
@@ -587,7 +601,13 @@ export const overview = query({
                 capturing: count((row) => row.reading === "capturing"),
                 notCaptured: count((row) => row.reading === "not_captured"),
             },
-            unreadSearchResults: unreadSearchResultRows(rows).map((row) => ({
+            unopenedSuppliedDocuments,
+            unreadSearchResults: unreadSearchResultRows(
+                rows,
+                new Set(
+                    unopenedSuppliedDocuments.map(({ sourceId }) => sourceId),
+                ),
+            ).map((row) => ({
                 sourceId: row.sourceId,
                 title: row.title,
                 url: row.url,

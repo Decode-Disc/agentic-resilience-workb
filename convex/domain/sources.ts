@@ -2084,11 +2084,15 @@ export function withoutDocumentCopies<
     return rows.filter((row) => !copies.has(row));
 }
 
-/** Selects the dossier rows found but not read, in dossier order; computed on read and never stored. */
+/** Selects the dossier rows found but not read, in dossier order, leaving out documents reported as supplied; computed on read and never stored. */
 export function unreadSearchResultRows<
-    Row extends Parameters<typeof isUnreadSearchResult>[0],
->(rows: readonly Row[]): Row[] {
-    return rows.filter(isUnreadSearchResult);
+    Row extends Parameters<typeof isUnreadSearchResult>[0] & {
+        sourceId: Id<"sources">;
+    },
+>(rows: readonly Row[], supplied: ReadonlySet<Id<"sources">>): Row[] {
+    return rows.filter(
+        (row) => isUnreadSearchResult(row) && !supplied.has(row.sourceId),
+    );
 }
 
 /** The needs the preparation work item that first added a document was seeking; empty without a recorded origin. */
@@ -2176,6 +2180,9 @@ export async function readUnreadSearchResults(
         })),
     );
     const bySource = new Map(remaining.map((source) => [source._id, source]));
+    const supplied = new Set(
+        data.result.unopenedSuppliedDocuments?.map(({ sourceId }) => sourceId),
+    );
     const readElsewhere = sources
         .filter(
             (source) =>
@@ -2184,6 +2191,7 @@ export async function readUnreadSearchResults(
         .map((source) => source.canonicalUrl);
     return unreadSearchResultRows(
         withoutDocumentCopies(rows, readElsewhere),
+        supplied,
     ).map(({ sourceId }) => {
         const source = bySource.get(sourceId);
         if (!source) throw executionError("source_not_owned");

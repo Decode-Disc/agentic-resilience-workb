@@ -122,6 +122,7 @@ export const overview: Overview = {
         notCaptured: 0,
     },
     unreadSearchResults: [],
+    unopenedSuppliedDocuments: [],
     contributions: tally,
     retainedContributions: tally,
     organize: {

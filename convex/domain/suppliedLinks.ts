@@ -65,6 +65,30 @@ export async function readUnopenedSuppliedDocuments(
     return unopened;
 }
 
+/** The handoff's unopened supplied documents as both readers list them, without those the analyst excluded since. */
+export async function projectUnopenedSuppliedDocuments(
+    reads: SourceReviewReads,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+) {
+    const documents = [];
+    for (const { sourceId, reason } of preparation.sourcesMission?.result
+        ?.unopenedSuppliedDocuments ?? []) {
+        const source = await reads.source(sourceId);
+        if (
+            source &&
+            (await reads.decision(preparation.corpusRevisionId, sourceId)) !==
+                "rejected"
+        )
+            documents.push({
+                sourceId,
+                title: source.title,
+                url: source.canonicalUrl,
+                reason,
+            });
+    }
+    return documents;
+}
+
 const linkStatements = {
     not_opened: "Not opened",
     unreadable: "Could not be read",

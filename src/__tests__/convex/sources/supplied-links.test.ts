@@ -1,8 +1,10 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { resolveSourcesAcquisition } from "@convex/domain/documentaryAccess";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
+import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { readWorkbenchInstructions } from "@convex/domain/workbenchInstructions";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -365,4 +367,66 @@ test("a preparation the analyst ends early reports the links left unopened", asy
     expect(
         preparation?.sourcesMission?.result?.unopenedSuppliedDocuments,
     ).toEqual([{ sourceId: expect.any(String), reason: "not_opened" }]);
+});
+
+test("both readers list supplied documents left unopened apart from unread search results", async () => {
+    const source = await seedCapturedSources();
+    const linkedId = await addSource(source, guide);
+    const foundId = await addSource(source, "https://example.org/found");
+    const f = await deliver(source, inPreparation);
+    const readFacts = () =>
+        f.t.run(async (ctx) => {
+            const run = await ctx.db.get(f.runId);
+            assert(run);
+            const facts = await readWorkbenchFacts(ctx, run);
+            assert(facts.kind === "ready");
+            return withContextListTotals(facts.context).documentaryPreparation;
+        });
+    const readOverview = async () => {
+        const overview = await f.t
+            .withIdentity({ subject: f.userId })
+            .query(api.sourcesWorkspace.overview, { runId: f.runId });
+        assert(overview);
+        return overview;
+    };
+    expect((await readOverview()).unopenedSuppliedDocuments).toEqual([]);
+
+    await completeWithoutUnperformedWork(f);
+    const unopenedSuppliedDocuments = [
+        {
+            sourceId: linkedId,
+            title: "Found by search",
+            url: guide,
+            reason: "not_opened",
+        },
+    ];
+    const unreadSearchResults = [{ sourceId: foundId }];
+    expect(await readFacts()).toMatchObject({
+        unopenedSuppliedDocuments,
+        unopenedSuppliedDocumentsTotal: 1,
+        unreadSearchResults,
+    });
+    expect(await readOverview()).toMatchObject({
+        unopenedSuppliedDocuments,
+        unreadSearchResults,
+    });
+
+    await rejectFixtureSource({ ...f, sourceId: linkedId }, "exclude-after");
+    expect(await readFacts()).toMatchObject({ unopenedSuppliedDocuments: [] });
+    expect((await readOverview()).unopenedSuppliedDocuments).toEqual([]);
+});
+
+test("the Source researcher reads which document each forwarded link names", async () => {
+    const f = await deliver(await seedCapturedSources());
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+    });
+    assert(context.kind === "ready");
+    expect(
+        JSON.parse(context.inputJson).domain.documentaryRequests[0],
+    ).toMatchObject({
+        links: [{ url: guide, sourceId: expect.any(String) }],
+        linksTotal: 1,
+    });
 });
