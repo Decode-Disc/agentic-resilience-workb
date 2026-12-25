@@ -358,7 +358,9 @@ test("partial handoff explains a model stop without claiming time exhaustion", a
             ),
         });
         const research = facts.context.research as { summary: string };
-        expect(research.summary).toContain("partial material");
+        expect(research.summary).toContain(
+            "some documentary work was not carried out",
+        );
         expect(research.summary).not.toMatch(
             /time (?:limit|window)|invalid_output|resume|use what's prepared/i,
         );
@@ -467,7 +469,7 @@ test("an unsettled preparation explains its retained model stop without inventin
         expect(
             (facts.context.research as { summary: string }).summary,
         ).not.toMatch(
-            /ended with partial material|time limit|time window|invalid_output/,
+            /handed off its material|time limit|time window|invalid_output/,
         );
     });
 });

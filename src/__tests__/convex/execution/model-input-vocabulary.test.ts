@@ -244,7 +244,8 @@ function researchSummarySurfaces(): ScannedSurface[] {
     }
     for (const [label, phase, outcome] of [
         ["completed", "completed", "complete"],
-        ["completed-with-limits", "completed_with_limits", "partial"],
+        ["completed-with-gaps", "completed_with_gaps", "complete"],
+        ["partly-prepared", "partly_prepared", "partial"],
         ["ended-without-material", "ended_without_material", "blocked"],
     ] as const) {
         variants.push({

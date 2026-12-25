@@ -224,7 +224,8 @@ export function settledSourcesPhase(
         | null,
 ):
     | "completed"
-    | "completed_with_limits"
+    | "completed_with_gaps"
+    | "partly_prepared"
     | "ended_without_material"
     | undefined {
     const result = preparation?.sourcesMission?.result;
@@ -232,10 +233,10 @@ export function settledSourcesPhase(
         return undefined;
     if (!result.documents.length || result.outcome === "blocked")
         return "ended_without_material";
-    // A stated documentary gap limits the handoff like unperformed work; only the latter makes the material partial.
-    return result.outcome === "partial" ||
-        result.needs.some((need) => need.gap?.kind === "stated")
-        ? "completed_with_limits"
+    // Unperformed work comes first: it can still change what a stated gap says.
+    if (result.outcome === "partial") return "partly_prepared";
+    return result.needs.some((need) => need.gap?.kind === "stated")
+        ? "completed_with_gaps"
         : "completed";
 }
 
@@ -275,7 +276,7 @@ export function sourcesPreparationPhase(
             ? "completed"
             : preparation.status === "blocked"
               ? "ended_without_material"
-              : "completed_with_limits";
+              : "partly_prepared";
     if (mission?.status === "completed" && !preparation?.sourcesMission)
         return "completed";
     // A later analytical stage, including its failure, does not rewrite source preparation.
@@ -306,7 +307,7 @@ export function sourcesPreparationPhase(
         return preparation?.status === "blocked"
             ? "ended_without_material"
             : preparation?.status === "partial"
-              ? "completed_with_limits"
+              ? "partly_prepared"
               : "completed";
     if (run.pauseReason === "analyst") return "paused";
     if (preparation?.status === "started" && mission?.status === "completed")

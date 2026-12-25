@@ -257,7 +257,10 @@ test("an unopened link limits its request even when the agent declares no unperf
             outcome: expect.stringContaining(`Not opened: ${guide}.`),
         },
     ]);
-    expect(result.outcome).not.toBe("complete");
+    // Counts as unperformed work, so the preparation never reads as fully prepared.
+    expect(result.outcome).toBe(
+        result.documents.length ? "partial" : "blocked",
+    );
     expect(result.unopenedSuppliedDocuments).toEqual([
         { sourceId: expect.any(String), reason: "not_opened" },
     ]);

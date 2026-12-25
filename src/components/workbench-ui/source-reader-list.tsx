@@ -197,14 +197,14 @@ export function SourceReaderList({
                                                             className={
                                                                 styles.conflictLink
                                                             }
-                                                            aria-label={`Go to the conflict in ${item.title}`}
+                                                            aria-label={`Go to the contradiction in ${item.title}`}
                                                             onClick={() =>
                                                                 onOpenConflict(
                                                                     item.id,
                                                                 )
                                                             }>
                                                             <ClaimGlyph kind="counter" />
-                                                            Go to conflict
+                                                            Go to contradiction
                                                         </button>
                                                     )}
                                             </li>

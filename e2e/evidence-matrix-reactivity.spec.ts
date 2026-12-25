@@ -265,7 +265,7 @@ test.describe("evidence matrix deterministic browser gate", () => {
         // Coverage summary seats after the transition and shows the disclosure.
         await expect(page.getByText("Showcase evidence")).toBeVisible();
         await expect(page.getByText("Assertions available")).toBeVisible();
-        await expect(page.getByText("Questions covered")).toBeVisible();
+        await expect(page.getByText("Questions with assertions")).toBeVisible();
         await expect(page.getByText("Documents reviewed")).toBeVisible();
 
         // Desktop master/detail with a resizable separator.

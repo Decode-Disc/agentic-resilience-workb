@@ -10,6 +10,7 @@ import {
     useState,
 } from "react";
 import Icon from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
     Collapsible,
@@ -25,8 +26,10 @@ import {
 import { ResponsivePopover } from "@/components/ui/responsive-popover";
 import { cn } from "@/lib/utils";
 import {
+    ClaimGlyph,
     type ClaimTone,
     claimLabels,
+    controlLabels,
     EvidenceBadge,
     WorkbenchIcon,
 } from "./glyphs";
@@ -37,10 +40,8 @@ import styles from "./source-reader.module.css";
 export interface ReaderPassage {
     id: string;
     text: ReactNode;
-    kind?: ClaimTone;
-    label?: string;
-    meta?: string;
-    highlight?: "selected" | "conflict" | "projection";
+    /** Whether the passage is cited, and whether a contribution citing it is contradicted; never the kind of claim. */
+    highlight?: "cited" | "contradicted";
     quiet?: boolean;
 }
 export interface ReaderPage {
@@ -74,7 +75,10 @@ export interface ReaderPriorDecision {
 }
 export interface ReaderContribution {
     id: string;
+    /** What the document states, whatever its control concluded. */
     kind: ClaimTone;
+    /** Another passage disagrees with this contribution. */
+    contradicted?: boolean;
     label?: string;
     meta: string;
     status: ReactNode;
@@ -143,7 +147,7 @@ export interface SourceReaderProps {
     focusNeedId?: string;
     /** Show neighboring captured paragraphs on entry when opening a passage in context. */
     initialFullText?: boolean;
-    /** Starts on the first conflicting citation, with the Conflicts filter on. */
+    /** Starts on the first conflicting citation, with the Contradicted filter on. */
     focusConflict?: boolean;
     /** Full question text by label (Q1, Q2…), shown wherever a label appears. */
     questionTexts?: Readonly<Record<string, string>>;
@@ -152,9 +156,8 @@ export interface SourceReaderProps {
 }
 
 const highlights = {
-    selected: styles.selectedHighlight,
-    conflict: styles.conflictHighlight,
-    projection: styles.projectionHighlight,
+    cited: styles.citedHighlight,
+    contradicted: styles.contradictedHighlight,
 };
 const allQuestions = "all";
 
@@ -455,7 +458,7 @@ function ReaderDocument({
         question === allQuestions
             ? ""
             : question === conflictsFilter
-              ? "Conflicts · "
+              ? `${controlLabels.conflict} · `
               : `${question} · `;
     const activeFilterText =
         question === conflictsFilter
@@ -653,7 +656,7 @@ function ReaderDocument({
                                         {id === allQuestions
                                             ? "All"
                                             : id === conflictsFilter
-                                              ? "Conflicts"
+                                              ? controlLabels.conflict
                                               : id}
                                         <span className={styles.questionCount}>
                                             {count}
@@ -668,7 +671,7 @@ function ReaderDocument({
                             key={question}
                             label={
                                 question === conflictsFilter
-                                    ? "Conflicts"
+                                    ? controlLabels.conflict
                                     : question
                             }
                             text={activeFilterText}
@@ -987,7 +990,7 @@ function ActiveFilterLine({ label, text }: { label: string; text: string }) {
 
 function isConflict(citation: Citation) {
     return citation.contributions.some(
-        (contribution) => contribution.kind === "counter",
+        (contribution) => contribution.contradicted,
     );
 }
 
@@ -1002,6 +1005,12 @@ function NoteLineSummary({ citation }: { citation: Citation }) {
                 <span className="wb-meta">
                     +{citation.contributions.length - 1}
                 </span>
+            )}
+            {isConflict(citation) && (
+                <Badge tone="counter">
+                    <ClaimGlyph kind="counter" />
+                    {controlLabels.conflict}
+                </Badge>
             )}
         </span>
     );
@@ -1028,9 +1037,15 @@ function foldPassages(
 
 function markerSummary(citation: Citation) {
     const [first] = citation.contributions;
-    if (citation.contributions.length > 1)
-        return `${citation.contributions.length} notes`;
-    return first ? (first.label ?? claimLabels[first.kind]) : "";
+    const summary =
+        citation.contributions.length > 1
+            ? `${citation.contributions.length} notes`
+            : first
+              ? (first.label ?? claimLabels[first.kind])
+              : "";
+    return isConflict(citation)
+        ? `${summary} · ${controlLabels.conflict}`
+        : summary;
 }
 
 /** The earlier decision stays folded until the analyst asks for it; remounting resets only this disclosure. */

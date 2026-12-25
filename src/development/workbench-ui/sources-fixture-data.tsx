@@ -6,7 +6,7 @@ import type {
     ReadingState,
     SourceReaderListItem,
 } from "@/components/workbench-ui";
-import { ClaimGlyph } from "@/components/workbench-ui/glyphs";
+import { ClaimGlyph, controlLabels } from "@/components/workbench-ui/glyphs";
 import type { SourcesPreparationView } from "@/components/workspace/sources/sources-screens";
 import { documentaryKinds, sourcesMatrixRow } from "@/lib/presentation/sources";
 import { readerContributions, readerPages } from "./fixture-data";
@@ -178,7 +178,7 @@ export const preparationView: SourcesPreparationView = {
             ],
             flag: (
                 <Badge tone="counter">
-                    <ClaimGlyph kind="counter" />1 conflict
+                    <ClaimGlyph kind="counter" />1 contradicted
                 </Badge>
             ),
             detail: "The 10-K and the Q2 call cover the same period but define assignment differently; both are kept with attribution.",
@@ -306,12 +306,7 @@ const annualReport = source({
                               quiet: true,
                               text: "[Illustrative excerpt] The company describes a platform that connects insurers, repair facilities and other participants across the auto claims lifecycle.",
                           },
-                          ...page.passages.map((passage) => ({
-                              ...passage,
-                              label:
-                                  annualContributionLabels[passage.id] ??
-                                  passage.label,
-                          })),
+                          ...page.passages,
                       ],
                   }
                 : page,
@@ -363,10 +358,7 @@ const readerSources: readonly IllustrativeSource[] = [
                     passages: [
                         {
                             id: "routing",
-                            kind: "counter",
-                            label: documentaryKinds.asserted_fact.label,
-                            meta: "vs 10-K p. 8 ¶4",
-                            highlight: "conflict",
+                            highlight: "contradicted",
                             text: "[Illustrative excerpt] Our platform recommends where each claim should be repaired.",
                         },
                         {
@@ -381,7 +373,8 @@ const readerSources: readonly IllustrativeSource[] = [
             contributions: [
                 {
                     id: "routing",
-                    kind: "counter",
+                    kind: "fact",
+                    contradicted: true,
                     label: documentaryKinds.asserted_fact.label,
                     meta: "Prepared remarks",
                     questions: ["Q1"],
@@ -389,7 +382,7 @@ const readerSources: readonly IllustrativeSource[] = [
                     status: (
                         <Badge tone="counter">
                             <ClaimGlyph kind="counter" />
-                            Conflict
+                            {controlLabels.conflict}
                         </Badge>
                     ),
                     text: "Management describes CCC-recommended routing.",
@@ -495,7 +488,7 @@ export const readerSourceGroups = [
         id: "calls",
         label: "Calls and investor",
         items: [
-            listItem("q2-call", "1 conflict", undefined, "counter"),
+            listItem("q2-call", "1 contradicted", undefined, "counter"),
             listItem("investor-day", "partial capture"),
         ],
     },

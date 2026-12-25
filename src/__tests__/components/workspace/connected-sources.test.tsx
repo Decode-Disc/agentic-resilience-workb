@@ -296,7 +296,7 @@ test("the Progress Sources result accounts for every search result and names con
             full: 3,
             partial: 2,
             unknown: 0,
-            unavailable: 0,
+            unavailable: 2,
             capturing: 0,
             notCaptured: 4,
         },
@@ -357,14 +357,27 @@ test("the Progress Sources result accounts for every search result and names con
     expect(
         screen.getByText("Controls on 29 retained contributions"),
     ).toBeTruthy();
+    // The counters name each state as the document table does.
+    for (const label of [
+        "28 match the text",
+        "1 contradicted",
+        "0 not confirmed by the text",
+        "0 not checked",
+    ])
+        expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    expect(
+        screen.getByText(
+            (_, element) =>
+                element?.tagName === "SPAN" &&
+                element.textContent === "2 could not be read",
+        ),
+    ).toBeTruthy();
     expect(screen.getByText("1 captured, not evaluated")).toBeTruthy();
     expect(screen.getByText("1 captured, not retained")).toBeTruthy();
     expect(
         screen.getByText("4 search results without an available capture"),
     ).toBeTruthy();
-    expect(
-        screen.getByText("1 contribution in documentary conflict"),
-    ).toBeTruthy();
+    expect(screen.getByText("1 contribution contradicted")).toBeTruthy();
     expect(
         screen.getByText("1 targeted search · 5 documents acquired"),
     ).toBeTruthy();
@@ -537,7 +550,7 @@ test("the matrix keeps the producer, documentary contributions, questions and se
     expect(row.getByText("SEC filing")).toBeTruthy();
     expect(row.getByText("2 contributions")).toBeTruthy();
     expect(row.getByText("1 contradicted")).toBeTruthy();
-    expect(row.getByText("Pending")).toBeTruthy();
+    expect(row.getByText("Not decided yet")).toBeTruthy();
     // A question is read from the matrix itself, without opening the document.
     fireEvent.click(row.getByRole("button", { name: /^Q1: / }));
     expect(onSearchChange).not.toHaveBeenCalled();
@@ -723,7 +736,7 @@ test.each([
         screen.getAllByText("The platform connects insurers.").length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/Inspection only/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Conflict").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Contradicted").length).toBeGreaterThan(0);
 });
 
 test.each([
@@ -883,7 +896,7 @@ test("going to a conflict in another source starts on it once that document arri
     );
     expect(
         screen
-            .getByRole("button", { name: /^Conflicts/ })
+            .getByRole("button", { name: /^Contradicted/ })
             .getAttribute("aria-pressed"),
     ).toBe("true");
 });
@@ -1087,7 +1100,7 @@ test("the Progress Sources result states the stop in its own notice, not in the 
     render(
         <ProgressSourcesResult
             runId={runId}
-            run={{ ...run, sourcesPhase: "completed_with_limits" }}
+            run={{ ...run, sourcesPhase: "partly_prepared" }}
             onOpenSource={vi.fn()}
         />,
     );
@@ -1133,7 +1146,7 @@ test.each([
             runId={runId}
             run={{
                 ...run,
-                sourcesPhase: "completed_with_limits",
+                sourcesPhase: "partly_prepared",
                 executionStatus: status,
                 lifecycleState: "extracting_evidence",
             }}
@@ -1784,7 +1797,7 @@ test("an unchecked contribution does not print an undefined qualification reason
     openCitationNote();
     const copy = document.body.textContent ?? "";
     expect(copy).not.toContain("undefined");
-    expect(document.body.textContent).toContain("Unchecked");
+    expect(document.body.textContent).toContain("Not checked");
 });
 
 test("a reported earlier use without a recorded use says it is unavailable", () => {

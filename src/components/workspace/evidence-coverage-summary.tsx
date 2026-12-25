@@ -12,7 +12,7 @@ import { evidenceStatusCopy } from "@/lib/presentation/research-copy";
 
 type EvidenceSummary = FunctionReturnType<typeof api.evidenceMatrix.getSummary>;
 
-/** Read-only coverage summary for the evidence matrix. */
+/** Read-only counts above the evidence matrix. */
 export function EvidenceCoverageSummary({
     summary,
 }: {
@@ -28,7 +28,7 @@ export function EvidenceCoverageSummary({
         summary.frozenSources.partial > 0 || summary.frozenSources.failed > 0;
 
     return (
-        <section aria-label="Evidence coverage summary" className="space-y-3">
+        <section aria-label="Inventory summary" className="space-y-3">
             <div className="surface-floating p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -72,7 +72,7 @@ export function EvidenceCoverageSummary({
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {summary.frozenSources.partial > 0
-                            ? `${summary.frozenSources.partial} document${summary.frozenSources.partial === 1 ? "" : "s"} returned partial evidence.`
+                            ? `${summary.frozenSources.partial} ${summary.frozenSources.partial === 1 ? "document was" : "documents were"} only partly retrieved.`
                             : ""}{" "}
                         {summary.frozenSources.failed > 0
                             ? `${summary.frozenSources.failed} document${summary.frozenSources.failed === 1 ? "" : "s"} could not be retrieved.`
@@ -93,7 +93,7 @@ export function EvidenceCoverageSummary({
                 </div>
                 <div className="surface-panel p-4">
                     <dt className="text-xs text-muted-foreground">
-                        Questions covered
+                        Questions with assertions
                     </dt>
                     <dd className="mt-1 text-xl font-medium">
                         {summary.questionCoverage.covered} /{" "}

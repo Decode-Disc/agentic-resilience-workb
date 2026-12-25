@@ -30,7 +30,7 @@ test("START completed material stays readable until explicit navigation", async 
     await expect(
         page
             .getByRole("region", { name: "Documentary progress", exact: true })
-            .getByText("Complete with limits", { exact: true }),
+            .getByText("Partly prepared", { exact: true }),
     ).toBeVisible();
     await page.clock.runFor(5000);
     await expect(page).toHaveURL(/layout=start&screen=handoff/);

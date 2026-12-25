@@ -44,7 +44,7 @@ test.each([
         { lifecycleState: "sources_prepared", executionStatus: "idle" },
         { status: "partial" },
         { status: "blocked", blockCode: "execution_deadline" },
-        "completed_with_limits",
+        "partly_prepared",
     ],
     [
         { lifecycleState: "sources_prepared", executionStatus: "idle" },
@@ -66,7 +66,7 @@ test.each([
         },
         { status: "partial" },
         { status: "completed" },
-        "completed_with_limits",
+        "partly_prepared",
     ],
     [
         {
@@ -96,7 +96,7 @@ test("a handover that keeps no document ends without material", () => {
             { status: "partial" },
             null,
         ),
-    ).toBe("completed_with_limits");
+    ).toBe("partly_prepared");
     expect(
         sourcesPreparationPhase(
             {

@@ -298,7 +298,7 @@ test("the Sources context explains a model interruption without declaring docume
     expect(work.getByRole("status").textContent).toMatch(/Interrupted/);
     expect(screen.getAllByText(detail).length).toBeGreaterThan(0);
     expect(
-        screen.queryByText("Source preparation completed with limits"),
+        screen.queryByText("Documentary material partly prepared"),
     ).toBeNull();
     expect(
         screen.queryByText(/invalid_output|tool_arguments_invalid/),
@@ -333,7 +333,8 @@ test("the context identifies a launched research program as accepted", async () 
 });
 
 test.each([
-    ["partial", "completed_with_limits", "Complete with limits", "completed"],
+    ["partial", "partly_prepared", "Partly prepared", "completed"],
+    ["complete", "completed_with_gaps", "Prepared with gaps", "completed"],
     ["blocked", "ended_without_material", "No material", "blocked"],
 ] as const)("settled %s material keeps its outcome in the header and activity", (status, sourcesPhase, label, state) => {
     convexReactHarness.query(api.workbench.snapshot).returns({
@@ -1403,7 +1404,7 @@ test("offers a return to offscreen active Sources work and removes it on complet
         convexReactHarness.query(api.workbench.snapshot).returns({
             ...snapshot,
             preparation: { missionStatus: "completed", status: "partial" },
-            sourcesPhase: "completed_with_limits",
+            sourcesPhase: "partly_prepared",
         });
         view.rerender(<ConnectedStartWorkspace runId={runId} />);
         expect(
@@ -1850,7 +1851,7 @@ test("after Sources hands off, the stage panel shows its result instead of colle
             executionStatus: "idle",
         },
         preparation: { status: "partial" },
-        sourcesPhase: "completed_with_limits",
+        sourcesPhase: "partly_prepared",
         sources: [
             {
                 id: "source-a",
@@ -1872,7 +1873,7 @@ test("after Sources hands off, the stage panel shows its result instead of colle
     expect(within(stage).queryByText("Captured")).toBeNull();
     // The result states the outcome once: one state pill, no collection counts or generic phase sentence.
     expect(within(stage).queryByText("found")).toBeNull();
-    expect(within(stage).getAllByText("Complete with limits")).toHaveLength(1);
+    expect(within(stage).getAllByText("Partly prepared")).toHaveLength(1);
     expect(
         within(stage).queryByText(/Investigation is not available yet/),
     ).toBeNull();

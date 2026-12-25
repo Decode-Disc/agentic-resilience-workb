@@ -94,7 +94,7 @@ test("a source with a conflict offers a direct way to it", () => {
     );
     fireEvent.click(
         screen.getByRole("button", {
-            name: "Go to the conflict in Salesforce is taking on ServiceNow",
+            name: "Go to the contradiction in Salesforce is taking on ServiceNow",
         }),
     );
     expect(onOpenConflict).toHaveBeenCalledWith("register");
