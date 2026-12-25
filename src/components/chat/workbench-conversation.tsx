@@ -807,19 +807,26 @@ function ConversationMessage({
     );
 }
 
-/** What the agent said before a step, once it is no longer a live message. */
+/** Agent text shown within a turn's work rather than as a message; a provisional first answer says so. */
 export function ConversationWorkNote({
     text,
     agentName = WORKBENCH_AGENT_NAME,
+    provisional,
 }: {
     text: string;
     agentName?: string;
+    provisional?: boolean;
 }) {
     return (
         <div
             role="note"
-            aria-label={`${agentName} progress note`}
+            aria-label={`${agentName} ${provisional ? "first answer" : "progress note"}`}
             data-slot="conversation-work-note">
+            {provisional && (
+                <p data-slot="conversation-work-note-caption">
+                    First answer, before any document was read. Not verified.
+                </p>
+            )}
             <TextMessagePartProvider text={text}>
                 <ConversationMarkdown smooth={false} />
             </TextMessagePartProvider>

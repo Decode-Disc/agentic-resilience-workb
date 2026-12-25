@@ -414,7 +414,7 @@ test("an admitted native reply exposes committed public text before EOF and publ
     vi.stubEnv("OPENROUTER_API_KEY", "offline-progress-fixture");
     let upstream: ReadableStreamDefaultController<Uint8Array> | undefined;
     let upstreamClosed = false;
-    const partial = "I am examining the proposed workflow.";
+    const partial = `I am examining the proposed workflow. ${"It runs through one approval. ".repeat(40)}`;
     const continuation = "\n\nThe program remains a proposal.";
     let calls = 0;
     vi.stubGlobal(
@@ -645,15 +645,14 @@ function replyWithProse(prose: string, consultation?: string) {
     );
 }
 
-test("what the agent says before a step stays readable with that step after the answer is published", async () => {
+test("what the agent writes beside its steps is never shown, during or after the reply", async () => {
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
     );
     await saveUsableFramingProgram({ client, runId }, { content: program(2) });
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-step-notes");
-    const said = "I will check where the dossier stands.";
-    const long = `${"Reading the dossier. ".repeat(1000)}`;
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-step-prose");
+    const said = `I will check where the dossier stands. ${"Reading the dossier. ".repeat(100)}`;
     const answer = "The program is ready for your review.";
     let calls = 0;
     const duringSecondCall: unknown[] = [];
@@ -663,29 +662,21 @@ test("what the agent says before a step stays readable with that step after the 
             calls++;
             if (calls === 1) return replyWithProse(said, "first-consultation");
             if (calls === 2) {
-                const work = (
-                    await client.query(api.workbench.snapshot, { runId })
-                ).activeWork;
                 duringSecondCall.push(
-                    work?.notes,
-                    // The words now read as a note, so no live preview repeats them.
-                    await t.run(
-                        async (ctx) =>
-                            (await ctx.db.query("piSessions").first())
-                                ?.publicPreview ?? null,
-                    ),
+                    (await client.query(api.workbench.snapshot, { runId }))
+                        .activeWork?.notes,
+                    await client.query(api.workbench.responsePreview, {
+                        runId,
+                    }),
                 );
-                return replyWithProse(long, "second-consultation");
+                return replyWithProse("", "second-consultation");
             }
             return replyWithProse(answer);
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     expect(calls).toBe(3);
-    expect(duringSecondCall).toEqual([
-        [expect.objectContaining({ text: said })],
-        null,
-    ]);
+    expect(duringSecondCall).toEqual([[], null]);
     const turn = await t.run((ctx) =>
         ctx.db
             .query("agentConversationTurns")
@@ -695,20 +686,79 @@ test("what the agent says before a step stays readable with that step after the 
     );
     assert(turn);
     expect(turn.status).toBe("published");
+    expect(
+        await t.run((ctx) => ctx.db.query("agentTurnNotes").collect()),
+    ).toEqual([]);
+    // A plain note stored before prose stopped being retained stays unread; the first answer does not.
+    await t.run(async (ctx) => {
+        const note = { runId, turnId: turn._id };
+        await ctx.db.insert("agentTurnNotes", {
+            ...note,
+            text: "An old progress note.",
+            createdAt: 1,
+        });
+        await ctx.db.insert("agentTurnNotes", {
+            ...note,
+            text: "A first answer.",
+            provisional: true,
+            createdAt: 2,
+        });
+    });
     const work = await client.query(api.workbench.turnWork, {
         runId,
         turnId: turn._id,
     });
-    expect(work.notes.map((note) => note.text)[0]).toBe(said);
-    expect(work.notes).toHaveLength(2);
-    // A long note is shortened for display, and says so.
-    expect(work.notes[1]?.text.length).toBeLessThan(long.length);
-    expect(work.notes[1]?.text.endsWith("…")).toBe(true);
-    expect(JSON.stringify(work.notes)).not.toContain(answer);
-    const [firstNote] = work.notes;
-    const [firstStep] = work.operations;
-    assert(firstNote && firstStep);
-    expect(firstNote.createdAt).toBeLessThanOrEqual(firstStep.createdAt);
+    expect(work.notes).toEqual([
+        expect.objectContaining({
+            text: "A first answer.",
+            provisional: true,
+        }),
+    ]);
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    // The steps of this reply load on inspection, and its first answer with them.
+    expect(
+        history.page.find((message) => message.role === "assistant")?.work,
+    ).toMatchObject({ deferred: true, notes: [] });
+});
+
+test.each([
+    "published",
+    "interrupted",
+] as const)("a %s reply without steps keeps its first answer in the conversation history", async (status) => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-first-answer-history");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => nativeTextReply("The program is ready.")),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    await t.run(async (ctx) => {
+        const turn = await ctx.db.query("agentConversationTurns").first();
+        assert(turn);
+        await ctx.db.patch(turn._id, { status });
+        await ctx.db.insert("agentTurnNotes", {
+            runId,
+            turnId: turn._id,
+            text: "A first answer.",
+            provisional: true,
+            createdAt: 2,
+        });
+    });
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(history.page.find((message) => message.turnId)?.work).toMatchObject({
+        deferred: false,
+        notes: [{ text: "A first answer.", provisional: true }],
+    });
 });
 
 test("a refused reply is kept once with its reason and leaves the live preview", async () => {
@@ -717,7 +767,7 @@ test("a refused reply is kept once with its reason and leaves the live preview",
         nativePiFixtureRoute,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "offline-replaced-reply");
-    const refused = "I propose looking at who approves a payment batch.";
+    const refused = `I propose looking at who approves a payment batch. ${"Reading the dossier. ".repeat(1000)}`;
     const answer = "The program is saved for your review.";
     let calls = 0;
     const whileRevising: unknown[] = [];
@@ -752,8 +802,9 @@ test("a refused reply is kept once with its reason and leaves the live preview",
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     expect(calls).toBe(3);
+    // A long note is shortened for display, and says so.
     const kept = expect.objectContaining({
-        text: refused,
+        text: expect.stringMatching(/^I propose looking.*…$/s),
         replacedFor: "framing_program_required",
     });
     expect(whileRevising).toEqual([[kept], null]);
@@ -767,10 +818,120 @@ test("a refused reply is kept once with its reason and leaves the live preview",
     expect(replies).toEqual([
         expect.objectContaining({ text: expect.stringContaining(answer) }),
     ]);
-    expect(replies[0]?.text).not.toContain(refused);
+    expect(replies[0]?.text).not.toContain("who approves a payment batch");
     expect(replies[0]?.work?.notes).toEqual([kept]);
     const stored = await t.run((ctx) =>
         ctx.db.query("agentTurnNotes").collect(),
     );
     expect(stored).toEqual([kept]);
 });
+
+test("the live preview is held until the reply exceeds 1,000 characters and is cleared when it turns out to precede a step", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-preview-hold");
+    const held = "Held prose. ".repeat(100).slice(0, 1000);
+    const encode = (value: unknown) =>
+        new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
+    const chunk = (delta: unknown, finish: string | null = null) =>
+        encode({
+            id: "held-fixture",
+            choices: [{ index: 0, delta, finish_reason: finish }],
+            ...(finish
+                ? {
+                      usage: {
+                          prompt_tokens: 10,
+                          completion_tokens: 10,
+                          cost: 0.000001,
+                      },
+                  }
+                : {}),
+        });
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    let calls = 0;
+    const whileStepping: unknown[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            calls++;
+            if (calls === 1)
+                return new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            upstream = controller;
+                            controller.enqueue(
+                                chunk({ role: "assistant", content: held }),
+                            );
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            whileStepping.push(
+                // The stored preview itself: it stays with an interrupted turn.
+                await t.run(
+                    async (ctx) =>
+                        (await ctx.db.query("piSessions").first())
+                            ?.publicPreview ?? null,
+                ),
+                (await client.query(api.workbench.snapshot, { runId }))
+                    .activeWork?.notes,
+            );
+            return nativeTextReply("Short answer.");
+        }),
+    );
+    const execution = t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    await vi.waitFor(
+        async () =>
+            expect(
+                JSON.stringify(
+                    await t.run((ctx) => ctx.db.query("piCommits").collect()),
+                ),
+            ).toContain(held),
+        { timeout: 5000 },
+    );
+    for (let tick = 0; tick < 20; tick++) await vi.advanceTimersByTimeAsync(10);
+    expect(
+        await client.query(api.workbench.responsePreview, { runId }),
+    ).toBeNull();
+    upstream.enqueue(chunk({ content: "!" }));
+    await vi.waitFor(
+        async () =>
+            expect(
+                await client.query(api.workbench.responsePreview, { runId }),
+            ).toMatchObject({ text: `${held}!` }),
+        { timeout: 5000 },
+    );
+    upstream.enqueue(
+        chunk({
+            tool_calls: [
+                {
+                    index: 0,
+                    id: "held-consultation",
+                    type: "function",
+                    function: { name: "consult_run_state", arguments: "{}" },
+                },
+            ],
+        }),
+    );
+    upstream.enqueue(chunk({}, "tool_calls"));
+    upstream.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+    upstream.close();
+    await execution;
+    expect(calls).toBe(2);
+    expect(whileStepping).toEqual([null, []]);
+    const history = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(
+        history.page
+            .filter((message) => message.role === "assistant")
+            .map((message) => message.text),
+    ).toEqual(["Short answer."]);
+}, 20000);

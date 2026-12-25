@@ -1038,18 +1038,24 @@ export const history = query({
                                   )
                                   .first())
                             : false);
+                    const notes = await readTurnNotes(ctx, turn._id);
                     turns.set(turn._id, {
                         turn: conversationTurnForAnalyst(turn),
                         missionStatus: undefined,
                         operations: [],
                         operationsLimited: false,
                         // A published reply shows its replaced one without opening the work.
-                        notes:
-                            turn.status === "published"
-                                ? (await readTurnNotes(ctx, turn._id))
+                        // The first answer loads with the steps, or here when there are none to open.
+                        notes: [
+                            ...(hasOperations
+                                ? []
+                                : notes.filter((note) => note.provisional)),
+                            ...(turn.status === "published"
+                                ? notes
                                       .filter((note) => note.replacedFor)
                                       .slice(-1)
-                                : [],
+                                : []),
+                        ],
                         deferred: hasOperations,
                     });
                     if (turnMissionId) {

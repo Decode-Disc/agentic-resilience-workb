@@ -119,7 +119,18 @@ export const MAX_RESEARCH_REQUEST_CHARACTERS = 5_000;
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.
 export const CONVERSATION_PREVIEW_MAX_BYTES = 64 * 1024;
-/** Display bound for one retained step note, so a turn's notes stay a small reactive read; the complete response stays in its invocation. */
+/**
+ * Characters of visible reply text held back before the live preview starts.
+ * Kind: display policy, not a resource limit; the reply itself is never shortened.
+ * Purpose: while a response streams, nothing tells whether operations will follow its text, and
+ * text beside operations is not shown, so short text is held until it is likely a reply.
+ * Unit: UTF-16 code units (JavaScript string length) of the visible text; the preview starts above it.
+ * Source: of 599 recorded intermediate texts 4 were longer than 1,000 characters and the median was
+ * 207, while final answers run about 2,800 to 6,700 characters.
+ * Exhaustion behavior: none; a shorter final answer simply appears when published.
+ */
+export const LIVE_PREVIEW_HOLD_CHARACTERS = 1_000;
+/** Display bound for one retained replaced reply, so a turn's notes stay a small reactive read; the complete response stays in its invocation. */
 export const TURN_NOTE_MAX_BYTES = 8 * 1024;
 export const PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
 /** Larger screenshots remain returnable but are not retained in the preview cache. */

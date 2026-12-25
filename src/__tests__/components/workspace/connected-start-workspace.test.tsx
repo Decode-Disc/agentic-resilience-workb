@@ -881,7 +881,15 @@ test("historical work subscribes to its operation detail only on inspection", ()
     });
     const details = vi.fn(() => ({
         turn,
-        notes: [replaced],
+        notes: [
+            {
+                id: "note-first",
+                text: "A first answer",
+                createdAt: 3,
+                provisional: true,
+            },
+            replaced,
+        ],
         operations: [
             {
                 id: "operation-old",
@@ -903,6 +911,18 @@ test("historical work subscribes to its operation detail only on inspection", ()
     expect(details).toHaveBeenCalledWith({ args: { runId, turnId } });
     expect(screen.getByText("Inspect dossier progress")).toBeTruthy();
     expect(screen.getByText("A retained answer")).toBeTruthy();
+    expect(
+        screen
+            .getByText("A first answer")
+            .compareDocumentPosition(
+                screen.getByText("Inspect dossier progress"),
+            ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+        screen.getByText(
+            "First answer, before any document was read. Not verified.",
+        ),
+    ).toBeTruthy();
     // The replaced reply is reachable from its card only, not repeated in the loaded work.
     expect(screen.queryByText("A replaced draft")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Previous answer" }));

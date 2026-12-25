@@ -4,6 +4,7 @@ import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
+import { LIVE_PREVIEW_HOLD_CHARACTERS } from "@convex/resourcePolicy";
 import {
     AssistantEntry,
     type CommitObservation,
@@ -90,7 +91,12 @@ export function createPiReplyPublication({
                         return;
                     const text = previewText(live.value.generation);
                     const key = `${current.invocationId}:${text}`;
-                    if (!text || key === lastProgress) return;
+                    if (
+                        !text ||
+                        text.length <= LIVE_PREVIEW_HOLD_CHARACTERS ||
+                        key === lastProgress
+                    )
+                        return;
                     lastProgress = key;
                     write = write
                         .then(() =>

@@ -39,7 +39,8 @@ test.each([
         }),
     );
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
-    const draft = "The provisional program is saved. Research has not started.";
+    const draft =
+        `The provisional program is saved. ${"Research has not started. ".repeat(40)}`.trim();
     let generations = 0;
     let previewStored!: () => void;
     const preview = new Promise<void>((resolve) => {

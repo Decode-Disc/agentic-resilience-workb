@@ -133,7 +133,7 @@ const step = (
     operation: { id, title, summary: "", state },
 });
 
-it("shows live work as notes in place, folded finished steps and one moving line with its seconds", () => {
+it("shows live work with the first answer in place, folded finished steps and one moving line with its seconds", () => {
     vi.useFakeTimers();
     try {
         vi.setSystemTime(new Date("2026-11-17T10:00:12Z"));
@@ -148,6 +148,7 @@ it("shows live work as notes in place, folded finished steps and one moving line
                             kind: "note",
                             id: "note",
                             text: "I will check the saved documents first.",
+                            provisional: true,
                         },
                         step("a", "Check run state"),
                         step("b", "Read filing"),
@@ -301,4 +302,71 @@ it.each([
         }),
     );
     expect(screen.getByText("Latest draft about approvals.")).toBeTruthy();
+});
+
+const firstAnswerLabel =
+    "First answer, before any document was read. Not verified.";
+const firstAnswer = {
+    kind: "note" as const,
+    id: "first",
+    text: "Coordination is hard to replace.",
+    provisional: true,
+};
+
+/** The label is read before the answer it qualifies. */
+function expectLabelledFirstAnswer() {
+    expect(
+        screen
+            .getByText(firstAnswerLabel)
+            .compareDocumentPosition(screen.getByText(firstAnswer.text)) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+        screen.getByRole("note", { name: "Research partner first answer" }),
+    ).toBeTruthy();
+}
+
+it("labels the first answer live and inside the folded work, beside a revised answer it never stands in for", () => {
+    const turn: ConversationTurnSnapshot = {
+        ...revisedTurn,
+        entries: [firstAnswer, ...revisedTurn.entries],
+    };
+    const { rerender } = render(
+        <ConversationTurn
+            turn={{
+                ...turn,
+                state: "running",
+                entries: turn.entries.slice(0, -1),
+            }}
+            renderMessage={() => null}
+        />,
+    );
+    expectLabelledFirstAnswer();
+    expect(screen.getByText("Revising the answer")).toBeTruthy();
+    rerender(<ConversationTurn turn={turn} renderMessage={() => null} />);
+    fireEvent.click(
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
+    );
+    expectLabelledFirstAnswer();
+    expect(screen.getByText("Revised answer")).toBeTruthy();
+    expect(screen.queryByText("Latest draft about approvals.")).toBeNull();
+});
+
+it.each([
+    "interrupted",
+    "blocked",
+] as const)("keeps the labelled first answer in the work of a %s reply", (state) => {
+    render(
+        <ConversationTurn
+            turn={{ id: "stopped", state, entries: [firstAnswer] }}
+            renderMessage={() => null}
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /Inspect work for this reply$/ }),
+    );
+    expectLabelledFirstAnswer();
+    expect(
+        screen.queryByRole("button", { name: "Previous answer" }),
+    ).toBeNull();
 });

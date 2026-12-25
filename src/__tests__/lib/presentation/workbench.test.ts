@@ -66,7 +66,7 @@ test("a failed step reads as retried only when the same step ran again on the sa
     ]);
 });
 
-test("a reply lists what the agent said and did in the order it happened", async () => {
+test("a reply lists the first answer, then replaced replies and steps in the order they happened", async () => {
     const { workbenchTurn } = await import("@/lib/presentation/workbench");
     const turn = workbenchTurn({
         turn: activeTurn,
@@ -78,10 +78,16 @@ test("a reply lists what the agent said and did in the order it happened", async
         notes: [
             {
                 id: "opening" as never,
-                text: "I will read the filing.",
-                createdAt: 3,
+                text: "A first answer.",
+                createdAt: 4,
+                provisional: true,
             },
-            { id: "next" as never, text: "One gap remains.", createdAt: 5 },
+            {
+                id: "next" as never,
+                text: "A refused draft.",
+                createdAt: 5,
+                replacedFor: "response_contradiction",
+            },
         ],
         operationsLimited: false,
     });
@@ -118,11 +124,23 @@ test("a replaced reply carries analyst copy for its reason and never the recorde
                 createdAt: 3,
                 replacedFor: "invalid_completion",
             },
-            { id: "step" as never, text: "I will read.", createdAt: 4 },
+            {
+                id: "opening" as never,
+                text: "A first answer.",
+                createdAt: 4,
+                provisional: true,
+            },
         ],
         operationsLimited: false,
     });
+    // The first answer leads the work although it was written after the others.
     expect(turn.entries).toEqual([
+        {
+            kind: "note",
+            id: "opening",
+            text: "A first answer.",
+            provisional: true,
+        },
         {
             kind: "note",
             id: "program",
@@ -144,7 +162,6 @@ test("a replaced reply carries analyst copy for its reason and never the recorde
             replacedReason:
                 "The first answer could not be published as written.",
         },
-        { kind: "note", id: "step", text: "I will read." },
     ]);
 });
 

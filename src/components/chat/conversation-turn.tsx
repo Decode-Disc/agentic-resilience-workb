@@ -32,8 +32,14 @@ import {
 
 export type ConversationTurnEntry =
     | { kind: "message"; id: string; phase: "commentary" | "answer" }
-    /** What the agent said before a step, retained outside the message history. */
-    | { kind: "note"; id: string; text: string; replacedReason?: string }
+    /** The provisional first answer, or a replaced reply; retained outside the message history. */
+    | {
+          kind: "note";
+          id: string;
+          text: string;
+          replacedReason?: string;
+          provisional?: boolean;
+      }
     | { kind: "operation"; operation: ConversationWorkItem };
 export type ConversationTurnSnapshot = {
     id: string;
@@ -180,7 +186,7 @@ function FoldedWork({
     );
 }
 
-/** Notes and steps in the order they happened, for a turn whose work is over. */
+/** Notes and steps in their entry order, for a turn whose work is over. */
 export function ConversationTurnWork({
     entries,
     agentName,
@@ -205,6 +211,7 @@ export function ConversationTurnWork({
                         key={entry.id}
                         text={entry.text}
                         agentName={agentName}
+                        provisional={entry.provisional}
                     />
                 ) : (
                     <Fragment key={entry.id}>
@@ -216,7 +223,7 @@ export function ConversationTurnWork({
     );
 }
 
-/** Work still under way: what the agent says stays in place, and each finished run of steps folds into one line. */
+/** Work still under way: notes stay in place, and each finished run of steps folds into one line. */
 function LiveWork({
     entries,
     agentName,
@@ -265,6 +272,7 @@ function LiveWork({
                 key={block.id}
                 text={block.text}
                 agentName={agentName}
+                provisional={block.provisional}
             />
         ) : (
             <Fragment key={block.id}>

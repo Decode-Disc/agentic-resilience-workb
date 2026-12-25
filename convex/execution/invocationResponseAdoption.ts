@@ -67,6 +67,7 @@ import {
     hasOutstandingOperations,
     persistOperationRequest,
 } from "./operations";
+import { clearReplyPreview } from "./piSession";
 import { requireQualificationResultDeadline } from "./providerCallReceipts";
 import { completeRetainedText } from "./retainedText";
 import { retainTurnNote } from "./turnNotes";
@@ -920,7 +921,8 @@ export async function adoptInvocationResponse(
             : {}),
     });
     await ctx.db.patch(mission._id, { status: "waiting" });
-    await retainTurnNote(ctx, mission, { ...invocation, ...returned });
+    // Prose beside operations is not shown; the application describes the steps itself.
+    await clearReplyPreview(ctx, mission, invocation._id);
     await recordMissionEvent(ctx, mission, {
         ...(await invocationEventObservation(
             ctx,

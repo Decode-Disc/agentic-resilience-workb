@@ -4,7 +4,7 @@ import {
     TURN_NOTE_MAX_BYTES,
     WORKBENCH_OPERATION_PREVIEW_SIZE,
 } from "@convex/resourcePolicy";
-import { sessionForMission } from "./piSession";
+import { clearReplyPreview, sessionForMission } from "./piSession";
 
 /** Model text shown to the analyst as part of a turn stays a small reactive read. */
 export function boundTurnText(text: string) {
@@ -32,13 +32,13 @@ function visibleProse(
 }
 
 /**
- * Keeps what a conversation response said when it will not be published: the prose before the operations it requested, or, with `replacedFor`, a reply that code refused and is about to have rewritten. Display-only, never model input.
+ * Keeps a conversation reply that code refused and is about to have rewritten, with the reason. Display-only, never model input.
  */
 export async function retainTurnNote(
     ctx: MutationCtx,
     mission: Doc<"agentMissions">,
     invocation: Doc<"agentInvocations">,
-    replacedFor?: string,
+    replacedFor: string,
 ) {
     const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
@@ -52,21 +52,20 @@ export async function retainTurnNote(
     const session = await sessionForMission(ctx, mission);
     const text = visibleProse(invocation, session?.publicPreview).trim();
     // A refused structured completion is not prose the analyst can reread.
-    if (!text || (replacedFor && /^(```\w*\s*)?\{/.test(text))) return;
+    if (!text || /^(```\w*\s*)?\{/.test(text)) return;
     await ctx.db.insert("agentTurnNotes", {
         runId: turn.runId,
         turnId: turn._id,
         invocationId: invocation._id,
         text: boundTurnText(text),
-        ...(replacedFor ? { replacedFor } : {}),
+        replacedFor,
         createdAt: Date.now(),
     });
     // The note replaces the live preview, so an interrupted turn never shows the same words twice.
-    if (session?.publicPreview?.invocationId === invocation._id)
-        await ctx.db.patch(session._id, { publicPreview: undefined });
+    await clearReplyPreview(ctx, mission, invocation._id);
 }
 
-/** The latest notes of a turn in the order they were written, bounded like its operations. */
+/** The latest replaced replies and provisional first answer of a turn, in the order they were written, bounded like its operations. */
 export async function readTurnNotes(
     ctx: QueryCtx,
     turnId: Doc<"agentConversationTurns">["_id"],
@@ -78,6 +77,7 @@ export async function readTurnNotes(
         .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
     return notes
         .reverse()
+        .filter((note) => note.replacedFor || note.provisional)
         .map(({ _id, text, createdAt, replacedFor, provisional }) => ({
             id: _id,
             text,

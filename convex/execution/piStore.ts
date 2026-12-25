@@ -324,7 +324,7 @@ export const publishPreview = internalMutation({
             !invocation ||
             invocation.missionId !== mission?._id ||
             invocation.purpose ||
-            // Once its operations are adopted, the response already reads as a step note.
+            // A response with adopted operations is not a reply; a late write must not show it again.
             invocation.requestIds?.length ||
             turn.status !== "active" ||
             invocation.instructionVersion !== turn.instructionVersion ||
