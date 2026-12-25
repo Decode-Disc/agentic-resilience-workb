@@ -3,7 +3,7 @@ import type { AgentSkillBinding } from "./agentSkillResults";
 
 export type { AgentSkillBinding } from "./agentSkillResults";
 export const sourcesDocumentaryMethod = {
-    packageId: "research-methods-v18",
+    packageId: "research-methods-v19",
     skillName: "source-preparation",
 } as const satisfies AgentSkillBinding;
 export const skillReadInput = v.object({
