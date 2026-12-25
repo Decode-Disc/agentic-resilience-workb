@@ -57,6 +57,7 @@ import {
     sourceSelectionRationaleValidator,
     sourceSelectionReasonCodeValidator,
 } from "./domain/sourceSelectionPolicy";
+import { suppliedLinkValidator } from "./domain/suppliedLinks";
 import {
     auditActorValidator,
     auditEventActionValidator,
@@ -334,6 +335,8 @@ export default defineSchema({
         interpretedNeed: v.string(),
         framingRevisionId: v.id("framingRevisions"),
         target: v.optional(documentaryRequestTarget),
+        /** The links of the analyst's message, recorded when the request is delivered. */
+        links: v.optional(v.array(suppliedLinkValidator)),
         coverageRole: v.optional(coverageRoleValidator),
         status: workbenchInstructionTransmissionStatus,
         outcome: v.string(),

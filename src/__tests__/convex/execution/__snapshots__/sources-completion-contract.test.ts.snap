@@ -84,7 +84,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
               "type": "array",
             },
             "unperformed": {
-              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst supplied, or asked for by link or by name, that was not opened; when no operation recorded a reason, say only that it was not opened. Never include any other search result you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
               "items": {
                 "type": "string",
               },

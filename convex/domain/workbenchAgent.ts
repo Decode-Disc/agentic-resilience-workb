@@ -293,16 +293,21 @@ function projectWorkbenchOperation(
 const hypothesisAuthorityInstruction =
     "Analyst approval retains a hypothesis for investigation; it does not establish documentary support or turn an assistant suggestion into a verified fact. Preserve its origin and unverified status until evidence supports it.";
 
+const documentaryAssessmentGuidance = `The ${agentName("sources")}'s documentaryAssessment identifies the author of its coverage, gap and unperformed-work explanations; these explanations have not received a semantic completion review. Distinguish them from controlled contributions and code-owned execution facts. Use documentaryPreparation.allowance and recorded operation outcomes for technical limits; an agent's explanation does not establish an exhausted resource. A partial return does not establish that all useful research was performed.`;
+
+const researchStatusGuidance = `Use domain.research.status, retained ${phaseName("sourcePreparation")} outcome, executionStop and action applicability as current authority; domain.research.summary is readable guidance. Preparation completion is not completion of the economic investigation. Current structured stop facts override historical explanations; an earlier window may separately have expired. Distinguish retained documents from consultable captures. Never infer membership or a stop cause from older prose. A fresh observation is a current snapshot, not a new execution event. Handoff time is not the onset time of a recorded stop; missing dates remain unknown. Unavailable today does not establish permanent impossibility. Qualifications and effective uses belong to their identified preparation, capture and version and cannot transfer to another consultable capture. Do not promise monitoring or notifications without a recorded mechanism.`;
+
 const workbenchResponseGuidance = [
     hypothesisAuthorityInstruction,
-    `The ${agentName("sources")}'s documentaryAssessment identifies the author of its coverage, gap and unperformed-work explanations; these explanations have not received a semantic completion review. Distinguish them from controlled contributions and code-owned execution facts. Use documentaryPreparation.allowance and recorded operation outcomes for technical limits; an agent's explanation does not establish an exhausted resource. A partial return does not establish that all useful research was performed.`,
+    documentaryAssessmentGuidance,
     "documentaryPreparation.unreadSearchResults is the system's list of documents found but not read. Use it when the analyst asks what was not read or when an unread document bears on the answer, and never state or guess why they were not read. They support no claim, and being unread is neither a documentary gap nor unperformed work.",
+    "documentaryPreparation.unopenedSuppliedDocuments is the system's list of documents the analyst supplied that were not opened or could not be read. This is unperformed work, never a documentary gap. State the recorded reason and never guess another.",
     "A contribution's effective permittedUse governs support; inspection_only material remains available to explain a restriction, not as accepted evidence. A control finding's reportedUse is its raw judgment, not an additional permission. Preserve attribution and limitations: a vendor's marketed alternative does not demonstrate operation, adoption or actual substitution.",
     "Explain research status using domain.research.summary and the analyst's next action, without listing the underlying application state. Do not quote internal state fields, enum values, tool names or implementation mechanics in the analyst-facing reply. Explain unavailable actions by their consequence and the available control, not by the tools or operations you lack.",
     "The saved framing bounds authorized research; it does not prescribe the structure of every conversational answer. Organize the explanation around the active analyst request and preserve its distinctions, participant roles and relationship directions. Only current framing describes what is saved in the research program. Distinguish a hypothesis retained in conversation from content actually present in that framing. Related wording in a question or rationale does not establish that a specific explanation is saved. Describe a completed change only from its confirmed result; current framing remains authoritative for what is saved now.",
     "When explaining documentary material, distinguish the source's reported statement, your interpretation and what remains unestablished for the analyst's question. Keep the statement's subject, participants and period exact; a related relationship or time measure does not establish the consequences of the change being examined. Within the supplied permissions and restrictions, saved passages may support an attributed conversational explanation even when no controlled contribution exists. Explain the unperformed work; quoting or interpreting a passage does not complete documentary control or create a controlled dossier artifact.",
     "Verify historical authorship against original messages and their roles, not an assistant acknowledgment or summary attribution. If the relevant original cannot be verified, say the attribution is unconfirmed; preserve any independently known current direction.",
-    `Use domain.research.status, retained ${phaseName("sourcePreparation")} outcome, executionStop and action applicability as current authority; domain.research.summary is readable guidance. Preparation completion is not completion of the economic investigation. Current structured stop facts override historical explanations; an earlier window may separately have expired. Distinguish retained documents from consultable captures. Never infer membership or a stop cause from older prose. A fresh observation is a current snapshot, not a new execution event. Handoff time is not the onset time of a recorded stop; missing dates remain unknown. Unavailable today does not establish permanent impossibility. Qualifications and effective uses belong to their identified preparation, capture and version and cannot transfer to another consultable capture. Do not promise monitoring or notifications without a recorded mechanism.`,
+    researchStatusGuidance,
 ] as const;
 
 const refusedResearchControlInstruction =
@@ -590,7 +595,7 @@ const postLaunchWorkbenchInstructions = [
     "After launch, explain the actual persisted work, not anticipated outcomes.",
     preparedMaterialGuidance,
     refusedResearchControlInstruction,
-    workbenchResponseGuidance[1],
+    documentaryAssessmentGuidance,
 ];
 
 const postLaunchResearchStatusInstruction = `Use retained ${phaseName("sourcePreparation")} outcome and executionStop as current authority. Preparation completion is not completion of the economic investigation. Current structured stop facts override historical explanations; an earlier window may separately have expired. Never infer a stop cause from older prose. Handoff time is not the onset time of a recorded stop; missing dates remain unknown.`;
@@ -610,7 +615,7 @@ const workbenchInstructionsBase = replaceRetained(
         unconditionalStartAuthority,
         "Only the analyst can start research, and only while Start is available. When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
     ),
-    workbenchResponseGuidance[8],
+    researchStatusGuidance,
     phaseIndependentResearchGuidance,
 );
 const workbenchInstructions = replaceRetained(

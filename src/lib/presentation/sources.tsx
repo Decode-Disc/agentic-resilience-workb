@@ -268,6 +268,14 @@ function unreadDateLabel(value?: number) {
           }).format(value);
 }
 
+/** A page never read is named only by its host; its address tells several links to one site apart. */
+function suppliedDocumentTitle({ title, url }: { title: string; url: string }) {
+    const { host, hostname } = new URL(url);
+    return title === hostname || title === host
+        ? url.replace(/^https?:\/\//, "").replace(/\/$/, "")
+        : title;
+}
+
 function readingState(reading: SourcesRow["reading"]) {
     return reading === "full" || reading === "partial" || reading === "unknown"
         ? reading
@@ -1066,12 +1074,22 @@ export function sourcesPreparationView(
         )
             ? `Dossier status: ${overview.researchSummary}`
             : undefined,
+        unopenedSupplied: overview.unopenedSuppliedDocuments.map(
+            (document) => ({
+                sourceId: document.sourceId,
+                title: suppliedDocumentTitle(document),
+                url: document.url,
+                ...(document.reason === "unreadable"
+                    ? { detail: "Could not be read" }
+                    : {}),
+            }),
+        ),
         unreadDocuments: overview.unreadSearchResults.map((result) => ({
             sourceId: result.sourceId,
             title: result.title,
             url: result.url,
             ...(result.publishedAt !== undefined
-                ? { date: unreadDateLabel(result.publishedAt) }
+                ? { detail: unreadDateLabel(result.publishedAt) }
                 : {}),
         })),
         needs: overview.needs.map((need): DocumentaryNeed => {

@@ -3,6 +3,7 @@ import {
     sourcesScopeValidator,
     sourcesStateValidator,
 } from "./sourcesScope";
+import { unopenedSuppliedDocumentValidator } from "./suppliedLinks";
 
 export { SOURCES_PROTOCOL } from "./sourcesScope";
 
@@ -391,6 +392,10 @@ export const preparedMaterialValidator = v.object({
     outcome: preparedMaterialOutcomeValidator,
     documents: v.array(preparedDocumentValidator),
     needs: v.array(preparedNeedOutcomeValidator),
+    /** Computed by code at the handoff; absent when every supplied document was opened. */
+    unopenedSuppliedDocuments: v.optional(
+        v.array(unopenedSuppliedDocumentValidator),
+    ),
     documentaryAssessment: v.optional(documentaryAssessmentValidator),
     coveragePolicy: v.optional(sourcesCoveragePolicy),
     coverageSearches: v.optional(v.array(coverageSearchOutcome)),

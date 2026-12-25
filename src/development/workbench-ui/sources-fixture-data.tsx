@@ -72,25 +72,39 @@ export const preparationView: SourcesPreparationView = {
         ],
         handoff: "Handed to Investigation with restrictions attached",
     },
+    // Illustrative links from the analyst's message; an unread page is shown by its address.
+    unopenedSupplied: [
+        {
+            sourceId: "supplied-guide",
+            title: "example.com/developers/claims-platform/integration-guide/photo-estimating/partner-assignment-rules?version=2026-12",
+            url: "https://example.com/developers/claims-platform/integration-guide/photo-estimating/partner-assignment-rules?version=2026-12",
+        },
+        {
+            sourceId: "supplied-terms",
+            title: "Partner terms of service",
+            url: "https://example.com/partner-terms",
+            detail: "Could not be read",
+        },
+    ],
     // Illustrative unread results; full dates read in UTC from the stored calendar date, as the live list shows them.
     unreadDocuments: [
         {
             sourceId: "unread-10-k",
             title: "Form 10-K · FY2025",
             url: "https://www.sec.gov/",
-            date: "Sep 11, 2026",
+            detail: "Sep 11, 2026",
         },
         {
             sourceId: "unread-10-q",
             title: "Form 10-Q · Q2 2026",
             url: "https://www.sec.gov/",
-            date: "Dec 4, 2026",
+            detail: "Dec 4, 2026",
         },
         {
             sourceId: "unread-long",
             title: "Annual report of the national association of mutual insurance companies on claims coordination platforms, volume two: governance and technology",
             url: "https://example.com/insurer-association-annual-report",
-            date: "Jun 18, 2026",
+            detail: "Jun 18, 2026",
         },
         {
             sourceId: "unread-letter",
@@ -101,7 +115,7 @@ export const preparationView: SourcesPreparationView = {
             sourceId: "unread-deck",
             title: "Investor day 2025 · platform appendix",
             url: "https://example.com/investor-day-appendix",
-            date: "May 7, 2025",
+            detail: "May 7, 2025",
         },
     ],
     questions: [

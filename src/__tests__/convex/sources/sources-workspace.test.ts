@@ -1211,8 +1211,8 @@ test("the overview lists documents found but never read, separately from every n
         runId: f.runId,
     });
     assert(overview);
-    // The completion never mentions the un-captured documents, yet the handoff stays complete.
-    expect(overview.materialOutcome).toBe("complete");
+    // The unread search result alone would leave the handoff complete; the unopened analyst reference limits it.
+    expect(overview.materialOutcome).toBe("blocked");
     expect(overview.unreadSearchResults).toEqual([
         {
             sourceId: seeded.unreadId,

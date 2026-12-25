@@ -1,9 +1,5 @@
 import { framingSourceCategory } from "@convex/domain/sourceSelectionPolicy";
-import {
-    canonicalFramingUrl,
-    messageSuppliesFramingUrl,
-    secArchiveFiling,
-} from "./framingUrls";
+import { canonicalFramingUrl, messageSuppliesFramingUrl } from "./framingUrls";
 
 import { requireSavedMaterialScope } from "./savedMaterialAuthority";
 
@@ -13,10 +9,10 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import {
+    confirmedFramingFiling,
     originForReadingEntry,
-    type ReadingEntry,
-    type ReadingTarget,
-    readingEntryForOrigin,
+    readingEntry,
+    storedReadingTarget,
 } from "@convex/domain/documentReadingPlan";
 import {
     copiedFilingDocument,
@@ -515,46 +511,6 @@ export async function reusableFramingCaptureIds(
             result.push(capture._id);
     }
     return result;
-}
-
-function confirmedFramingFiling(canonicalUrl: string, cik: string) {
-    const filing = secArchiveFiling(canonicalUrl);
-    return filing?.cik === cik.replace(/^0+/u, "") ? filing : undefined;
-}
-
-/** Classifies a URL before it becomes a stored source. */
-export function readingEntry(
-    url: string,
-    cik: string,
-    provenance: "exa_search_result" | "analyst",
-): ReadingEntry {
-    if (confirmedFramingFiling(url, cik)) return "sec_filing";
-    return provenance === "analyst" ? "analyst_page" : "exa_search_result";
-}
-
-/** Resolves identity for an existing row without changing its retrieval channel. */
-export function storedReadingTarget(
-    source: Pick<
-        Doc<"sources">,
-        "canonicalUrl" | "origin" | "secAccessionNumber" | "secPrimaryDocument"
-    >,
-    cik: string,
-): ReadingTarget {
-    const url = source.canonicalUrl;
-    const entry = readingEntryForOrigin(source.origin);
-    if (entry !== "sec_filing") return { url, entry };
-    const recovered = confirmedFramingFiling(url, cik);
-    const accession = source.secAccessionNumber ?? recovered?.accession;
-    const primaryDocument =
-        source.secPrimaryDocument ??
-        (recovered ? new URL(url).pathname.split("/").pop() : undefined);
-    return {
-        url,
-        entry,
-        ...(accession && primaryDocument
-            ? { sec: { cik, accession, primaryDocument } }
-            : {}),
-    };
 }
 
 /** Resolve only a search result actually returned by the selected, adopted discovery. */

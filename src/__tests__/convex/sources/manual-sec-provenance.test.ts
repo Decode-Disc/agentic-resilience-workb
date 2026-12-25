@@ -1,5 +1,5 @@
 import { api } from "@convex/_generated/api";
-import { insertPendingManualSource } from "@convex/sources";
+import { insertPendingManualSource } from "@convex/domain/pendingManualSource";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
