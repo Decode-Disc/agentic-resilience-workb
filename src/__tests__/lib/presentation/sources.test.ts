@@ -18,6 +18,7 @@ import {
     sourcesMatrixRow,
     sourcesPhasePresentation,
     sourcesPreparationView,
+    sourcesReaderDocument,
     sourcesReaderGroups,
 } from "@/lib/presentation/sources";
 import { sourcesLocation, workspaceSearch } from "@/lib/workspace/navigation";
@@ -323,7 +324,18 @@ test("the documents to check are found by what an analyst must verify", () => {
         "Not checked",
         "Limited in use",
         "Origin not confirmed",
-        "Incomplete text",
+        "Excerpt only",
+    ]);
+});
+
+test("a document no handoff has settled reads the same in the filter and the reader", () => {
+    const undecided = [row({ sourceId: "undecided", membership: "pending" })];
+    expect(sourcesReaderGroups(undecided).map(({ label }) => label)).toEqual([
+        "Not decided yet",
+    ]);
+    expect(optionsOf([...undecided, ...rows], "use")).toContainEqual([
+        "Not decided yet",
+        1,
     ]);
 });
 
@@ -387,7 +399,7 @@ test("a source kind still awaiting a decision is not reported as having none ret
         found: 1,
         retained: 0,
         contributions: 0,
-        left: "1 pending",
+        left: "1 not decided yet",
     });
 });
 
@@ -512,7 +524,8 @@ const allSourcesPhases = [
     "paused",
     "time_limit",
     "completed",
-    "completed_with_limits",
+    "completed_with_gaps",
+    "partly_prepared",
     "ended_without_material",
     "interrupted",
     "failed",
@@ -523,7 +536,7 @@ test.each(
     allSourcesPhases,
 )("the %s Sources phase reads as analyst copy", (phase) => {
     const copy = sourcesPhasePresentation(phase);
-    for (const text of [copy.label, copy.outcome, copy.title, copy.detail]) {
+    for (const text of [copy.label, copy.title, copy.detail]) {
         expect(text).not.toMatch(/_|sources_prepared|execution|mission/i);
         expect(text).not.toMatch(
             /^Sources (is|used|handed|stopped|continues|reached)/,
@@ -539,7 +552,6 @@ test.each(
         expect(copy).toMatchObject({
             workState: "blocked",
             label: "No material",
-            outcome: "No material",
             title: "No usable material prepared",
         });
 });
@@ -938,4 +950,64 @@ test("only prepared material with a stated gap carries a stated-gap mark", () =>
     expect(byId.get("blank")?.statedGap).toBeUndefined();
     expect(byId.get("plain")?.statedGap).toBeUndefined();
     expect(byId.get("gap")?.statedGap).toBeUndefined();
+});
+
+test("a contribution keeps its kind when contradicted, and any contradiction marks the shared passage", () => {
+    type Reading = Parameters<typeof sourcesReaderDocument>[0];
+    const contribution = (
+        id: string,
+        conclusion: Reading["contributions"][number]["conclusion"],
+        passageOrders: number[],
+    ): Reading["contributions"][number] => ({
+        id,
+        version: 1,
+        kind: "asserted_fact",
+        statement: `Statement ${id}.`,
+        period: "FY2025",
+        attribution: "Management",
+        needIds: [],
+        passageOrders,
+        permittedUse: "context_only",
+        needs: {},
+        restrictions: [],
+        conclusion,
+        diagnostic: "The call defines scope differently.",
+        restricted: false,
+    });
+    const document = sourcesReaderDocument(
+        {
+            source: row({ sourceId: "filing" }),
+            capture: null,
+            excerpts: "cited",
+            sections: [
+                {
+                    id: "s1",
+                    passages: [1, 2, 3].map((order) => ({
+                        order,
+                        quotation: `Passage ${order}.`,
+                    })),
+                },
+            ],
+            contributions: [
+                contribution("first", "supported", [1, 2]),
+                contribution("second", "documentary_conflict", [2]),
+            ],
+            observedLinks: [],
+            historyStatus: "available",
+        },
+        overview,
+    );
+    expect(
+        document.contributions.map(({ kind, contradicted }) => ({
+            kind,
+            contradicted,
+        })),
+    ).toEqual([
+        { kind: "fact", contradicted: false },
+        { kind: "fact", contradicted: true },
+    ]);
+    // The second passage is shared: its later, contradicted contribution decides the mark.
+    expect(
+        document.pages[0]?.passages.map((passage) => passage.highlight),
+    ).toEqual(["cited", "contradicted", undefined]);
 });

@@ -10,6 +10,7 @@ import {
     ClaimGlyph,
     type ClaimTone,
     readingLabels as captureReadingLabels,
+    controlLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
 import type { SourceKindSummary } from "@/components/workbench-ui/source-kind-cards";
@@ -21,6 +22,7 @@ import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
+    ReaderPassage,
     ReaderPriorDecision,
 } from "@/components/workbench-ui/source-reader";
 import type { SourceReaderListItem } from "@/components/workbench-ui/source-reader-list";
@@ -74,85 +76,68 @@ const phaseCopy: Record<
     SourcesPhase,
     {
         workState: ConversationWorkItem["state"];
-        label: string;
-        outcome: string;
         title: string;
         detail: string;
     }
 > = {
     collecting: {
         workState: "running",
-        label: "Working",
-        outcome: "In progress",
         title: "Collecting the documentary material",
         detail: `${sourcesAgent} is reading and checking documents. Outcomes settle when it hands off.`,
     },
     waiting: {
         workState: "waiting",
-        label: "Waiting",
-        outcome: "Waiting",
         title: "Source preparation is waiting",
         detail: `${sourcesAgent} is waiting before its next step. Captured material remains inspectable.`,
     },
     paused: {
         workState: "paused",
-        label: "Paused",
-        outcome: "Paused",
         title: "Source preparation paused",
         detail: "Research is paused. Captured material remains inspectable.",
     },
     time_limit: {
         workState: "paused",
-        label: "Decision needed",
-        outcome: "Decision needed",
         title: `${sourcesAgent} reached its time limit`,
         detail: `${sourcesAgent} used its time window before finishing.`,
     },
     completed: {
         workState: "completed",
-        label: "Complete",
-        outcome: "Prepared",
         title: "Documentary material ready",
         detail: "Inspect the retained material before continuing. Investigation is not available yet.",
     },
-    completed_with_limits: {
+    completed_with_gaps: {
         workState: "completed",
-        label: "Complete with limits",
-        outcome: "Prepared with limits",
-        title: "Source preparation completed with limits",
-        detail: `${sourcesAgent} handed off its material. Some needs have gaps or unperformed work. Investigation is not available yet.`,
+        title: "Documentary material ready, with gaps",
+        detail: `${sourcesAgent} handed off its material. Some information is still missing after it was sought. Investigation is not available yet.`,
+    },
+    partly_prepared: {
+        workState: "completed",
+        title: "Documentary material partly prepared",
+        detail: `${sourcesAgent} handed off its material, but some documentary work was not carried out. That does not show the evidence is insufficient. Investigation is not available yet.`,
     },
     ended_without_material: {
         workState: "blocked",
-        label: "No material",
-        outcome: "No material",
         title: "No usable material prepared",
         detail: `${sourcesAgent} handed off without retaining any document. You can inspect any available captures and search results in Documents. Investigation is not available yet.`,
     },
     interrupted: {
         workState: "interrupted",
-        label: "Interrupted",
-        outcome: "Interrupted",
         title: "Source preparation interrupted",
         detail: `${sourcesAgent} stopped before handing off its material. Captured documents remain visible.`,
     },
     failed: {
         workState: "interrupted",
-        label: "Stopped",
-        outcome: "Stopped",
         title: "Source preparation stopped",
         detail: "Preparation stopped before handing off its material. Captured documents remain available for inspection.",
     },
     insufficient_evidence: {
         workState: "blocked",
-        label: "Limited material",
-        outcome: "Limited material",
         title: "Public evidence is insufficient",
         detail: "Public evidence was not sufficient to prepare documentary material for this program.",
     },
 };
 
-/** A phase's copy with its shared tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
+/** A phase's copy with its shared label, tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
 export function sourcesPhasePresentation(phase: SourcesPhase) {
     return { ...phaseCopy[phase], ...sourcesPhaseState[phase] };
 }
@@ -160,7 +145,8 @@ export function sourcesPhasePresentation(phase: SourcesPhase) {
 /** Phases in which Sources has handed its result back; later dossier activity never reopens them. */
 const handedOffPhases: ReadonlySet<SourcesPhase> = new Set([
     "completed",
-    "completed_with_limits",
+    "completed_with_gaps",
+    "partly_prepared",
     "ended_without_material",
     "insufficient_evidence",
 ]);
@@ -240,7 +226,6 @@ const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
-    unavailable: "Could not be read",
 };
 
 function plural(count: number, [one, many]: readonly [string, string]) {
@@ -312,7 +297,7 @@ const selectionLabels: Record<SourceSelectionState, string> = {
     retained: "Retained",
     excluded: "Excluded",
     not_retained: "Not retained",
-    pending: "Pending",
+    pending: "Not decided yet",
     not_evaluated: "Not evaluated",
     not_read: "Not read",
     unreadable: "Could not be read",
@@ -376,19 +361,19 @@ function contributionAlerts(
             "conflict",
             "counter",
             tally.conflict,
-            `${tally.conflict} contradicted`,
+            `${tally.conflict} ${controlLabels.conflict.toLowerCase()}`,
         ],
         [
             "not_established",
             "unknown",
             tally.notEstablished,
-            `${tally.notEstablished} not confirmed by the text`,
+            `${tally.notEstablished} ${controlLabels.notEstablished.toLowerCase()}`,
         ],
         [
             "unchecked",
             "dashed",
             tally.unchecked,
-            `${tally.unchecked} not checked`,
+            `${tally.unchecked} ${controlLabels.unperformed.toLowerCase()}`,
         ],
         ["limited_use", "dashed", Number(limited), "Some limited in use"],
     ] as const;
@@ -564,9 +549,9 @@ const anyOption = "any";
 const checkChoices: readonly FilterChoice[] = [
     ...(
         [
-            ["conflict", "Contradicted"],
-            ["not_established", "Not confirmed by the text"],
-            ["unchecked", "Not checked"],
+            ["conflict", controlLabels.conflict],
+            ["not_established", controlLabels.notEstablished],
+            ["unchecked", controlLabels.unperformed],
             ["limited_use", "Limited in use"],
         ] as const
     ).map(([id, label]) => ({
@@ -585,7 +570,7 @@ const checkChoices: readonly FilterChoice[] = [
     },
     {
         id: "partial",
-        label: "Incomplete text",
+        label: readingLabels.partial,
         matches: ({ reading }) => reading === "partial",
     },
 ];
@@ -756,7 +741,7 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
         docType: producerTag(row),
         title: row.title,
         meta: row.contributions?.conflict
-            ? `${plural(row.contributions.conflict, ["conflict", "conflicts"])} · ${row.host}`
+            ? `${row.contributions.conflict} ${controlLabels.conflict.toLowerCase()} · ${row.host}`
             : row.contributions
               ? `${plural(row.contributions.total, ["contribution", "contributions"])} · ${row.host}`
               : `${readingLabels[row.reading]} · ${row.host}`,
@@ -770,18 +755,18 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
     });
     return (
         [
-            ["retained", "Retained"],
-            ["pending", "Being prepared"],
-            ["not_evaluated", "Not evaluated"],
-            ["not_read", "Not read"],
-            ["unreadable", "Could not be read"],
-            ["not_retained", "Not retained"],
-            ["excluded", "Excluded"],
+            "retained",
+            "pending",
+            "not_evaluated",
+            "not_read",
+            "unreadable",
+            "not_retained",
+            "excluded",
         ] as const
     )
-        .map(([selection, label]) => ({
+        .map((selection) => ({
             id: selection,
-            label,
+            label: selectionLabels[selection],
             items: rows
                 .filter((row) => sourceSelectionState(row) === selection)
                 .map(item),
@@ -1000,7 +985,7 @@ export function sourcesPreparationView(
                           {
                               id: "conflict",
                               role: "conflict" as const,
-                              text: `${plural(overview.retainedContributions.conflict, ["contribution", "contributions"])} in documentary conflict`,
+                              text: `${plural(overview.retainedContributions.conflict, ["contribution", "contributions"])} ${controlLabels.conflict.toLowerCase()}`,
                           },
                       ]
                     : []),
@@ -1108,10 +1093,7 @@ export function sourcesPreparationView(
                           flag: (
                               <Badge tone="counter">
                                   <ClaimGlyph kind="counter" />
-                                  {plural(need.conflicts, [
-                                      "conflict",
-                                      "conflicts",
-                                  ])}
+                                  {`${need.conflicts} ${controlLabels.conflict.toLowerCase()}`}
                               </Badge>
                           ),
                       }
@@ -1153,16 +1135,18 @@ const conclusionBadges = {
     supported: (
         <Badge tone="ink">
             <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-            Supported
+            {controlLabels.supported}
         </Badge>
     ),
     documentary_conflict: (
         <Badge tone="counter">
             <ClaimGlyph kind="counter" />
-            Conflict
+            {controlLabels.conflict}
         </Badge>
     ),
-    not_established: <Badge tone="unknown">Not established</Badge>,
+    not_established: (
+        <Badge tone="unknown">{controlLabels.notEstablished}</Badge>
+    ),
 };
 
 /** Model-authored commentary is not a source quotation: withhold internal diagnostics without rewriting retained evidence. */
@@ -1194,6 +1178,12 @@ function documentaryCommentary(
     return internalDetails ? undefined : normalized;
 }
 
+function isContradicted({
+    conclusion,
+}: Pick<Reading["contributions"][number], "conclusion">) {
+    return conclusion === "documentary_conflict";
+}
+
 /** Reader document: cited excerpts with their neighbours, never invented pages, and contributions in documentary terms. */
 export function sourcesReaderDocument(
     reading: Reading,
@@ -1201,33 +1191,24 @@ export function sourcesReaderDocument(
 ) {
     const labels = questionLabels(overview);
     const needs = new Map(overview?.needs.map((need) => [need.id, need]));
-    const citing = new Map<number, Reading["contributions"][number]>();
+    const highlights = new Map<number, ReaderPassage["highlight"]>();
+    // One contradiction marks the passage, whatever its other contributions conclude.
     for (const contribution of reading.contributions)
         for (const order of contribution.passageOrders)
-            if (!citing.has(order)) citing.set(order, contribution);
+            if (isContradicted(contribution))
+                highlights.set(order, "contradicted");
+            else if (!highlights.has(order)) highlights.set(order, "cited");
     const pages: ReaderPage[] = reading.sections.map((section, index) => ({
         id: section.id,
         label: `Excerpt ${index + 1}`,
         section: section.heading ?? "Document",
         passages: section.passages.map((passage) => {
-            const contribution = citing.get(passage.order);
-            const kind = contribution
-                ? contribution.conclusion === "documentary_conflict"
-                    ? ("counter" as const)
-                    : documentaryKinds[contribution.kind].tone
-                : undefined;
+            const highlight = highlights.get(passage.order);
             return {
                 id: `p${passage.order}`,
                 text: passage.quotation,
-                ...(contribution && kind
-                    ? {
-                          kind,
-                          label: documentaryKinds[contribution.kind].label,
-                          highlight:
-                              kind === "counter"
-                                  ? ("conflict" as const)
-                                  : ("selected" as const),
-                      }
+                ...(highlight
+                    ? { highlight }
                     : reading.excerpts === "cited"
                       ? { quiet: true }
                       : {}),
@@ -1313,7 +1294,7 @@ export function sourcesReaderDocument(
         const citedEvidence = prior.evidence.find(
             (item) =>
                 item.captureId === reading.capture?.captureId &&
-                citing.has(item.passageOrder) &&
+                highlights.has(item.passageOrder) &&
                 pageOf.has(`p${item.passageOrder}`),
         );
         const passageId = citedEvidence
@@ -1426,10 +1407,8 @@ export function sourcesReaderDocument(
                     : undefined;
             return {
                 id: contribution.id,
-                kind:
-                    contribution.conclusion === "documentary_conflict"
-                        ? "counter"
-                        : documentaryKinds[contribution.kind].tone,
+                kind: documentaryKinds[contribution.kind].tone,
+                contradicted: isContradicted(contribution),
                 label: documentaryKinds[contribution.kind].label,
                 meta: [period, attribution].filter(Boolean).join(" · "),
                 status: (
@@ -1437,7 +1416,9 @@ export function sourcesReaderDocument(
                         {contribution.conclusion ? (
                             conclusionBadges[contribution.conclusion]
                         ) : (
-                            <Badge tone="dashed">Unchecked</Badge>
+                            <Badge tone="dashed">
+                                {controlLabels.unperformed}
+                            </Badge>
                         )}
                     </>
                 ),

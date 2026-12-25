@@ -7,7 +7,11 @@ import type {
     ReaderContribution,
     ReaderPage,
 } from "@/components/workbench-ui";
-import { ClaimGlyph, WorkbenchIcon } from "@/components/workbench-ui/glyphs";
+import {
+    ClaimGlyph,
+    controlLabels,
+    WorkbenchIcon,
+} from "@/components/workbench-ui/glyphs";
 export const distribution: InventoryDockProps["distribution"] = [
     { kind: "fact", count: 64 },
     { kind: "inference", count: 31 },
@@ -173,25 +177,17 @@ export const readerPages: ReaderPage[] = [
         passages: [
             {
                 id: "p3",
-                kind: "fact",
-                meta: "¶3 · Supported",
-                highlight: "selected",
+                highlight: "cited",
                 text: "Insurers can configure workflows that route estimates and photos between their own teams and repair facilities.",
             },
             {
                 id: "p4",
-                kind: "counter",
-                label: "Conflict",
-                meta: "¶4 · vs Q2 call",
-                highlight: "conflict",
+                highlight: "contradicted",
                 text: "Assignment decisions follow rules each insurer sets within the platform.",
             },
             {
                 id: "p5",
-                kind: "hypothesis",
-                label: "Projection",
-                meta: "¶5 · outlook",
-                highlight: "projection",
+                highlight: "cited",
                 text: "The company expects participation in its network to continue to grow.",
             },
             {
@@ -223,15 +219,15 @@ export const readerContributions: ReaderContribution[] = [
         status: (
             <Badge tone="ink">
                 <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-                Supported
+                {controlLabels.supported}
             </Badge>
         ),
         text: "Insurers configure workflows connecting them to repair facilities.",
     },
     {
         id: "a31",
-        // A documentary conflict is presented as counter-evidence, as the live mapping does.
-        kind: "counter",
+        kind: "fact",
+        contradicted: true,
         label: "Fact",
         meta: "p. 8 ¶4",
         questions: ["Q1"],
@@ -239,7 +235,7 @@ export const readerContributions: ReaderContribution[] = [
         status: (
             <Badge tone="counter">
                 <ClaimGlyph kind="counter" />
-                Conflict
+                {controlLabels.conflict}
             </Badge>
         ),
         text: "Insurers set assignment rules inside the platform.",

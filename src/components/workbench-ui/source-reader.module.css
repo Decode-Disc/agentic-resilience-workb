@@ -300,7 +300,7 @@
 .noteLine {
     all: unset;
     grid-column: 2;
-    @apply box-border mt-[6px] inline-flex items-center gap-[10px] w-fit max-w-[100%] py-[4px] pr-[10px] pl-[6px] radius-8 cursor-pointer;
+    @apply box-border mt-[6px] inline-flex flex-wrap items-center gap-x-[10px] gap-y-[4px] w-fit max-w-[100%] py-[4px] pr-[10px] pl-[6px] radius-8 cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 10%, transparent);
 }
@@ -312,10 +312,10 @@
     @apply outline-offset-[2px];
 }
 .noteLineSummary {
-    @apply inline-flex items-center gap-[6px];
+    @apply inline-flex flex-wrap items-center gap-[6px];
 }
 .noteLineAction {
-    @apply inline-flex items-center gap-[4px] text-[12.5px] font-medium text-accent-foreground;
+    @apply inline-flex items-center gap-[4px] whitespace-nowrap text-[12.5px] font-medium text-accent-foreground;
 }
 .noteLineAction svg {
     rotate: 90deg;
@@ -472,14 +472,11 @@
     }
 }
 
-.selectedHighlight {
+.citedHighlight {
     @apply bg-brand-purple/14 bg-none py-[1px] px-[2px];
     box-shadow: 0 2px 0 var(--brand-purple);
 }
-.conflictHighlight {
+.contradictedHighlight {
     @apply bg-counter-evidence/11 bg-none py-[1px] px-[2px];
     box-shadow: 0 2px 0 var(--counter-evidence);
-}
-.projectionHighlight {
-    border-bottom: 2px dotted var(--evidence-hypothesis);
 }

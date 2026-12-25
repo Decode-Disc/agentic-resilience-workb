@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import styles from "./control-conclusion.module.css";
-import { WorkbenchIcon } from "./glyphs";
+import { controlLabels, WorkbenchIcon } from "./glyphs";
 
 const conclusions = {
     supported: {
-        title: "Supported",
+        title: controlLabels.supported,
         tone: "ink",
         icon: "check",
         stroke: 1.8,
@@ -14,7 +14,7 @@ const conclusions = {
         well: styles.supportedIcon,
     },
     conflict: {
-        title: "Documentary conflict",
+        title: controlLabels.conflict,
         tone: "counter",
         icon: "conflict",
         stroke: 1.6,
@@ -22,7 +22,7 @@ const conclusions = {
         well: styles.conflictIcon,
     },
     unestablished: {
-        title: "Not established",
+        title: controlLabels.notEstablished,
         tone: "unknown",
         icon: "unestablished",
         stroke: 1.6,
@@ -60,7 +60,9 @@ export function ControlConclusion({
                         />
                     </span>
                     <span className={styles.heading}>
-                        <b className={styles.pendingTitle}>Unperformed check</b>
+                        <b className={styles.pendingTitle}>
+                            {controlLabels.unperformed}
+                        </b>
                         <span className={styles.description}>{children}</span>
                     </span>
                     <span className={styles.pendingActions}>
@@ -70,7 +72,7 @@ export function ControlConclusion({
                                 size={12}
                                 strokeWidth={2}
                             />
-                            Unperformed check
+                            {controlLabels.unperformed}
                         </Badge>
                         <span className="wb-meta">{detail}</span>
                     </span>

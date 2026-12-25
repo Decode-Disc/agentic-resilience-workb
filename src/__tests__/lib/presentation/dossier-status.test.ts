@@ -48,9 +48,10 @@ test("a ready dossier reads as ready in the success tone on every surface", () =
 });
 
 test.each([
-    ["completed", "Preparation complete"],
-    ["completed_with_limits", "Preparation with limits"],
-    ["ended_without_material", "No usable material"],
+    ["completed", "Prepared"],
+    ["completed_with_gaps", "Prepared with gaps"],
+    ["partly_prepared", "Partly prepared"],
+    ["ended_without_material", "No material"],
 ] as const)("settled Sources phase %s keeps its meaning in the dossier badge", (sourcesPhase, label) => {
     const run = {
         lifecycleState: "sources_prepared" as const,
@@ -58,11 +59,13 @@ test.each([
         sourcesPhase,
     };
     expect(dossierStatus(run).label).toBe(label);
+    expect(sourcesPhasePresentation(sourcesPhase).label).toBe(label);
 });
 
 test.each([
     ["completed", "success", "check"],
-    ["completed_with_limits", "review", "check"],
+    ["completed_with_gaps", "review", "check"],
+    ["partly_prepared", "review", "unperformed-check"],
     ["ended_without_material", "dashed", "barred"],
 ] as const)("the dossier badge and the Sources stage share one tone for %s", (sourcesPhase, tone, mark) => {
     const run = {

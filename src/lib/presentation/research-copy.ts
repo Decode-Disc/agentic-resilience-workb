@@ -186,7 +186,7 @@ export function sourceAddErrorMessage(error: unknown): string {
 
 const lifecycleLabels = {
     sources_prepared:
-        "Preparation complete — investigation is not available yet",
+        "Material handed off — investigation is not available yet",
     framing: "Framing research",
     draft: "Preparing research",
     checking_public_evidence: "Checking public evidence",
@@ -321,7 +321,7 @@ const claimPolicyLabels = {
 
 const claimProcessingLabels = {
     complete: "Evidence ready",
-    partial: "Partial evidence",
+    partial: "Document partly retrieved",
     failed: "Evidence retrieval failed",
     in_progress: "Evidence retrieval in progress",
 } satisfies Record<ClaimProcessing, string>;
@@ -527,21 +527,18 @@ export function dossierStatus(
         run.lifecycleState === "sources_prepared" &&
         run.executionStatus === "idle"
     ) {
-        const label =
-            run.sourcesPhase === "completed"
-                ? "Preparation complete"
-                : run.sourcesPhase === "completed_with_limits"
-                  ? "Preparation with limits"
-                  : run.sourcesPhase === "ended_without_material"
-                    ? "No usable material"
-                    : undefined;
-        if (!label || !run.sourcesPhase)
+        if (
+            run.sourcesPhase !== "completed" &&
+            run.sourcesPhase !== "completed_with_gaps" &&
+            run.sourcesPhase !== "partly_prepared" &&
+            run.sourcesPhase !== "ended_without_material"
+        )
             return {
                 label: `${phaseName("sourcePreparation")} handoff recorded`,
                 tone: "ink",
             };
-        // The Sources stage owns this tone; a muted stage reads as dashed in the badge.
-        const { tone } = sourcesPhaseState[run.sourcesPhase];
+        // The Sources stage owns this label and tone; a muted stage reads as dashed in the badge.
+        const { label, tone } = sourcesPhaseState[run.sourcesPhase];
         return { label, tone: tone === "muted" ? "dashed" : tone };
     }
     return {

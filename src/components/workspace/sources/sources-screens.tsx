@@ -44,6 +44,7 @@ import {
 } from "@/components/workbench-ui/documentary-needs";
 import {
     ClaimGlyph,
+    controlLabels,
     ReadingBar,
     readingLabels,
     WorkbenchIcon,
@@ -191,7 +192,7 @@ const roleBadges = {
     conflict: (
         <Badge tone="counter">
             <ClaimGlyph kind="counter" />
-            Conflict
+            {controlLabels.conflict}
         </Badge>
     ),
     unused: <Badge tone="unknown">Not retained</Badge>,
@@ -568,17 +569,17 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                     <span className={styles.badges}>
                         <Badge tone="ink">
                             {check}
-                            {reading.controls.supported} supported
+                            {`${reading.controls.supported} ${reading.controls.supported === 1 ? "matches" : "match"} the text`}
                         </Badge>
                         <Badge tone="counter">
                             <ClaimGlyph kind="counter" />
-                            {reading.controls.conflict} in conflict
+                            {`${reading.controls.conflict} ${controlLabels.conflict.toLowerCase()}`}
                         </Badge>
                         <Badge tone="unknown">
-                            {reading.controls.notEstablished} not established
+                            {`${reading.controls.notEstablished} ${controlLabels.notEstablished.toLowerCase()}`}
                         </Badge>
                         <Badge tone="dashed">
-                            {reading.controls.unperformed} unchecked
+                            {`${reading.controls.unperformed} ${controlLabels.unperformed.toLowerCase()}`}
                         </Badge>
                     </span>
                 </span>

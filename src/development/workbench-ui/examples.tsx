@@ -1191,7 +1191,7 @@ function BadgeExample() {
                         size={12}
                         strokeWidth={2}
                     />
-                    Unperformed check
+                    Not checked
                 </Badge>
                 <Badge tone="dashed">
                     <WorkbenchIcon name="lock" size={11} strokeWidth={2} />

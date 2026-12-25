@@ -26,7 +26,8 @@ test("Sources stays the current stage until it hands off", () => {
 test("a handoff completes Sources without opening unavailable stages", () => {
     for (const phase of [
         "completed",
-        "completed_with_limits",
+        "completed_with_gaps",
+        "partly_prepared",
         "ended_without_material",
         "insufficient_evidence",
     ] as const) {
