@@ -71,6 +71,14 @@ const initial = z.strictObject({
         ),
     }),
     eventBasis: z.union([...identified, unresolved]).describe(basisDescription),
+    setAsideResults: z
+        .array(
+            z.strictObject({
+                references: z.array(z.string()),
+                reason: z.string(),
+            }),
+        )
+        .optional(),
 });
 // Guidance registers on shared member schemas, so the established variants below inherit it.
 guideToolParameters(initial, {
@@ -86,6 +94,12 @@ guideToolParameters(initial, {
         "Unique identifier of this candidate interpretation, referenced by questions' candidateIds.",
     "eventBasis|3.candidates[].label":
         "Short name of this candidate event, shown to the analyst.",
+    setAsideResults:
+        "Unread search results dated newer than the documents you cite that you decided not to read before saving. Undated results need no entry: the application lists the unopened ones. Group references that share one reason.",
+    "setAsideResults[].references":
+        "References of the search results, copied from the search output.",
+    "setAsideResults[].reason":
+        "Why these results do not change the event or the program. The analyst can read this reason.",
 });
 const established = initial.extend({
     eventBasis: z

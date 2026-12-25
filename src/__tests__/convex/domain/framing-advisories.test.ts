@@ -2,7 +2,7 @@ import {
     documentDates,
     providerDateEvidence,
 } from "@convex/domain/documentDates";
-import { competingSearchResultFacts } from "@convex/domain/framingAdvisories";
+import { compareFramingEvidence } from "@convex/domain/framingAdvisories";
 import { expect, test } from "vitest";
 
 function reading(path: string, publication: string, filing?: string) {
@@ -47,18 +47,31 @@ test("compares an unread search result against every cited date and judges a rea
         reading("already-read", "2026-05-01"),
         reading("uncited", "2026-06-05"),
     ];
-    const facts = competingSearchResultFacts(searchResults, reads, cited);
-    expect(facts?.candidateDates).toEqual([
-        "2026-06-01",
-        "2026-06-02T10:00:00Z",
-    ]);
-    expect(facts?.searchResults.map((l) => [l.title, l.reason])).toEqual([
-        ["later", "unread"],
-        ["uncertain", "undated"],
-        ["https://example.org/uncited", "uncited"],
-    ]);
+    const facts = compareFramingEvidence(searchResults, reads, cited);
+    expect(facts).toEqual({
+        citedDates: ["2026-06-01", "2026-06-02T10:00:00Z"],
+        unread: [
+            {
+                url: "https://example.org/later",
+                title: "later",
+                publishedAt: "2026-06-04",
+            },
+            {
+                url: "https://example.org/uncertain",
+                title: "uncertain",
+                publishedAt: null,
+            },
+        ],
+        newerRead: [
+            {
+                url: "https://example.org/uncited",
+                title: "https://example.org/uncited",
+                publishedAt: "2026-06-05",
+            },
+        ],
+    });
     expect(
-        competingSearchResultFacts(
+        compareFramingEvidence(
             searchResults.reverse(),
             reads.reverse(),
             cited.reverse(),
@@ -66,19 +79,54 @@ test("compares an unread search result against every cited date and judges a rea
     ).toEqual(facts);
 });
 
+test("the same page found by two searches is one unread result", () => {
+    const page = {
+        title: "Update",
+        url: "https://example.org/update",
+        publishedAt: "2026-06-04",
+    };
+    expect(
+        compareFramingEvidence(
+            [
+                { ...page, reference: "first:0" },
+                { ...page, reference: "second:3" },
+            ],
+            [],
+            [reading("cited", "2026-06-02")],
+        ).unread,
+    ).toEqual([{ ...page, reference: "second:3" }]);
+});
+
+test("a page that one search dates no later than the cited documents is not unread, however another lists it", () => {
+    const page = { title: "Update", url: "https://example.org/update" };
+    for (const searchResults of [
+        [{ ...page, publishedAt: "2026-06-01" }, page],
+        [page, { ...page, publishedAt: "2026-06-01" }],
+        [{ ...page, publishedAt: "2026-06-02" }],
+    ])
+        expect(
+            compareFramingEvidence(
+                searchResults,
+                [],
+                [reading("cited", "2026-06-02")],
+            ).unread,
+        ).toEqual([]);
+});
+
 test("competing evidence with conflicting dates supplies no ordering fact", () => {
     const conflict = reading("conflict", "2025-01-01");
     conflict.dates.publication.status = "conflict";
-    expect(competingSearchResultFacts([], [conflict], [])).toBeNull();
+    const nothing = { citedDates: [], unread: [], newerRead: [] };
+    expect(compareFramingEvidence([], [conflict], [])).toEqual(nothing);
     expect(
-        competingSearchResultFacts(
+        compareFramingEvidence(
             [],
             [reading("other", "2024-01-01")],
             [conflict],
         ),
-    ).toBeNull();
+    ).toEqual(nothing);
     expect(
-        competingSearchResultFacts(
+        compareFramingEvidence(
             [
                 {
                     title: "Release",
@@ -90,8 +138,8 @@ test("competing evidence with conflicting dates supplies no ordering fact", () =
             [conflict],
         ),
     ).toMatchObject({
-        candidateDates: [],
-        searchResults: [{ reason: "unread" }],
+        citedDates: [],
+        unread: [{ url: "https://example.org/release" }],
     });
 });
 
@@ -103,38 +151,36 @@ test("uses a known publication date when no filing date is established", () => {
     );
     conflictingReading.dates.filing.status = "conflict";
     expect(
-        competingSearchResultFacts(
+        compareFramingEvidence(
             [],
             [reading("other", "2025-05-11")],
             [conflictingReading],
-        ),
-    ).toBeNull();
+        ).newerRead,
+    ).toEqual([]);
 });
 
-test("a changed date on the same search result changes advice independently of arrival order", () => {
+test("a changed date on the same search result changes the comparison independently of arrival order", () => {
     const original = {
         url: "https://example.org/update",
         title: "Release",
         publishedAt: "2026-12-01",
     };
     const revised = { ...original, publishedAt: "2026-12-02" };
-    const facts = competingSearchResultFacts([original, revised], [], []);
-    expect(facts).not.toEqual(competingSearchResultFacts([original], [], []));
+    const facts = compareFramingEvidence([original, revised], [], []);
+    expect(facts).not.toEqual(compareFramingEvidence([original], [], []));
     expect(facts).toEqual(
-        competingSearchResultFacts([revised, original, revised], [], []),
+        compareFramingEvidence([revised, original, revised], [], []),
     );
 });
 
 test("an unresolved event without any cited candidate does not turn previously read background into competing evidence", () => {
     const background = reading("background", "2026-01-01");
-    expect(competingSearchResultFacts([], [background], [])).toBeNull();
+    expect(compareFramingEvidence([], [background], []).newerRead).toEqual([]);
     expect(
-        competingSearchResultFacts(
+        compareFramingEvidence(
             [],
             [background],
             [reading("cited", "2025-01-01")],
-        ),
-    ).toMatchObject({
-        searchResults: [{ reason: "uncited" }],
-    });
+        ).newerRead,
+    ).toMatchObject([{ url: "https://example.org/background" }]);
 });

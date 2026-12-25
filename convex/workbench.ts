@@ -8,6 +8,7 @@ import {
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
 import { questionCandidateIds } from "@convex/domain/framingCondition";
+import { framingWriteReceipt } from "@convex/domain/framingContracts";
 import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
 import {
     analystFramingUncertainty,
@@ -94,7 +95,7 @@ import {
     researchControlConfirmation,
     resumeResearch,
 } from "@convex/execution/researchControlCore";
-import { readTurnNotes } from "@convex/execution/turnNotes";
+import { boundTurnText, readTurnNotes } from "@convex/execution/turnNotes";
 import { reasoningChoices } from "@convex/integrations/modelRouting";
 import { reasoningEffort } from "@convex/modelConfigurationSchema";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
@@ -111,6 +112,7 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
+import { validate } from "convex-helpers/validators";
 
 const commandResult = v.object({
     messageId: v.id("agentMessageDeliveries"),
@@ -429,12 +431,17 @@ const turnView = v.object({
             id: v.id("agentTurnNotes"),
             text: v.string(),
             createdAt: v.number(),
+            replacedFor: v.optional(v.string()),
+            acknowledgement: v.optional(v.literal(true)),
         }),
     ),
     deferred: v.optional(v.boolean()),
 });
-const operationTitles: Partial<
-    Record<Doc<"agentOperationRequests">["input"]["kind"], string>
+/** Kinds only local validation definitions declare; they get no analyst wording of their own. */
+const FIXTURE_STEP_TITLE = "Run a test step";
+const operationTitles: Record<
+    Doc<"agentOperationRequests">["input"]["kind"],
+    string
 > = {
     adjust_framing: "Adjust the research program",
     consult_run_state: "Inspect dossier progress",
@@ -450,11 +457,17 @@ const operationTitles: Partial<
     discover_sources_for_need: "Find material for a research need",
     submit_documentary_qualification: "Prepare documentary contributions",
     request_documentary_check: "Check a documentary statement",
+    search_public_context: "Search the web",
+    acquire_document: "Open a web page",
+    read: "Read the research method",
+    invalid: "Attempt a step that could not be applied",
+    check_fixture_value: FIXTURE_STEP_TITLE,
+    request_fixture_validation: FIXTURE_STEP_TITLE,
+    wait_fixture_result: FIXTURE_STEP_TITLE,
 };
 const operationResults: Partial<
     Record<Doc<"agentOperationRequests">["input"]["kind"], string>
 > = {
-    adjust_framing: "Research program updated.",
     consult_run_state: "Current dossier state inspected.",
     consult_mission_state: "Recorded work inspected.",
     consult_prepared_material:
@@ -476,7 +489,59 @@ const operationResults: Partial<
     request_documentary_check:
         "A documentary check returned its findings and limits.",
     check_response_coherence: "Response consistency assessment returned.",
+    search_public_context:
+        "The web search returned its outcome; search results are not supporting evidence.",
+    acquire_document:
+        "The page request returned its outcome; an opened page is not yet supporting evidence.",
+    read: "The research method was read.",
 };
+
+/** Titles a one-line step summary can name before it stops being readable; the rest are counted. */
+const UNDATED_TITLES_SHOWN = 3;
+
+/** The save step's result, with the model's reasons for leaving search results unread and the undated ones it never opened. */
+function savedFramingSummary(
+    input: Extract<
+        Doc<"agentOperationRequests">["input"],
+        { kind: "adjust_framing" }
+    >,
+    valueJson: string,
+) {
+    const receipt: unknown = JSON.parse(valueJson);
+    const undated = validate(framingWriteReceipt, receipt)
+        ? receipt.undatedResultsNotOpened
+        : undefined;
+    const undatedReferences = new Set(undated?.setAsideReferences);
+    const reasons = [
+        ...new Set(
+            (input.setAsideResults ?? [])
+                .filter(({ references }) =>
+                    references.some(
+                        (reference) => !undatedReferences.has(reference),
+                    ),
+                )
+                .map(({ reason }) => reason.trim())
+                .filter(Boolean),
+        ),
+    ];
+    const sentences = ["Research program updated."];
+    if (reasons.length) {
+        const listed = boundTurnText(reasons.join("; "));
+        sentences.push(
+            `Results set aside: ${listed}${/[.!?…]$/.test(listed) ? "" : "."}`,
+        );
+    }
+    if (undated) {
+        const titles = undated.results
+            .slice(0, UNDATED_TITLES_SHOWN)
+            .map(({ title }) => `"${title}"`);
+        const notShown = undated.total - titles.length;
+        sentences.push(
+            `Not opened, publication date unknown: ${titles.join(", ")}${notShown ? ` and ${notShown} more` : ""}.`,
+        );
+    }
+    return sentences.join(" ");
+}
 
 async function readMissionOperations(
     ctx: QueryCtx,
@@ -498,17 +563,23 @@ async function readMissionOperations(
                     "sourceId" in r.input ? r.input.sourceId : undefined;
                 const source = sourceId ? await ctx.db.get(sourceId) : null;
                 const approvalRequestId = approvalRequestIdFromOperation(r);
-                const succeeded =
-                    r.outcome?.kind === "success" && !r.adoptionRefusalCode;
+                const success =
+                    r.outcome?.kind === "success" && !r.adoptionRefusalCode
+                        ? r.outcome
+                        : undefined;
                 const summary = r.adoptionRefusalCode
                     ? "This result needs review because the dossier changed."
                     : r.outcome?.kind === "refused"
-                      ? "This request could not be applied. Review the current dossier before trying again."
+                      ? r.outcome.code === "framing_search_results_unhandled"
+                          ? "Some search results still need checking. The program is saved once each one is read or set aside."
+                          : "This request could not be applied. Review the current dossier before trying again."
                       : r.outcome?.kind === "unavailable"
                         ? "This work cannot continue yet. Available material remains inspectable."
-                        : succeeded
-                          ? (operationResults[r.input.kind] ??
-                            "The operation returned a result. Inspect the related dossier material.")
+                        : success
+                          ? r.input.kind === "adjust_framing"
+                              ? savedFramingSummary(r.input, success.valueJson)
+                              : (operationResults[r.input.kind] ??
+                                "The operation returned a result. Inspect the related dossier material.")
                           : r.status === "unknown"
                             ? "The outcome is not confirmed. The request has not been repeated."
                             : r.status === "waiting"
@@ -516,11 +587,9 @@ async function readMissionOperations(
                               : "Work in progress.";
                 return {
                     id: r._id,
-                    title:
-                        operationTitles[r.input.kind] ??
-                        "Inspect dossier material",
+                    title: operationTitles[r.input.kind],
                     status: r.status,
-                    succeeded,
+                    succeeded: success !== undefined,
                     summary,
                     createdAt: r.createdAt,
                     ...(sourceId ? { sourceId, subject: source?.title } : {}),
@@ -987,12 +1056,24 @@ export const history = query({
                                   )
                                   .first())
                             : false);
+                    const notes = await readTurnNotes(ctx, turn._id);
                     turns.set(turn._id, {
                         turn: conversationTurnForAnalyst(turn),
                         missionStatus: undefined,
                         operations: [],
                         operationsLimited: false,
-                        notes: [],
+                        // A published reply shows its replaced one without opening the work.
+                        // The acknowledgement loads with the steps, or here when there are none to open.
+                        notes: [
+                            ...(hasOperations
+                                ? []
+                                : notes.filter((note) => note.acknowledgement)),
+                            ...(turn.status === "published"
+                                ? notes
+                                      .filter((note) => note.replacedFor)
+                                      .slice(-1)
+                                : []),
+                        ],
                         deferred: hasOperations,
                     });
                     if (turnMissionId) {

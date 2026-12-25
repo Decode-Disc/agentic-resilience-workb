@@ -107,6 +107,7 @@ const adjustFraming: Extract<
     { effectKind: "atomic_effect" }
 > & { readonly name: typeof ADJUST_FRAMING } = defineOperation(ADJUST_FRAMING, {
     effectKind: "atomic_effect",
+    reevaluateRefusal: true,
     version: 1,
     description:
         "Update the proposed activity and framed questions before Start research. Read and preserve explicit analyst adjustments. Supply the currently observed revision; stale edits are refused.",

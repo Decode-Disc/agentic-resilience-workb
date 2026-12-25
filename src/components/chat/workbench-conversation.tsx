@@ -807,18 +807,20 @@ function ConversationMessage({
     );
 }
 
-/** What the agent said before a step, once it is no longer a live message. */
+/** Agent text shown within a turn's work rather than as a message; an acknowledgement is named as one. */
 export function ConversationWorkNote({
     text,
     agentName = WORKBENCH_AGENT_NAME,
+    acknowledgement,
 }: {
     text: string;
     agentName?: string;
+    acknowledgement?: boolean;
 }) {
     return (
         <div
             role="note"
-            aria-label={`${agentName} progress note`}
+            aria-label={`${agentName} ${acknowledgement ? "acknowledgement" : "previous answer"}`}
             data-slot="conversation-work-note">
             <TextMessagePartProvider text={text}>
                 <ConversationMarkdown smooth={false} />

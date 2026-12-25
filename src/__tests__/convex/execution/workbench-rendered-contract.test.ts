@@ -21,6 +21,8 @@ import {
     startWorkbenchTurn,
 } from "@/__tests__/setup/workbench";
 
+const packageId = getAgentDefinition("workbench_v1").skills?.packageId;
+
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -388,7 +390,7 @@ test("the native worker persists modern post-Start admission and adopts a source
             requests.push(body);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v16/workbench-framing/SKILL.md",
+                    path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
                 });
             if (requests.length === 2) {
                 const offered = body.tools.find(

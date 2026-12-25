@@ -1,5 +1,5 @@
 import type { Doc } from "@convex/_generated/dataModel";
-import type { QueryCtx } from "@convex/_generated/server";
+import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import { type Infer, v } from "convex/values";
 import { currentVersions, getAgentAuthority } from "./agentAuthorityCatalog";
 import {
@@ -27,6 +27,17 @@ export async function sessionForMission(
               )
               .unique()
         : null;
+}
+
+/** Removes the live preview of one reply whose text the analyst must no longer see as a reply. */
+export async function clearReplyPreview(
+    ctx: MutationCtx,
+    mission: Doc<"agentMissions">,
+    invocationId: Doc<"agentInvocations">["_id"],
+) {
+    const session = await sessionForMission(ctx, mission);
+    if (session?.publicPreview?.invocationId === invocationId)
+        await ctx.db.patch(session._id, { publicPreview: undefined });
 }
 
 export function tracksNativeSettlement(

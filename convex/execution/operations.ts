@@ -614,22 +614,31 @@ export async function persistOperationRequest(
             .unique();
     let previous = await requestByKey(logicalKey);
     // Earlier observations stay immutable: asking again issues a new request instead of reopening them.
-    while (
-        !outcome &&
-        operation?.retryUnavailable &&
-        previous?.status === "completed" &&
-        previous.outcome?.kind === "unavailable"
-    ) {
+    while (!outcome && previous?.status === "completed") {
+        const unavailable =
+            !!operation?.retryUnavailable &&
+            previous.outcome?.kind === "unavailable";
+        const refusedToAnotherCall =
+            operation?.effectKind === "atomic_effect" &&
+            operation.reevaluateRefusal &&
+            previous.outcome?.kind === "refused" &&
+            !previous.knownNotDispatched &&
+            !previous.adoptionRefusalCode &&
+            // Provider call identifiers repeat between invocations, so neither one names a call alone.
+            (previous.invocationId !== args.invocationId ||
+                previous.cause !== args.cause);
+        if (!unavailable && !refusedToAnotherCall) break;
         const retryKey = sha256Hex(
             stableStringify({ identity, retryOf: previous._id }),
         );
         const retry = await requestByKey(retryKey);
         if (
+            unavailable &&
             !retry &&
             previous._id !== args.retryOf &&
             !(
                 previous.expectedGeneration < expectedGeneration &&
-                (await operation.retryUnavailable(ctx, mission, previous))
+                (await operation?.retryUnavailable?.(ctx, mission, previous))
             )
         )
             break;

@@ -22,7 +22,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 30;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 33;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -130,6 +130,11 @@ export const adjustFramingInput = v.object({
     expectedRevision: v.number(),
     content: framingContentValidator,
     eventBasis: v.optional(framingEventBasisInput),
+    setAsideResults: v.optional(
+        v.array(
+            v.object({ references: v.array(v.string()), reason: v.string() }),
+        ),
+    ),
 });
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),

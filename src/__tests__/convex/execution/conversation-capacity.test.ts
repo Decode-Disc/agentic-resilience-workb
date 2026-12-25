@@ -188,7 +188,8 @@ test.each([
     true,
 ])("native reply preparation and adoption fit a transaction budget smaller than the analyst body (framing correction: %s)", async (framingCorrection) => {
     // Two maximum-size bodies transmitted in earlier turns push the wording past response-control review capacity, so it carries hashes only.
-    const wording = "w".repeat(42_500);
+    // The wording must exceed the adoption budget below and still fit the simulated context window beside the instructions and tools.
+    const wording = "w".repeat(42_000);
     const previousWordings = ["p", "q"].map((character) =>
         character.repeat(MAX_OPERATION_RESULT_BYTES),
     );

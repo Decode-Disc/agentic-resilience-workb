@@ -66,7 +66,7 @@ test("a failed step reads as retried only when the same step ran again on the sa
     ]);
 });
 
-test("a reply lists what the agent said and did in the order it happened", async () => {
+test("a reply lists the acknowledgement, then replaced replies and steps in the order they happened", async () => {
     const { workbenchTurn } = await import("@/lib/presentation/workbench");
     const turn = workbenchTurn({
         turn: activeTurn,
@@ -78,10 +78,16 @@ test("a reply lists what the agent said and did in the order it happened", async
         notes: [
             {
                 id: "opening" as never,
-                text: "I will read the filing.",
-                createdAt: 3,
+                text: "Request received.",
+                createdAt: 4,
+                acknowledgement: true,
             },
-            { id: "next" as never, text: "One gap remains.", createdAt: 5 },
+            {
+                id: "next" as never,
+                text: "A refused draft.",
+                createdAt: 5,
+                replacedFor: "response_contradiction",
+            },
         ],
         operationsLimited: false,
     });
@@ -91,6 +97,72 @@ test("a reply lists what the agent said and did in the order it happened", async
             entry.kind === "operation" ? entry.operation.id : entry.id,
         ),
     ).toEqual(["opening", "first", "next", "second"]);
+});
+
+test("a replaced reply carries analyst copy for its reason and never the recorded code", async () => {
+    const { workbenchTurn } = await import("@/lib/presentation/workbench");
+    const turn = workbenchTurn({
+        turn: activeTurn,
+        missionStatus: "waiting",
+        operations: [],
+        notes: [
+            {
+                id: "program" as never,
+                text: "First draft.",
+                createdAt: 1,
+                replacedFor: "framing_program_required",
+            },
+            {
+                id: "facts" as never,
+                text: "Second draft.",
+                createdAt: 2,
+                replacedFor: "response_contradiction",
+            },
+            {
+                id: "form" as never,
+                text: "Third draft.",
+                createdAt: 3,
+                replacedFor: "invalid_completion",
+            },
+            {
+                id: "opening" as never,
+                text: "Request received.",
+                createdAt: 4,
+                acknowledgement: true,
+            },
+        ],
+        operationsLimited: false,
+    });
+    // The acknowledgement leads the work although it was written after the others.
+    expect(turn.entries).toEqual([
+        {
+            kind: "note",
+            id: "opening",
+            text: "Request received.",
+            acknowledgement: true,
+        },
+        {
+            kind: "note",
+            id: "program",
+            text: "First draft.",
+            replacedReason:
+                "The previous answer came before the research program was saved.",
+        },
+        {
+            kind: "note",
+            id: "facts",
+            text: "Second draft.",
+            replacedReason:
+                "The previous answer did not match the current state of the dossier.",
+        },
+        {
+            kind: "note",
+            id: "form",
+            text: "Third draft.",
+            replacedReason:
+                "The previous answer could not be published as written.",
+        },
+    ]);
 });
 
 test("a full conversation journal explains preservation without inviting a futile new request", async () => {

@@ -5,15 +5,12 @@ import { expect, vi } from "vitest";
 import { nativeTextReply } from "./pi-native";
 import type { seedWorkbench } from "./workbench";
 
-/** Drive the installed native generation loop against an offline model through publication. */
-export async function verifyFramingPublication(
-    f: {
-        t: Awaited<ReturnType<typeof seedWorkbench>>["t"];
-        missionId: Id<"agentMissions">;
-        turnId: Id<"agentConversationTurns">;
-    },
-    expectedReads: number | null,
-) {
+/** Drive the installed native generation loop against an offline model: the reply publishes on its first generation. */
+export async function verifyFramingPublication(f: {
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"];
+    missionId: Id<"agentMissions">;
+    turnId: Id<"agentConversationTurns">;
+}) {
     let generations = 0;
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubGlobal("fetch", async () => {
@@ -39,15 +36,6 @@ export async function verifyFramingPublication(
     );
     const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
     expect(turn?.status).toEqual("published");
-    const corrections = invocations.flatMap((i) =>
-        i.correction ? [i.correction] : [],
-    );
-    expect(generations).toBe(expectedReads === null ? 1 : 2);
-    expect(corrections.map((c) => c.code)).toEqual(
-        expectedReads === null ? [] : ["framing_chronology_review_required"],
-    );
-    if (expectedReads !== null)
-        expect(JSON.stringify(corrections)).toContain(
-            expectedReads + " subsequent documentary reads",
-        );
+    expect(generations).toBe(1);
+    expect(invocations.filter((i) => i.correction)).toEqual([]);
 }

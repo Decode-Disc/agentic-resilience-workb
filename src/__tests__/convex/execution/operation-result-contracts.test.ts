@@ -706,7 +706,7 @@ test("pinned advice keeps untrusted titles in facts and shares the native render
         ...plain,
         advisories: [
             {
-                code: "unread_competing_search_results",
+                code: "newer_documents_not_cited",
                 factsJson: JSON.stringify({ title: text }),
             },
         ],

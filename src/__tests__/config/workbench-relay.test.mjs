@@ -588,6 +588,74 @@ test("a scenario respects Retry-After and admits at most one controlled recovery
     );
 });
 
+test("a concurrent first reply takes no gate or fault and its refusal costs the agent no recovery", async () => {
+    let status = 429;
+    await withRelay(
+        async () =>
+            status === 429
+                ? Response.json({ error: "busy" }, { status })
+                : new Response(
+                      'data: {"choices":[{"finish_reason":"stop"}],"usage":{"cost":0.000001}}\n\ndata: [DONE]\n\n',
+                      { headers: { "content-type": "text/event-stream" } },
+                  ),
+        async ({ root, request, ledger, address }) => {
+            const control = {
+                runId: "unpaid-fixture",
+                mode: "live",
+                scenario: "first-turn",
+                hold: true,
+                injectHttpRefusal: true,
+            };
+            writeFileSync(join(root, "control.json"), JSON.stringify(control));
+            const body = JSON.stringify({
+                model: "z-ai/glm-5.3-flash",
+                messages: [
+                    { role: "system", content: "Answer provisionally." },
+                ],
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.15, completion: 0.6 },
+                },
+                reasoning: { enabled: true, effort: "low", exclude: false },
+                max_tokens: 6144,
+            });
+            const firstReply = await fetch(
+                `http://127.0.0.1:${address.port}/chat/completions`,
+                {
+                    method: "POST",
+                    headers: {
+                        ...relayHeaders,
+                        "x-workbench-relay-dispatch": JSON.stringify({
+                            operation: "first_reply",
+                            runId: "unpaid-fixture",
+                            missionId: "mission-fixture",
+                            generation: 1,
+                            bodyHash: createHash("sha256")
+                                .update(body)
+                                .digest("hex"),
+                        }),
+                    },
+                    body,
+                    signal: AbortSignal.timeout(2000),
+                },
+            );
+            assert.equal(firstReply.status, 429);
+            await firstReply.text();
+            assert.deepEqual(
+                ledger().map(({ event, lane }) => [event, lane]),
+                [
+                    ["dispatch", "first_reply"],
+                    ["response", "first_reply"],
+                ],
+            );
+            status = 200;
+            const agent = await request("first-turn");
+            assert.equal(agent.status, 200);
+            await agent.text();
+        },
+    );
+});
+
 test("the cumulative twenty-request ceiling survives relay restart", async () => {
     let calls = 0;
     await withRelay(

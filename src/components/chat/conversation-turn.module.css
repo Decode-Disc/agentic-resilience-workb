@@ -66,6 +66,43 @@
 .rail [data-slot="conversation-activity"]::before {
     content: none;
 }
+.revised {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: calc(10px * var(--radius-scale));
+    font-size: 13px;
+    line-height: 20px;
+}
+.revisedHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+.revisedTitle {
+    font-weight: 600;
+}
+.revisedReason {
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+}
+.previous {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+/* Outranks the live treatment of notes: the previous answer stays muted. */
+.turn .revised .previous [data-slot="conversation-work-note"] {
+    padding: 0;
+    font-size: inherit;
+    line-height: inherit;
+    color: var(--muted-foreground);
+}
+.previous p + p {
+    margin-top: 10px;
+}
 .outcome {
     font-size: 13px;
     line-height: 20px;

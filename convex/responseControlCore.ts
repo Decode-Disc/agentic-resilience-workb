@@ -40,6 +40,7 @@ import {
 } from "@convex/execution/journal";
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
 import { verifyRetainedText } from "@convex/execution/retainedText";
+import { retainTurnNote } from "@convex/execution/turnNotes";
 import { validate } from "convex-helpers/validators";
 import { projectWorkbenchCompletionAdmission } from "./domain/workbenchCompletionAdmission";
 export async function activeResponseControl(
@@ -148,9 +149,7 @@ export async function recoverCorrectionDraft(
 }
 
 type TurnOperationFacts = {
-    chronology?: NonNullable<
-        Awaited<ReturnType<typeof readFramingChronology>>
-    >["summary"];
+    chronology?: Awaited<ReturnType<typeof readFramingChronology>>;
     requests: readonly Doc<"agentOperationRequests">[];
     framingReceipt: Awaited<ReturnType<typeof framingTurnReceipt>>;
 };
@@ -285,14 +284,7 @@ export async function readResponseFacts(
             : !run.fixedFramingRevisionId &&
                 framingWrite?.current &&
                 instructions
-              ? (
-                    await readFramingChronology(
-                        ctx,
-                        run,
-                        operations,
-                        instructions,
-                    )
-                )?.summary
+              ? await readFramingChronology(ctx, run, operations, instructions)
               : undefined;
     const factsJson = stableStringify(
         withContextListTotals({
@@ -446,6 +438,14 @@ export async function completeResponseControl(
             await ctx.db.patch(turn._id, { responseControl: state });
             return { kind: "completed" };
         }
+        const refused = await ctx.db.get(invocation._id);
+        if (refused)
+            await retainTurnNote(
+                ctx,
+                mission,
+                refused,
+                "response_contradiction",
+            );
         return { kind: "continue" };
     };
     if (conflict && !state.correction) return requestCorrection();

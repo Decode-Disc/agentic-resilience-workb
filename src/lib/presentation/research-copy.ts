@@ -415,6 +415,7 @@ const providerOperationLabels: Record<string, string> = {
     search: "Search",
     inspect_launch_manual_source: "Reference inspection",
     scrape_page: "Page reading",
+    first_reply: "First reply",
 };
 
 const providerErrorLabels: Record<string, string> = {

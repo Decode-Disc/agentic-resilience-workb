@@ -51,7 +51,15 @@ export function conversationOperations(
     }));
 }
 
-/** What the agent said and did, in the order it happened; a note precedes the steps it introduced. */
+function replacedReason(code: string) {
+    if (code === "framing_program_required")
+        return "The previous answer came before the research program was saved.";
+    if (code === "response_contradiction")
+        return "The previous answer did not match the current state of the dossier.";
+    return "The previous answer could not be published as written.";
+}
+
+/** The acknowledgement, then replaced replies and steps in the order they happened. */
 function workbenchTurnWork(
     work: Pick<Work, "operations" | "notes">,
     state: ConversationWorkItem["state"],
@@ -59,8 +67,17 @@ function workbenchTurnWork(
     const operations = conversationOperations(work.operations, state);
     return [
         ...work.notes.map((note) => ({
-            time: note.createdAt,
-            entry: { kind: "note" as const, id: note.id, text: note.text },
+            // Written beside the first steps, but it is what the analyst reads first.
+            time: note.acknowledgement ? 0 : note.createdAt,
+            entry: {
+                kind: "note" as const,
+                id: note.id,
+                text: note.text,
+                ...(note.replacedFor
+                    ? { replacedReason: replacedReason(note.replacedFor) }
+                    : {}),
+                ...(note.acknowledgement ? { acknowledgement: true } : {}),
+            },
         })),
         ...work.operations.flatMap(({ createdAt }, index) => {
             const operation = operations[index];

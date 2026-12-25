@@ -1,9 +1,9 @@
 import { readFramingChronology } from "@convex/domain/framingChronology";
 import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
-    nativeToolReply,
 } from "@/__tests__/setup/pi-native";
 
 const dnsLookup = vi.hoisted(() =>
@@ -19,21 +19,25 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     retainedTextParts,
     stageRetainedText,
 } from "@convex/execution/retainedText";
 import {
+    MAX_VALIDATION_FEEDBACK_ISSUES,
     PERSISTENCE_PAGE_SIZE,
     TEXT_FRAGMENT_CHARACTERS,
 } from "@convex/resourcePolicy";
 import { readResponseFacts } from "@convex/responseControlCore";
 import { readVerifiedQualificationText } from "@evaluations/qualification/sources";
+import type { FunctionArgs } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import savedEvidence from "@/__tests__/setup/fixtures/nvidia-citation-review.json";
 import {
     beginFixtureInvocation,
+    claimFixturePiLease,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
@@ -45,6 +49,10 @@ import {
 } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
+
+// Spans, for this fixture: review skipped, review out of capacity, review complete.
+const EVIDENCE_PADDING_ROWS = 40;
+const SWEPT_DOCUMENT_LIMITS = { from: 100, to: 210 };
 
 async function initialFraming(
     angle = "Can insurers bypass CCC during estimate review after the latest announcement?",
@@ -338,7 +346,7 @@ async function saveAmbiguousProgram(simulation: boolean) {
     return { f, message, id };
 }
 
-test("a documentary read after an unresolved save requires one private chronology correction before publication", async () => {
+test("a read after the save does not refuse the reply", async () => {
     const { f, message, id } = await saveAmbiguousProgram(true);
     // Replay an adopted reading whose wall clock precedes the write but whose journal sequence follows it.
     const addReading = (
@@ -403,44 +411,6 @@ test("a documentary read after an unresolved save requires one private chronolog
             });
         });
     await addReading(1);
-    const result = await complete(f, "first-chronology-review");
-    expect(result).toMatchObject({
-        kind: "blocked",
-        correction: { code: "framing_chronology_review_required" },
-    });
-    expect(result.correction).not.toHaveProperty("fingerprint");
-    const prior = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    expect(
-        prior.find(
-            (i) => i.correction?.code === "framing_chronology_review_required",
-        )?.correction,
-    ).toHaveProperty("fingerprint");
-    const refusals = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentExecutionEvents")
-            .withIndex("by_mission_and_sequence", (q) =>
-                q.eq("missionId", f.missionId),
-            )
-            .collect(),
-    );
-    expect(
-        refusals.filter((event) => event.kind === "invocation_refused").length,
-    ).toBeGreaterThan(0);
-    expect(
-        JSON.stringify(
-            refusals.filter((event) => event.kind === "invocation_refused"),
-        ),
-    ).not.toContain("fingerprint");
-    const nextInput = await f.t.query(internal.execution.context.build, {
-        missionId: f.missionId,
-        expectedGeneration: 1,
-    });
-    expect(JSON.stringify(nextInput)).not.toContain("fingerprint");
     await addReading(2, "acquire_document");
     await addReading(3, "read_in_context");
     const facts = await f.t.run(async (ctx) => {
@@ -454,12 +424,7 @@ test("a documentary read after an unresolved save requires one private chronolog
     expect(new TextEncoder().encode(facts.factsJson).length).toBeLessThan(
         32 * 1024,
     );
-
-    expect(await complete(f, "changed-chronology")).toMatchObject({
-        kind: "blocked",
-        correction: { code: "framing_chronology_review_required" },
-    });
-    expect(await complete(f, "second-chronology-review")).toMatchObject({
+    expect(await complete(f, "reply-after-reading")).toMatchObject({
         kind: "completed",
     });
     const audit = internal.execution.fixtures;
@@ -469,19 +434,6 @@ test("a documentary read after an unresolved save requires one private chronolog
             reservationKey: "qualification:native-workbench",
         }),
     );
-    const diagnostic = prior.find(
-        (row) => row.correction?.code === "framing_chronology_review_required",
-    );
-    assert(diagnostic);
-    const exportPage = await f.t.query(audit.inspectSourcesInvocations, {
-        ...scope,
-        invocationId: diagnostic._id,
-        paginationOpts: { cursor: null, numItems: 1 },
-    });
-    expect(JSON.stringify(exportPage)).toContain(
-        "framing_chronology_review_required",
-    );
-    expect(JSON.stringify(exportPage)).not.toContain("fingerprint");
     const published = (
         await f.t.query(audit.qualificationSnapshot, {
             ...scope,
@@ -586,7 +538,7 @@ test("a documentary read after an unresolved save requires one private chronolog
             messages: [{ messageId: message._id }],
         });
         return {
-            summary: result?.summary,
+            summary: result,
             raw: requests.reduce(
                 (sum, r) =>
                     sum +
@@ -608,7 +560,7 @@ test.each([
     "editable",
     "preserved",
     "fixed",
-])("an authorized documentary read after a steer respects %s framing authority", async (mode) => {
+])("an authorized documentary read after a steer leaves the reply publishable with %s framing", async (mode) => {
     const { f, id } = await saveAmbiguousProgram(false);
     const steerId = await f.client.mutation(
         api.execution.conversations.submit,
@@ -637,34 +589,37 @@ test.each([
         };
     });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.stubGlobal("fetch", async (target: RequestInfo | URL) => {
-        if (String(target).endsWith("/search"))
-            return Response.json({
-                results: [
-                    {
-                        id: "new-event",
-                        url: "https://example.org/event",
-                        title: "New event",
-                        publishedDate: "2026-11-17",
-                    },
-                ],
-            });
-        if (String(target).endsWith("/contents"))
-            return Response.json({
-                results: [
-                    {
-                        id: "new-event",
-                        url: "https://example.org/event",
-                        title: "New event",
-                        publishedDate: "2026-11-17",
-                        text: "New CCC release gives insurers control of claims estimate reviews. ".repeat(
-                            100,
-                        ),
-                    },
-                ],
-            });
-        throw new Error("Unexpected live transport");
-    });
+    vi.stubGlobal(
+        "fetch",
+        ignoringFirstReply(async (target: RequestInfo | URL) => {
+            if (String(target).endsWith("/search"))
+                return Response.json({
+                    results: [
+                        {
+                            id: "new-event",
+                            url: "https://example.org/event",
+                            title: "New event",
+                            publishedDate: "2026-11-17",
+                        },
+                    ],
+                });
+            if (String(target).endsWith("/contents"))
+                return Response.json({
+                    results: [
+                        {
+                            id: "new-event",
+                            url: "https://example.org/event",
+                            title: "New event",
+                            publishedDate: "2026-11-17",
+                            text: "New CCC release gives insurers control of claims estimate reviews. ".repeat(
+                                100,
+                            ),
+                        },
+                    ],
+                });
+            throw new Error("Unexpected live transport");
+        }),
+    );
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
             publicContextAllowance: { searches: 1, readings: 2 },
@@ -722,10 +677,30 @@ test.each([
                 fixedFramingRevisionId: run.currentFramingRevisionId,
             });
         });
-    await verifyFramingPublication(f, mode === "editable" ? 1 : null);
+    await verifyFramingPublication(f);
 }, 30000);
 
-async function setupChronologyDocuments(enableResponseControl = false) {
+type FramingInput = Extract<
+    FunctionArgs<typeof internal.execution.operations.enqueue>["input"],
+    { kind: "adjust_framing" }
+>;
+type SaveOptions = Partial<
+    Pick<FramingInput, "content" | "messageId" | "setAsideResults">
+>;
+
+type ChronologyFixtureDocument = {
+    id: string;
+    url: string;
+    title: string;
+    publishedDate?: string;
+    text: string;
+};
+
+async function setupChronologyDocuments({
+    enableResponseControl = false,
+    extraDocuments = [] as ChronologyFixtureDocument[],
+    searches = 1,
+} = {}) {
     const f = await initialFraming(
         "Check review control after the workflow announcement.",
         false,
@@ -740,7 +715,7 @@ async function setupChronologyDocuments(enableResponseControl = false) {
     assert(message);
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    const documents = [
+    const documents: ChronologyFixtureDocument[] = [
         {
             id: "older-release",
             url: "https://example.org/release",
@@ -757,62 +732,77 @@ async function setupChronologyDocuments(enableResponseControl = false) {
                 100,
             ),
         },
+        ...extraDocuments,
     ];
     let onOpenRouter: ((body: unknown, url: string) => Response) | undefined;
     vi.stubGlobal(
         "fetch",
-        async (target: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(target);
-            if (url.endsWith("/search"))
-                return Response.json({
-                    results: documents.map(
-                        ({ id, url: docUrl, title, publishedDate }) => ({
-                            id,
-                            url: docUrl,
-                            title,
-                            publishedDate,
-                        }),
-                    ),
-                });
-            if (url.endsWith("/contents")) {
-                const targetUrl = JSON.parse(String(init?.body)).urls[0];
-                const found = documents.find((doc) => doc.url === targetUrl);
-                assert(found, `Unexpected URL: ${targetUrl}`);
-                return Response.json({ results: [found] });
-            }
-            if (onOpenRouter)
-                return onOpenRouter(
-                    init?.body ? JSON.parse(String(init.body)) : undefined,
-                    url,
-                );
-            throw new Error(`Unexpected external boundary: ${url}`);
-        },
+        ignoringFirstReply(
+            async (target: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(target);
+                if (url.endsWith("/search"))
+                    return Response.json({
+                        results: documents.map(
+                            ({ id, url: docUrl, title, publishedDate }) => ({
+                                id,
+                                url: docUrl,
+                                title,
+                                publishedDate,
+                            }),
+                        ),
+                    });
+                if (url.endsWith("/contents")) {
+                    const targetUrl = JSON.parse(String(init?.body)).urls[0];
+                    const found = documents.find(
+                        (doc) => doc.url === targetUrl,
+                    );
+                    assert(found, `Unexpected URL: ${targetUrl}`);
+                    return Response.json({ results: [found] });
+                }
+                if (onOpenRouter)
+                    return onOpenRouter(
+                        init?.body ? JSON.parse(String(init.body)) : undefined,
+                        url,
+                    );
+                throw new Error(`Unexpected external boundary: ${url}`);
+            },
+        ),
     );
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
-            publicContextAllowance: { searches: 1, readings: 4 },
+            publicContextAllowance: { searches, readings: 4 },
         }),
     );
-    const searchId = await f.t.mutation(internal.execution.operations.enqueue, {
-        missionId: f.missionId,
-        expectedGeneration: 1,
-        cause: "chronology-search",
-        input: {
-            kind: "search_public_context",
-            messageId: message._id,
-            query: "workflow announcement and commentary",
-        },
-    });
-    const search = await dispatchFixtureOperation(f.t, {
-        requestId: searchId,
-        expectedGeneration: 1,
-    });
-    assert(search.kind === "success");
-    const searchResults: { url: string; reference: string }[] = JSON.parse(
-        search.valueJson,
-    ).searchResults;
-    const acquireAndOpen = async (url: string, label: string) => {
-        const candidate = searchResults.find((c) => c.url === url);
+    const searchPublicContext = async (
+        query = "workflow announcement and commentary",
+        messageId = message._id,
+    ) => {
+        const searchId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause: `search-${query}`,
+                input: { kind: "search_public_context", messageId, query },
+            },
+        );
+        const search = await dispatchFixtureOperation(f.t, {
+            requestId: searchId,
+            expectedGeneration: 1,
+        });
+        assert(search.kind === "success", JSON.stringify(search));
+        return JSON.parse(search.valueJson).searchResults as {
+            url: string;
+            reference: string;
+        }[];
+    };
+    const searchResults = await searchPublicContext();
+    const acquireAndOpen = async (
+        url: string,
+        label: string,
+        results = searchResults,
+    ) => {
+        const candidate = results.find((c) => c.url === url);
         assert(candidate);
         const acquireId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -876,44 +866,730 @@ async function setupChronologyDocuments(enableResponseControl = false) {
         assert(opened.kind === "success");
         return JSON.parse(opened.valueJson).reference as string;
     };
-    const savePublic = async (
+    const enqueueSave = (
         expectedRevision: number,
-        reference: string,
-        label: string,
-    ) => {
-        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+        options: SaveOptions &
+            Pick<FramingInput, "eventBasis"> & { cause?: string },
+    ) =>
+        f.t.mutation(internal.execution.operations.enqueue, {
             missionId: f.missionId,
             expectedGeneration: 1,
-            cause: `save-public-${expectedRevision}`,
+            cause: options.cause ?? `save-${expectedRevision}`,
             input: {
                 kind: "adjust_framing",
                 expectedRevision,
-                messageId: message._id,
-                content,
-                eventBasis: {
-                    kind: "public",
-                    label,
-                    references: [reference],
-                },
+                messageId: options.messageId ?? message._id,
+                content: options.content ?? content,
+                eventBasis: options.eventBasis,
+                ...(options.setAsideResults
+                    ? { setAsideResults: options.setAsideResults }
+                    : {}),
             },
         });
-        expect(
-            await dispatchFixtureOperation(f.t, {
-                requestId: id,
-                expectedGeneration: 1,
-            }),
-        ).toMatchObject({ kind: "success" });
-    };
+    const save = async (...args: Parameters<typeof enqueueSave>) =>
+        dispatchFixtureOperation(f.t, {
+            requestId: await enqueueSave(...args),
+            expectedGeneration: 1,
+        });
+    const savePublic = (
+        expectedRevision: number,
+        reference: string,
+        label: string,
+        options: SaveOptions & { cause?: string } = {},
+    ) =>
+        save(expectedRevision, {
+            ...options,
+            eventBasis: { kind: "public", label, references: [reference] },
+        });
     return {
         f,
+        message,
         searchResults,
+        searchPublicContext,
         acquireAndOpen,
+        enqueueSave,
+        save,
         savePublic,
         setOpenRouter(handler: (body: unknown, url: string) => Response) {
             onOpenRouter = handler;
         },
     };
 }
+
+function referenceOf(
+    searchResults: { url: string; reference: string }[],
+    name: string,
+) {
+    const found = searchResults.find(
+        (result) => result.url === `https://example.org/${name}`,
+    );
+    assert(found);
+    return found.reference;
+}
+
+function setAside(
+    searchResults: { url: string; reference: string }[],
+    ...names: string[]
+) {
+    return [
+        {
+            references: names.map((name) => referenceOf(searchResults, name)),
+            reason: "Pricing commentary does not change the workflow event.",
+        },
+    ];
+}
+
+async function currentRevision(f: Awaited<ReturnType<typeof initialFraming>>) {
+    return (await f.client.query(api.framing.get, { runId: f.runId }))
+        ?.revision;
+}
+
+const UNHANDLED = {
+    kind: "refused",
+    code: "framing_search_results_unhandled",
+};
+
+async function setupUnreadCommentary(
+    options?: Parameters<typeof setupChronologyDocuments>[0],
+) {
+    const setup = await setupChronologyDocuments(options);
+    const release = await setup.acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    return { ...setup, release };
+}
+
+test("a program is refused while a newer search result is neither read nor set aside", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    const outcome = await savePublic(1, release, "Workflow assistant update");
+    expect(outcome).toMatchObject(UNHANDLED);
+    assert("issues" in outcome);
+    const text = (outcome.issues ?? [])
+        .map((issue) => issue.expected)
+        .join("\n");
+    expect(text).toContain("1 search result");
+    expect(text).toContain(
+        `${referenceOf(searchResults, "commentary")}: published 2026-09-03, title "Financial monetization thesis"`,
+    );
+    expect(text).toContain("setAsideResults");
+    expect(text).toContain("Read it");
+    expect(await currentRevision(f)).toBe(1);
+});
+
+test("a set-aside result with a reason lets the program be saved", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            publicContextAllowance: { searches: 0, readings: 0 },
+        }),
+    );
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            setAsideResults: setAside(searchResults, "commentary"),
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("a blank reason does not set a result aside", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            setAsideResults: [
+                {
+                    references: [referenceOf(searchResults, "commentary")],
+                    reason: "  ",
+                },
+            ],
+        }),
+    ).toMatchObject(UNHANDLED);
+    expect(await currentRevision(f)).toBe(1);
+});
+
+test("one reason can set several results aside", async () => {
+    const { f, searchResults, save } = await setupChronologyDocuments({
+        extraDocuments: [
+            {
+                id: "undated-note",
+                url: "https://example.org/note",
+                title: "Undated note",
+                text: "Undated note. ".repeat(100),
+            },
+        ],
+    });
+    const angle = "Check review control after the workflow announcement.";
+    const unresolved = {
+        content: { ...content, scope: angle },
+        eventBasis: {
+            kind: "unresolved_event" as const,
+            activityExcerpt: angle,
+            eventPhrase: "workflow announcement",
+            candidates: [],
+        },
+    };
+    const refused = await save(1, unresolved);
+    expect(refused).toMatchObject(UNHANDLED);
+    expect(JSON.stringify(refused)).toContain("2 search results");
+    expect(JSON.stringify(refused)).not.toContain("Undated note");
+    expect(JSON.stringify(refused)).not.toContain(
+        referenceOf(searchResults, "note"),
+    );
+    expect(await currentRevision(f)).toBe(1);
+    expect(
+        await save(1, {
+            ...unresolved,
+            cause: "set-aside",
+            setAsideResults: setAside(searchResults, "release", "commentary"),
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+const undatedDocument = (id: string, title = `Undated ${id}`) => ({
+    id,
+    url: `https://example.org/${id}`,
+    title,
+    text: `${title}. `.repeat(100),
+});
+
+function savedReceipt(outcome: { kind: string; valueJson?: string }) {
+    assert(outcome.kind === "success" && outcome.valueJson);
+    return JSON.parse(outcome.valueJson);
+}
+
+async function savedSummaries(f: Awaited<ReturnType<typeof initialFraming>>) {
+    const work = await f.client.query(api.workbench.turnWork, {
+        runId: f.runId,
+        turnId: f.turnId,
+    });
+    return work.operations
+        .filter(({ title }) => title === "Adjust the research program")
+        .map(({ summary }) => summary);
+}
+
+test("unopened undated results never block a save and are listed by the application", async () => {
+    const { f, searchResults, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary({
+            extraDocuments: [
+                undatedDocument("note", `Undated note ${"x".repeat(200)}`),
+                undatedDocument("overview", "Financial monetization overview"),
+            ],
+        });
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    await acquireAndOpen("https://example.org/overview", "overview");
+    const title = `Undated note ${"x".repeat(80)}...`;
+
+    const outcome = await savePublic(1, release, "Workflow assistant update");
+
+    expect(outcome).toMatchObject({ kind: "success" });
+    expect(savedReceipt(outcome).undatedResultsNotOpened).toEqual({
+        total: 1,
+        results: [{ reference: referenceOf(searchResults, "note"), title }],
+        setAsideReferences: [],
+    });
+    expect(await savedSummaries(f)).toEqual([
+        `Research program updated. Not opened, publication date unknown: "${title}".`,
+    ]);
+});
+
+test("a newer unread result is still refused without naming the undated one, which is listed once saved", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary({
+            extraDocuments: [undatedDocument("note")],
+        });
+    const refused = await savePublic(1, release, "Workflow assistant update");
+    expect(refused).toMatchObject(UNHANDLED);
+    expect(JSON.stringify(refused)).toContain("1 search result");
+    expect(JSON.stringify(refused)).not.toContain("Undated note");
+
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            cause: "set-aside-both",
+            setAsideResults: [
+                ...setAside(searchResults, "commentary", "note"),
+                {
+                    references: [referenceOf(searchResults, "note")],
+                    reason: "Technical page without a date.",
+                },
+            ],
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect((await savedSummaries(f)).at(-1)).toBe(
+        'Research program updated. Results set aside: Pricing commentary does not change the workflow event. Not opened, publication date unknown: "Undated note".',
+    );
+});
+
+test("an undated page set aside by another of its references is listed once", async () => {
+    const { f, searchResults, searchPublicContext, release, savePublic } =
+        await setupUnreadCommentary({
+            searches: 2,
+            extraDocuments: [undatedDocument("note")],
+        });
+    await searchPublicContext("the same pages again");
+
+    await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: [
+            ...setAside(searchResults, "commentary"),
+            {
+                references: [referenceOf(searchResults, "note")],
+                reason: "Technical page without a date.",
+            },
+        ],
+    });
+
+    expect(await savedSummaries(f)).toEqual([
+        'Research program updated. Results set aside: Pricing commentary does not change the workflow event. Not opened, publication date unknown: "Undated note".',
+    ]);
+});
+
+test("a long undated list is cut and keeps its total", async () => {
+    const { f, release, searchResults, savePublic } =
+        await setupUnreadCommentary();
+    // One search returns few results: the retained row stands for several.
+    const added = await f.t.run(async (ctx) => {
+        const search = (
+            await ctx.db.query("agentOperationRequests").collect()
+        ).find((row) => row.input.kind === "search_public_context");
+        assert(search?.outcome?.kind === "success");
+        const value = JSON.parse(search.outcome.valueJson);
+        const { publishedDate, ...shape } = value.searchResults[0];
+        const notes = Array.from({ length: 18 }, (_, index) => {
+            const name = String(index).padStart(2, "0");
+            return {
+                ...shape,
+                url: `https://example.org/note-${name}`,
+                title: `Undated note-${name}`,
+                publishedAt: null,
+                reference: `note:${name}`,
+            };
+        });
+        value.searchResults.push(...notes);
+        await ctx.db.patch(search._id, {
+            outcome: { ...search.outcome, valueJson: JSON.stringify(value) },
+        });
+        return notes;
+    });
+
+    const outcome = await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: [
+            ...setAside(searchResults, "commentary"),
+            {
+                references: [added[17].reference],
+                reason: "Technical page without a date.",
+            },
+        ],
+    });
+
+    const listed = savedReceipt(outcome).undatedResultsNotOpened;
+    expect(listed.total).toBe(18);
+    expect(listed.results).toHaveLength(MAX_VALIDATION_FEEDBACK_ISSUES);
+    const [summary] = await savedSummaries(f);
+    expect(summary).not.toContain("Technical page");
+    expect(
+        summary?.endsWith(
+            '"Undated note-00", "Undated note-01", "Undated note-02" and 15 more.',
+        ),
+    ).toBe(true);
+});
+
+test("either reference of a page found twice sets it aside", async () => {
+    const { f, searchResults, searchPublicContext, release, savePublic } =
+        await setupUnreadCommentary({ searches: 2 });
+    const repeated = await searchPublicContext("the same pages again");
+    expect(referenceOf(repeated, "commentary")).not.toBe(
+        referenceOf(searchResults, "commentary"),
+    );
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            setAsideResults: setAside(searchResults, "commentary"),
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("a later save keeps the results set aside under the same instruction", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            setAsideResults: setAside(searchResults, "commentary"),
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(await savePublic(2, release, "Reconciled June event")).toMatchObject(
+        { kind: "success" },
+    );
+    expect(await currentRevision(f)).toBe(3);
+});
+
+async function steer(
+    f: Awaited<ReturnType<typeof initialFraming>>,
+    text: string,
+) {
+    return f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        turnId: f.turnId,
+        delivery: "steer",
+        requestKey: "new-instruction",
+        text,
+    });
+}
+
+/** A save that cites nothing, so every result its instruction found would be flagged. */
+function openEventSave(activity: string) {
+    return {
+        content: { ...content, scope: activity },
+        eventBasis: {
+            kind: "unresolved_event" as const,
+            activityExcerpt: activity,
+            eventPhrase: "workflow announcement",
+            candidates: [],
+        },
+    };
+}
+
+test("results found under an earlier instruction do not block a new one", async () => {
+    const { f, save } = await setupChronologyDocuments();
+    const activity = "Check claim routing after the workflow announcement.";
+    const messageId = await steer(f, activity);
+    expect(
+        await save(1, { ...openEventSave(activity), messageId }),
+    ).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("a result set aside under an earlier instruction is not carried to a new one", async () => {
+    const { f, searchResults, searchPublicContext, release, savePublic, save } =
+        await setupUnreadCommentary({ searches: 2 });
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            setAsideResults: setAside(searchResults, "commentary"),
+        }),
+    ).toMatchObject({ kind: "success" });
+    const activity = "Check claim routing after the workflow announcement.";
+    const messageId = await steer(f, activity);
+    await searchPublicContext("claim routing", messageId);
+    const outcome = await save(2, { ...openEventSave(activity), messageId });
+    expect(outcome).toMatchObject(UNHANDLED);
+    expect(JSON.stringify(outcome)).toContain("2 search results");
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("field repairs and unhandled results arrive in one refusal", async () => {
+    const { f, release, savePublic } = await setupUnreadCommentary();
+    const outcome = await savePublic(1, release, "Workflow assistant update", {
+        content: {
+            ...content,
+            questions: content.questions.map((question) => ({
+                ...question,
+                candidateIds: ["alpha"],
+            })),
+        },
+    });
+    expect(outcome).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        issues: expect.arrayContaining([
+            expect.objectContaining({
+                path: "content.questions[0].candidateIds",
+            }),
+            expect.objectContaining({ path: "setAsideResults" }),
+        ]),
+    });
+    expect(await currentRevision(f)).toBe(1);
+});
+
+test("evidence volume never makes a save fail, whatever document budget remains", async () => {
+    const { f, release, enqueueSave } = await setupUnreadCommentary();
+    const requestId = await enqueueSave(1, {
+        eventBasis: {
+            kind: "public",
+            label: "Workflow assistant update",
+            references: [release],
+        },
+    });
+    await f.t.run(async (ctx) => {
+        const search = (
+            await ctx.db.query("agentOperationRequests").collect()
+        ).find((row) => row.input.kind === "search_public_context");
+        assert(search);
+        const { _id, _creationTime, ...row } = search;
+        for (let index = 0; index < EVIDENCE_PADDING_ROWS; index++)
+            await ctx.db.insert("agentOperationRequests", {
+                ...row,
+                logicalKey: `padding-${index}`,
+            });
+    });
+    const args = {
+        requestId,
+        expectedGeneration: 1,
+        piLease: await claimFixturePiLease(f.t, f.missionId, 1),
+    };
+    const results = new Set<string>();
+    const rollback = new Error("rollback");
+    const { from, to } = SWEPT_DOCUMENT_LIMITS;
+    for (let documentsRead = from; documentsRead <= to; documentsRead++)
+        await expect(
+            f.t.run(async (ctx) => {
+                // The production path: claim, save and settlement share one transaction.
+                const outcome = await ctx.runMutation(
+                    internal.execution.operations.executeLocal,
+                    args,
+                    { transactionLimits: { documentsRead } },
+                );
+                const effect = (
+                    await ctx.db
+                        .query("agentExecutionEvents")
+                        .withIndex("by_mission_and_sequence", (q) =>
+                            q.eq("missionId", f.missionId),
+                        )
+                        .collect()
+                ).find(
+                    (event) =>
+                        event.kind === "operation_effect_applied" &&
+                        event.requestId === requestId,
+                );
+                results.add(
+                    outcome.kind === "success"
+                        ? `saved:${effect?.protectedDiagnostic?.phase ?? "unreviewed"}`
+                        : "code" in outcome
+                          ? outcome.code
+                          : outcome.kind,
+                );
+                throw rollback;
+            }),
+        ).rejects.toBe(rollback);
+    expect([...results].sort()).toEqual([
+        "framing_search_results_unhandled",
+        "saved:effect_callback",
+        "saved:unreviewed",
+    ]);
+}, 60000);
+
+async function requestCount(f: Awaited<ReturnType<typeof initialFraming>>) {
+    return (
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+                .collect(),
+        )
+    ).length;
+}
+
+async function saveRequests(f: Awaited<ReturnType<typeof initialFraming>>) {
+    return (
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_input_kind", (q) =>
+                    q
+                        .eq("missionId", f.missionId)
+                        .eq("input.kind", "adjust_framing"),
+                )
+                .collect(),
+        )
+    ).map(({ _id, cause, effect }) => ({ _id, cause, applied: !!effect }));
+}
+
+test("the same program is saved once the missing result has been read, and replays keep their outcome", async () => {
+    const { f, release, acquireAndOpen, enqueueSave, savePublic } =
+        await setupUnreadCommentary();
+    const enqueue = (cause: string) =>
+        enqueueSave(1, {
+            cause,
+            eventBasis: {
+                kind: "public",
+                label: "Workflow update",
+                references: [release],
+            },
+        });
+    const dispatch = async (cause: string) => {
+        const requestId = await enqueue(cause);
+        return {
+            requestId,
+            outcome: await dispatchFixtureOperation(f.t, {
+                requestId,
+                expectedGeneration: 1,
+            }),
+        };
+    };
+    const first = await dispatch("first");
+    expect(first.outcome).toMatchObject(UNHANDLED);
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+
+    const rows = await requestCount(f);
+    const replayedFirst = await dispatch("first");
+    expect(replayedFirst.requestId).toBe(first.requestId);
+    expect(replayedFirst.outcome).toMatchObject(UNHANDLED);
+    expect(await requestCount(f)).toBe(rows);
+
+    const second = await dispatch("second");
+    expect(second.outcome).toMatchObject({ kind: "success" });
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(await currentRevision(f)).toBe(2);
+
+    // The saved revision has moved on, so admission refuses the replay before any effect.
+    expect(
+        await savePublic(1, release, "Workflow update", { cause: "second" }),
+    ).toMatchObject({ code: "framing_version_conflict" });
+    expect(await currentRevision(f)).toBe(2);
+    expect((await saveRequests(f)).filter((row) => row.applied)).toEqual([
+        { _id: second.requestId, cause: "second", applied: true },
+    ]);
+});
+
+test("a third call is evaluated after two refusals, and a replayed second call keeps its own row", async () => {
+    const { f, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary();
+    const save = (cause: string) =>
+        savePublic(1, release, "Workflow update", { cause });
+    expect(await save("first")).toMatchObject(UNHANDLED);
+    expect(await save("second")).toMatchObject(UNHANDLED);
+    const refused = await saveRequests(f);
+    expect(refused.map((row) => row.cause)).toEqual(["first", "second"]);
+    expect(await save("second")).toMatchObject(UNHANDLED);
+    expect(await saveRequests(f)).toEqual(refused);
+
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect(await save("third")).toMatchObject({ kind: "success" });
+    expect(await currentRevision(f)).toBe(2);
+});
+
+test("a repeated provider call id in a later invocation is evaluated again, and the identical refusals still stop", async () => {
+    const { f, release, acquireAndOpen } = await setupUnreadCommentary();
+    const saveInNewInvocation = async (taskKey: string) => {
+        // Only a simulated mission runs the repetition stop.
+        await f.t.run((ctx) =>
+            ctx.db.patch(f.missionId, { provenance: "simulation" }),
+        );
+        const begun = await beginFixtureInvocation(f.t, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            taskKey,
+            provenance: "simulation",
+            nativeInput: await workbenchAdmissionInput(f.t, f.missionId),
+        });
+        assert(begun.kind === "ready");
+        const finished = await f.t.mutation(
+            internal.execution.invocations.finish,
+            {
+                invocationId: begun.invocationId,
+                expectedGeneration: 1,
+                response: {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: "save",
+                            name: "adjust_framing",
+                            inputJson: JSON.stringify({
+                                content,
+                                eventBasis: {
+                                    kind: "public",
+                                    label: "Workflow update",
+                                    references: [release],
+                                },
+                            }),
+                        },
+                    ],
+                },
+            },
+        );
+        const [requestId] = finished.requestIds;
+        assert(requestId, JSON.stringify(finished));
+        const outcome = await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 1,
+        });
+        await f.t.mutation(internal.execution.invocationLifecycle.settle, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 1,
+        });
+        return { requestId, outcome };
+    };
+    const repeated = () =>
+        f.t.query(internal.execution.piControlReads.simulationRepetition, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+        });
+    const first = await saveInNewInvocation("first");
+    expect(first.outcome).toMatchObject(UNHANDLED);
+    expect(await repeated()).toBe(false);
+    const second = await saveInNewInvocation("second");
+    expect(second.outcome).toMatchObject(UNHANDLED);
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(await repeated()).toBe(true);
+
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect((await saveInNewInvocation("third")).outcome).toMatchObject({
+        kind: "success",
+    });
+});
+
+test("a newer document read but not cited is reported with the save", async () => {
+    const { f, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary();
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    const first = await savePublic(1, release, "Workflow assistant update");
+    expect(first).toMatchObject({
+        kind: "success",
+        advisories: [{ code: "newer_documents_not_cited" }],
+    });
+    assert(first.kind === "success" && "advisories" in first);
+    expect(JSON.parse(first.advisories?.[0]?.factsJson ?? "")).toMatchObject({
+        total: 1,
+        documents: [{ url: "https://example.org/commentary" }],
+    });
+    const later = await savePublic(2, release, "Reconciled June event");
+    expect(later).toMatchObject({ kind: "success" });
+    expect(later).not.toHaveProperty("advisories");
+    expect(await currentRevision(f)).toBe(3);
+});
+
+async function chronologySummary(
+    f: Awaited<ReturnType<typeof initialFraming>>,
+    messageId: Id<"agentMessageDeliveries">,
+) {
+    return f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const requests = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect();
+        return readFramingChronology(ctx, run, requests, {
+            instructionVersion: 1,
+            messages: [{ messageId }],
+        });
+    });
+}
+
+test("the chronology summary counts readings after the save and names newer uncited documents", async () => {
+    const { f, message, searchResults, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary();
+    await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: setAside(searchResults, "commentary"),
+    });
+    expect(await chronologySummary(f, message._id)).toEqual({
+        postSaveReads: 0,
+        citedDates: ["2026-06-18 (day)"],
+        observedDates: ["2026-06-18 (day)"],
+        competingSearchResults: 1,
+    });
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    expect(await chronologySummary(f, message._id)).toEqual({
+        postSaveReads: 2,
+        citedDates: ["2026-06-18 (day)"],
+        observedDates: ["2026-06-18 (day)", "2026-09-03 (day)"],
+        competingSearchResults: 0,
+        newerObservedDocuments: [
+            { date: "2026-09-03", title: "Financial monetization thesis" },
+        ],
+    });
+});
 
 test("pre-save read of a newer uncited document does not refuse publication", async () => {
     const { f, acquireAndOpen, savePublic } = await setupChronologyDocuments();
@@ -922,8 +1598,14 @@ test("pre-save read of a newer uncited document does not refuse publication", as
         "release",
     );
     await acquireAndOpen("https://example.org/commentary", "commentary");
-    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
-    await verifyFramingPublication(f, null);
+    expect(
+        await savePublic(
+            1,
+            releaseRef,
+            "Workflow assistant update (June 2026)",
+        ),
+    ).toMatchObject({ kind: "success" });
+    await verifyFramingPublication(f);
 }, 30000);
 
 test("rereading an already-read document post-save and re-saving adjust_framing does not loop", async () => {
@@ -933,154 +1615,35 @@ test("rereading an already-read document post-save and re-saving adjust_framing 
         "release",
     );
     await acquireAndOpen("https://example.org/commentary", "commentary");
-    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    expect(
+        await savePublic(
+            1,
+            releaseRef,
+            "Workflow assistant update (June 2026)",
+        ),
+    ).toMatchObject({ kind: "success" });
     await acquireAndOpen("https://example.org/commentary", "reread-commentary");
-    await savePublic(2, releaseRef, "Reconciled June event only");
-    await verifyFramingPublication(f, null);
-}, 30000);
-
-test("an unread newer search result refuses once on framing, and reading it post-save publishes without citing it", async () => {
-    const { f, searchResults, acquireAndOpen, savePublic, setOpenRouter } =
-        await setupChronologyDocuments();
-    const releaseRef = await acquireAndOpen(
-        "https://example.org/release",
-        "release",
-    );
-    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
-    const commentarySearchResult = searchResults.find(
-        (c) => c.url === "https://example.org/commentary",
-    );
-    assert(commentarySearchResult);
-    let generation = 0;
-    setOpenRouter((body) => {
-        generation++;
-        if (generation === 1)
-            return nativeTextReply("Saved June workflow program.");
-        if (generation === 2) {
-            expect(JSON.stringify(body)).not.toContain("fingerprint");
-            return nativeToolReply("acquire_document", {
-                reference: commentarySearchResult.reference,
-            });
-        }
-        if (generation === 3)
-            return nativeTextReply(
-                "Confirmed commentary is financial context; June event still applies.",
-            );
-        throw new Error("Unexpected fourth generation");
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
-        500,
-    );
-    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
-    expect(turn?.status).toBe("published");
-    expect(generation).toBe(3);
-    const invocations = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    const corrections = invocations.flatMap((i) =>
-        i.correction ? [i.correction] : [],
-    );
-    expect(corrections).toHaveLength(1);
-    expect(corrections[0]).toMatchObject({
-        code: "framing_chronology_review_required",
-        issues: [{ path: "framing" }],
-    });
-}, 30000);
-
-test("framing chronology correction surfaces newer observed documents by default without invoking semantic control", async () => {
-    const { f, acquireAndOpen, savePublic, setOpenRouter } =
-        await setupChronologyDocuments();
-    const releaseRef = await acquireAndOpen(
-        "https://example.org/release",
-        "release",
-    );
-    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
-    await acquireAndOpen("https://example.org/commentary", "commentary-post");
-    let generation = 0;
-    const decisionsCalls: unknown[] = [];
-    setOpenRouter((body, url) => {
-        if (url.includes("/decisions")) {
-            decisionsCalls.push(body);
-            throw new Error(
-                "Semantic controller must not run while disabled by default",
-            );
-        }
-        generation++;
-        if (generation === 1)
-            return nativeTextReply(
-                "The June 18 update is the newest dated announcement.",
-            );
-        if (generation === 2)
-            return nativeTextReply(
-                "Reconciled the September 3 financial commentary as context; June 18 update remains the workflow anchor.",
-            );
-        throw new Error(`Unexpected generation ${generation}`);
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
-        500,
-    );
-    expect(decisionsCalls).toHaveLength(0);
-    expect(generation).toBe(2);
-    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
-    expect(turn?.status).toBe("published");
-    expect(turn?.responseControl?.summary).toEqual({ status: "not_checked" });
-    const invocations = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect(),
-    );
-    const correction = invocations.find(
-        (i) => i.correction?.code === "framing_chronology_review_required",
-    )?.correction;
-    assert(correction);
-    expect(correction.issues[0]?.expected).toContain("2026-09-03");
-    expect(correction.issues[0]?.expected).toContain(
-        "Financial monetization thesis",
-    );
-    expect(correction.issues[0]?.expected).toContain("2026-06-18");
-    const summary = await f.t.run(async (ctx) => {
-        const run = await ctx.db.get(f.runId);
-        const message = await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_turn", (q) => q.eq("turnId", f.turnId))
-            .first();
-        assert(run && message);
-        const requests = await ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
-            .collect();
-        return (
-            await readFramingChronology(ctx, run, requests, {
-                instructionVersion: 1,
-                messages: [{ messageId: message._id }],
-            })
-        )?.summary;
-    });
-    expect(summary).toMatchObject({
-        newerObservedDocuments: [
-            {
-                date: expect.stringContaining("2026-09-03"),
-                title: "Financial monetization thesis",
-            },
-        ],
-    });
+    expect(
+        await savePublic(2, releaseRef, "Reconciled June event only"),
+    ).toMatchObject({ kind: "success" });
+    await verifyFramingPublication(f);
 }, 30000);
 
 test("enabled semantic response control receives newerObservedDocuments and guides one corrective pass on a recency contradiction", async () => {
     const { f, acquireAndOpen, savePublic, setOpenRouter } =
-        await setupChronologyDocuments(true);
+        await setupChronologyDocuments({ enableResponseControl: true });
     const releaseRef = await acquireAndOpen(
         "https://example.org/release",
         "release",
     );
     await acquireAndOpen("https://example.org/commentary", "commentary-pre");
-    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    expect(
+        await savePublic(
+            1,
+            releaseRef,
+            "Workflow assistant update (June 2026)",
+        ),
+    ).toMatchObject({ kind: "success" });
     const chatBodies: Array<Record<string, unknown>> = [];
     const decisionBodies: Array<Record<string, unknown>> = [];
     setOpenRouter((body, url) => {
@@ -1178,6 +1741,15 @@ test("enabled semantic response control receives newerObservedDocuments and guid
         status: "checked",
         support: 0.97,
     });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("agentTurnNotes").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            turnId: f.turnId,
+            text: "The June 18 update is the newest dated issuer announcement observed.",
+            replacedFor: "response_contradiction",
+        }),
+    ]);
 }, 30000);
 
 test("configurable campaign policy allows response controller on live workbench campaigns and rejects deterministic mode", async () => {
@@ -1258,3 +1830,62 @@ test("configurable campaign policy allows response controller on live workbench 
         }).success,
     ).toBe(false);
 });
+
+test("the saved step shows why results were set aside, and a refused save says what is checked", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary();
+    const references = [referenceOf(searchResults, "commentary")];
+    const save = (
+        revision: number,
+        cause: string,
+        setAsideResults?: SaveOptions["setAsideResults"],
+    ) =>
+        savePublic(revision, release, `Event ${cause}`, {
+            cause,
+            setAsideResults,
+        });
+    const savedSteps = async () => {
+        const work = await f.client.query(api.workbench.turnWork, {
+            runId: f.runId,
+            turnId: f.turnId,
+        });
+        return work.operations.filter(
+            ({ title }) => title === "Adjust the research program",
+        );
+    };
+
+    expect(await save(1, "unhandled")).toMatchObject(UNHANDLED);
+    await save(1, "set-aside", [
+        { references, reason: "  They repeat the June announcement " },
+        { references, reason: "They repeat the June announcement" },
+        { references, reason: "   " },
+        { references: [], reason: "Covers no result" },
+        { references: ["unknown:9"], reason: "Pricing pages only" },
+    ]);
+    await save(2, "nothing-to-show", [
+        { references, reason: " " },
+        { references: [], reason: "Covers no result" },
+    ]);
+    await save(3, "punctuated", [{ references, reason: "Already covered." }]);
+    await save(4, "oversized", [{ references, reason: "é".repeat(10_000) }]);
+
+    const steps = await savedSteps();
+    const [refused, saved, unchanged, punctuated, oversized] = steps.map(
+        ({ summary }) => summary,
+    );
+    expect(refused).toBe(
+        "Some search results still need checking. The program is saved once each one is read or set aside.",
+    );
+    expect(saved).toBe(
+        "Research program updated. Results set aside: They repeat the June announcement; Pricing pages only.",
+    );
+    expect(unchanged).toBe("Research program updated.");
+    expect(punctuated).toBe(
+        "Research program updated. Results set aside: Already covered.",
+    );
+    expect(oversized?.endsWith("é…")).toBe(true);
+    expect(new TextEncoder().encode(oversized).length).toBeLessThan(9_000);
+    expect(JSON.stringify(steps.map(({ summary }) => summary))).not.toMatch(
+        /framing_search_results_unhandled|setAsideResults|unknown:9/,
+    );
+}, 30000);

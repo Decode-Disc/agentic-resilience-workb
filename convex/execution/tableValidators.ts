@@ -287,12 +287,15 @@ export const executionTables = {
         createdAt: v.number(),
         completedAt: v.optional(v.number()),
     }).index("by_run", ["runId"]),
-    /** What the agent told the analyst before running operations, kept beside those steps. */
+    /** Text shown inside a turn: the acknowledgement of a dossier's opening message (`acknowledgement`), or a reply that code refused (`replacedFor`). */
     agentTurnNotes: defineTable({
         runId: v.id("researchRuns"),
         turnId: v.id("agentConversationTurns"),
-        invocationId: v.id("agentInvocations"),
+        /** Absent for the acknowledgement, which no agent invocation wrote. */
+        invocationId: v.optional(v.id("agentInvocations")),
         text: v.string(),
+        replacedFor: v.optional(v.string()),
+        acknowledgement: v.optional(v.literal(true)),
         createdAt: v.number(),
     })
         .index("by_turn", ["turnId"])
@@ -472,10 +475,6 @@ export const executionTables = {
         completedAt: v.optional(v.number()),
     })
         .index("by_mission", ["missionId"])
-        .index("by_mission_and_correction", [
-            "missionId",
-            "correction.fingerprint",
-        ])
         .index("by_mission_and_status", ["missionId", "status"])
         .index("by_run_and_task_key", ["runId", "taskKey"]),
     agentOperationRequests: defineTable({

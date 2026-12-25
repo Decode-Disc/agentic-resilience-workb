@@ -3,7 +3,6 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
-import { sha256Hex } from "@convex/domain/sourcePassages";
 import { isTransientProviderHttpStatus } from "@convex/domain/sourcePreparationAuthority";
 import {
     type AgentDefinition,
@@ -18,6 +17,7 @@ import {
 import type { AgentGenerationBackend } from "@convex/execution/executionProtocol";
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
+import { relayedFetch } from "@convex/integrations/qualificationRelayFetch";
 import { resolveGenerationAuthority } from "@convex/resourcePolicy";
 import {
     type AssistantMessage,
@@ -115,54 +115,6 @@ function simulatedReply(
                           : JSON.stringify(response),
                 ),
             );
-}
-
-/** Sends provider requests through the qualification relay when this mission is bound to one. */
-function relayedFetch({
-    ctx,
-    args,
-    invocationId,
-    onNotDispatched,
-}: {
-    ctx: ActionCtx;
-    args: MissionScope;
-    invocationId: Id<"agentInvocations">;
-    onNotDispatched: (correlation: string) => Promise<void>;
-}): typeof fetch {
-    return async (input, init) => {
-        const relay = await ctx.runQuery(
-            internal.execution.fixtures.workbenchRelay,
-            args,
-        );
-        if (!relay) return fetch(input, init);
-        const request = new Request(input, init);
-        if (request.url !== "https://openrouter.ai/api/v1/chat/completions")
-            throw executionError("evaluation_dossier_not_authorized");
-        request.headers.delete("authorization");
-        request.headers.set("x-workbench-fixture", relay.fixtureKey);
-        const body = await request.text();
-        const correlation = JSON.stringify({
-            invocationId,
-            generation: args.expectedGeneration,
-            bodyHash: sha256Hex(body),
-        });
-        request.headers.set("x-workbench-relay-dispatch", correlation);
-        const response = await fetch(`${relay.origin}/chat/completions`, {
-            method: request.method,
-            headers: Object.fromEntries(request.headers),
-            body,
-            signal: request.signal,
-            redirect: "error",
-        });
-        if (
-            response.status === 400 &&
-            response.headers.get("x-workbench-relay-not-dispatched") ===
-                correlation
-        ) {
-            await onNotDispatched(correlation);
-        }
-        return response;
-    };
 }
 
 /** Names why a provider stream ended without a confirmed result. */
@@ -485,7 +437,9 @@ export function createPiGeneration({
                         fetch: relayedFetch({
                             ctx,
                             args,
-                            invocationId: invocationArgs.invocationId,
+                            dispatch: {
+                                invocationId: invocationArgs.invocationId,
+                            },
                             onNotDispatched: async (correlation) => {
                                 await lifecycle.observeProvider?.({
                                     diagnostic: protectedDiagnostic(

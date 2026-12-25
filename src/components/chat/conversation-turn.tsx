@@ -32,8 +32,14 @@ import {
 
 export type ConversationTurnEntry =
     | { kind: "message"; id: string; phase: "commentary" | "answer" }
-    /** What the agent said before a step, retained outside the message history. */
-    | { kind: "note"; id: string; text: string }
+    /** The acknowledgement, or a replaced reply; retained outside the message history. */
+    | {
+          kind: "note";
+          id: string;
+          text: string;
+          replacedReason?: string;
+          acknowledgement?: boolean;
+      }
     | { kind: "operation"; operation: ConversationWorkItem };
 export type ConversationTurnSnapshot = {
     id: string;
@@ -60,6 +66,75 @@ function stepsTitle([first, ...rest]: readonly ConversationWorkItem[]) {
     return rest.every((step) => step.title === first.title)
         ? `${first.title} · ${rest.length + 1} times`
         : `${first.title} and ${rest.length} more`;
+}
+
+type ReplacedNote = Extract<ConversationTurnEntry, { kind: "note" }> & {
+    replacedReason: string;
+};
+
+/** The reply shown on the revised-answer card, and the work without it. A reply that stopped before a new answer keeps it as an ordinary note. */
+export function splitReplacedNote(
+    entries: readonly ConversationTurnEntry[],
+    state: ConversationWorkItem["state"],
+) {
+    const replaced =
+        state === "interrupted" || state === "blocked"
+            ? undefined
+            : [...entries]
+                  .reverse()
+                  .find(
+                      (entry): entry is ReplacedNote =>
+                          entry.kind === "note" && !!entry.replacedReason,
+                  );
+    return {
+        replaced,
+        rest: replaced
+            ? entries.filter((entry) => entry !== replaced)
+            : entries,
+    };
+}
+
+/** Says why a reply the analyst watched was rewritten; the earlier one stays closed until asked for. */
+function RevisedAnswer({
+    note,
+    revising,
+    agentName,
+}: {
+    note: ReplacedNote;
+    revising: boolean;
+    agentName?: string;
+}) {
+    return (
+        <Collapsible
+            className={styles.revised}
+            data-slot="conversation-revised-answer">
+            <div className={styles.revisedHead}>
+                <p className={styles.revisedTitle}>
+                    {revising ? "Revising the answer" : "Revised answer"}
+                </p>
+                <CollapsibleTrigger
+                    render={
+                        <Button
+                            variant="unstyled"
+                            size="unstyled"
+                            className={styles.fold}
+                        />
+                    }>
+                    <span>Previous answer</span>
+                    <Icon iconNode={ArrowRight01Icon} size={12} />
+                </CollapsibleTrigger>
+            </div>
+            <p className={styles.revisedReason}>{note.replacedReason}</p>
+            <CollapsibleContent>
+                <div className={styles.previous}>
+                    <ConversationWorkNote
+                        text={note.text}
+                        agentName={agentName}
+                    />
+                </div>
+            </CollapsibleContent>
+        </Collapsible>
+    );
 }
 
 /** A muted line that opens work already done. */
@@ -111,7 +186,7 @@ function FoldedWork({
     );
 }
 
-/** Notes and steps in the order they happened, for a turn whose work is over. */
+/** Notes and steps in their entry order, for a turn whose work is over. */
 export function ConversationTurnWork({
     entries,
     agentName,
@@ -136,6 +211,7 @@ export function ConversationTurnWork({
                         key={entry.id}
                         text={entry.text}
                         agentName={agentName}
+                        acknowledgement={entry.acknowledgement}
                     />
                 ) : (
                     <Fragment key={entry.id}>
@@ -147,7 +223,7 @@ export function ConversationTurnWork({
     );
 }
 
-/** Work still under way: what the agent says stays in place, and each finished run of steps folds into one line. */
+/** Work still under way: notes stay in place, and each finished run of steps folds into one line. */
 function LiveWork({
     entries,
     agentName,
@@ -196,6 +272,7 @@ function LiveWork({
                 key={block.id}
                 text={block.text}
                 agentName={agentName}
+                acknowledgement={block.acknowledgement}
             />
         ) : (
             <Fragment key={block.id}>
@@ -279,7 +356,8 @@ export function ConversationTurn({
         turn.state === "waiting" ||
         turn.state === "paused";
     const liveWorkHasFocus = useRef(false);
-    const work = turn.entries.filter(
+    const { replaced, rest } = splitReplacedNote(turn.entries, turn.state);
+    const work = rest.filter(
         (e) => e.kind !== "message" || e.phase !== "answer",
     );
     const answers = turn.entries.flatMap((e) =>
@@ -336,6 +414,14 @@ export function ConversationTurn({
                         </>
                     )}
                 </FoldedWork>
+            )}
+            {replaced && (
+                <RevisedAnswer
+                    key={replaced.id}
+                    note={replaced}
+                    revising={live}
+                    agentName={agent?.name}
+                />
             )}
             {answers.map((entry) => (
                 <Fragment key={entry.id}>{renderMessage(entry.id)}</Fragment>

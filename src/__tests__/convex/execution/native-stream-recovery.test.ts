@@ -1,8 +1,17 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { program } from "@/__tests__/setup/native-state-observations";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import {
+    agentProviderCalls,
+    ignoringFirstReply,
+    nativePiFixtureRoute,
+    nativeTextReply,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
+import {
+    readConversationPageWithBodies,
+    readWorkbenchPageWithBodies,
+} from "@/__tests__/setup/retained-messages";
 import {
     saveUsableFramingProgram,
     seedWorkbench,
@@ -86,81 +95,83 @@ test("a new analyst message preserves saved effects after an incomplete native S
     vi.stubEnv("OPENROUTER_API_KEY", "unpaid-diagnostic-fixture");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            if (init?.method === "GET")
-                return Response.json({
-                    data: {
-                        id: "partial-generation-id",
-                        total_cost: 0.0002137,
-                    },
-                });
-            count++;
-            if (count === 1)
-                return response({
-                    content: {
-                        scope: "Saved insurer switching scope",
-                        questions: [
-                            {
-                                id: "q1",
-                                text: "What constrains an insurer switching claims platforms?",
-                                shortLabel: "Switching",
-                                rationale: "A hypothesis to investigate.",
-                            },
-                        ],
-                    },
-                });
-            if (count === 2) {
-                let emitted = false;
-                return new Response(
-                    new ReadableStream({
-                        pull(controller) {
-                            if (emitted) {
-                                controller.error(
-                                    new DOMException(
-                                        "Simulated incomplete provider stream",
-                                        "AbortError",
-                                    ),
-                                );
-                                return;
-                            }
-                            emitted = true;
-                            controller.enqueue(
-                                encode({
-                                    id: "partial-generation-id",
-                                    choices: [
-                                        {
-                                            index: 0,
-                                            delta: {
-                                                role: "assistant",
-                                                content:
-                                                    "Partial unconfirmed answer",
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                if (init?.method === "GET")
+                    return Response.json({
+                        data: {
+                            id: "partial-generation-id",
+                            total_cost: 0.0002137,
+                        },
+                    });
+                count++;
+                if (count === 1)
+                    return response({
+                        content: {
+                            scope: "Saved insurer switching scope",
+                            questions: [
+                                {
+                                    id: "q1",
+                                    text: "What constrains an insurer switching claims platforms?",
+                                    shortLabel: "Switching",
+                                    rationale: "A hypothesis to investigate.",
+                                },
+                            ],
+                        },
+                    });
+                if (count === 2) {
+                    let emitted = false;
+                    return new Response(
+                        new ReadableStream({
+                            pull(controller) {
+                                if (emitted) {
+                                    controller.error(
+                                        new DOMException(
+                                            "Simulated incomplete provider stream",
+                                            "AbortError",
+                                        ),
+                                    );
+                                    return;
+                                }
+                                emitted = true;
+                                controller.enqueue(
+                                    encode({
+                                        id: "partial-generation-id",
+                                        choices: [
+                                            {
+                                                index: 0,
+                                                delta: {
+                                                    role: "assistant",
+                                                    content:
+                                                        "Partial unconfirmed answer",
+                                                },
+                                                finish_reason: null,
                                             },
-                                            finish_reason: null,
-                                        },
-                                    ],
-                                }),
-                            );
+                                        ],
+                                    }),
+                                );
+                            },
+                        }),
+                        {
+                            headers: {
+                                "content-type": "text/event-stream",
+                                "x-request-id": "incomplete-stream-request",
+                                "x-generation-id": "partial-generation-id",
+                            },
                         },
-                    }),
-                    {
-                        headers: {
-                            "content-type": "text/event-stream",
-                            "x-request-id": "incomplete-stream-request",
-                            "x-generation-id": "partial-generation-id",
-                        },
-                    },
-                );
-            }
-            if (count === 3) {
-                expect(String(init?.body)).not.toContain(
-                    "Stream ended without finish_reason",
-                );
-                return response(
-                    "The saved program is retained; this is a new response.",
-                );
-            }
-            throw new Error("Unexpected diagnostic provider replay");
-        }),
+                    );
+                }
+                if (count === 3) {
+                    expect(String(init?.body)).not.toContain(
+                        "Stream ended without finish_reason",
+                    );
+                    return response(
+                        "The saved program is retained; this is a new response.",
+                    );
+                }
+                throw new Error("Unexpected diagnostic provider replay");
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     await vi.advanceTimersByTimeAsync(5000);
@@ -177,7 +188,7 @@ test("a new analyst message preserves saved effects after an incomplete native S
     assert(saved);
     expect(saved.content.scope).toBe("Saved insurer switching scope");
     const before = await t.run(async (ctx) => ({
-        calls: await ctx.db.query("providerCalls").collect(),
+        calls: await agentProviderCalls(ctx).collect(),
         session: await ctx.db.query("piSessions").first(),
         requests: await ctx.db.query("agentOperationRequests").collect(),
     }));
@@ -194,7 +205,7 @@ test("a new analyst message preserves saved effects after an incomplete native S
         runId,
     });
     const retained = await t.run(async (ctx) => ({
-        calls: await ctx.db.query("providerCalls").collect(),
+        calls: await agentProviderCalls(ctx).collect(),
         sessions: await ctx.db.query("piSessions").collect(),
         requests: await ctx.db.query("agentOperationRequests").collect(),
     }));
@@ -251,7 +262,7 @@ test.each([
             },
         );
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", ignoringFirstReply(fetchMock));
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const state = await client.query(api.execution.conversations.get, {
         runId,
@@ -260,7 +271,7 @@ test.each([
         status: "blocked",
         code: "attempt_outcome_unknown",
     });
-    const calls = await t.run((ctx) => ctx.db.query("providerCalls").collect());
+    const calls = await t.run((ctx) => agentProviderCalls(ctx).collect());
     expect(calls).toHaveLength(1);
     const call = calls[0];
     assert(call);
@@ -290,39 +301,41 @@ test("a native deadline retains its TimeoutError and header-only identity for bi
     let billingReads = 0;
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (url, init) => {
-            if (init?.method === "GET") {
-                expect(String(url)).toContain("id=header-only-generation");
-                billingReads++;
-                return Response.json({
-                    data: {
-                        id: "header-only-generation",
-                        total_cost: 0.0002137,
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (url, init) => {
+                if (init?.method === "GET") {
+                    expect(String(url)).toContain("id=header-only-generation");
+                    billingReads++;
+                    return Response.json({
+                        data: {
+                            id: "header-only-generation",
+                            total_cost: 0.0002137,
+                        },
+                    });
+                }
+                generations++;
+                return new Response(
+                    new ReadableStream({
+                        pull(controller) {
+                            deadline.abort(
+                                new DOMException(
+                                    "Native request deadline elapsed",
+                                    "TimeoutError",
+                                ),
+                            );
+                            controller.error(deadline.signal.reason);
+                        },
+                    }),
+                    {
+                        headers: {
+                            "content-type": "text/event-stream",
+                            "x-generation-id": "header-only-generation",
+                            "x-request-id": "header-only-request",
+                        },
                     },
-                });
-            }
-            generations++;
-            return new Response(
-                new ReadableStream({
-                    pull(controller) {
-                        deadline.abort(
-                            new DOMException(
-                                "Native request deadline elapsed",
-                                "TimeoutError",
-                            ),
-                        );
-                        controller.error(deadline.signal.reason);
-                    },
-                }),
-                {
-                    headers: {
-                        "content-type": "text/event-stream",
-                        "x-generation-id": "header-only-generation",
-                        "x-request-id": "header-only-request",
-                    },
-                },
-            );
-        }),
+                );
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const state = await client.query(api.execution.conversations.get, {
@@ -332,7 +345,7 @@ test("a native deadline retains its TimeoutError and header-only identity for bi
         status: "blocked",
         code: "attempt_outcome_unknown",
     });
-    const calls = await t.run((ctx) => ctx.db.query("providerCalls").collect());
+    const calls = await t.run((ctx) => agentProviderCalls(ctx).collect());
     expect(calls).toHaveLength(1);
     const call = calls[0];
     assert(call);
@@ -371,19 +384,21 @@ test("native provider errors retain a bounded protected cause without exposing c
     vi.stubEnv("OPENROUTER_API_KEY", "offline-error-redaction");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async () =>
-            Response.json(
-                {
-                    error: {
-                        message: `Bearer fixture-private-token api_key=fixture-secret-value ${"extra details ".repeat(300)}`,
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async () =>
+                Response.json(
+                    {
+                        error: {
+                            message: `Bearer fixture-private-token api_key=fixture-secret-value ${"extra details ".repeat(300)}`,
+                        },
                     },
-                },
-                { status: 400 },
+                    { status: 400 },
+                ),
             ),
         ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    const calls = await t.run((ctx) => ctx.db.query("providerCalls").collect());
+    const calls = await t.run((ctx) => agentProviderCalls(ctx).collect());
     expect(calls).toHaveLength(1);
     const diagnostic = calls[0]?.transportDiagnostic;
     assert(diagnostic);
@@ -407,42 +422,44 @@ test("an admitted native reply exposes committed public text before EOF and publ
     vi.stubEnv("OPENROUTER_API_KEY", "offline-progress-fixture");
     let upstream: ReadableStreamDefaultController<Uint8Array> | undefined;
     let upstreamClosed = false;
-    const partial = "I am examining the proposed workflow.";
+    const partial = `I am examining the proposed workflow. ${"It runs through one approval. ".repeat(40)}`;
     const continuation = "\n\nThe program remains a proposal.";
     let calls = 0;
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => {
-            calls++;
-            return new Response(
-                new ReadableStream<Uint8Array>({
-                    start(controller) {
-                        upstream = controller;
-                        controller.enqueue(
-                            encode({
-                                id: "public-progress-fixture",
-                                choices: [
-                                    {
-                                        index: 0,
-                                        delta: {
-                                            role: "assistant",
-                                            content: partial,
-                                            reasoning:
-                                                "Private reasoning must remain private.",
+        ignoringFirstReply(
+            vi.fn(async () => {
+                calls++;
+                return new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            upstream = controller;
+                            controller.enqueue(
+                                encode({
+                                    id: "public-progress-fixture",
+                                    choices: [
+                                        {
+                                            index: 0,
+                                            delta: {
+                                                role: "assistant",
+                                                content: partial,
+                                                reasoning:
+                                                    "Private reasoning must remain private.",
+                                            },
+                                            finish_reason: null,
                                         },
-                                        finish_reason: null,
-                                    },
-                                ],
-                            }),
-                        );
-                    },
-                    cancel() {
-                        upstreamClosed = true;
-                    },
-                }),
-                { headers: { "content-type": "text/event-stream" } },
-            );
-        }),
+                                    ],
+                                }),
+                            );
+                        },
+                        cancel() {
+                            upstreamClosed = true;
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            }),
+        ),
     );
     const execution = t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -638,15 +655,14 @@ function replyWithProse(prose: string, consultation?: string) {
     );
 }
 
-test("what the agent says before a step stays readable with that step after the answer is published", async () => {
+test("what the agent writes beside its steps is never shown, during or after the reply", async () => {
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
     );
     await saveUsableFramingProgram({ client, runId }, { content: program(2) });
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-step-notes");
-    const said = "I will check where the dossier stands.";
-    const long = `${"Reading the dossier. ".repeat(1000)}`;
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-step-prose");
+    const said = `I will check where the dossier stands. ${"Reading the dossier. ".repeat(100)}`;
     const answer = "The program is ready for your review.";
     let calls = 0;
     const duringSecondCall: unknown[] = [];
@@ -656,29 +672,21 @@ test("what the agent says before a step stays readable with that step after the 
             calls++;
             if (calls === 1) return replyWithProse(said, "first-consultation");
             if (calls === 2) {
-                const work = (
-                    await client.query(api.workbench.snapshot, { runId })
-                ).activeWork;
                 duringSecondCall.push(
-                    work?.notes,
-                    // The words now read as a note, so no live preview repeats them.
-                    await t.run(
-                        async (ctx) =>
-                            (await ctx.db.query("piSessions").first())
-                                ?.publicPreview ?? null,
-                    ),
+                    (await client.query(api.workbench.snapshot, { runId }))
+                        .activeWork?.notes,
+                    await client.query(api.workbench.responsePreview, {
+                        runId,
+                    }),
                 );
-                return replyWithProse(long, "second-consultation");
+                return replyWithProse("", "second-consultation");
             }
             return replyWithProse(answer);
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     expect(calls).toBe(3);
-    expect(duringSecondCall).toEqual([
-        [expect.objectContaining({ text: said })],
-        null,
-    ]);
+    expect(duringSecondCall).toEqual([[], null]);
     const turn = await t.run((ctx) =>
         ctx.db
             .query("agentConversationTurns")
@@ -688,18 +696,254 @@ test("what the agent says before a step stays readable with that step after the 
     );
     assert(turn);
     expect(turn.status).toBe("published");
+    expect(
+        await t.run((ctx) => ctx.db.query("agentTurnNotes").collect()),
+    ).toEqual([]);
+    // A plain note stored before prose stopped being retained stays unread; the acknowledgement does not.
+    await t.run(async (ctx) => {
+        const note = { runId, turnId: turn._id };
+        await ctx.db.insert("agentTurnNotes", {
+            ...note,
+            text: "An old progress note.",
+            createdAt: 1,
+        });
+        await ctx.db.insert("agentTurnNotes", {
+            ...note,
+            text: "Request received.",
+            acknowledgement: true,
+            createdAt: 2,
+        });
+    });
     const work = await client.query(api.workbench.turnWork, {
         runId,
         turnId: turn._id,
     });
-    expect(work.notes.map((note) => note.text)[0]).toBe(said);
-    expect(work.notes).toHaveLength(2);
-    // A long note is shortened for display, and says so.
-    expect(work.notes[1]?.text.length).toBeLessThan(long.length);
-    expect(work.notes[1]?.text.endsWith("…")).toBe(true);
-    expect(JSON.stringify(work.notes)).not.toContain(answer);
-    const [firstNote] = work.notes;
-    const [firstStep] = work.operations;
-    assert(firstNote && firstStep);
-    expect(firstNote.createdAt).toBeLessThanOrEqual(firstStep.createdAt);
+    expect(work.notes).toEqual([
+        expect.objectContaining({
+            text: "Request received.",
+            acknowledgement: true,
+        }),
+    ]);
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    // The steps of this reply load on inspection, and its acknowledgement with them.
+    expect(
+        history.page.find((message) => message.role === "assistant")?.work,
+    ).toMatchObject({ deferred: true, notes: [] });
 });
+
+test.each([
+    "published",
+    "interrupted",
+] as const)("a %s reply without steps keeps its acknowledgement in the conversation history", async (status) => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-acknowledgement-history");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => nativeTextReply("The program is ready.")),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    await t.run(async (ctx) => {
+        const turn = await ctx.db.query("agentConversationTurns").first();
+        assert(turn);
+        await ctx.db.patch(turn._id, { status });
+        await ctx.db.insert("agentTurnNotes", {
+            runId,
+            turnId: turn._id,
+            text: "Request received.",
+            acknowledgement: true,
+            createdAt: 2,
+        });
+    });
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(history.page.find((message) => message.turnId)?.work).toMatchObject({
+        deferred: false,
+        notes: [{ text: "Request received.", acknowledgement: true }],
+    });
+});
+
+test("a refused reply is kept once with its reason and leaves the live preview", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-replaced-reply");
+    const refused = `I propose looking at who approves a payment batch. ${"Reading the dossier. ".repeat(1000)}`;
+    const answer = "The program is saved for your review.";
+    let calls = 0;
+    const whileRevising: unknown[] = [];
+    vi.stubGlobal(
+        "fetch",
+        ignoringFirstReply(
+            vi.fn(async () => {
+                calls++;
+                if (calls === 1) return nativeTextReply(refused);
+                if (calls === 2) {
+                    const work = (
+                        await client.query(api.workbench.snapshot, { runId })
+                    ).activeWork;
+                    whileRevising.push(
+                        work?.notes,
+                        await t.run(
+                            async (ctx) =>
+                                (await ctx.db.query("piSessions").first())
+                                    ?.publicPreview ?? null,
+                        ),
+                    );
+                    return nativeToolReply(
+                        "adjust_framing",
+                        {
+                            content: program(1),
+                            eventBasis: { kind: "none" },
+                        },
+                        { text: "" },
+                    );
+                }
+                return nativeTextReply(answer);
+            }),
+        ),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    expect(calls).toBe(3);
+    // A long note is shortened for display, and says so.
+    const kept = expect.objectContaining({
+        text: expect.stringMatching(/^I propose looking.*…$/s),
+        replacedFor: "framing_program_required",
+    });
+    expect(whileRevising).toEqual([[kept], null]);
+    const history = await readWorkbenchPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    const replies = history.page.filter(
+        (message) => message.role === "assistant",
+    );
+    expect(replies).toEqual([
+        expect.objectContaining({ text: expect.stringContaining(answer) }),
+    ]);
+    expect(replies[0]?.text).not.toContain("who approves a payment batch");
+    expect(replies[0]?.work?.notes).toEqual([kept]);
+    const stored = await t.run((ctx) =>
+        ctx.db.query("agentTurnNotes").collect(),
+    );
+    expect(stored).toEqual([kept]);
+});
+
+test("the live preview is held until the reply exceeds 1,000 characters and is cleared when it turns out to precede a step", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-preview-hold");
+    const held = "Held prose. ".repeat(100).slice(0, 1000);
+    const encode = (value: unknown) =>
+        new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
+    const chunk = (delta: unknown, finish: string | null = null) =>
+        encode({
+            id: "held-fixture",
+            choices: [{ index: 0, delta, finish_reason: finish }],
+            ...(finish
+                ? {
+                      usage: {
+                          prompt_tokens: 10,
+                          completion_tokens: 10,
+                          cost: 0.000001,
+                      },
+                  }
+                : {}),
+        });
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    let calls = 0;
+    const whileStepping: unknown[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            calls++;
+            if (calls === 1)
+                return new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            upstream = controller;
+                            controller.enqueue(
+                                chunk({ role: "assistant", content: held }),
+                            );
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            whileStepping.push(
+                // The stored preview itself: it stays with an interrupted turn.
+                await t.run(
+                    async (ctx) =>
+                        (await ctx.db.query("piSessions").first())
+                            ?.publicPreview ?? null,
+                ),
+                (await client.query(api.workbench.snapshot, { runId }))
+                    .activeWork?.notes,
+            );
+            return nativeTextReply("Short answer.");
+        }),
+    );
+    const execution = t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    await vi.waitFor(
+        async () =>
+            expect(
+                JSON.stringify(
+                    await t.run((ctx) => ctx.db.query("piCommits").collect()),
+                ),
+            ).toContain(held),
+        { timeout: 5000 },
+    );
+    for (let tick = 0; tick < 20; tick++) await vi.advanceTimersByTimeAsync(10);
+    expect(
+        await client.query(api.workbench.responsePreview, { runId }),
+    ).toBeNull();
+    upstream.enqueue(chunk({ content: "!" }));
+    await vi.waitFor(
+        async () =>
+            expect(
+                await client.query(api.workbench.responsePreview, { runId }),
+            ).toMatchObject({ text: `${held}!` }),
+        { timeout: 5000 },
+    );
+    upstream.enqueue(
+        chunk({
+            tool_calls: [
+                {
+                    index: 0,
+                    id: "held-consultation",
+                    type: "function",
+                    function: { name: "consult_run_state", arguments: "{}" },
+                },
+            ],
+        }),
+    );
+    upstream.enqueue(chunk({}, "tool_calls"));
+    upstream.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+    upstream.close();
+    await execution;
+    expect(calls).toBe(2);
+    expect(whileStepping).toEqual([null, []]);
+    const history = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(
+        history.page
+            .filter((message) => message.role === "assistant")
+            .map((message) => message.text),
+    ).toEqual(["Short answer."]);
+}, 20000);

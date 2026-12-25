@@ -7,6 +7,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
     nativeToolReply,
@@ -250,11 +251,13 @@ test.each([
     const editedAtDispatch: boolean[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init?.body));
-            editedAtDispatch.push(edited);
-            return nativeTextReply("I will use your revised scope.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init?.body));
+                editedAtDispatch.push(edited);
+                return nativeTextReply("I will use your revised scope.");
+            }),
+        ),
     );
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -374,30 +377,33 @@ test("a retired open event basis is refused by argument validation with field fe
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init.body));
-            if (requests.length === 1)
-                return nativeToolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "open",
-                        eventPhrase: "the latest announcement",
-                        commonQuestionIds: ["control"],
-                        candidates: [],
-                    },
-                    content: {
-                        scope: "Claims coordination",
-                        questions: [
-                            {
-                                id: "control",
-                                shortLabel: "Control",
-                                text: "Who controls this workflow?",
-                                rationale: "Inspect rule-setting authority.",
-                            },
-                        ],
-                    },
-                });
-            return nativeTextReply("The saved program is unchanged.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init.body));
+                if (requests.length === 1)
+                    return nativeToolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "open",
+                            eventPhrase: "the latest announcement",
+                            commonQuestionIds: ["control"],
+                            candidates: [],
+                        },
+                        content: {
+                            scope: "Claims coordination",
+                            questions: [
+                                {
+                                    id: "control",
+                                    shortLabel: "Control",
+                                    text: "Who controls this workflow?",
+                                    rationale:
+                                        "Inspect rule-setting authority.",
+                                },
+                            ],
+                        },
+                    });
+                return nativeTextReply("The saved program is unchanged.");
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,

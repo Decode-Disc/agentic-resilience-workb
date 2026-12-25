@@ -38,6 +38,12 @@ export const workbenchRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic: framingEventBasisDiagnostic,
     },
+    framing_search_results_unhandled: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "Search results are unread and are dated newer than the cited documents. Read each one, or list its reference in setAsideResults with the reason it does not change the event or program, then save again.",
+    },
     framing_observation_stale: {
         defaultKind: "refused",
         nature: "permanent",
@@ -154,12 +160,6 @@ export const workbenchRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic:
             "The active instructions exceed the retained capacity for a single proposal. Narrow the proposal and retry; no change was applied.",
-    },
-    framing_chronology_review_required: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The event chronology needs analyst review before this framing can be saved. Explain the open chronology instead of settling it without displayed evidence.",
     },
     framing_program_required: {
         defaultKind: "refused",

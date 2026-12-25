@@ -25,6 +25,8 @@ import {
 } from "@/__tests__/setup/native-state-observations";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
+    agentProviderCalls,
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
@@ -53,38 +55,43 @@ test.each([
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (operation === "consult_mission_state" && requests.length === 2)
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (
+                    operation === "consult_mission_state" &&
+                    requests.length === 2
+                )
+                    return toolResponse(
+                        "adjust_framing",
+                        { content: program(2), eventBasis: { kind: "none" } },
+                        "save-program-after-read",
+                    );
+                if (requests.length > 1) {
+                    assert(active);
+                    sessionsBeforeReply.push(
+                        await f.t.run((ctx) =>
+                            ctx.db
+                                .query("piSessions")
+                                .withIndex("by_mission", (q) =>
+                                    q.eq("missionId", active.missionId),
+                                )
+                                .unique(),
+                        ),
+                    );
+                    return response(
+                        "The saved research program is ready for your review.",
+                    );
+                }
                 return toolResponse(
-                    "adjust_framing",
-                    { content: program(2), eventBasis: { kind: "none" } },
-                    "save-program-after-read",
+                    operation,
+                    operation === "adjust_framing"
+                        ? { content: program(2), eventBasis: { kind: "none" } }
+                        : {},
+                    "initial-operation",
                 );
-            if (requests.length > 1) {
-                assert(active);
-                sessionsBeforeReply.push(
-                    await f.t.run((ctx) =>
-                        ctx.db
-                            .query("piSessions")
-                            .withIndex("by_mission", (q) =>
-                                q.eq("missionId", active.missionId),
-                            )
-                            .unique(),
-                    ),
-                );
-                return response(
-                    "The saved research program is ready for your review.",
-                );
-            }
-            return toolResponse(
-                operation,
-                operation === "adjust_framing"
-                    ? { content: program(2), eventBasis: { kind: "none" } }
-                    : {},
-                "initial-operation",
-            );
-        }),
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     const active = await f.t.mutation(
@@ -205,24 +212,26 @@ test.each([
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length <= 2)
-                return toolResponse(
-                    "consult_mission_state",
-                    {},
-                    `read-${requests.length}`,
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length <= 2)
+                    return toolResponse(
+                        "consult_mission_state",
+                        {},
+                        `read-${requests.length}`,
+                    );
+                if (requests.length === 3)
+                    return toolResponse(
+                        "adjust_framing",
+                        { content: program(2), eventBasis: { kind: "none" } },
+                        "save-program-after-reopen",
+                    );
+                return response(
+                    "The saved research program is ready for your review.",
                 );
-            if (requests.length === 3)
-                return toolResponse(
-                    "adjust_framing",
-                    { content: program(2), eventBasis: { kind: "none" } },
-                    "save-program-after-reopen",
-                );
-            return response(
-                "The saved research program is ready for your review.",
-            );
-        }),
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     const active = await f.t.mutation(
@@ -284,7 +293,7 @@ test.each([
     const state = await f.t.run(async (ctx) => ({
         mission: await ctx.db.get(active.missionId),
         operations: await ctx.db.query("agentOperationRequests").collect(),
-        calls: await ctx.db.query("providerCalls").collect(),
+        calls: await agentProviderCalls(ctx).collect(),
         events: await ctx.db
             .query("agentExecutionEvents")
             .withIndex("by_mission_and_sequence", (q) =>
@@ -329,24 +338,26 @@ test("repeated state reads can complete beyond the former stop without context-c
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length === 6)
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length === 6)
+                    return toolResponse(
+                        "adjust_framing",
+                        { content: program(2), eventBasis: { kind: "none" } },
+                        "save-program-after-reads",
+                    );
+                if (requests.length === 7)
+                    return nativeTextReply(
+                        "The saved research program is ready for your review.",
+                    );
                 return toolResponse(
-                    "adjust_framing",
-                    { content: program(2), eventBasis: { kind: "none" } },
-                    "save-program-after-reads",
+                    "consult_mission_state",
+                    {},
+                    `repeated-read-${requests.length}`,
                 );
-            if (requests.length === 7)
-                return nativeTextReply(
-                    "The saved research program is ready for your review.",
-                );
-            return toolResponse(
-                "consult_mission_state",
-                {},
-                `repeated-read-${requests.length}`,
-            );
-        }),
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     const active = await f.t.mutation(
@@ -479,32 +490,37 @@ test("a reopened current worker completes a retained read with its admitted mode
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject(
-                { status: "completed", outcome: { kind: "success" } },
-            );
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length === 1)
-                return toolResponse(
-                    "adjust_framing",
-                    {
-                        eventBasis: { kind: "none" },
-                        content: {
-                            ...program(1),
-                            scope: "claims coordination",
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                expect(
+                    await f.t.run((ctx) => ctx.db.get(requestId)),
+                ).toMatchObject({
+                    status: "completed",
+                    outcome: { kind: "success" },
+                });
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length === 1)
+                    return toolResponse(
+                        "adjust_framing",
+                        {
+                            eventBasis: { kind: "none" },
+                            content: {
+                                ...program(1),
+                                scope: "claims coordination",
+                            },
                         },
-                    },
-                    "save-program",
+                        "save-program",
+                    );
+                if (requests.length > 2)
+                    throw new Error(
+                        "Unexpected generation after framing save: " +
+                            JSON.stringify(requests.at(-1)?.messages.at(-1)),
+                    );
+                return nativeTextReply(
+                    "The saved research program is ready for your review.",
                 );
-            if (requests.length > 2)
-                throw new Error(
-                    "Unexpected generation after framing save: " +
-                        JSON.stringify(requests.at(-1)?.messages.at(-1)),
-                );
-            return nativeTextReply(
-                "The saved research program is ready for your review.",
-            );
-        }),
+            }),
+        ),
     );
     await f.t.action((ctx) =>
         runPiMission(
@@ -540,12 +556,20 @@ test("an analyst edit during read continuation is delivered before the next prov
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return requests.length === 1
-                ? toolResponse("consult_mission_state", {}, "read-before-edit")
-                : response("The saved research program reflects your update.");
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                return requests.length === 1
+                    ? toolResponse(
+                          "consult_mission_state",
+                          {},
+                          "read-before-edit",
+                      )
+                    : response(
+                          "The saved research program reflects your update.",
+                      );
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     const active = await f.t.mutation(
@@ -667,21 +691,23 @@ test.each([
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (editedPublication && requests.length === 1)
-                return toolResponse(
-                    "adjust_framing",
-                    { content: program(4), eventBasis: { kind: "none" } },
-                    "publish-framing-receipt",
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (editedPublication && requests.length === 1)
+                    return toolResponse(
+                        "adjust_framing",
+                        { content: program(4), eventBasis: { kind: "none" } },
+                        "publish-framing-receipt",
+                    );
+                return nativeTextReply(
+                    requests.length === finalCall
+                        ? "The saved program contains five questions."
+                        : "The saved program now contains two questions.",
+                    requests.length === finalCall ? reasoning : undefined,
                 );
-            return nativeTextReply(
-                requests.length === finalCall
-                    ? "The saved program contains five questions."
-                    : "The saved program now contains two questions.",
-                requests.length === finalCall ? reasoning : undefined,
-            );
-        }),
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1031,7 +1057,7 @@ test("an observation acknowledgement loss reopens the same durable entry without
         ),
     ).toHaveLength(1);
     expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+        await f.t.run((ctx) => agentProviderCalls(ctx).collect()),
     ).toHaveLength(0);
 });
 
@@ -1095,18 +1121,20 @@ test("native reopen and compaction preserve Sources assessment authorship and co
     const requests: NativeWireRequest[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length > 3)
-                throw new Error("Unexpected additional generation");
-            return response(
-                requests.length === 1
-                    ? "The retained material is available for inspection."
-                    : requests.length === 2
-                      ? "Working note: distinguish Sources' unverified explanation from current execution facts."
-                      : "Sources returned with unfinished work; the external discovery allowance is not exhausted.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length > 3)
+                    throw new Error("Unexpected additional generation");
+                return response(
+                    requests.length === 1
+                        ? "The retained material is available for inspection."
+                        : requests.length === 2
+                          ? "Working note: distinguish Sources' unverified explanation from current execution facts."
+                          : "Sources returned with unfinished work; the external discovery allowance is not exhausted.",
+                );
+            }),
+        ),
     );
     const f = await seedCapturedSources();
     await installModel(f.t, nativePiFixtureRoute);
@@ -1254,9 +1282,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
             verification: "not_semantically_reviewed",
         },
     });
-    const calls = await f.t.run((ctx) =>
-        ctx.db.query("providerCalls").collect(),
-    );
+    const calls = await f.t.run((ctx) => agentProviderCalls(ctx).collect());
     expect(
         calls.filter((call) => call.operation === "agent_compaction"),
     ).toHaveLength(1);
@@ -1269,18 +1295,20 @@ test("a saved observation remains available after native compaction and conversa
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length > 4)
-                throw new Error("Unexpected additional generation");
-            return response(
-                requests.length === 1
-                    ? "The previous saved program has five questions."
-                    : requests.length === 2
-                      ? "Working summary: retain the analyst's hypotheses and distinguish the previous framing from the current saved state."
-                      : "The saved program contains two questions. These remain research questions.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length > 4)
+                    throw new Error("Unexpected additional generation");
+                return response(
+                    requests.length === 1
+                        ? "The previous saved program has five questions."
+                        : requests.length === 2
+                          ? "Working summary: retain the analyst's hypotheses and distinguish the previous framing from the current saved state."
+                          : "The saved program contains two questions. These remain research questions.",
+                );
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     await f.client.mutation(api.framing.save, {
@@ -1325,9 +1353,7 @@ test("a saved observation remains available after native compaction and conversa
         () => vi.advanceTimersByTime(10),
         500,
     );
-    const calls = await f.t.run((ctx) =>
-        ctx.db.query("providerCalls").collect(),
-    );
+    const calls = await f.t.run((ctx) => agentProviderCalls(ctx).collect());
     expect(
         calls.filter((call) => call.operation === "agent_compaction"),
     ).toHaveLength(1);
@@ -1432,40 +1458,42 @@ test.each([
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            if (requests.length === 1) {
-                const conversation = await f.t.run((ctx) =>
-                    ctx.db
-                        .query("agentConversations")
-                        .withIndex("by_run", (q) => q.eq("runId", f.runId))
-                        .unique(),
-                );
-                assert(conversation?.activeTurnId);
-                for (let index = 0; index < count; index++) {
-                    await f.client.mutation(
-                        api.execution.conversations.submit,
-                        {
-                            runId: f.runId,
-                            turnId: conversation.activeTurnId,
-                            requestKey: `earlier-steer-${index}`,
-                            text: `Keep the saved scope unchanged (${index}).`,
-                            delivery: "steer",
-                        },
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                if (requests.length === 1) {
+                    const conversation = await f.t.run((ctx) =>
+                        ctx.db
+                            .query("agentConversations")
+                            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+                            .unique(),
                     );
-                    await f.client.mutation(api.framing.save, {
-                        runId: f.runId,
-                        expectedRevision: index + 1,
-                        requestKey: `later-direct-edit-${index}`,
-                        content: program(index + 1),
-                    });
+                    assert(conversation?.activeTurnId);
+                    for (let index = 0; index < count; index++) {
+                        await f.client.mutation(
+                            api.execution.conversations.submit,
+                            {
+                                runId: f.runId,
+                                turnId: conversation.activeTurnId,
+                                requestKey: `earlier-steer-${index}`,
+                                text: `Keep the saved scope unchanged (${index}).`,
+                                delivery: "steer",
+                            },
+                        );
+                        await f.client.mutation(api.framing.save, {
+                            runId: f.runId,
+                            expectedRevision: index + 1,
+                            requestKey: `later-direct-edit-${index}`,
+                            content: program(index + 1),
+                        });
+                    }
+                    return response("The old draft needs reconsideration.");
                 }
-                return response("The old draft needs reconsideration.");
-            }
-            return response(
-                "The current saved program contains two questions.",
-            );
-        }),
+                return response(
+                    "The current saved program contains two questions.",
+                );
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -1500,10 +1528,14 @@ test("a native input batch excludes messages and effects admitted after its comm
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return response("The saved program reflects the analyst's edits.");
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                return response(
+                    "The saved program reflects the analyst's edits.",
+                );
+            }),
+        ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
     const active = await f.t.mutation(
@@ -1582,20 +1614,26 @@ test("native Workbench consultation preserves captured and retained sets through
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return requests.length === 1
-                ? toolResponse("consult_run_state", {}, "inspect-source-state")
-                : requests.length === 2
-                  ? toolResponse(
-                        "consult_prepared_material",
-                        { needId },
-                        "inspect-handoff-note",
-                    )
-                  : response(
-                        "The captured set and retained material remain distinct.",
-                    );
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                requests.push(JSON.parse(String(init?.body)));
+                return requests.length === 1
+                    ? toolResponse(
+                          "consult_run_state",
+                          {},
+                          "inspect-source-state",
+                      )
+                    : requests.length === 2
+                      ? toolResponse(
+                            "consult_prepared_material",
+                            { needId },
+                            "inspect-handoff-note",
+                        )
+                      : response(
+                            "The captured set and retained material remain distinct.",
+                        );
+            }),
+        ),
     );
     const f = await seedResearchStateScenario(
         {
@@ -1891,7 +1929,7 @@ test("native Workbench consultation preserves captured and retained sets through
         approvals: await ctx.db.query("approvalRequests").collect(),
         grants: await ctx.db.query("approvalGrants").collect(),
         workbenchMission: await ctx.db.get(f.workbenchMissionId),
-        calls: await ctx.db.query("providerCalls").collect(),
+        calls: await agentProviderCalls(ctx).collect(),
         observation: await ctx.db.get(f.observationId),
     }));
     expect(after.preparation).toEqual(before.preparation);

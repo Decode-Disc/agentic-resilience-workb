@@ -79,6 +79,13 @@ export function nodeActionGenerationDeadline(startedAt: number) {
         startedAt + CONVEX_NODE_ACTION_TIMEOUT_MS - MODEL_SETTLEMENT_GRACE_MS
     );
 }
+/**
+ * Generation deadline of the acknowledgement, from the start of its action and capped by the
+ * mission deadline. An acknowledgement arriving after the research has progressed is no longer useful.
+ * Source: 20 measured calls, median 2.7 s, longest 4.5 s. Expiry stores no acknowledgement and leaves
+ * the research unaffected.
+ */
+export const FIRST_REPLY_TIMEOUT_MS = 20_000;
 /** Public controller catalogue retrieval only, never model generation completion. */
 export const RESPONSE_CONTROL_METADATA_TIMEOUT_MS = 30_000;
 /** Existing non-generative embedding receipt fence; expiry cannot authorize replay. */
@@ -119,7 +126,18 @@ export const MAX_RESEARCH_REQUEST_CHARACTERS = 5_000;
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.
 export const CONVERSATION_PREVIEW_MAX_BYTES = 64 * 1024;
-/** Display bound for one retained step note, so a turn's notes stay a small reactive read; the complete response stays in its invocation. */
+/**
+ * Characters of visible reply text held back before the live preview starts.
+ * Kind: display policy, not a resource limit; the reply itself is never shortened.
+ * Purpose: while a response streams, nothing tells whether operations will follow its text, and
+ * text beside operations is not shown, so short text is held until it is likely a reply.
+ * Unit: UTF-16 code units (JavaScript string length) of the visible text; the preview starts above it.
+ * Source: of 599 recorded intermediate texts 4 were longer than 1,000 characters and the median was
+ * 207, while final answers run about 2,800 to 6,700 characters.
+ * Exhaustion behavior: none; a shorter final answer simply appears when published.
+ */
+export const LIVE_PREVIEW_HOLD_CHARACTERS = 1_000;
+/** Display bound for one retained replaced reply, so a turn's notes stay a small reactive read; the complete response stays in its invocation. */
 export const TURN_NOTE_MAX_BYTES = 8 * 1024;
 export const PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
 /** Larger screenshots remain returnable but are not retained in the preview cache. */
@@ -768,34 +786,26 @@ export function resolveSourceRecommendedTarget(
 export const MIN_AUDIT_REASON_CHARS = 12;
 export const MAX_AUDIT_REASON_CHARS = 500;
 
-/** Leave the observed cost of the enclosing save and one maximum-sized crossing row for settlement. */
+/** Evidence volume never makes a save fail: the read budget of its review excludes what the rest of the transaction needs. */
 export function framingAdvisoryReadLimits(
     metrics: import("convex/server").TransactionMetrics,
 ) {
-    // Settlement still writes the request, retained receipt and journal after this query.
-    // If even a full-size document cannot fit beyond work already done, keep the base save.
+    // The review runs after preparation and before the framing writes and settlement, which read authority,
+    // pin and journal again. Twice the observed reads stays reserved for them (measured at about 1.2 times).
+    // A review that exceeds its limit has consumed all of it, including the crossing row. If even a full-size document cannot fit beyond work already done, keep the base save.
     if (
         metrics.bytesWritten.remaining - metrics.bytesWritten.used <=
             CONVEX_MAX_DOCUMENT_BYTES ||
         metrics.documentsWritten.remaining <= metrics.documentsWritten.used
     )
         return { documentsRead: 0, bytesRead: 0, databaseQueries: 0 };
+    const spare = (
+        { used, remaining }: { used: number; remaining: number },
+        crossingRow: number,
+    ) => Math.max(0, remaining - 2 * used - crossingRow);
     return {
-        documentsRead: Math.max(
-            0,
-            metrics.documentsRead.remaining - metrics.documentsRead.used - 1,
-        ),
-        bytesRead: Math.max(
-            0,
-            metrics.bytesRead.remaining -
-                metrics.bytesRead.used -
-                CONVEX_MAX_DOCUMENT_BYTES,
-        ),
-        databaseQueries: Math.max(
-            0,
-            metrics.databaseQueries.remaining -
-                metrics.databaseQueries.used -
-                1,
-        ),
+        documentsRead: spare(metrics.documentsRead, 1),
+        bytesRead: spare(metrics.bytesRead, CONVEX_MAX_DOCUMENT_BYTES),
+        databaseQueries: spare(metrics.databaseQueries, 1),
     };
 }

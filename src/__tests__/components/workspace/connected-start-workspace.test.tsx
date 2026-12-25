@@ -853,6 +853,12 @@ test("historical work subscribes to its operation detail only on inspection", ()
         completedAt: 3000,
         publishedMessageId: "answer-old",
     };
+    const replaced = {
+        id: "note-old",
+        text: "A replaced draft",
+        createdAt: 2,
+        replacedFor: "response_contradiction",
+    };
     convexReactHarness.paginatedQuery(api.workbench.history).returns({
         results: [
             {
@@ -864,7 +870,7 @@ test("historical work subscribes to its operation detail only on inspection", ()
                 work: {
                     turn,
                     deferred: true,
-                    notes: [],
+                    notes: [replaced],
                     operations: [],
                     operationsLimited: false,
                 },
@@ -875,7 +881,15 @@ test("historical work subscribes to its operation detail only on inspection", ()
     });
     const details = vi.fn(() => ({
         turn,
-        notes: [],
+        notes: [
+            {
+                id: "note-first",
+                text: "Request received",
+                createdAt: 3,
+                acknowledgement: true,
+            },
+            replaced,
+        ],
         operations: [
             {
                 id: "operation-old",
@@ -897,6 +911,23 @@ test("historical work subscribes to its operation detail only on inspection", ()
     expect(details).toHaveBeenCalledWith({ args: { runId, turnId } });
     expect(screen.getByText("Inspect dossier progress")).toBeTruthy();
     expect(screen.getByText("A retained answer")).toBeTruthy();
+    expect(
+        screen
+            .getByText("Request received")
+            .compareDocumentPosition(
+                screen.getByText("Inspect dossier progress"),
+            ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+        screen.getByRole("note", {
+            name: "Research partner acknowledgement",
+        }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Not verified/)).toBeNull();
+    // The replaced reply is reachable from its card only, not repeated in the loaded work.
+    expect(screen.queryByText("A replaced draft")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Previous answer" }));
+    expect(screen.getByText("A replaced draft")).toBeTruthy();
 });
 
 test("an oversized queued message shows recovery guidance without diagnostic keys", () => {

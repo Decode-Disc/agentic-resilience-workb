@@ -133,6 +133,7 @@ export type AgentOperationDefinition = AgentOperationContract &
     (
         | {
               effectKind: "read";
+              reevaluateRefusal?: never;
               childMission?: never;
               scheduledAction?: never;
               retryUnavailable?: never;
@@ -141,6 +142,8 @@ export type AgentOperationDefinition = AgentOperationContract &
           }
         | {
               effectKind: "atomic_effect";
+              /** A refused effect saved nothing, and later evidence can make the same input acceptable, so a new call is evaluated again. */
+              reevaluateRefusal?: true;
               childMission?: never;
               scheduledAction?: never;
               retryUnavailable?: never;
@@ -152,6 +155,7 @@ export type AgentOperationDefinition = AgentOperationContract &
           }
         | ({
               effectKind: "durable_effect";
+              reevaluateRefusal?: never;
               executeInTransaction?: never;
               /** Only advisory observations may finish unavailable after an uncertain call; no effect is retried. */
               unknownOutcome?: {
@@ -216,6 +220,7 @@ export type AgentOperationDefinition = AgentOperationContract &
           ))
         | {
               effectKind: "delegation";
+              reevaluateRefusal?: never;
               executeInTransaction?: never;
               scheduledAction?: never;
               retryUnavailable?: never;

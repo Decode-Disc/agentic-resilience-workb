@@ -68,7 +68,18 @@ export const framingRevisionResult = v.object({
     revision: v.number(),
 });
 
+/** Search results with no known publication date that nobody opened, as observed by a save. */
+export const undatedResultsNotOpened = v.object({
+    total: v.number(),
+    results: v.array(
+        v.object({ reference: v.optional(v.string()), title: v.string() }),
+    ),
+    /** References of this save's set-aside entries that name one of these pages. */
+    setAsideReferences: v.array(v.string()),
+});
+
 export const framingWriteReceipt = framingRevisionResult.extend({
+    undatedResultsNotOpened: v.optional(undatedResultsNotOpened),
     eventBasis: v.union(
         v.literal("public"),
         v.literal("analyst"),

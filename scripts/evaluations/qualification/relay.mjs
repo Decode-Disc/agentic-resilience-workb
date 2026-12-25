@@ -389,19 +389,32 @@ export function createQualificationRelay(
                 const supplied = JSON.parse(
                     req.headers["x-workbench-relay-dispatch"],
                 );
+                // The first reply runs beside the agent, without an invocation or a mission state.
+                const caller =
+                    supplied?.operation === "first_reply"
+                        ? {
+                              operation: supplied.operation,
+                              runId: supplied.runId,
+                              missionId: supplied.missionId,
+                          }
+                        : { invocationId: supplied?.invocationId };
                 if (
-                    typeof supplied?.invocationId === "string" &&
+                    Object.values(caller).every(
+                        (value) => typeof value === "string",
+                    ) &&
                     Number.isSafeInteger(supplied.generation) &&
                     supplied.generation >= 0 &&
                     supplied.bodyHash === digest(text)
                 )
                     correlation = {
-                        invocationId: supplied.invocationId,
+                        ...caller,
                         generation: supplied.generation,
                         bodyHash: supplied.bodyHash,
                     };
                 else throw new Error("Invalid relay request correlation");
             }
+            const firstReply = correlation?.operation === "first_reply";
+            const lane = firstReply ? { lane: "first_reply" } : {};
             control = JSON.parse(readFileSync(`${root}/control.json`, "utf8"));
             if (fatal) throw new Error(fatal);
             if (
@@ -418,6 +431,7 @@ export function createQualificationRelay(
                 (entry) =>
                     entry.event === "response" &&
                     entry.scenario === control.scenario &&
+                    entry.lane !== "first_reply" &&
                     entry.outcome === "http_refusal",
             );
             const refusal = refusals.at(-1);
@@ -448,11 +462,16 @@ export function createQualificationRelay(
                         ),
                     );
             if (
-                states.length !== 1 ||
                 admittedRun !== control.runId ||
-                states[0].mission.runId !== control.runId
+                (firstReply
+                    ? correlation.runId !== control.runId
+                    : states.length !== 1 ||
+                      states[0].mission.runId !== control.runId)
             )
                 throw new Error("Only the authorized dossier may dispatch");
+            const missionId = firstReply
+                ? correlation.missionId
+                : states[0].mission.id;
             json("last-received-request.json", {
                 scenario: control.scenario,
                 payload: p,
@@ -515,7 +534,13 @@ export function createQualificationRelay(
                 throw new Error(
                     "Explicit matching cost accounting policy required",
                 );
-            const constraints = states[0].constraints;
+            // The backend bounds a first reply itself; the relay keeps its own route and campaign deadlines.
+            const constraints = firstReply
+                ? {
+                      resourcePolicy: RESOURCE_POLICY_VERSION,
+                      deadlineAt: route.deadlineAt,
+                  }
+                : states[0].constraints;
             if (constraints?.resourcePolicy !== RESOURCE_POLICY_VERSION)
                 throw new Error("resource_policy_unsupported");
             const authority = resolveGenerationAuthority(
@@ -585,36 +610,40 @@ export function createQualificationRelay(
                 call,
                 scenario,
                 request: p,
-                missionId: states[0].mission.id,
+                missionId,
+                ...lane,
                 inputHash: digest(
-                    p.messages
-                        .find(
-                            (m) =>
-                                m.role === "system" &&
-                                typeof m.content === "string" &&
-                                m.content.includes(
-                                    "Required current mission state:\n",
-                                ),
-                        )
-                        .content.split("Required current mission state:\n")[1]
-                        .split("\n")[0],
+                    firstReply
+                        ? text
+                        : p.messages
+                              .find(
+                                  (m) =>
+                                      m.role === "system" &&
+                                      typeof m.content === "string" &&
+                                      m.content.includes(
+                                          "Required current mission state:\n",
+                                      ),
+                              )
+                              .content.split(
+                                  "Required current mission state:\n",
+                              )[1]
+                              .split("\n")[0],
                 ),
                 bodySha256: digest(text),
                 reserveUsd: reserve,
             });
-            const gate = control.hold && !gated.has(scenario);
+            // Gates and faults are declared against the agent's calls; the concurrent first reply takes none.
+            const gate = !firstReply && control.hold && !gated.has(scenario);
             if (gate) {
                 event({ event: "gate_armed", scenario, call });
                 gated.add(scenario);
-                json(`gate-${scenario}.json`, {
-                    call,
-                    missionId: states[0].mission.id,
-                });
+                json(`gate-${scenario}.json`, { call, missionId });
             }
+            const faultable = !firstReply && !injected.has(scenario);
             const bufferedFault =
                 gate ||
                 ((control.injectInvalidFraming || control.injectHttpRefusal) &&
-                    !injected.has(scenario));
+                    faultable);
             const dispatchAuthority = resolveGenerationAuthority(
                 {
                     resourcePolicy: protocol.resourcePolicy,
@@ -631,6 +660,7 @@ export function createQualificationRelay(
                 scenario,
                 reserveUsd: reserve,
                 deliveryMode: bufferedFault ? "buffered-fault" : "streaming",
+                ...lane,
             });
             dispatched = true;
             startedAt = Date.now();
@@ -723,6 +753,7 @@ export function createQualificationRelay(
                 event: "response",
                 call,
                 scenario,
+                ...lane,
                 status: response.status,
                 usage,
                 cost: reportedCost,
@@ -756,7 +787,7 @@ export function createQualificationRelay(
             }
             if (response.ok && (!(terminal && done) || invalidFrame))
                 throw new Error("Incomplete upstream SSE response");
-            if (control.injectHttpRefusal && !injected.has(scenario)) {
+            if (control.injectHttpRefusal && faultable) {
                 injected.add(scenario);
                 event({
                     event: "fault_applied",
@@ -775,7 +806,7 @@ export function createQualificationRelay(
                 );
                 return;
             }
-            if (control.injectInvalidFraming && !injected.has(scenario)) {
+            if (control.injectInvalidFraming && faultable) {
                 let changed = false;
                 body = body
                     .split("\n")

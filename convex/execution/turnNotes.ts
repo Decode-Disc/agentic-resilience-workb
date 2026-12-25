@@ -4,7 +4,15 @@ import {
     TURN_NOTE_MAX_BYTES,
     WORKBENCH_OPERATION_PREVIEW_SIZE,
 } from "@convex/resourcePolicy";
-import { sessionForMission } from "./piSession";
+import { clearReplyPreview, sessionForMission } from "./piSession";
+
+/** Model text shown to the analyst as part of a turn stays a small reactive read. */
+export function boundTurnText(text: string) {
+    const bytes = new TextEncoder().encode(text);
+    return bytes.length > TURN_NOTE_MAX_BYTES
+        ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
+        : text;
+}
 
 /** The visible prose of a response; a response retained in fragments falls back to its live preview. */
 function visibleProse(
@@ -23,11 +31,14 @@ function visibleProse(
     return preview?.invocationId === invocation._id ? preview.text : "";
 }
 
-/** Keeps what a conversation response said before the operations it requested; a response without operations is a reply, never a note. */
+/**
+ * Keeps a conversation reply that code refused and is about to have rewritten, with the reason. Display-only, never model input.
+ */
 export async function retainTurnNote(
     ctx: MutationCtx,
     mission: Doc<"agentMissions">,
     invocation: Doc<"agentInvocations">,
+    replacedFor: string,
 ) {
     const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
@@ -40,24 +51,21 @@ export async function retainTurnNote(
         return;
     const session = await sessionForMission(ctx, mission);
     const text = visibleProse(invocation, session?.publicPreview).trim();
-    if (!text) return;
-    const bytes = new TextEncoder().encode(text);
+    // A refused structured completion is not prose the analyst can reread.
+    if (!text || /^(```\w*\s*)?\{/.test(text)) return;
     await ctx.db.insert("agentTurnNotes", {
         runId: turn.runId,
         turnId: turn._id,
         invocationId: invocation._id,
-        text:
-            bytes.length > TURN_NOTE_MAX_BYTES
-                ? `${new TextDecoder().decode(bytes.subarray(0, TURN_NOTE_MAX_BYTES), { stream: true })}…`
-                : text,
+        text: boundTurnText(text),
+        replacedFor,
         createdAt: Date.now(),
     });
     // The note replaces the live preview, so an interrupted turn never shows the same words twice.
-    if (session?.publicPreview?.invocationId === invocation._id)
-        await ctx.db.patch(session._id, { publicPreview: undefined });
+    await clearReplyPreview(ctx, mission, invocation._id);
 }
 
-/** The latest notes of a turn in the order they were written, bounded like its operations. */
+/** The latest replaced replies and acknowledgement of a turn, in the order they were written, bounded like its operations. */
 export async function readTurnNotes(
     ctx: QueryCtx,
     turnId: Doc<"agentConversationTurns">["_id"],
@@ -69,5 +77,33 @@ export async function readTurnNotes(
         .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
     return notes
         .reverse()
-        .map(({ _id, text, createdAt }) => ({ id: _id, text, createdAt }));
+        .filter((note) => note.replacedFor || note.acknowledgement)
+        .map(({ _id, text, createdAt, replacedFor, acknowledgement }) => ({
+            id: _id,
+            text,
+            createdAt,
+            ...(replacedFor ? { replacedFor } : {}),
+            ...(acknowledgement ? { acknowledgement } : {}),
+        }));
+}
+
+/** Stores a turn's one acknowledgement, written by a call of its own. */
+export async function retainAcknowledgement(
+    ctx: MutationCtx,
+    turn: Doc<"agentConversationTurns">,
+    text: string,
+) {
+    const stored = await ctx.db
+        .query("agentTurnNotes")
+        .withIndex("by_turn", (q) => q.eq("turnId", turn._id))
+        .filter((q) => q.eq(q.field("acknowledgement"), true))
+        .first();
+    if (stored) return;
+    await ctx.db.insert("agentTurnNotes", {
+        runId: turn.runId,
+        turnId: turn._id,
+        acknowledgement: true,
+        text: boundTurnText(text),
+        createdAt: Date.now(),
+    });
 }
