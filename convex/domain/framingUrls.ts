@@ -17,19 +17,23 @@ export function canonicalFramingUrl(value: string) {
     }
 }
 
+/** Every link written in a message; `canonicalUrl` is absent when the address cannot be read. */
+export function messageLinks(text: string) {
+    const links = new Map<string, { url: string; canonicalUrl?: string }>();
+    for (const match of text.match(/https?:\/\/[^\s<>()[\]{}"']+/giu) ?? []) {
+        const url = match.replace(/[.,;!?]+$/u, "");
+        const canonicalUrl = canonicalFramingUrl(url);
+        const key = canonicalUrl ?? url;
+        if (!links.has(key))
+            links.set(key, { url, ...(canonicalUrl ? { canonicalUrl } : {}) });
+    }
+    return [...links.values()];
+}
+
 export function framingMessageUrls(text: string) {
-    return [
-        ...new Set(
-            (text.match(/https:\/\/[^\s<>()[\]{}"']+/giu) ?? []).flatMap(
-                (link) => {
-                    const url = canonicalFramingUrl(
-                        link.replace(/[.,;!?]+$/u, ""),
-                    );
-                    return url ? [url] : [];
-                },
-            ),
-        ),
-    ];
+    return messageLinks(text).flatMap(({ canonicalUrl }) =>
+        canonicalUrl ? [canonicalUrl] : [],
+    );
 }
 
 export function messageSuppliesFramingUrl(text: string, canonicalUrl: string) {
