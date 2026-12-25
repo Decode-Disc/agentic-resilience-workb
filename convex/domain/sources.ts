@@ -87,6 +87,7 @@ import {
     admittedDocumentaryReading,
     documentaryContributionEvidenceAvailable,
 } from "./sourceUsage";
+import { readUnopenedSuppliedDocuments } from "./suppliedLinks";
 import { isDocumentaryResearchPhase } from "./transitions";
 import type { sourcesPhaseValidator } from "./validators";
 
@@ -1769,16 +1770,26 @@ export async function prepareSourcesMaterial(
             },
         ]);
     }
+    const unopenedSuppliedDocuments = await readUnopenedSuppliedDocuments(
+        ctx,
+        reads,
+        preparation,
+    );
     const result: Infer<
         typeof import("./sourcesContracts").preparedMaterialValidator
     > = {
         version: 1 as const,
         needListRevision: data.needListRevision,
-        outcome: response.needs.some((n) => n.unperformed.length)
-            ? documents.length
-                ? "partial"
-                : "blocked"
-            : "complete",
+        outcome:
+            unopenedSuppliedDocuments.length ||
+            response.needs.some((n) => n.unperformed.length)
+                ? documents.length
+                    ? "partial"
+                    : "blocked"
+                : "complete",
+        ...(unopenedSuppliedDocuments.length
+            ? { unopenedSuppliedDocuments }
+            : {}),
         documents,
         needs: response.needs.map((need) => ({
             ...need,

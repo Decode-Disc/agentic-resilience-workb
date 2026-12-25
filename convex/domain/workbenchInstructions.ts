@@ -7,6 +7,10 @@ import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { agentName, phaseName } from "./agentIdentities";
+import { copiedFilingDocument, sourceStandingFor } from "./filingCopies";
+import { messageLinks } from "./framingUrls";
+import { insertPendingManualSource } from "./pendingManualSource";
+import { readSourceCandidateCapacity } from "./sourceCandidateCapacity";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import { SourceReviewReads } from "./sourceReviewReads";
@@ -15,6 +19,8 @@ import {
     hasEngagedSourcesControl,
     sourcesInstructionTreatment,
 } from "./sources";
+import { addressTitle } from "./sourceTitle";
+import { type SuppliedLink, unopenedLinksStatement } from "./suppliedLinks";
 import {
     isResumableResearchPause,
     isSourcesSettlementPause,
@@ -84,16 +90,27 @@ export async function readWorkbenchInstructionWindow(
                 const requestFinished = preparation?.sourcesMission
                     ? !!needOutcome && needOutcome.unperformed.length === 0
                     : preparation?.status === "complete";
+                const unopenedLinks = finished
+                    ? unopenedLinksStatement(
+                          request.links ?? [],
+                          preparation.sourcesMission?.result
+                              ?.unopenedSuppliedDocuments ?? [],
+                      )
+                    : undefined;
+                const ended =
+                    "This preparation has ended. Inspect Documents for the retained material, limitations and any unperformed work.";
                 return {
                     ...request,
                     transmissionStatus: request.status,
                     status: finished
-                        ? requestFinished
+                        ? requestFinished && !unopenedLinks
                             ? ("completed" as const)
                             : ("limited" as const)
                         : request.status,
                     outcome: finished
-                        ? "This preparation has ended. Inspect Documents for the retained material, limitations and any unperformed work."
+                        ? unopenedLinks
+                            ? `${unopenedLinks} ${ended}`
+                            : ended
                         : request.outcome,
                 };
             }),
@@ -176,6 +193,8 @@ export async function projectWorkbenchInstructions(
             status: request.status,
             transmissionStatus: request.transmissionStatus,
             outcome: request.outcome,
+            links: request.links ?? [],
+            linksTotal: request.links?.length ?? 0,
         };
     });
 }
@@ -198,7 +217,12 @@ async function updateInstructionTreatment(
     ctx: MutationCtx,
     request: Doc<"workbenchInstructions">,
     patch: Pick<Doc<"workbenchInstructions">, "status" | "outcome"> &
-        Partial<Pick<Doc<"workbenchInstructions">, "preparationId" | "needId">>,
+        Partial<
+            Pick<
+                Doc<"workbenchInstructions">,
+                "preparationId" | "needId" | "links"
+            >
+        >,
 ) {
     await ctx.db.patch(request._id, patch);
     const value = {
@@ -219,13 +243,93 @@ async function updateInstructionTreatment(
     });
 }
 
+/** Adds the links of a delivered request to the dossier, so the Source researcher can open them; an ended preparation adds nothing. */
+async function recordSuppliedLinks(
+    ctx: MutationCtx,
+    reads: SourceReviewReads,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+    request: Doc<"workbenchInstructions">,
+    visitorId: Id<"visitors">,
+    ended: boolean,
+): Promise<SuppliedLink[]> {
+    const message = await ctx.db.get(request.messageId);
+    if (!message) throw executionError("conversation_message_unavailable");
+    const [text = ""] = await readConversationWording(ctx, [message]);
+    const links = messageLinks(text);
+    if (!links.length) return [];
+    const scope = {
+        runId: request.runId,
+        corpusRevisionId: preparation.corpusRevisionId,
+    };
+    let { remaining } = await readSourceCandidateCapacity(
+        ctx.db,
+        request.runId,
+    );
+    const recorded: SuppliedLink[] = [];
+    for (const { url, canonicalUrl } of links) {
+        if (!canonicalUrl) {
+            recorded.push({ url, notAdded: "address_not_supported" });
+            continue;
+        }
+        const copied = copiedFilingDocument(canonicalUrl);
+        const known =
+            (await ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", request.runId)
+                        .eq("canonicalUrl", canonicalUrl),
+                )
+                .unique()) ??
+            (copied
+                ? await sourceStandingFor(
+                      ctx.db,
+                      scope,
+                      copied,
+                      await reads.sources(),
+                  )
+                : undefined);
+        if (known) {
+            const rejected =
+                (await reads.decision(scope.corpusRevisionId, known._id)) ===
+                "rejected";
+            const unopened =
+                ended && !(await reads.captureState(known._id)).committed;
+            recorded.push(
+                rejected
+                    ? { url, notAdded: "excluded" }
+                    : unopened
+                      ? { url, notAdded: "preparation_ended" }
+                      : { url, sourceId: known._id },
+            );
+        } else if (ended) recorded.push({ url, notAdded: "preparation_ended" });
+        else if (remaining < 1)
+            recorded.push({ url, notAdded: "dossier_full" });
+        else {
+            remaining--;
+            recorded.push({
+                url,
+                sourceId: await insertPendingManualSource(ctx, {
+                    ...scope,
+                    reviewerVisitorId: visitorId,
+                    canonicalUrl,
+                    title: addressTitle(canonicalUrl),
+                    providerReference: `message:${message._id}`,
+                    now: Date.now(),
+                }),
+            });
+        }
+    }
+    return recorded;
+}
+
 /** Delivers bounded instruction batches while preserving admitted material and individual outcomes. */
 export async function processWorkbenchInstructions(
     ctx: MutationCtx,
     { runId }: { runId: Id<"researchRuns"> },
     sharedReads?: SourceReviewReads,
 ): Promise<null> {
-    const { run } = await requireDossierAuthority(ctx, runId);
+    const { run, visitor } = await requireDossierAuthority(ctx, runId);
     const requests = await ctx.db
         .query("workbenchInstructions")
         .withIndex("by_run_and_status", (q) =>
@@ -305,6 +409,14 @@ export async function processWorkbenchInstructions(
                             : "transmitted",
                     preparationId: preparation._id,
                     needId: need.id,
+                    links: await recordSuppliedLinks(
+                        ctx,
+                        reads,
+                        preparation,
+                        request,
+                        visitor._id,
+                        ended,
+                    ),
                     outcome: ended
                         ? `Your request refers to existing ${phaseName("sourcePreparation")} work. Inspect its recorded material and limitations.`
                         : `The ${agentName("sources")} already has this check in its preparation.`,
@@ -390,6 +502,14 @@ export async function processWorkbenchInstructions(
                 status: "transmitted",
                 preparationId: preparation._id,
                 needId,
+                links: await recordSuppliedLinks(
+                    ctx,
+                    reads,
+                    preparation,
+                    request,
+                    visitor._id,
+                    false,
+                ),
                 outcome: `Your request was transmitted to the ${agentName("sources")}. Its treatment is still in progress.`,
             });
         }

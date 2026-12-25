@@ -15,6 +15,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     seedCapturedSources,
+    seedInstruction,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
@@ -24,70 +25,6 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
 });
-
-async function seedInstruction(
-    f: Awaited<ReturnType<typeof seedCapturedSources>>,
-) {
-    const frameId = await f.t.run(async (ctx) => {
-        const frameId = await ctx.db.insert("framingRevisions", {
-            runId: f.runId,
-            revision: 1,
-            content: { scope: "Studied workflow", questions: [] },
-            requestKey: "fixed",
-            contentHash: "fixture",
-            origin: "analyst",
-            createdAt: 1,
-        });
-        await ctx.db.patch(f.runId, {
-            agentExecutionVersion: 3,
-            startMode: "framed",
-            fixedFramingRevisionId: frameId,
-            currentFramingRevisionId: frameId,
-        });
-        return frameId;
-    });
-    const analyst = f.t.withIdentity({ subject: f.userId });
-    const messageId = await analyst.mutation(
-        api.execution.conversations.submit,
-        {
-            runId: f.runId,
-            requestKey: "documentary-request",
-            text: "Please inspect the linked interoperability guide",
-            delivery: "queue",
-        },
-    );
-    const instructionId = await f.t.run(async (ctx) => {
-        const requestId = await ctx.db.insert("agentOperationRequests", {
-            protocolVersion: 3,
-            missionId: f.missionId,
-            runId: f.runId,
-            actor: "agent",
-            cause: "fixture",
-            input: {
-                kind: "transmit_source_request",
-                messageId,
-                interpretedNeed: "Inspect interoperability guide",
-                coverageRole: null,
-            },
-            operationVersion: 1,
-            expectedGeneration: 4,
-            logicalKey: "instruction",
-            status: "completed",
-            createdAt: 1,
-        });
-        return ctx.db.insert("workbenchInstructions", {
-            runId: f.runId,
-            requestId,
-            messageId,
-            interpretedNeed: "Inspect interoperability guide",
-            framingRevisionId: frameId,
-            status: "waiting",
-            outcome: "Waiting",
-            createdAt: 1,
-        });
-    });
-    return { ...f, analyst, instructionId };
-}
 
 test("closed instruction treatment reaches Workbench and its review without reopening preparation", async () => {
     vi.useFakeTimers();
