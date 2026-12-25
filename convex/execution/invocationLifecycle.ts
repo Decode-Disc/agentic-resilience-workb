@@ -580,8 +580,9 @@ export const begin = internalMutation({
                 existing.missionId !== mission._id
             )
                 throw executionError("invocation_identity_conflict");
+            let { adoptionGeneration } = existing;
             if (
-                (existing.adoptionGeneration ?? existing.generation) !==
+                (adoptionGeneration ?? existing.generation) !==
                 args.expectedGeneration
             ) {
                 if (
@@ -590,9 +591,8 @@ export const begin = internalMutation({
                     !canAdoptRetainedResponse(mission, existing)
                 )
                     throw executionError("invocation_identity_conflict");
-                await ctx.db.patch(existing._id, {
-                    adoptionGeneration: args.expectedGeneration,
-                });
+                adoptionGeneration = args.expectedGeneration;
+                await ctx.db.patch(existing._id, { adoptionGeneration });
             }
             if (args.returnInputReference || existing.inputTextId)
                 return {
@@ -602,15 +602,7 @@ export const begin = internalMutation({
                     ...(args.returnInputReference
                         ? {
                               retained: pick(
-                                  {
-                                      ...existing,
-                                      adoptionGeneration:
-                                          (existing.adoptionGeneration ??
-                                              existing.generation) ===
-                                          args.expectedGeneration
-                                              ? existing.adoptionGeneration
-                                              : args.expectedGeneration,
-                                  },
+                                  { ...existing, adoptionGeneration },
                                   [...retainedInvocationFields],
                               ),
                           }
