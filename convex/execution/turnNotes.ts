@@ -65,7 +65,7 @@ export async function retainTurnNote(
     await clearReplyPreview(ctx, mission, invocation._id);
 }
 
-/** The latest replaced replies and provisional first answer of a turn, in the order they were written, bounded like its operations. */
+/** The latest replaced replies and acknowledgement of a turn, in the order they were written, bounded like its operations. */
 export async function readTurnNotes(
     ctx: QueryCtx,
     turnId: Doc<"agentConversationTurns">["_id"],
@@ -77,40 +77,32 @@ export async function readTurnNotes(
         .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
     return notes
         .reverse()
-        .filter((note) => note.replacedFor || note.provisional)
-        .map(({ _id, text, createdAt, replacedFor, provisional }) => ({
+        .filter((note) => note.replacedFor || note.acknowledgement)
+        .map(({ _id, text, createdAt, replacedFor, acknowledgement }) => ({
             id: _id,
             text,
             createdAt,
             ...(replacedFor ? { replacedFor } : {}),
-            ...(provisional ? { provisional } : {}),
+            ...(acknowledgement ? { acknowledgement } : {}),
         }));
 }
 
-/** The turn's provisional first answer, a prior statement to the analyst rather than saved material. */
-export async function readProvisionalAnswer(
-    ctx: QueryCtx,
-    turnId: Doc<"agentConversationTurns">["_id"],
-) {
-    const note = await ctx.db
-        .query("agentTurnNotes")
-        .withIndex("by_turn", (q) => q.eq("turnId", turnId))
-        .filter((q) => q.eq(q.field("provisional"), true))
-        .first();
-    return note?.text;
-}
-
-/** Stores a turn's one provisional first answer, written by a call of its own. */
-export async function retainProvisionalAnswer(
+/** Stores a turn's one acknowledgement, written by a call of its own. */
+export async function retainAcknowledgement(
     ctx: MutationCtx,
     turn: Doc<"agentConversationTurns">,
     text: string,
 ) {
-    if ((await readProvisionalAnswer(ctx, turn._id)) !== undefined) return;
+    const stored = await ctx.db
+        .query("agentTurnNotes")
+        .withIndex("by_turn", (q) => q.eq("turnId", turn._id))
+        .filter((q) => q.eq(q.field("acknowledgement"), true))
+        .first();
+    if (stored) return;
     await ctx.db.insert("agentTurnNotes", {
         runId: turn.runId,
         turnId: turn._id,
-        provisional: true,
+        acknowledgement: true,
         text: boundTurnText(text),
         createdAt: Date.now(),
     });

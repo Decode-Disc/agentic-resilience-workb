@@ -884,9 +884,9 @@ test("historical work subscribes to its operation detail only on inspection", ()
         notes: [
             {
                 id: "note-first",
-                text: "A first answer",
+                text: "Request received",
                 createdAt: 3,
-                provisional: true,
+                acknowledgement: true,
             },
             replaced,
         ],
@@ -913,16 +913,17 @@ test("historical work subscribes to its operation detail only on inspection", ()
     expect(screen.getByText("A retained answer")).toBeTruthy();
     expect(
         screen
-            .getByText("A first answer")
+            .getByText("Request received")
             .compareDocumentPosition(
                 screen.getByText("Inspect dossier progress"),
             ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-        screen.getByText(
-            "First answer, before any document was read. Not verified.",
-        ),
+        screen.getByRole("note", {
+            name: "Research partner acknowledgement",
+        }),
     ).toBeTruthy();
+    expect(screen.queryByText(/Not verified/)).toBeNull();
     // The replaced reply is reachable from its card only, not repeated in the loaded work.
     expect(screen.queryByText("A replaced draft")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Previous answer" }));

@@ -4,20 +4,12 @@ import { sha256Hex, stableStringify } from "./sourcePassages";
 export const FIRST_REPLY_OPERATION = "first_reply";
 export const FIRST_REPLY_SCHEMA_NAME = "first_reply";
 
-export const FIRST_REPLY_INSTRUCTIONS = `You write the first reply of a research partner to an equity analyst who studies how resilient a listed company's activities are. The analyst has just sent the message below. The research runs separately and has not read anything yet.
-Write exactly three sentences, one per field, about 80 words in total. "answer": a provisional answer to the question itself. "uncertainty": what makes that answer uncertain. "firstCheck": what the research should check first.
-If the event they mention is not identified, answer for the activity itself. If the message only names a company or a topic, the answer proposes one concrete activity to examine, with its participants, and why losing control of it would matter to the company. If the message is not about a company, an activity or an event, leave all three fields empty.
-State no event, date or figure that is not in the message. Present the answer as a belief, not as an established fact. Address the analyst as "you". Write plain prose about the company and the activity, never about how you work.`;
+export const FIRST_REPLY_INSTRUCTIONS = `You acknowledge a message that an equity analyst has just sent to their research partner. In one or two short sentences addressed to the analyst as "you", say in plain words what they asked to look at, and that you are starting on it.
+Do not answer the question, give an opinion, or propose an activity, scope or question. State no fact about the company that is not in the message. Do not mention tools, steps or how you work.`;
 
-/** Field order is the order of the three sentences. */
 export const FIRST_REPLY_FIELDS = {
-    answer: "Your provisional answer to the question itself, in one sentence.",
-    uncertainty: "What could make this answer wrong, in one sentence.",
-    firstCheck:
-        "What the research should check first to confirm or overturn it, in one sentence.",
+    text: "The acknowledgement, in one or two short sentences.",
 } as const;
-
-export type FirstReplyFields = Record<keyof typeof FIRST_REPLY_FIELDS, string>;
 
 export function firstReplyOperationKey(turnId: Id<"agentConversationTurns">) {
     return `first-reply:${turnId}`;
@@ -43,14 +35,4 @@ export function firstReplyInputHash(
             },
         }),
     );
-}
-
-/** The provisional answer as one paragraph, or nothing when any sentence is missing. */
-export function composeFirstReply(fields: FirstReplyFields) {
-    const sentences = [
-        fields.answer,
-        fields.uncertainty,
-        fields.firstCheck,
-    ].map((sentence) => sentence.trim());
-    return sentences.every(Boolean) ? sentences.join(" ") : undefined;
 }

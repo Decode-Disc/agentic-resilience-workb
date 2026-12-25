@@ -38,11 +38,7 @@ type Workbench = Awaited<ReturnType<typeof seedWorkbench>>;
 const refusal = () =>
     Response.json({ error: { message: "Rate limited" } }, { status: 429 });
 
-const note = {
-    answer: "You may depend on the workflow owner.",
-    uncertainty: "The contractual position is unknown.",
-    firstCheck: "Check who can reroute the work.",
-};
+const note = { text: "Your request was received. I'm starting on it now." };
 
 /** The first reply's transport validates full usage, which the agent fixtures omit. */
 const noteReply = () =>
@@ -56,7 +52,7 @@ const noteReply = () =>
         { headers: { "content-type": "text/event-stream" } },
     );
 
-/** A live framing dossier whose agent calls are answered in order; the first reply answers apart. */
+/** A live framing dossier whose agent calls are answered in order; the acknowledgement call is answered apart. */
 async function liveDossier(
     agentReplies: (() => Response)[],
     { savedProgram }: { savedProgram: boolean },
@@ -131,7 +127,7 @@ test("two transient refusals block the conversation mission and leave nothing sc
     const snapshot = await f.client.query(api.workbench.snapshot, {
         runId: f.runId,
     });
-    expect(JSON.stringify(snapshot)).toContain(note.answer);
+    expect(JSON.stringify(snapshot)).toContain(note.text);
 });
 
 test("one transient refusal followed by success still publishes the reply", async () => {

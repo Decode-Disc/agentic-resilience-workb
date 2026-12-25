@@ -66,7 +66,7 @@ test("a failed step reads as retried only when the same step ran again on the sa
     ]);
 });
 
-test("a reply lists the first answer, then replaced replies and steps in the order they happened", async () => {
+test("a reply lists the acknowledgement, then replaced replies and steps in the order they happened", async () => {
     const { workbenchTurn } = await import("@/lib/presentation/workbench");
     const turn = workbenchTurn({
         turn: activeTurn,
@@ -78,9 +78,9 @@ test("a reply lists the first answer, then replaced replies and steps in the ord
         notes: [
             {
                 id: "opening" as never,
-                text: "A first answer.",
+                text: "Request received.",
                 createdAt: 4,
-                provisional: true,
+                acknowledgement: true,
             },
             {
                 id: "next" as never,
@@ -126,20 +126,20 @@ test("a replaced reply carries analyst copy for its reason and never the recorde
             },
             {
                 id: "opening" as never,
-                text: "A first answer.",
+                text: "Request received.",
                 createdAt: 4,
-                provisional: true,
+                acknowledgement: true,
             },
         ],
         operationsLimited: false,
     });
-    // The first answer leads the work although it was written after the others.
+    // The acknowledgement leads the work although it was written after the others.
     expect(turn.entries).toEqual([
         {
             kind: "note",
             id: "opening",
-            text: "A first answer.",
-            provisional: true,
+            text: "Request received.",
+            acknowledgement: true,
         },
         {
             kind: "note",

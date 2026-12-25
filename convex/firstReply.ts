@@ -1,12 +1,9 @@
 import { internal } from "@convex/_generated/api";
 import { internalMutation, internalQuery } from "@convex/_generated/server";
-import {
-    composeFirstReply,
-    firstReplyOperationKey,
-} from "@convex/domain/firstReply";
+import { firstReplyOperationKey } from "@convex/domain/firstReply";
 import { generationAuthorityValidator } from "@convex/execution/executionProtocol";
 import { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
-import { retainProvisionalAnswer } from "@convex/execution/turnNotes";
+import { retainAcknowledgement } from "@convex/execution/turnNotes";
 import { readFirstReplyRequest } from "@convex/firstReplyAuthority";
 import {
     modelDescriptor,
@@ -61,18 +58,12 @@ export const forExecution = internalQuery({
     },
 });
 
-/** The receipt and the answer settle atomically; an answer the turn can no longer show is discarded after its cost is recorded. */
+/** The receipt and the acknowledgement settle atomically; a text the turn can no longer show is discarded after its cost is recorded. */
 export const settle = internalMutation({
     args: {
         attempt: providerAttemptValidator,
         generationId: v.optional(v.string()),
-        reply: v.optional(
-            v.object({
-                answer: v.string(),
-                uncertainty: v.string(),
-                firstCheck: v.string(),
-            }),
-        ),
+        reply: v.optional(v.object({ text: v.string() })),
     },
     returns: v.null(),
     handler: async (ctx, { attempt, generationId, reply }) => {
@@ -85,7 +76,7 @@ export const settle = internalMutation({
             await ctx.db.patch(settled.providerCallId, {
                 providerObservation: { generationId, observedAt: Date.now() },
             });
-        const text = reply && composeFirstReply(reply);
+        const text = reply?.text.trim();
         if (!text || !attempt.missionId) return null;
         const mission = await ctx.db.get(attempt.missionId);
         const turn = mission?.conversationTurnId
@@ -101,7 +92,7 @@ export const settle = internalMutation({
             conversation?.activeTurnId !== turn._id
         )
             return null;
-        await retainProvisionalAnswer(ctx, turn, text);
+        await retainAcknowledgement(ctx, turn, text);
         return null;
     },
 });

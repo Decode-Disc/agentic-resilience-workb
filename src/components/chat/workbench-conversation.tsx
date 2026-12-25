@@ -807,26 +807,21 @@ function ConversationMessage({
     );
 }
 
-/** Agent text shown within a turn's work rather than as a message; a provisional first answer says so. */
+/** Agent text shown within a turn's work rather than as a message; an acknowledgement is named as one. */
 export function ConversationWorkNote({
     text,
     agentName = WORKBENCH_AGENT_NAME,
-    provisional,
+    acknowledgement,
 }: {
     text: string;
     agentName?: string;
-    provisional?: boolean;
+    acknowledgement?: boolean;
 }) {
     return (
         <div
             role="note"
-            aria-label={`${agentName} ${provisional ? "first answer" : "previous answer"}`}
+            aria-label={`${agentName} ${acknowledgement ? "acknowledgement" : "previous answer"}`}
             data-slot="conversation-work-note">
-            {provisional && (
-                <p data-slot="conversation-work-note-caption">
-                    First answer, before any document was read. Not verified.
-                </p>
-            )}
             <TextMessagePartProvider text={text}>
                 <ConversationMarkdown smooth={false} />
             </TextMessagePartProvider>

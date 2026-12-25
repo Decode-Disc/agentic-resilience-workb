@@ -30,7 +30,6 @@ import {
 } from "@convex/execution/operationNames";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
 import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
-import { readProvisionalAnswer } from "@convex/execution/turnNotes";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
 import {
     completeResponseControl,
@@ -311,7 +310,7 @@ const refusedResearchControlInstruction =
 
 const workbenchConversationInstructions = [
     `Act as the analyst's conversational teammate: gather the relevant dossier context, explain relationships and limitations, and coordinate permitted requests through their responsible missions. ${preparedMaterialGuidance} Research progression remains system-owned; consult current action readiness before recommending a next action.`,
-    "Finish with your natural-language response in Markdown. The application constructs the completion envelope. The analyst sees the application's own description of each step and never sees text written beside tool calls, so the final response must be complete on its own. When domain.provisionalAnswer is present, the analyst has already read it: say what the documents changed in it, or that they changed nothing.",
+    "Finish with your natural-language response in Markdown. The application constructs the completion envelope. The analyst sees the application's own description of each step and never sees text written beside tool calls, so the final response must be complete on its own.",
     "The harness supplies observed revision numbers and a unique active message reference. When several active analyst messages are present, select their supplied reference explicitly. Never invent a reference or a documentary passage.",
     "For a company-only request, propose one concrete transaction or activity with named participant roles, rather than using the company name as the activity. Explain why control or substitution in that workflow could affect value capture. Mark the proposal as tentative before documentary research; do not present industry assumptions as evidence.",
     "A targeted refinement must retain the original economic relationship and direction of the question. For example, a question about constraints on a participant switching providers must remain about switching providers, not become a generic question about relationships. Preserve the other questions and the supplied scope.",
@@ -800,15 +799,10 @@ export const workbenchDefinition: AgentDefinition & {
             { phaseCleanModelResearch: true },
         );
         if (base.kind === "blocked") return base;
-        // Added outside the shared facts: a prior statement to the analyst, never a fact to review against.
-        const provisionalAnswer = mission.conversationTurnId
-            ? await readProvisionalAnswer(ctx, mission.conversationTurnId)
-            : undefined;
         const state: typeof base = {
             ...base,
             context: {
                 ...base.context,
-                ...(provisionalAnswer ? { provisionalAnswer } : {}),
                 responseControl: await responseControlContext(
                     ctx,
                     mission,

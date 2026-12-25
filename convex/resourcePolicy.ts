@@ -80,9 +80,9 @@ export function nodeActionGenerationDeadline(startedAt: number) {
     );
 }
 /**
- * Generation deadline of the provisional first answer, from the start of its action and capped by the
- * mission deadline. A first answer arriving after the research has progressed is no longer useful.
- * Source: 20 measured calls, median 2.7 s, longest 4.5 s. Expiry stores no first answer and leaves
+ * Generation deadline of the acknowledgement, from the start of its action and capped by the
+ * mission deadline. An acknowledgement arriving after the research has progressed is no longer useful.
+ * Source: 20 measured calls, median 2.7 s, longest 4.5 s. Expiry stores no acknowledgement and leaves
  * the research unaffected.
  */
 export const FIRST_REPLY_TIMEOUT_MS = 20_000;

@@ -432,7 +432,7 @@ const turnView = v.object({
             text: v.string(),
             createdAt: v.number(),
             replacedFor: v.optional(v.string()),
-            provisional: v.optional(v.literal(true)),
+            acknowledgement: v.optional(v.literal(true)),
         }),
     ),
     deferred: v.optional(v.boolean()),
@@ -1063,11 +1063,11 @@ export const history = query({
                         operations: [],
                         operationsLimited: false,
                         // A published reply shows its replaced one without opening the work.
-                        // The first answer loads with the steps, or here when there are none to open.
+                        // The acknowledgement loads with the steps, or here when there are none to open.
                         notes: [
                             ...(hasOperations
                                 ? []
-                                : notes.filter((note) => note.provisional)),
+                                : notes.filter((note) => note.acknowledgement)),
                             ...(turn.status === "published"
                                 ? notes
                                       .filter((note) => note.replacedFor)

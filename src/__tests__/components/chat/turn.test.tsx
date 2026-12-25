@@ -133,7 +133,7 @@ const step = (
     operation: { id, title, summary: "", state },
 });
 
-it("shows live work with the first answer in place, folded finished steps and one moving line with its seconds", () => {
+it("shows live work with the acknowledgement in place, folded finished steps and one moving line with its seconds", () => {
     vi.useFakeTimers();
     try {
         vi.setSystemTime(new Date("2026-11-17T10:00:12Z"));
@@ -148,7 +148,7 @@ it("shows live work with the first answer in place, folded finished steps and on
                             kind: "note",
                             id: "note",
                             text: "I will check the saved documents first.",
-                            provisional: true,
+                            acknowledgement: true,
                         },
                         step("a", "Check run state"),
                         step("b", "Read filing"),
@@ -304,32 +304,26 @@ it.each([
     expect(screen.getByText("Latest draft about approvals.")).toBeTruthy();
 });
 
-const firstAnswerLabel =
-    "First answer, before any document was read. Not verified.";
-const firstAnswer = {
+const acknowledgement = {
     kind: "note" as const,
     id: "first",
-    text: "Coordination is hard to replace.",
-    provisional: true,
+    text: "You asked about coordination. I'm starting on it now.",
+    acknowledgement: true,
 };
 
-/** The label is read before the answer it qualifies. */
-function expectLabelledFirstAnswer() {
+/** The text stands on its own, named for assistive technology only. */
+function expectAcknowledgement() {
     expect(
-        screen
-            .getByText(firstAnswerLabel)
-            .compareDocumentPosition(screen.getByText(firstAnswer.text)) &
-            Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-        screen.getByRole("note", { name: "Research partner first answer" }),
-    ).toBeTruthy();
+        screen.getByRole("note", {
+            name: "Research partner acknowledgement",
+        }).textContent,
+    ).toBe(acknowledgement.text);
 }
 
-it("labels the first answer live and inside the folded work, beside a revised answer it never stands in for", () => {
+it("shows the acknowledgement live and inside the folded work, beside a revised answer it never stands in for", () => {
     const turn: ConversationTurnSnapshot = {
         ...revisedTurn,
-        entries: [firstAnswer, ...revisedTurn.entries],
+        entries: [acknowledgement, ...revisedTurn.entries],
     };
     const { rerender } = render(
         <ConversationTurn
@@ -341,13 +335,13 @@ it("labels the first answer live and inside the folded work, beside a revised an
             renderMessage={() => null}
         />,
     );
-    expectLabelledFirstAnswer();
+    expectAcknowledgement();
     expect(screen.getByText("Revising the answer")).toBeTruthy();
     rerender(<ConversationTurn turn={turn} renderMessage={() => null} />);
     fireEvent.click(
         screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
-    expectLabelledFirstAnswer();
+    expectAcknowledgement();
     expect(screen.getByText("Revised answer")).toBeTruthy();
     expect(screen.queryByText("Latest draft about approvals.")).toBeNull();
 });
@@ -355,17 +349,17 @@ it("labels the first answer live and inside the folded work, beside a revised an
 it.each([
     "interrupted",
     "blocked",
-] as const)("keeps the labelled first answer in the work of a %s reply", (state) => {
+] as const)("keeps the acknowledgement in the work of a %s reply", (state) => {
     render(
         <ConversationTurn
-            turn={{ id: "stopped", state, entries: [firstAnswer] }}
+            turn={{ id: "stopped", state, entries: [acknowledgement] }}
             renderMessage={() => null}
         />,
     );
     fireEvent.click(
         screen.getByRole("button", { name: /Inspect work for this reply$/ }),
     );
-    expectLabelledFirstAnswer();
+    expectAcknowledgement();
     expect(
         screen.queryByRole("button", { name: "Previous answer" }),
     ).toBeNull();

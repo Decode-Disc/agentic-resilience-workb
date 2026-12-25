@@ -1220,13 +1220,6 @@
     line-height: 1.75;
     color: var(--foreground);
 }
-[data-slot="conversation-work-note"]
-    > [data-slot="conversation-work-note-caption"] {
-    margin: 0 0 4px;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--muted-foreground);
-}
 .chat-work-result {
     margin: 0 0 6px;
 }

@@ -59,7 +59,7 @@ function replacedReason(code: string) {
     return "The previous answer could not be published as written.";
 }
 
-/** The provisional first answer, then replaced replies and steps in the order they happened. */
+/** The acknowledgement, then replaced replies and steps in the order they happened. */
 function workbenchTurnWork(
     work: Pick<Work, "operations" | "notes">,
     state: ConversationWorkItem["state"],
@@ -68,7 +68,7 @@ function workbenchTurnWork(
     return [
         ...work.notes.map((note) => ({
             // Written beside the first steps, but it is what the analyst reads first.
-            time: note.provisional ? 0 : note.createdAt,
+            time: note.acknowledgement ? 0 : note.createdAt,
             entry: {
                 kind: "note" as const,
                 id: note.id,
@@ -76,7 +76,7 @@ function workbenchTurnWork(
                 ...(note.replacedFor
                     ? { replacedReason: replacedReason(note.replacedFor) }
                     : {}),
-                ...(note.provisional ? { provisional: true } : {}),
+                ...(note.acknowledgement ? { acknowledgement: true } : {}),
             },
         })),
         ...work.operations.flatMap(({ createdAt }, index) => {

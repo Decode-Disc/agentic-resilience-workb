@@ -1,7 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
-import { FIRST_REPLY_INSTRUCTIONS } from "@convex/domain/firstReply";
+import {
+    FIRST_REPLY_FIELDS,
+    FIRST_REPLY_INSTRUCTIONS,
+} from "@convex/domain/firstReply";
 import { FIRST_REPLY_TIMEOUT_MS } from "@convex/resourcePolicy";
-import { readResponseFacts } from "@convex/responseControlCore";
 import { afterEach, assert, describe, expect, test, vi } from "vitest";
 import {
     nativePiFixtureRoute,
@@ -20,13 +22,9 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-const fields = {
-    answer: " You may depend on the workflow owner. ",
-    uncertainty: "The contractual position is unknown.",
-    firstCheck: "Check who can reroute the work.",
-};
-const noteText =
-    "You may depend on the workflow owner. The contractual position is unknown. Check who can reroute the work.";
+const acknowledged =
+    "You want to know whether customers could move their review work away from Northwind. I'm starting on it now.";
+const fields = { text: ` ${acknowledged} ` };
 
 function reply(content: string, status = 200) {
     if (status !== 200)
@@ -152,7 +150,7 @@ describe("scheduling", () => {
     });
 });
 
-test("the reply is requested on the mission route and stored as a provisional note with its cost", async () => {
+test("the reply is requested on the mission route and stored as an acknowledgement note with its cost", async () => {
     const f = await firstTurn();
     const timeout = vi.spyOn(AbortSignal, "timeout");
     await f.execute();
@@ -186,20 +184,9 @@ test("the reply is requested on the mission route and stored as a provisional no
             strict: true,
             schema: {
                 additionalProperties: false,
-                required: ["answer", "uncertainty", "firstCheck"],
+                required: ["text"],
                 properties: {
-                    answer: {
-                        description:
-                            "Your provisional answer to the question itself, in one sentence.",
-                    },
-                    uncertainty: {
-                        description:
-                            "What could make this answer wrong, in one sentence.",
-                    },
-                    firstCheck: {
-                        description:
-                            "What the research should check first to confirm or overturn it, in one sentence.",
-                    },
+                    text: { description: FIRST_REPLY_FIELDS.text },
                 },
             },
         },
@@ -208,8 +195,8 @@ test("the reply is requested on the mission route and stored as a provisional no
     expect(state.notes).toEqual([
         expect.objectContaining({
             turnId: f.turnId,
-            provisional: true,
-            text: noteText,
+            acknowledgement: true,
+            text: acknowledged,
         }),
     ]);
     expect(state.notes[0]).not.toHaveProperty("invocationId");
@@ -240,8 +227,8 @@ test("executing twice makes one provider call", async () => {
 
 test.each([
     [
-        "an empty field",
-        () => reply(JSON.stringify({ ...fields, firstCheck: "  " })),
+        "a blank acknowledgement",
+        () => reply(JSON.stringify({ text: "  " })),
         { status: "succeeded" },
         { work: 1, reserved: 0 },
     ],
@@ -432,30 +419,7 @@ test("admission refuses every identity that stored state does not confirm", asyn
     ).rejects.toThrow("attempt_identity_conflict");
 });
 
-test("the agent's state carries the provisional answer and the response-control facts do not", async () => {
-    const f = await firstTurn();
-    const build = async () => {
-        const context = await f.t.query(
-            internal.execution.context.build,
-            f.args,
-        );
-        assert(context.kind === "ready");
-        return JSON.parse(context.inputJson);
-    };
-    expect((await build()).domain).not.toHaveProperty("provisionalAnswer");
-    await f.execute();
-    expect((await build()).domain.provisionalAnswer).toBe(noteText);
-    const facts = await f.t.run(async (ctx) => {
-        const mission = await ctx.db.get(f.missionId);
-        const run = await ctx.db.get(f.runId);
-        assert(mission && run);
-        return readResponseFacts(ctx, mission, run);
-    });
-    assert(facts.kind === "ready");
-    expect(facts.factsJson).not.toContain("workflow owner");
-});
-
-test("an answer arriving while the agent works reaches its next generation", async () => {
+test("the Research partner is never given the acknowledgement", async () => {
     const agentRequests: string[] = [];
     let agentStarted: () => void = () => {};
     const agentStart = new Promise<void>((resolve) => {
@@ -491,9 +455,10 @@ test("an answer arriving while the agent works reaches its next generation", asy
         () => vi.advanceTimersByTime(10),
         500,
     );
+    // The second request is prepared after the note was stored.
     expect(agentRequests).toHaveLength(2);
-    expect(agentRequests[0]).not.toContain(noteText);
-    expect(agentRequests[1]).toContain(noteText);
+    expect(agentRequests[1]).not.toContain(acknowledged);
+    expect(agentRequests[1]).not.toContain("provisionalAnswer");
     const state = await stored(f);
     expect(
         state.calls.filter((call) => call.operation === "first_reply"),

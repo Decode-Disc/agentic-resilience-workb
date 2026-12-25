@@ -32,13 +32,13 @@ import {
 
 export type ConversationTurnEntry =
     | { kind: "message"; id: string; phase: "commentary" | "answer" }
-    /** The provisional first answer, or a replaced reply; retained outside the message history. */
+    /** The acknowledgement, or a replaced reply; retained outside the message history. */
     | {
           kind: "note";
           id: string;
           text: string;
           replacedReason?: string;
-          provisional?: boolean;
+          acknowledgement?: boolean;
       }
     | { kind: "operation"; operation: ConversationWorkItem };
 export type ConversationTurnSnapshot = {
@@ -211,7 +211,7 @@ export function ConversationTurnWork({
                         key={entry.id}
                         text={entry.text}
                         agentName={agentName}
-                        provisional={entry.provisional}
+                        acknowledgement={entry.acknowledgement}
                     />
                 ) : (
                     <Fragment key={entry.id}>
@@ -272,7 +272,7 @@ function LiveWork({
                 key={block.id}
                 text={block.text}
                 agentName={agentName}
-                provisional={block.provisional}
+                acknowledgement={block.acknowledgement}
             />
         ) : (
             <Fragment key={block.id}>

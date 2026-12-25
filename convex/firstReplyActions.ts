@@ -22,13 +22,11 @@ import { v } from "convex/values";
 import { z } from "zod";
 
 const replySchema = z.strictObject({
-    answer: z.string().describe(FIRST_REPLY_FIELDS.answer),
-    uncertainty: z.string().describe(FIRST_REPLY_FIELDS.uncertainty),
-    firstCheck: z.string().describe(FIRST_REPLY_FIELDS.firstCheck),
+    text: z.string().describe(FIRST_REPLY_FIELDS.text),
 });
 
 /**
- * Writes a turn's provisional first answer beside the research agent. One admitted attempt, no retry;
+ * Writes a turn's acknowledgement beside the research agent. One admitted attempt, no retry;
  * every expected ending returns without touching the mission or its turn.
  */
 export const execute = internalAction({

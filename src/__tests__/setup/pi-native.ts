@@ -50,7 +50,7 @@ export function nativeToolReply(
 }
 
 /**
- * Answers the provisional first reply, which runs beside the agent's first turn, with nothing to
+ * Answers the acknowledgement call, which runs beside the agent's first turn, with nothing to
  * say, so the wrapped provider sees only the calls its test is about. No note is stored.
  */
 export function ignoringFirstReply(
@@ -63,7 +63,7 @@ export function ignoringFirstReply(
         String(init?.body).includes(`"name":"${FIRST_REPLY_SCHEMA_NAME}"`)
             ? new Response(
                   [
-                      `data: ${JSON.stringify({ id: "native-first-reply", choices: [{ index: 0, delta: { role: "assistant", content: '{"answer":"","uncertainty":"","firstCheck":""}' }, finish_reason: null }] })}`,
+                      `data: ${JSON.stringify({ id: "native-first-reply", choices: [{ index: 0, delta: { role: "assistant", content: '{"text":""}' }, finish_reason: null }] })}`,
                       `data: ${JSON.stringify({ id: "native-first-reply", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0 } })}`,
                       "data: [DONE]",
                       "",

@@ -287,15 +287,15 @@ export const executionTables = {
         createdAt: v.number(),
         completedAt: v.optional(v.number()),
     }).index("by_run", ["runId"]),
-    /** Text shown inside a turn: the first answer written before any document was read (`provisional`), or a reply that code refused (`replacedFor`). */
+    /** Text shown inside a turn: the acknowledgement of a dossier's opening message (`acknowledgement`), or a reply that code refused (`replacedFor`). */
     agentTurnNotes: defineTable({
         runId: v.id("researchRuns"),
         turnId: v.id("agentConversationTurns"),
-        /** Absent for the provisional first answer, which no agent invocation wrote. */
+        /** Absent for the acknowledgement, which no agent invocation wrote. */
         invocationId: v.optional(v.id("agentInvocations")),
         text: v.string(),
         replacedFor: v.optional(v.string()),
-        provisional: v.optional(v.literal(true)),
+        acknowledgement: v.optional(v.literal(true)),
         createdAt: v.number(),
     })
         .index("by_turn", ["turnId"])

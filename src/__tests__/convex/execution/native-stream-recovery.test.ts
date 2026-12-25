@@ -699,7 +699,7 @@ test("what the agent writes beside its steps is never shown, during or after the
     expect(
         await t.run((ctx) => ctx.db.query("agentTurnNotes").collect()),
     ).toEqual([]);
-    // A plain note stored before prose stopped being retained stays unread; the first answer does not.
+    // A plain note stored before prose stopped being retained stays unread; the acknowledgement does not.
     await t.run(async (ctx) => {
         const note = { runId, turnId: turn._id };
         await ctx.db.insert("agentTurnNotes", {
@@ -709,8 +709,8 @@ test("what the agent writes beside its steps is never shown, during or after the
         });
         await ctx.db.insert("agentTurnNotes", {
             ...note,
-            text: "A first answer.",
-            provisional: true,
+            text: "Request received.",
+            acknowledgement: true,
             createdAt: 2,
         });
     });
@@ -720,15 +720,15 @@ test("what the agent writes beside its steps is never shown, during or after the
     });
     expect(work.notes).toEqual([
         expect.objectContaining({
-            text: "A first answer.",
-            provisional: true,
+            text: "Request received.",
+            acknowledgement: true,
         }),
     ]);
     const history = await readWorkbenchPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
-    // The steps of this reply load on inspection, and its first answer with them.
+    // The steps of this reply load on inspection, and its acknowledgement with them.
     expect(
         history.page.find((message) => message.role === "assistant")?.work,
     ).toMatchObject({ deferred: true, notes: [] });
@@ -737,13 +737,13 @@ test("what the agent writes beside its steps is never shown, during or after the
 test.each([
     "published",
     "interrupted",
-] as const)("a %s reply without steps keeps its first answer in the conversation history", async (status) => {
+] as const)("a %s reply without steps keeps its acknowledgement in the conversation history", async (status) => {
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
     );
     await saveUsableFramingProgram({ client, runId }, { content: program(2) });
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-first-answer-history");
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-acknowledgement-history");
     vi.stubGlobal(
         "fetch",
         vi.fn(async () => nativeTextReply("The program is ready.")),
@@ -756,8 +756,8 @@ test.each([
         await ctx.db.insert("agentTurnNotes", {
             runId,
             turnId: turn._id,
-            text: "A first answer.",
-            provisional: true,
+            text: "Request received.",
+            acknowledgement: true,
             createdAt: 2,
         });
     });
@@ -767,7 +767,7 @@ test.each([
     });
     expect(history.page.find((message) => message.turnId)?.work).toMatchObject({
         deferred: false,
-        notes: [{ text: "A first answer.", provisional: true }],
+        notes: [{ text: "Request received.", acknowledgement: true }],
     });
 });
 
