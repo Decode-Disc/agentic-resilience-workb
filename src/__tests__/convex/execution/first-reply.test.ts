@@ -492,8 +492,8 @@ test("an answer arriving while the agent works reaches its next generation", asy
         500,
     );
     expect(agentRequests).toHaveLength(2);
-    expect(agentRequests[0]).not.toContain("provisionalAnswer");
-    expect(agentRequests[1]).toContain("provisionalAnswer");
+    expect(agentRequests[0]).not.toContain(noteText);
+    expect(agentRequests[1]).toContain(noteText);
     const state = await stored(f);
     expect(
         state.calls.filter((call) => call.operation === "first_reply"),
