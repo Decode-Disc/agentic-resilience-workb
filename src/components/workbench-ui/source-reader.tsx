@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import {
     type ClaimTone,
     claimLabels,
+    controlLabels,
     EvidenceBadge,
     WorkbenchIcon,
 } from "./glyphs";
@@ -143,7 +144,7 @@ export interface SourceReaderProps {
     focusNeedId?: string;
     /** Show neighboring captured paragraphs on entry when opening a passage in context. */
     initialFullText?: boolean;
-    /** Starts on the first conflicting citation, with the Conflicts filter on. */
+    /** Starts on the first conflicting citation, with the Contradicted filter on. */
     focusConflict?: boolean;
     /** Full question text by label (Q1, Q2…), shown wherever a label appears. */
     questionTexts?: Readonly<Record<string, string>>;
@@ -455,7 +456,7 @@ function ReaderDocument({
         question === allQuestions
             ? ""
             : question === conflictsFilter
-              ? "Conflicts · "
+              ? `${controlLabels.conflict} · `
               : `${question} · `;
     const activeFilterText =
         question === conflictsFilter
@@ -653,7 +654,7 @@ function ReaderDocument({
                                         {id === allQuestions
                                             ? "All"
                                             : id === conflictsFilter
-                                              ? "Conflicts"
+                                              ? controlLabels.conflict
                                               : id}
                                         <span className={styles.questionCount}>
                                             {count}
@@ -668,7 +669,7 @@ function ReaderDocument({
                             key={question}
                             label={
                                 question === conflictsFilter
-                                    ? "Conflicts"
+                                    ? controlLabels.conflict
                                     : question
                             }
                             text={activeFilterText}

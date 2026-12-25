@@ -475,8 +475,16 @@ export const readingLabels: Record<ReadingState, string> = {
     full: "Complete capture",
     partial: "Excerpt only",
     unknown: "May be incomplete",
-    unavailable: "Unavailable",
+    unavailable: "Could not be read",
 };
+
+/** What a documentary control found for one contribution; shared so a state reads the same in the table, reader and counters. */
+export const controlLabels = {
+    supported: "Matches the text",
+    conflict: "Contradicted",
+    notEstablished: "Not confirmed by the text",
+    unperformed: "Not checked",
+} as const;
 
 /** Preparation-progress rule: violet only for completed reading, a contrasting neutral for partial work, a quiet neutral otherwise. */
 export const readingColors: Record<ReadingState, string> = {

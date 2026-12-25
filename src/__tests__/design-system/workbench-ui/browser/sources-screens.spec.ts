@@ -351,13 +351,13 @@ test("a conflict in the source list opens straight on that conflict", async ({
     await list.getByRole("button", { name: /Calls and investor/ }).click();
     await list
         .getByRole("button", {
-            name: /^Go to the conflict in Q2 2025 earnings call/,
+            name: /^Go to the contradiction in Q2 2025 earnings call/,
         })
         .click();
     const reader = page.getByRole("region", { name: "Q2 2025 earnings call" });
     await expect(
         reader.getByRole("status", { name: "Citation position" }),
-    ).toHaveText("Conflicts · Citation 1 of 1");
+    ).toHaveText("Contradicted · Citation 1 of 1");
 });
 
 test("the notebook steps through citations, opens their notes and narrows by question", async ({

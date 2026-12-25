@@ -9,6 +9,7 @@ import type { DocumentaryNeed } from "@/components/workbench-ui/documentary-need
 import {
     ClaimGlyph,
     type ClaimTone,
+    controlLabels,
     readingLabels as captureReadingLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
@@ -240,7 +241,6 @@ const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
     capturing: "Capturing",
     not_captured: "Not read",
-    unavailable: "Could not be read",
 };
 
 function plural(count: number, [one, many]: readonly [string, string]) {
@@ -312,7 +312,7 @@ const selectionLabels: Record<SourceSelectionState, string> = {
     retained: "Retained",
     excluded: "Excluded",
     not_retained: "Not retained",
-    pending: "Pending",
+    pending: "Not decided yet",
     not_evaluated: "Not evaluated",
     not_read: "Not read",
     unreadable: "Could not be read",
@@ -376,19 +376,19 @@ function contributionAlerts(
             "conflict",
             "counter",
             tally.conflict,
-            `${tally.conflict} contradicted`,
+            `${tally.conflict} ${controlLabels.conflict.toLowerCase()}`,
         ],
         [
             "not_established",
             "unknown",
             tally.notEstablished,
-            `${tally.notEstablished} not confirmed by the text`,
+            `${tally.notEstablished} ${controlLabels.notEstablished.toLowerCase()}`,
         ],
         [
             "unchecked",
             "dashed",
             tally.unchecked,
-            `${tally.unchecked} not checked`,
+            `${tally.unchecked} ${controlLabels.unperformed.toLowerCase()}`,
         ],
         ["limited_use", "dashed", Number(limited), "Some limited in use"],
     ] as const;
@@ -564,9 +564,9 @@ const anyOption = "any";
 const checkChoices: readonly FilterChoice[] = [
     ...(
         [
-            ["conflict", "Contradicted"],
-            ["not_established", "Not confirmed by the text"],
-            ["unchecked", "Not checked"],
+            ["conflict", controlLabels.conflict],
+            ["not_established", controlLabels.notEstablished],
+            ["unchecked", controlLabels.unperformed],
             ["limited_use", "Limited in use"],
         ] as const
     ).map(([id, label]) => ({
@@ -585,7 +585,7 @@ const checkChoices: readonly FilterChoice[] = [
     },
     {
         id: "partial",
-        label: "Incomplete text",
+        label: readingLabels.partial,
         matches: ({ reading }) => reading === "partial",
     },
 ];
@@ -756,7 +756,7 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
         docType: producerTag(row),
         title: row.title,
         meta: row.contributions?.conflict
-            ? `${plural(row.contributions.conflict, ["conflict", "conflicts"])} · ${row.host}`
+            ? `${row.contributions.conflict} ${controlLabels.conflict.toLowerCase()} · ${row.host}`
             : row.contributions
               ? `${plural(row.contributions.total, ["contribution", "contributions"])} · ${row.host}`
               : `${readingLabels[row.reading]} · ${row.host}`,
@@ -770,18 +770,18 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
     });
     return (
         [
-            ["retained", "Retained"],
-            ["pending", "Being prepared"],
-            ["not_evaluated", "Not evaluated"],
-            ["not_read", "Not read"],
-            ["unreadable", "Could not be read"],
-            ["not_retained", "Not retained"],
-            ["excluded", "Excluded"],
+            "retained",
+            "pending",
+            "not_evaluated",
+            "not_read",
+            "unreadable",
+            "not_retained",
+            "excluded",
         ] as const
     )
-        .map(([selection, label]) => ({
+        .map((selection) => ({
             id: selection,
-            label,
+            label: selectionLabels[selection],
             items: rows
                 .filter((row) => sourceSelectionState(row) === selection)
                 .map(item),
@@ -1000,7 +1000,7 @@ export function sourcesPreparationView(
                           {
                               id: "conflict",
                               role: "conflict" as const,
-                              text: `${plural(overview.retainedContributions.conflict, ["contribution", "contributions"])} in documentary conflict`,
+                              text: `${plural(overview.retainedContributions.conflict, ["contribution", "contributions"])} ${controlLabels.conflict.toLowerCase()}`,
                           },
                       ]
                     : []),
@@ -1108,10 +1108,7 @@ export function sourcesPreparationView(
                           flag: (
                               <Badge tone="counter">
                                   <ClaimGlyph kind="counter" />
-                                  {plural(need.conflicts, [
-                                      "conflict",
-                                      "conflicts",
-                                  ])}
+                                  {`${need.conflicts} ${controlLabels.conflict.toLowerCase()}`}
                               </Badge>
                           ),
                       }
@@ -1153,16 +1150,18 @@ const conclusionBadges = {
     supported: (
         <Badge tone="ink">
             <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-            Supported
+            {controlLabels.supported}
         </Badge>
     ),
     documentary_conflict: (
         <Badge tone="counter">
             <ClaimGlyph kind="counter" />
-            Conflict
+            {controlLabels.conflict}
         </Badge>
     ),
-    not_established: <Badge tone="unknown">Not established</Badge>,
+    not_established: (
+        <Badge tone="unknown">{controlLabels.notEstablished}</Badge>
+    ),
 };
 
 /** Model-authored commentary is not a source quotation: withhold internal diagnostics without rewriting retained evidence. */
@@ -1437,7 +1436,9 @@ export function sourcesReaderDocument(
                         {contribution.conclusion ? (
                             conclusionBadges[contribution.conclusion]
                         ) : (
-                            <Badge tone="dashed">Unchecked</Badge>
+                            <Badge tone="dashed">
+                                {controlLabels.unperformed}
+                            </Badge>
                         )}
                     </>
                 ),

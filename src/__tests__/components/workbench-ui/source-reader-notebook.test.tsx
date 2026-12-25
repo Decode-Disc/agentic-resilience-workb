@@ -254,14 +254,14 @@ test("an unfolded run of uncited paragraphs folds again", () => {
     expect(screen.queryByText("An uncited opening passage.")).toBeNull();
 });
 
-test("the Conflicts filter steps through conflicting citations only", () => {
+test("the Contradicted filter steps through conflicting citations only", () => {
     renderReader();
     fireEvent.click(
         within(
             screen.getByRole("group", { name: "Filter by question" }),
-        ).getByRole("button", { name: /^Conflicts/ }),
+        ).getByRole("button", { name: /^Contradicted/ }),
     );
-    expect(position().textContent).toBe("Conflicts · Citation 1 of 1");
+    expect(position().textContent).toBe("Contradicted · Citation 1 of 1");
     expect(
         screen.getByText("The call describes recommended routing."),
     ).toBeTruthy();
@@ -269,7 +269,7 @@ test("the Conflicts filter steps through conflicting citations only", () => {
 
 test("opened on a conflict, the reader starts on the first conflicting citation", () => {
     renderReader({ focusConflict: true });
-    expect(position().textContent).toBe("Conflicts · Citation 1 of 1");
+    expect(position().textContent).toBe("Contradicted · Citation 1 of 1");
 });
 
 test("an active question states its full text", () => {

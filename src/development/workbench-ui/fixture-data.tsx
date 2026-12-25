@@ -7,7 +7,11 @@ import type {
     ReaderContribution,
     ReaderPage,
 } from "@/components/workbench-ui";
-import { ClaimGlyph, WorkbenchIcon } from "@/components/workbench-ui/glyphs";
+import {
+    ClaimGlyph,
+    controlLabels,
+    WorkbenchIcon,
+} from "@/components/workbench-ui/glyphs";
 export const distribution: InventoryDockProps["distribution"] = [
     { kind: "fact", count: 64 },
     { kind: "inference", count: 31 },
@@ -174,14 +178,14 @@ export const readerPages: ReaderPage[] = [
             {
                 id: "p3",
                 kind: "fact",
-                meta: "¶3 · Supported",
+                meta: `¶3 · ${controlLabels.supported}`,
                 highlight: "selected",
                 text: "Insurers can configure workflows that route estimates and photos between their own teams and repair facilities.",
             },
             {
                 id: "p4",
                 kind: "counter",
-                label: "Conflict",
+                label: controlLabels.conflict,
                 meta: "¶4 · vs Q2 call",
                 highlight: "conflict",
                 text: "Assignment decisions follow rules each insurer sets within the platform.",
@@ -223,7 +227,7 @@ export const readerContributions: ReaderContribution[] = [
         status: (
             <Badge tone="ink">
                 <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />
-                Supported
+                {controlLabels.supported}
             </Badge>
         ),
         text: "Insurers configure workflows connecting them to repair facilities.",
@@ -239,7 +243,7 @@ export const readerContributions: ReaderContribution[] = [
         status: (
             <Badge tone="counter">
                 <ClaimGlyph kind="counter" />
-                Conflict
+                {controlLabels.conflict}
             </Badge>
         ),
         text: "Insurers set assignment rules inside the platform.",

@@ -323,7 +323,18 @@ test("the documents to check are found by what an analyst must verify", () => {
         "Not checked",
         "Limited in use",
         "Origin not confirmed",
-        "Incomplete text",
+        "Excerpt only",
+    ]);
+});
+
+test("a document no handoff has settled reads the same in the filter and the reader", () => {
+    const undecided = [row({ sourceId: "undecided", membership: "pending" })];
+    expect(sourcesReaderGroups(undecided).map(({ label }) => label)).toEqual([
+        "Not decided yet",
+    ]);
+    expect(optionsOf([...undecided, ...rows], "use")).toContainEqual([
+        "Not decided yet",
+        1,
     ]);
 });
 
@@ -387,7 +398,7 @@ test("a source kind still awaiting a decision is not reported as having none ret
         found: 1,
         retained: 0,
         contributions: 0,
-        left: "1 pending",
+        left: "1 not decided yet",
     });
 });
 

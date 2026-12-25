@@ -6,7 +6,7 @@ import type {
     ReadingState,
     SourceReaderListItem,
 } from "@/components/workbench-ui";
-import { ClaimGlyph } from "@/components/workbench-ui/glyphs";
+import { ClaimGlyph, controlLabels } from "@/components/workbench-ui/glyphs";
 import type { SourcesPreparationView } from "@/components/workspace/sources/sources-screens";
 import { documentaryKinds, sourcesMatrixRow } from "@/lib/presentation/sources";
 import { readerContributions, readerPages } from "./fixture-data";
@@ -178,7 +178,7 @@ export const preparationView: SourcesPreparationView = {
             ],
             flag: (
                 <Badge tone="counter">
-                    <ClaimGlyph kind="counter" />1 conflict
+                    <ClaimGlyph kind="counter" />1 contradicted
                 </Badge>
             ),
             detail: "The 10-K and the Q2 call cover the same period but define assignment differently; both are kept with attribution.",
@@ -389,7 +389,7 @@ const readerSources: readonly IllustrativeSource[] = [
                     status: (
                         <Badge tone="counter">
                             <ClaimGlyph kind="counter" />
-                            Conflict
+                            {controlLabels.conflict}
                         </Badge>
                     ),
                     text: "Management describes CCC-recommended routing.",
@@ -495,7 +495,7 @@ export const readerSourceGroups = [
         id: "calls",
         label: "Calls and investor",
         items: [
-            listItem("q2-call", "1 conflict", undefined, "counter"),
+            listItem("q2-call", "1 contradicted", undefined, "counter"),
             listItem("investor-day", "partial capture"),
         ],
     },
