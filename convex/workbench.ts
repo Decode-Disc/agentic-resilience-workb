@@ -430,6 +430,7 @@ const turnView = v.object({
             text: v.string(),
             createdAt: v.number(),
             replacedFor: v.optional(v.string()),
+            provisional: v.optional(v.literal(true)),
         }),
     ),
     deferred: v.optional(v.boolean()),

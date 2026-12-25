@@ -76,10 +76,13 @@ export async function readTurnNotes(
         .withIndex("by_turn", (q) => q.eq("turnId", turnId))
         .order("desc")
         .take(WORKBENCH_OPERATION_PREVIEW_SIZE);
-    return notes.reverse().map(({ _id, text, createdAt, replacedFor }) => ({
-        id: _id,
-        text,
-        createdAt,
-        ...(replacedFor ? { replacedFor } : {}),
-    }));
+    return notes
+        .reverse()
+        .map(({ _id, text, createdAt, replacedFor, provisional }) => ({
+            id: _id,
+            text,
+            createdAt,
+            ...(replacedFor ? { replacedFor } : {}),
+            ...(provisional ? { provisional } : {}),
+        }));
 }
