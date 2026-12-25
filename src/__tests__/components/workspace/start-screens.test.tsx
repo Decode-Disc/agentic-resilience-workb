@@ -1,4 +1,5 @@
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -6,6 +7,8 @@ import {
     within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { assert, describe, expect, it, vi } from "vitest";
 import {
     researchRequest,
@@ -43,6 +46,52 @@ function renderFramingWithFirstQuestionOpen() {
 }
 
 describe("Start presentation without backend providers", () => {
+    it("keeps what was typed before the page was interactive", async () => {
+        const change = vi.fn();
+        function Owner() {
+            const [value, setValue] = useState("");
+            return (
+                <ComposerFixture
+                    value={value}
+                    onValueChange={(next) => {
+                        change(next);
+                        setValue(next);
+                    }}
+                />
+            );
+        }
+        const page = document.createElement("div");
+        page.innerHTML = renderToString(<Owner />);
+        document.body.append(page);
+        const early = within(page).getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Research request",
+        });
+        early.focus();
+        early.value = "Who owns\nthe workflow?";
+        // The caret sits on the second line, past the first line break.
+        early.setSelectionRange(13, 13);
+        const onRecoverableError = vi.fn();
+
+        const root = await act(async () =>
+            hydrateRoot(page, <Owner />, { onRecoverableError }),
+        );
+
+        await waitFor(() =>
+            expect(researchRequest().querySelectorAll("p")).toHaveLength(2),
+        );
+        expect(onRecoverableError).not.toHaveBeenCalled();
+        expect(change).toHaveBeenLastCalledWith("Who owns\nthe workflow?");
+        expect(researchRequest().textContent).toBe("Who ownsthe workflow?");
+        expect(document.activeElement).toBe(researchRequest());
+        const caret = window.getSelection();
+        expect([caret?.anchorNode?.textContent, caret?.anchorOffset]).toEqual([
+            "the workflow?",
+            4,
+        ]);
+        act(() => root.unmount());
+        page.remove();
+    });
+
     it("reports composer edits and shows a value supplied by the caller", async () => {
         const change = vi.fn();
         const { rerender } = render(
