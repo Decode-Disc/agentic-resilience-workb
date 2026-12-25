@@ -41,6 +41,7 @@ import { createPiModelRequest } from "./piModelRequest";
 import { createNativeInputDelivery } from "./piNativeInput";
 import { createPiReplyPublication } from "./piReplyPublication";
 import { createPiRetainedOperations } from "./piRetainedOperations";
+import { nativeRunSettlement } from "./piRunFailure";
 import { createPiSlice } from "./piSlice";
 import { openMissionPiStorage } from "./piStorage";
 import { createPiTurnPreparation } from "./piTurnPreparation";
@@ -290,7 +291,17 @@ export async function runPiMission(
         if (slice.yieldIfAsleep()) return;
         const settled = submission
             ? await submission.wait(context)
-            : { status: "done" as const };
+            : terminal
+              ? { status: "done" as const }
+              : await nativeRunSettlement(
+                    {
+                        harness,
+                        storage,
+                        conversationId: root.id,
+                        missionId: args.missionId,
+                    },
+                    context,
+                );
         await publication.replaceNativeReply(root);
         if (definition.nativeConversation && !slice.hasStopped())
             await nativeDelivery.synchronizeControls(root, context);
