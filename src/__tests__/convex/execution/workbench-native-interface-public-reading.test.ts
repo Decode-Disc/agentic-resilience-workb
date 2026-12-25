@@ -9,7 +9,10 @@ import {
     nativeToolReply as toolReply,
 } from "@/__tests__/setup/pi-native";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -299,7 +302,7 @@ test("a web search, an opened page and a method reading are each named as the st
             }),
         ),
     );
-    const { t, client, runId } = await seedWorkbench(
+    const fixture = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         60000,
@@ -310,6 +313,9 @@ test("a web search, an opened page and a method reading are each named as the st
         false,
         { publicContextBudget: { searches: 3, readings: 2 } },
     );
+    // Without a saved program every reply is refused and requested again until the work limit.
+    await saveUsableFramingProgram(fixture);
+    const { t, client, runId } = fixture;
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const turn = await t.run((ctx) =>
         ctx.db.query("agentConversationTurns").first(),
