@@ -227,7 +227,7 @@ function EvidenceMatrixSkeleton() {
             aria-busy="true"
             className="space-y-4">
             <section
-                aria-label="Loading evidence coverage"
+                aria-label="Loading inventory summary"
                 className="surface-floating h-40 space-y-4 p-5">
                 <Skeleton className="h-4 w-32" />
                 <Skeleton className="h-8 w-56" />

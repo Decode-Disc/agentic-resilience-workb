@@ -321,7 +321,7 @@ const claimPolicyLabels = {
 
 const claimProcessingLabels = {
     complete: "Evidence ready",
-    partial: "Partial evidence",
+    partial: "Document partly retrieved",
     failed: "Evidence retrieval failed",
     in_progress: "Evidence retrieval in progress",
 } satisfies Record<ClaimProcessing, string>;

@@ -312,7 +312,7 @@ test("keeps evidence matrix geometry while queries load", () => {
     render(<EvidenceMatrix runId={"run-1" as never} />);
 
     expect(screen.getByLabelText("Loading evidence matrix")).toBeTruthy();
-    expect(screen.getByLabelText("Loading evidence coverage")).toBeTruthy();
+    expect(screen.getByLabelText("Loading inventory summary")).toBeTruthy();
     expect(screen.getByLabelText("Loading evidence assertions")).toBeTruthy();
     expect(screen.getByLabelText("Loading assertion detail")).toBeTruthy();
 });
@@ -443,7 +443,7 @@ test("declares showcase evidence and shows partial source retrieval limits", () 
         screen.getByText(/Some documents could not be fully retrieved/i),
     ).toBeTruthy();
     expect(
-        screen.getByText(/1 document returned partial evidence/i),
+        screen.getByText(/1 document was only partly retrieved/i),
     ).toBeTruthy();
     expect(screen.getByText(/1 document could not be retrieved/i)).toBeTruthy();
 });
@@ -469,7 +469,8 @@ test("renders all four classifications with counter evidence and Unknown limits"
         screen.queryAllByText(/^(analyst_supplied|analyst_url|sec|exa)$/),
     ).toHaveLength(0);
     expect(screen.getByText(/Counter-evidence is visible/i)).toBeTruthy();
-    expect(screen.getByText(/Partial evidence/i)).toBeTruthy();
+    expect(screen.getByText("Document partly retrieved")).toBeTruthy();
+    expect(screen.getByText("Questions with assertions")).toBeTruthy();
 
     fireEvent.click(
         screen.getByRole("button", {
