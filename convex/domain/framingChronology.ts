@@ -21,6 +21,7 @@ import {
 } from "@convex/execution/operationNames";
 import { validate } from "convex-helpers/validators";
 import {
+    boundResultTitle,
     type ChronologyReading,
     type ChronologySearchResult,
     compareFramingEvidence,
@@ -160,7 +161,7 @@ export async function readFramingChronology(
     const newerObservedDocuments = newerRead
         .map(({ publishedAt, title }) => ({
             date: publishedAt,
-            title: title.length > 96 ? `${title.slice(0, 93)}...` : title,
+            title: boundResultTitle(title),
         }))
         .sort(
             (a, b) =>

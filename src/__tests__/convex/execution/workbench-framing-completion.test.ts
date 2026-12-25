@@ -25,6 +25,7 @@ import {
     stageRetainedText,
 } from "@convex/execution/retainedText";
 import {
+    MAX_VALIDATION_FEEDBACK_ISSUES,
     PERSISTENCE_PAGE_SIZE,
     TEXT_FRAGMENT_CHARACTERS,
 } from "@convex/resourcePolicy";
@@ -962,9 +963,10 @@ test("a program is refused while a newer search result is neither read nor set a
         .join("\n");
     expect(text).toContain("1 search result");
     expect(text).toContain(
-        `${referenceOf(searchResults, "commentary")}: published 2026-09-03`,
+        `${referenceOf(searchResults, "commentary")}: published 2026-09-03, title "Financial monetization thesis"`,
     );
-    expect(text).not.toContain("Financial monetization thesis");
+    expect(text).toContain("setAsideResults");
+    expect(text).toContain("Read it");
     expect(await currentRevision(f)).toBe(1);
 });
 
@@ -1023,22 +1025,164 @@ test("one reason can set several results aside", async () => {
     };
     const refused = await save(1, unresolved);
     expect(refused).toMatchObject(UNHANDLED);
-    expect(JSON.stringify(refused)).toContain("3 search results");
-    expect(JSON.stringify(refused)).toContain("no publication date");
+    expect(JSON.stringify(refused)).toContain("2 search results");
+    expect(JSON.stringify(refused)).not.toContain("Undated note");
+    expect(JSON.stringify(refused)).not.toContain(
+        referenceOf(searchResults, "note"),
+    );
     expect(await currentRevision(f)).toBe(1);
     expect(
         await save(1, {
             ...unresolved,
             cause: "set-aside",
-            setAsideResults: setAside(
-                searchResults,
-                "release",
-                "commentary",
-                "note",
-            ),
+            setAsideResults: setAside(searchResults, "release", "commentary"),
         }),
     ).toMatchObject({ kind: "success" });
     expect(await currentRevision(f)).toBe(2);
+});
+
+const undatedDocument = (id: string, title = `Undated ${id}`) => ({
+    id,
+    url: `https://example.org/${id}`,
+    title,
+    text: `${title}. `.repeat(100),
+});
+
+async function savedReceipt(outcome: { kind: string; valueJson?: string }) {
+    assert(outcome.kind === "success" && outcome.valueJson);
+    return JSON.parse(outcome.valueJson);
+}
+
+async function savedSummaries(f: Awaited<ReturnType<typeof initialFraming>>) {
+    const work = await f.client.query(api.workbench.turnWork, {
+        runId: f.runId,
+        turnId: f.turnId,
+    });
+    return work.operations
+        .filter(({ title }) => title === "Adjust the research program")
+        .map(({ summary }) => summary);
+}
+
+test("unopened undated results never block a save and are listed by the application", async () => {
+    const { f, searchResults, release, acquireAndOpen, savePublic } =
+        await setupUnreadCommentary({
+            extraDocuments: [
+                undatedDocument("note", `Undated note ${"x".repeat(200)}`),
+                undatedDocument("overview", "Financial monetization overview"),
+            ],
+        });
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    await acquireAndOpen("https://example.org/overview", "overview");
+    const title = `Undated note ${"x".repeat(80)}...`;
+
+    const outcome = await savePublic(1, release, "Workflow assistant update");
+
+    expect(outcome).toMatchObject({ kind: "success" });
+    expect((await savedReceipt(outcome)).undatedResultsNotOpened).toEqual({
+        total: 1,
+        results: [{ reference: referenceOf(searchResults, "note"), title }],
+        setAsideReferences: [],
+    });
+    expect(await savedSummaries(f)).toEqual([
+        `Research program updated. Not opened, publication date unknown: "${title}".`,
+    ]);
+});
+
+test("a newer unread result is still refused without naming the undated one, which is listed once saved", async () => {
+    const { f, searchResults, release, savePublic } =
+        await setupUnreadCommentary({
+            extraDocuments: [undatedDocument("note")],
+        });
+    const refused = await savePublic(1, release, "Workflow assistant update");
+    expect(refused).toMatchObject(UNHANDLED);
+    expect(JSON.stringify(refused)).toContain("1 search result");
+    expect(JSON.stringify(refused)).not.toContain("Undated note");
+
+    expect(
+        await savePublic(1, release, "Workflow assistant update", {
+            cause: "set-aside-both",
+            setAsideResults: [
+                ...setAside(searchResults, "commentary", "note"),
+                {
+                    references: [referenceOf(searchResults, "note")],
+                    reason: "Technical page without a date.",
+                },
+            ],
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect((await savedSummaries(f)).at(-1)).toBe(
+        'Research program updated. Results set aside: Pricing commentary does not change the workflow event. Not opened, publication date unknown: "Undated note".',
+    );
+});
+
+test("an undated page set aside by another of its references is listed once", async () => {
+    const { f, searchResults, searchPublicContext, release, savePublic } =
+        await setupUnreadCommentary({
+            searches: 2,
+            extraDocuments: [undatedDocument("note")],
+        });
+    await searchPublicContext("the same pages again");
+
+    await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: [
+            ...setAside(searchResults, "commentary"),
+            {
+                references: [referenceOf(searchResults, "note")],
+                reason: "Technical page without a date.",
+            },
+        ],
+    });
+
+    expect(await savedSummaries(f)).toEqual([
+        'Research program updated. Results set aside: Pricing commentary does not change the workflow event. Not opened, publication date unknown: "Undated note".',
+    ]);
+});
+
+test("a long undated list is cut and keeps its total", async () => {
+    const { f, release, searchResults, savePublic } =
+        await setupUnreadCommentary();
+    // One search returns few results: the retained row stands for several.
+    const added = await f.t.run(async (ctx) => {
+        const search = (
+            await ctx.db.query("agentOperationRequests").collect()
+        ).find((row) => row.input.kind === "search_public_context");
+        assert(search?.outcome?.kind === "success");
+        const value = JSON.parse(search.outcome.valueJson);
+        const { publishedDate, ...shape } = value.searchResults[0];
+        const notes = Array.from({ length: 18 }, (_, index) => {
+            const name = String(index).padStart(2, "0");
+            return {
+                ...shape,
+                url: `https://example.org/note-${name}`,
+                title: `Undated note-${name}`,
+                publishedAt: null,
+                reference: `note:${name}`,
+            };
+        });
+        value.searchResults.push(...notes);
+        await ctx.db.patch(search._id, {
+            outcome: { ...search.outcome, valueJson: JSON.stringify(value) },
+        });
+        return notes;
+    });
+
+    const outcome = await savePublic(1, release, "Workflow assistant update", {
+        setAsideResults: [
+            ...setAside(searchResults, "commentary"),
+            {
+                references: [added[17].reference],
+                reason: "Technical page without a date.",
+            },
+        ],
+    });
+
+    const listed = (await savedReceipt(outcome)).undatedResultsNotOpened;
+    expect(listed.total).toBe(18);
+    expect(listed.results).toHaveLength(MAX_VALIDATION_FEEDBACK_ISSUES);
+    const [summary] = await savedSummaries(f);
+    expect(summary).not.toContain("Technical page");
+    expect(summary).toContain('"Undated note-00", "Undated note-01"');
+    expect(summary?.endsWith('"Undated note-15" and 2 more.')).toBe(true);
 });
 
 test("either reference of a page found twice sets it aside", async () => {

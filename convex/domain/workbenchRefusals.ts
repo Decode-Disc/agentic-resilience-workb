@@ -42,7 +42,7 @@ export const workbenchRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "Search results are unread and are newer than the cited documents or have no publication date. Read each one, or list its reference in setAsideResults with the reason it does not change the event or program, then save again.",
+            "Search results are unread and are dated newer than the cited documents. Read each one, or list its reference in setAsideResults with the reason it does not change the event or program, then save again.",
     },
     framing_observation_stale: {
         defaultKind: "refused",

@@ -8,6 +8,7 @@ import {
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
 import { questionCandidateIds } from "@convex/domain/framingCondition";
+import { framingWriteReceipt } from "@convex/domain/framingContracts";
 import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
 import {
     analystFramingUncertainty,
@@ -111,6 +112,7 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
+import { validate } from "convex-helpers/validators";
 
 const commandResult = v.object({
     messageId: v.id("agentMessageDeliveries"),
@@ -479,25 +481,46 @@ const operationResults: Partial<
     check_response_coherence: "Response consistency assessment returned.",
 };
 
-/** The save step's result, with the model's reasons for leaving search results unread. */
+/** The save step's result, with the model's reasons for leaving search results unread and the undated ones it never opened. */
 function savedFramingSummary(
     input: Extract<
         Doc<"agentOperationRequests">["input"],
         { kind: "adjust_framing" }
     >,
+    valueJson: string,
 ) {
+    const receipt: unknown = JSON.parse(valueJson);
+    const undated = validate(framingWriteReceipt, receipt)
+        ? receipt.undatedResultsNotOpened
+        : undefined;
+    const undatedReferences = new Set(undated?.setAsideReferences);
     const reasons = [
         ...new Set(
             (input.setAsideResults ?? [])
-                .filter(({ references }) => references.length > 0)
+                .filter(({ references }) =>
+                    references.some(
+                        (reference) => !undatedReferences.has(reference),
+                    ),
+                )
                 .map(({ reason }) => reason.trim())
                 .filter(Boolean),
         ),
     ];
-    const saved = "Research program updated.";
-    if (!reasons.length) return saved;
-    const listed = boundTurnText(reasons.join("; "));
-    return `${saved} Results set aside: ${listed}${/[.!?…]$/.test(listed) ? "" : "."}`;
+    const sentences = ["Research program updated."];
+    if (reasons.length) {
+        const listed = boundTurnText(reasons.join("; "));
+        sentences.push(
+            `Results set aside: ${listed}${/[.!?…]$/.test(listed) ? "" : "."}`,
+        );
+    }
+    if (undated) {
+        const titles = undated.results.map(({ title }) => `"${title}"`);
+        const notShown = undated.total - titles.length;
+        sentences.push(
+            `Not opened, publication date unknown: ${titles.join(", ")}${notShown ? ` and ${notShown} more` : ""}.`,
+        );
+    }
+    return sentences.join(" ");
 }
 
 async function readMissionOperations(
@@ -520,8 +543,10 @@ async function readMissionOperations(
                     "sourceId" in r.input ? r.input.sourceId : undefined;
                 const source = sourceId ? await ctx.db.get(sourceId) : null;
                 const approvalRequestId = approvalRequestIdFromOperation(r);
-                const succeeded =
-                    r.outcome?.kind === "success" && !r.adoptionRefusalCode;
+                const success =
+                    r.outcome?.kind === "success" && !r.adoptionRefusalCode
+                        ? r.outcome
+                        : undefined;
                 const summary = r.adoptionRefusalCode
                     ? "This result needs review because the dossier changed."
                     : r.outcome?.kind === "refused"
@@ -530,9 +555,9 @@ async function readMissionOperations(
                           : "This request could not be applied. Review the current dossier before trying again."
                       : r.outcome?.kind === "unavailable"
                         ? "This work cannot continue yet. Available material remains inspectable."
-                        : succeeded
+                        : success
                           ? r.input.kind === "adjust_framing"
-                              ? savedFramingSummary(r.input)
+                              ? savedFramingSummary(r.input, success.valueJson)
                               : (operationResults[r.input.kind] ??
                                 "The operation returned a result. Inspect the related dossier material.")
                           : r.status === "unknown"
@@ -546,7 +571,7 @@ async function readMissionOperations(
                         operationTitles[r.input.kind] ??
                         "Inspect dossier material",
                     status: r.status,
-                    succeeded,
+                    succeeded: success !== undefined,
                     summary,
                     createdAt: r.createdAt,
                     ...(sourceId ? { sourceId, subject: source?.title } : {}),

@@ -7,6 +7,7 @@ import {
 } from "@convex/domain/framingAdvisories";
 import {
     type framingContentValidator,
+    type undatedResultsNotOpened,
     unresolvedEventInput,
 } from "@convex/domain/framingContracts";
 import {
@@ -285,6 +286,7 @@ async function reviewEvidence(
 ) {
     const unreviewed = {
         unhandled: [],
+        undated: null,
         advisory: null,
         diagnostic: undefined,
     };
@@ -298,6 +300,7 @@ async function reviewEvidence(
             return unreviewed;
         const review: {
             unhandled: UnreadResult[];
+            undated: Infer<typeof undatedResultsNotOpened> | null;
             advisory: OperationAdvisory | null;
         } = await ctx.runQuery(
             internal.framingAdvisories.reviewFramingEvidence,
@@ -580,7 +583,10 @@ export async function prepareWorkbenchFraming(
             "framing_search_results_unhandled",
             unhandledIssues,
         );
-    const value = savedFramingReceipt(prepared.draft);
+    const value = {
+        ...savedFramingReceipt(prepared.draft),
+        ...(review.undated ? { undatedResultsNotOpened: review.undated } : {}),
+    };
     await prepareOperationEffect(ctx, request, value);
     return {
         kind: "ready" as const,

@@ -1,4 +1,5 @@
 import {
+    boundResultTitle,
     type ChronologyReading,
     type ChronologySearchResult,
     compareFramingEvidence,
@@ -7,9 +8,13 @@ import {
     appendChronologyEvidence,
     citedChronologyReadings,
 } from "@convex/domain/framingChronology";
-import { framingEventBasis } from "@convex/domain/framingContracts";
+import {
+    framingEventBasis,
+    undatedResultsNotOpened,
+} from "@convex/domain/framingContracts";
 import { canonicalFramingUrl } from "@convex/domain/framingUrls";
 import { advisoryValidator } from "@convex/execution/operationContracts";
+import { MAX_VALIDATION_FEEDBACK_ISSUES } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalQuery } from "./_generated/server";
@@ -26,10 +31,12 @@ export const reviewFramingEvidence = internalQuery({
         unhandled: v.array(
             v.object({
                 url: v.string(),
+                title: v.string(),
                 reference: v.optional(v.string()),
                 publishedAt: v.union(v.string(), v.null()),
             }),
         ),
+        undated: v.union(undatedResultsNotOpened, v.null()),
         advisory: v.union(advisoryValidator, v.null()),
     }),
     handler: async (ctx, { requestId, basis }) => {
@@ -39,7 +46,7 @@ export const reviewFramingEvidence = internalQuery({
             request.input.kind !== "adjust_framing" ||
             (basis.kind !== "unresolved_event" && basis.kind !== "public")
         )
-            return { unhandled: [], advisory: null };
+            return { unhandled: [], undated: null, advisory: null };
         const missionId = request.missionId;
         const authority = { ...request, messageId: request.input.messageId };
         const searchResults: ChronologySearchResult[] = [];
@@ -107,10 +114,24 @@ export const reviewFramingEvidence = internalQuery({
             await citedChronologyReadings(ctx, basis),
         );
         // Handling one reference of a page handles the page.
+        const urlOfReference = new Map(
+            searchResults.flatMap(({ reference, url }) =>
+                reference ? [[reference, canonicalFramingUrl(url)]] : [],
+            ),
+        );
         const handledUrls = new Set(
-            searchResults
-                .filter(({ reference }) => reference && setAside.has(reference))
-                .map(({ url }) => canonicalFramingUrl(url)),
+            [...setAside].map((reference) => urlOfReference.get(reference)),
+        );
+        const undated = unread.filter(
+            ({ publishedAt }) => publishedAt === null,
+        );
+        const undatedUrls = new Set(undated.map(({ url }) => url));
+        const setAsideReferences = (
+            request.input.setAsideResults ?? []
+        ).flatMap(({ references }) =>
+            references.filter((reference) =>
+                undatedUrls.has(urlOfReference.get(reference) ?? ""),
+            ),
         );
         const factsJson = JSON.stringify({
             citedDates,
@@ -118,7 +139,22 @@ export const reviewFramingEvidence = internalQuery({
             documents: newerRead,
         });
         return {
-            unhandled: unread.filter(({ url }) => !handledUrls.has(url)),
+            unhandled: unread.filter(
+                ({ url, publishedAt }) =>
+                    publishedAt !== null && !handledUrls.has(url),
+            ),
+            undated: undated.length
+                ? {
+                      total: undated.length,
+                      results: undated
+                          .slice(0, MAX_VALIDATION_FEEDBACK_ISSUES)
+                          .map(({ reference, title }) => ({
+                              ...(reference ? { reference } : {}),
+                              title: boundResultTitle(title),
+                          })),
+                      setAsideReferences: [...new Set(setAsideReferences)],
+                  }
+                : null,
             advisory:
                 newerRead.length && !previousAdvice.has(factsJson)
                     ? { code: ADVISORY_CODE, factsJson }

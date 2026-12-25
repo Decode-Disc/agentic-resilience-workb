@@ -51,8 +51,16 @@ test("compares an unread search result against every cited date and judges a rea
     expect(facts).toEqual({
         citedDates: ["2026-06-01", "2026-06-02T10:00:00Z"],
         unread: [
-            { url: "https://example.org/later", publishedAt: "2026-06-04" },
-            { url: "https://example.org/uncertain", publishedAt: null },
+            {
+                url: "https://example.org/later",
+                title: "later",
+                publishedAt: "2026-06-04",
+            },
+            {
+                url: "https://example.org/uncertain",
+                title: "uncertain",
+                publishedAt: null,
+            },
         ],
         newerRead: [
             {
@@ -86,9 +94,23 @@ test("the same page found by two searches is one unread result", () => {
             [],
             [reading("cited", "2026-06-02")],
         ).unread,
-    ).toEqual([
-        { url: page.url, reference: "second:3", publishedAt: "2026-06-04" },
-    ]);
+    ).toEqual([{ ...page, reference: "second:3" }]);
+});
+
+test("a page that one search dates no later than the cited documents is not unread, however another lists it", () => {
+    const page = { title: "Update", url: "https://example.org/update" };
+    for (const searchResults of [
+        [{ ...page, publishedAt: "2026-06-01" }, page],
+        [page, { ...page, publishedAt: "2026-06-01" }],
+        [{ ...page, publishedAt: "2026-06-02" }],
+    ])
+        expect(
+            compareFramingEvidence(
+                searchResults,
+                [],
+                [reading("cited", "2026-06-02")],
+            ).unread,
+        ).toEqual([]);
 });
 
 test("competing evidence with conflicting dates supplies no ordering fact", () => {

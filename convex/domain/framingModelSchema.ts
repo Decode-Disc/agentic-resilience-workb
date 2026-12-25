@@ -95,7 +95,7 @@ guideToolParameters(initial, {
     "eventBasis|3.candidates[].label":
         "Short name of this candidate event, shown to the analyst.",
     setAsideResults:
-        "Search results you decided not to read before saving. Group references that share one reason.",
+        "Unread search results dated newer than the documents you cite that you decided not to read before saving. Undated results need no entry: the application lists the unopened ones. Group references that share one reason.",
     "setAsideResults[].references":
         "References of the search results, copied from the search output.",
     "setAsideResults[].reason":
