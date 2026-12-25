@@ -212,7 +212,7 @@ const revisedTurn: ConversationTurnSnapshot = {
         replaced(
             "latest",
             "Latest draft about approvals.",
-            "The first answer came before the research program was saved.",
+            "The previous answer came before the research program was saved.",
         ),
         { kind: "message", id: "answer", phase: "answer" },
     ],
@@ -228,7 +228,7 @@ it("shows the revised answer with its reason and keeps the previous one closed a
     expect(screen.getByText("Revised answer")).toBeTruthy();
     expect(
         screen.getByText(
-            "The first answer came before the research program was saved.",
+            "The previous answer came before the research program was saved.",
         ),
     ).toBeTruthy();
     expect(screen.queryByText("Latest draft about approvals.")).toBeNull();

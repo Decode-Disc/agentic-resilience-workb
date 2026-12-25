@@ -146,21 +146,21 @@ test("a replaced reply carries analyst copy for its reason and never the recorde
             id: "program",
             text: "First draft.",
             replacedReason:
-                "The first answer came before the research program was saved.",
+                "The previous answer came before the research program was saved.",
         },
         {
             kind: "note",
             id: "facts",
             text: "Second draft.",
             replacedReason:
-                "The first answer did not match the current state of the dossier.",
+                "The previous answer did not match the current state of the dossier.",
         },
         {
             kind: "note",
             id: "form",
             text: "Third draft.",
             replacedReason:
-                "The first answer could not be published as written.",
+                "The previous answer could not be published as written.",
         },
     ]);
 });

@@ -481,6 +481,9 @@ const operationResults: Partial<
     check_response_coherence: "Response consistency assessment returned.",
 };
 
+/** Titles a one-line step summary can name before it stops being readable; the rest are counted. */
+const UNDATED_TITLES_SHOWN = 3;
+
 /** The save step's result, with the model's reasons for leaving search results unread and the undated ones it never opened. */
 function savedFramingSummary(
     input: Extract<
@@ -514,7 +517,9 @@ function savedFramingSummary(
         );
     }
     if (undated) {
-        const titles = undated.results.map(({ title }) => `"${title}"`);
+        const titles = undated.results
+            .slice(0, UNDATED_TITLES_SHOWN)
+            .map(({ title }) => `"${title}"`);
         const notShown = undated.total - titles.length;
         sentences.push(
             `Not opened, publication date unknown: ${titles.join(", ")}${notShown ? ` and ${notShown} more` : ""}.`,

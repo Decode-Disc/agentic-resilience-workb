@@ -820,7 +820,7 @@ export function ConversationWorkNote({
     return (
         <div
             role="note"
-            aria-label={`${agentName} ${provisional ? "first answer" : "progress note"}`}
+            aria-label={`${agentName} ${provisional ? "first answer" : "previous answer"}`}
             data-slot="conversation-work-note">
             {provisional && (
                 <p data-slot="conversation-work-note-caption">

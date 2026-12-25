@@ -1048,7 +1048,7 @@ const undatedDocument = (id: string, title = `Undated ${id}`) => ({
     text: `${title}. `.repeat(100),
 });
 
-async function savedReceipt(outcome: { kind: string; valueJson?: string }) {
+function savedReceipt(outcome: { kind: string; valueJson?: string }) {
     assert(outcome.kind === "success" && outcome.valueJson);
     return JSON.parse(outcome.valueJson);
 }
@@ -1078,7 +1078,7 @@ test("unopened undated results never block a save and are listed by the applicat
     const outcome = await savePublic(1, release, "Workflow assistant update");
 
     expect(outcome).toMatchObject({ kind: "success" });
-    expect((await savedReceipt(outcome)).undatedResultsNotOpened).toEqual({
+    expect(savedReceipt(outcome).undatedResultsNotOpened).toEqual({
         total: 1,
         results: [{ reference: referenceOf(searchResults, "note"), title }],
         setAsideReferences: [],
@@ -1176,13 +1176,16 @@ test("a long undated list is cut and keeps its total", async () => {
         ],
     });
 
-    const listed = (await savedReceipt(outcome)).undatedResultsNotOpened;
+    const listed = savedReceipt(outcome).undatedResultsNotOpened;
     expect(listed.total).toBe(18);
     expect(listed.results).toHaveLength(MAX_VALIDATION_FEEDBACK_ISSUES);
     const [summary] = await savedSummaries(f);
     expect(summary).not.toContain("Technical page");
-    expect(summary).toContain('"Undated note-00", "Undated note-01"');
-    expect(summary?.endsWith('"Undated note-15" and 2 more.')).toBe(true);
+    expect(
+        summary?.endsWith(
+            '"Undated note-00", "Undated note-01", "Undated note-02" and 15 more.',
+        ),
+    ).toBe(true);
 });
 
 test("either reference of a page found twice sets it aside", async () => {

@@ -53,10 +53,10 @@ export function conversationOperations(
 
 function replacedReason(code: string) {
     if (code === "framing_program_required")
-        return "The first answer came before the research program was saved.";
+        return "The previous answer came before the research program was saved.";
     if (code === "response_contradiction")
-        return "The first answer did not match the current state of the dossier.";
-    return "The first answer could not be published as written.";
+        return "The previous answer did not match the current state of the dossier.";
+    return "The previous answer could not be published as written.";
 }
 
 /** The provisional first answer, then replaced replies and steps in the order they happened. */
