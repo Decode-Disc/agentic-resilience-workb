@@ -1,6 +1,10 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    agentProviderCalls,
+    ignoringFirstReply,
+    nativePiFixtureRoute,
+} from "@/__tests__/setup/pi-native";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -21,45 +25,47 @@ async function interruptedCall(
     vi.stubEnv("OPENROUTER_API_KEY", "unpaid-fixture");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            if (init?.method === "GET") {
-                expect(String(_url)).toBe(
-                    "https://openrouter.ai/api/v1/generation?id=gen-billing",
-                );
-                expect(init.redirect).toBe("error");
-                lookups++;
-                return billing(fixture);
-            }
-            generations++;
-            if (generations > 1)
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                if (init?.method === "GET") {
+                    expect(String(_url)).toBe(
+                        "https://openrouter.ai/api/v1/generation?id=gen-billing",
+                    );
+                    expect(init.redirect).toBe("error");
+                    lookups++;
+                    return billing(fixture);
+                }
+                generations++;
+                if (generations > 1)
+                    return new Response(
+                        'data: {"id":"gen-new-intent","choices":[{"index":0,"delta":{"role":"assistant","content":"This is a new response."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"cost":0.000001}}\n\ndata: [DONE]\n\n',
+                        { headers: { "content-type": "text/event-stream" } },
+                    );
+                let emitted = false;
                 return new Response(
-                    'data: {"id":"gen-new-intent","choices":[{"index":0,"delta":{"role":"assistant","content":"This is a new response."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"cost":0.000001}}\n\ndata: [DONE]\n\n',
-                    { headers: { "content-type": "text/event-stream" } },
-                );
-            let emitted = false;
-            return new Response(
-                new ReadableStream<Uint8Array>({
-                    pull(controller) {
-                        if (emitted) {
-                            controller.error(
-                                new DOMException(
-                                    "Interrupted provider",
-                                    "AbortError",
+                    new ReadableStream<Uint8Array>({
+                        pull(controller) {
+                            if (emitted) {
+                                controller.error(
+                                    new DOMException(
+                                        "Interrupted provider",
+                                        "AbortError",
+                                    ),
+                                );
+                                return;
+                            }
+                            emitted = true;
+                            controller.enqueue(
+                                new TextEncoder().encode(
+                                    'data: {"id":"gen-billing","choices":[{"index":0,"delta":{"role":"assistant","content":"Partial reply"},"finish_reason":null}]}\n\n',
                                 ),
                             );
-                            return;
-                        }
-                        emitted = true;
-                        controller.enqueue(
-                            new TextEncoder().encode(
-                                'data: {"id":"gen-billing","choices":[{"index":0,"delta":{"role":"assistant","content":"Partial reply"},"finish_reason":null}]}\n\n',
-                            ),
-                        );
-                    },
-                }),
-                { headers: { "content-type": "text/event-stream" } },
-            );
-        }),
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            }),
+        ),
     );
     await fixture.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -71,9 +77,7 @@ async function interruptedCall(
         () => vi.advanceTimersByTime(10),
         500,
     );
-    const call = await fixture.t.run((ctx) =>
-        ctx.db.query("providerCalls").first(),
-    );
+    const call = await fixture.t.run((ctx) => agentProviderCalls(ctx).first());
     assert(call);
     const adminUser = await fixture.t.run(async (ctx) => {
         const invitation = await ctx.db

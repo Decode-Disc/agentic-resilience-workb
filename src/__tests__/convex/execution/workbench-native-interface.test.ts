@@ -1,11 +1,12 @@
 import { api, internal } from "@convex/_generated/api";
-import { runPiMission } from "@convex/integrations/piMission";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
 import { framingFilingDate } from "@/__tests__/setup/framing-date-capture";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply as reply,
     nativeToolReply as toolReply,
@@ -91,42 +92,44 @@ test("framing refusal guides a native correction of the scope without changing t
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init.body));
-            if (requests.length === 1)
-                return toolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: excerpt,
-                        eventPhrase: "the latest announcement",
-                        candidates: [],
-                    },
-                    content: {
-                        ...content,
-                        scope: "Estimate-review resilience following an announcement.",
-                    },
-                });
-            if (requests.length === 2) {
-                expect(requests[1]).toContain("content.scope");
-                expect(requests[1]).toContain("verbatim");
-                return toolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: excerpt,
-                        eventPhrase: "the latest announcement",
-                        candidates: [],
-                    },
-                    content,
-                });
-            }
-            if (requests.length === 3)
-                return reply(
-                    "The provisional program is saved. Which announcement do you mean?",
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init.body));
+                if (requests.length === 1)
+                    return toolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: excerpt,
+                            eventPhrase: "the latest announcement",
+                            candidates: [],
+                        },
+                        content: {
+                            ...content,
+                            scope: "Estimate-review resilience following an announcement.",
+                        },
+                    });
+                if (requests.length === 2) {
+                    expect(requests[1]).toContain("content.scope");
+                    expect(requests[1]).toContain("verbatim");
+                    return toolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: excerpt,
+                            eventPhrase: "the latest announcement",
+                            candidates: [],
+                        },
+                        content,
+                    });
+                }
+                if (requests.length === 3)
+                    return reply(
+                        "The provisional program is saved. Which announcement do you mean?",
+                    );
+                throw new Error(
+                    "Unexpected generation after the framing correction",
                 );
-            throw new Error(
-                "Unexpected generation after the framing correction",
-            );
-        }),
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 120);
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
@@ -198,49 +201,53 @@ test.each([
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init.body));
-            expect(requests[0]).toContain(
-                new Date(originalMessage.createdAt).toISOString(),
-            );
-            expect(requests[0]).toContain(
-                "An activityExcerpt must be copied verbatim",
-            );
-            expect(requests[0]).toContain(
-                "Never substitute the latest dated announcement",
-            );
-            expect(requests[0]).toContain('"focus"');
-            if (unavailable && requests.length === 1)
-                return toolReply("search_public_context", {
-                    query: "latest announcement",
-                });
-            const step = requests.length - (unavailable ? 1 : 0);
-            if (step === 1)
-                return reply(
-                    "I propose investigating who controls validation. Which announcement do you mean?",
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init.body));
+                expect(requests[0]).toContain(
+                    new Date(originalMessage.createdAt).toISOString(),
                 );
-            if (step === 2) {
-                expect(requests.at(-1)).toContain("framing_program_required");
-                expect(requests.at(-1)).toContain("adjust_framing");
-                expect(requests.at(-1)).toContain(original);
-                return toolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: original,
-                        eventPhrase: "the latest announcement",
-                        candidates: [],
-                    },
-                    content,
-                });
-            }
-            if (step === 3)
-                return reply(
-                    "The provisional program is saved. Which announcement do you mean?",
+                expect(requests[0]).toContain(
+                    "An activityExcerpt must be copied verbatim",
                 );
-            throw new Error(
-                "Unexpected generation after initial completion correction",
-            );
-        }),
+                expect(requests[0]).toContain(
+                    "Never substitute the latest dated announcement",
+                );
+                expect(requests[0]).toContain('"focus"');
+                if (unavailable && requests.length === 1)
+                    return toolReply("search_public_context", {
+                        query: "latest announcement",
+                    });
+                const step = requests.length - (unavailable ? 1 : 0);
+                if (step === 1)
+                    return reply(
+                        "I propose investigating who controls validation. Which announcement do you mean?",
+                    );
+                if (step === 2) {
+                    expect(requests.at(-1)).toContain(
+                        "framing_program_required",
+                    );
+                    expect(requests.at(-1)).toContain("adjust_framing");
+                    expect(requests.at(-1)).toContain(original);
+                    return toolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: original,
+                            eventPhrase: "the latest announcement",
+                            candidates: [],
+                        },
+                        content,
+                    });
+                }
+                if (step === 3)
+                    return reply(
+                        "The provisional program is saved. Which announcement do you mean?",
+                    );
+                throw new Error(
+                    "Unexpected generation after initial completion correction",
+                );
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 120);
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
@@ -316,34 +323,40 @@ test("live identical prose refusals continue natively instead of stopping", asyn
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init.body));
-            const step = requests.length;
-            if (step === 1) return reply(prose);
-            if (step === 2) {
-                expect(requests.at(-1)).toContain("framing_program_required");
-                return reply(prose);
-            }
-            if (step === 3) {
-                expect(requests.at(-1)).toContain("framing_program_required");
-                return toolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: original,
-                        eventPhrase: "the latest announcement",
-                        candidates: [],
-                    },
-                    content,
-                });
-            }
-            if (step === 4)
-                return reply(
-                    "The provisional program is saved. Which announcement do you mean?",
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init.body));
+                const step = requests.length;
+                if (step === 1) return reply(prose);
+                if (step === 2) {
+                    expect(requests.at(-1)).toContain(
+                        "framing_program_required",
+                    );
+                    return reply(prose);
+                }
+                if (step === 3) {
+                    expect(requests.at(-1)).toContain(
+                        "framing_program_required",
+                    );
+                    return toolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: original,
+                            eventPhrase: "the latest announcement",
+                            candidates: [],
+                        },
+                        content,
+                    });
+                }
+                if (step === 4)
+                    return reply(
+                        "The provisional program is saved. Which announcement do you mean?",
+                    );
+                throw new Error(
+                    "Unexpected generation after live identical refusals",
                 );
-            throw new Error(
-                "Unexpected generation after live identical refusals",
-            );
-        }),
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     expect(requests).toHaveLength(4);
@@ -392,7 +405,7 @@ test("exhausted cumulative work budget blocks initial correction without publish
         });
         return reply("I propose examining insurer validation rights.");
     });
-    vi.stubGlobal("fetch", provider);
+    vi.stubGlobal("fetch", ignoringFirstReply(provider));
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 120);
     const mission = await t.run((ctx) =>
         ctx.db
@@ -441,52 +454,58 @@ test("a direct analyst edit survives stale output and a fresh conflicting tool p
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(init.body);
-            if (payloads.length > 3)
-                throw new Error("Recovery repeated without progress");
-            if (payloads.length === 1) {
-                const framing = await client.query(api.framing.get, { runId });
-                assert(framing);
-                await client.mutation(api.framing.save, {
-                    runId,
-                    expectedRevision: framing.revision,
-                    requestKey: "concurrent-direct-edit",
-                    content: {
-                        scope: "Analyst-defined repairer intake",
-                        questions: [
-                            {
-                                id: "switching",
-                                shortLabel: "Switching",
-                                text: "Which insurer relationships constrain repairer switching?",
-                                rationale:
-                                    "Distinguish contractual dependencies.",
-                            },
-                        ],
-                    },
-                });
-                return reply("The superseded broad program is ready.");
-            }
-            if (payloads.length === 2) {
-                const framing = await client.query(api.framing.get, { runId });
-                assert(framing);
-                return toolReply("adjust_framing", {
-                    eventBasis: { kind: "none" },
-                    content: {
-                        ...framing.content,
-                        questions: framing.content.questions.map(
-                            (question) => ({
-                                ...question,
-                                text: "Which repairer-specific relationships constrain repairer switching?",
-                            }),
-                        ),
-                    },
-                });
-            }
-            return reply(
-                "The insurer-specific switching question is preserved.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(init.body);
+                if (payloads.length > 3)
+                    throw new Error("Recovery repeated without progress");
+                if (payloads.length === 1) {
+                    const framing = await client.query(api.framing.get, {
+                        runId,
+                    });
+                    assert(framing);
+                    await client.mutation(api.framing.save, {
+                        runId,
+                        expectedRevision: framing.revision,
+                        requestKey: "concurrent-direct-edit",
+                        content: {
+                            scope: "Analyst-defined repairer intake",
+                            questions: [
+                                {
+                                    id: "switching",
+                                    shortLabel: "Switching",
+                                    text: "Which insurer relationships constrain repairer switching?",
+                                    rationale:
+                                        "Distinguish contractual dependencies.",
+                                },
+                            ],
+                        },
+                    });
+                    return reply("The superseded broad program is ready.");
+                }
+                if (payloads.length === 2) {
+                    const framing = await client.query(api.framing.get, {
+                        runId,
+                    });
+                    assert(framing);
+                    return toolReply("adjust_framing", {
+                        eventBasis: { kind: "none" },
+                        content: {
+                            ...framing.content,
+                            questions: framing.content.questions.map(
+                                (question) => ({
+                                    ...question,
+                                    text: "Which repairer-specific relationships constrain repairer switching?",
+                                }),
+                            ),
+                        },
+                    });
+                }
+                return reply(
+                    "The insurer-specific switching question is preserved.",
+                );
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 120);
     const messages = await readConversationPageWithBodies(client, {
@@ -533,29 +552,31 @@ test("new Workbench publishes native prose and the next response receives the or
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    content: {
-                        scope: "Workflow rules",
-                        questions: [
-                            {
-                                id: "rules",
-                                shortLabel: "Rules",
-                                text: "Who sets the workflow rules?",
-                                rationale: "Locate rule-setting authority.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply(
-                payloads.length === 2
-                    ? "The workflow owner sets the rules."
-                    : "The earlier distinction still applies.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Workflow rules",
+                            questions: [
+                                {
+                                    id: "rules",
+                                    shortLabel: "Rules",
+                                    text: "Who sets the workflow rules?",
+                                    rationale: "Locate rule-setting authority.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply(
+                    payloads.length === 2
+                        ? "The workflow owner sets the rules."
+                        : "The earlier distinction still applies.",
+                );
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -606,14 +627,16 @@ test.each([
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            return reply(
-                payloads.length === 1
-                    ? "Research is now paused."
-                    : "We still need to start research.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                return reply(
+                    payloads.length === 1
+                        ? "Research is now paused."
+                        : "We still need to start research.",
+                );
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -676,35 +699,39 @@ test("an unavailable passage gives a recovery instruction and a searched passage
     let passageReference = "";
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            calls++;
-            if (calls === 1)
-                return toolReply("search_available_material", {
-                    reference: issuedDocumentReference(String(init?.body)),
-                    query: "workflow",
-                });
-            if (calls === 2) {
-                const result = lastToolResult(String(init?.body));
-                expect(result.kind).toBe("success");
-                passageReference = result.value.passages[0].reference;
-                const tampered = JSON.parse(passageReference);
-                tampered.index = 999;
-                return toolReply("read_in_context", {
-                    reference: JSON.stringify(tampered),
-                });
-            }
-            if (calls === 3) {
-                recovery = JSON.stringify(lastToolResult(String(init?.body)));
-                return toolReply("read_in_context", {
-                    reference: passageReference,
-                });
-            }
-            if (calls === 4)
-                return reply(
-                    "The retained passage describes workflow software.",
-                );
-            throw new Error("Unexpected reading continuation");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                calls++;
+                if (calls === 1)
+                    return toolReply("search_available_material", {
+                        reference: issuedDocumentReference(String(init?.body)),
+                        query: "workflow",
+                    });
+                if (calls === 2) {
+                    const result = lastToolResult(String(init?.body));
+                    expect(result.kind).toBe("success");
+                    passageReference = result.value.passages[0].reference;
+                    const tampered = JSON.parse(passageReference);
+                    tampered.index = 999;
+                    return toolReply("read_in_context", {
+                        reference: JSON.stringify(tampered),
+                    });
+                }
+                if (calls === 3) {
+                    recovery = JSON.stringify(
+                        lastToolResult(String(init?.body)),
+                    );
+                    return toolReply("read_in_context", {
+                        reference: passageReference,
+                    });
+                }
+                if (calls === 4)
+                    return reply(
+                        "The retained passage describes workflow software.",
+                    );
+                throw new Error("Unexpected reading continuation");
+            }),
+        ),
     );
     await t.action((ctx) =>
         runPiMission(
@@ -761,21 +788,23 @@ test("native Workbench retains its active question and recorded document dates t
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(init.body);
-            calls++;
-            if (calls === 1)
-                return toolReply("search_available_material", {
-                    reference: issuedDocumentReference(String(init?.body)),
-                    query: "workflow",
-                });
-            if (calls === 2) {
-                return reply(
-                    "The filing describes workflow software; those passages do not establish the effects of changing platforms.",
-                );
-            }
-            throw new Error("Unexpected generation beyond the saved read");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(init.body);
+                calls++;
+                if (calls === 1)
+                    return toolReply("search_available_material", {
+                        reference: issuedDocumentReference(String(init?.body)),
+                        query: "workflow",
+                    });
+                if (calls === 2) {
+                    return reply(
+                        "The filing describes workflow software; those passages do not establish the effects of changing platforms.",
+                    );
+                }
+                throw new Error("Unexpected generation beyond the saved read");
+            }),
+        ),
     );
     await f.t.action((ctx) =>
         runPiMission(
@@ -840,15 +869,17 @@ test("native tools omit mechanical revisions, persist canonical arguments and re
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            return payloads.length === 1
-                ? toolReply("adjust_framing", {
-                      content,
-                      eventBasis: { kind: "none" },
-                  })
-                : reply("The research program is saved.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                return payloads.length === 1
+                    ? toolReply("adjust_framing", {
+                          content,
+                          eventBasis: { kind: "none" },
+                      })
+                    : reply("The research program is saved.");
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -915,65 +946,70 @@ test.each([
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (url, init) => {
-            if (String(url).includes("/models?"))
-                return Response.json({
-                    data: [
-                        {
-                            id: "typesafe/jev-1.14",
-                            context_length: 262144,
-                            pricing: { prompt: "0.000000042", completion: "0" },
-                        },
-                    ],
-                });
-            const request = JSON.parse(String(init?.body));
-            if (String(url).endsWith("/decisions")) {
-                reviews.push(request.state);
-                const first = reviews.length === 1;
-                return Response.json({
-                    answers: {
-                        assessment: {
-                            type: "choice",
-                            choice: first ? "contradicted" : "supported",
-                            confidence: 0.96,
-                            probabilities: {
-                                contradicted: first ? 0.96 : 0.02,
-                                supported: first ? 0.02 : 0.96,
-                                insufficient_information: 0.02,
-                            },
-                        },
-                    },
-                    usage: { cost: 0.00002 },
-                });
-            }
-            payloads.push(request.messages);
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: angle,
-                        eventPhrase: "the latest announcement",
-                        candidates: [],
-                    },
-                    content: {
-                        scope: angle,
-                        questions: [
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (url, init) => {
+                if (String(url).includes("/models?"))
+                    return Response.json({
+                        data: [
                             {
-                                id: "review",
-                                shortLabel: "Review",
-                                text: "Who sets the validation rules?",
-                                rationale: "Locate approval authority.",
+                                id: "typesafe/jev-1.14",
+                                context_length: 262144,
+                                pricing: {
+                                    prompt: "0.000000042",
+                                    completion: "0",
+                                },
                             },
                         ],
-                    },
-                });
-            if (payloads.length === 2) return reply(falseClaim);
-            if (controlEnabled && payloads.length === 3) {
-                expect(request.tools ?? []).toEqual([]);
-                return reply(explanation);
-            }
-            return reply("The announcement is still open.");
-        }),
+                    });
+                const request = JSON.parse(String(init?.body));
+                if (String(url).endsWith("/decisions")) {
+                    reviews.push(request.state);
+                    const first = reviews.length === 1;
+                    return Response.json({
+                        answers: {
+                            assessment: {
+                                type: "choice",
+                                choice: first ? "contradicted" : "supported",
+                                confidence: 0.96,
+                                probabilities: {
+                                    contradicted: first ? 0.96 : 0.02,
+                                    supported: first ? 0.02 : 0.96,
+                                    insufficient_information: 0.02,
+                                },
+                            },
+                        },
+                        usage: { cost: 0.00002 },
+                    });
+                }
+                payloads.push(request.messages);
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: angle,
+                            eventPhrase: "the latest announcement",
+                            candidates: [],
+                        },
+                        content: {
+                            scope: angle,
+                            questions: [
+                                {
+                                    id: "review",
+                                    shortLabel: "Review",
+                                    text: "Who sets the validation rules?",
+                                    rationale: "Locate approval authority.",
+                                },
+                            ],
+                        },
+                    });
+                if (payloads.length === 2) return reply(falseClaim);
+                if (controlEnabled && payloads.length === 3) {
+                    expect(request.tools ?? []).toEqual([]);
+                    return reply(explanation);
+                }
+                return reply("The announcement is still open.");
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1084,43 +1120,46 @@ test("a documentary token copied into the framing scope is refused before it is 
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            const request = JSON.parse(String(init?.body));
-            generations++;
-            if (generations === 2) {
-                refusal = JSON.parse(
-                    request.messages.findLast(
-                        (message: { role: string }) => message.role === "tool",
-                    ).content,
-                );
-            }
-            if (generations === 3)
-                return reply("The corrected program is saved.");
-            if (generations > 3)
-                throw new Error("Unexpected extra framing generation");
-            return toolReply("adjust_framing", {
-                eventBasis: {
-                    kind: "unresolved_event",
-                    activityExcerpt: angle,
-                    eventPhrase: "the announcement",
-                    candidates: [],
-                },
-                content: {
-                    scope:
-                        generations === 1
-                            ? `${angle} Passage: ${token}`
-                            : angle,
-                    questions: [
-                        {
-                            id: "review",
-                            shortLabel: "Review",
-                            text: "Who sets the validation rules?",
-                            rationale: "Locate approval authority.",
-                        },
-                    ],
-                },
-            });
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                const request = JSON.parse(String(init?.body));
+                generations++;
+                if (generations === 2) {
+                    refusal = JSON.parse(
+                        request.messages.findLast(
+                            (message: { role: string }) =>
+                                message.role === "tool",
+                        ).content,
+                    );
+                }
+                if (generations === 3)
+                    return reply("The corrected program is saved.");
+                if (generations > 3)
+                    throw new Error("Unexpected extra framing generation");
+                return toolReply("adjust_framing", {
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: angle,
+                        eventPhrase: "the announcement",
+                        candidates: [],
+                    },
+                    content: {
+                        scope:
+                            generations === 1
+                                ? `${angle} Passage: ${token}`
+                                : angle,
+                        questions: [
+                            {
+                                id: "review",
+                                shortLabel: "Review",
+                                text: "Who sets the validation rules?",
+                                rationale: "Locate approval authority.",
+                            },
+                        ],
+                    },
+                });
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1155,37 +1194,39 @@ test("dated framing context keeps initial and steering dates separate while queu
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            if (payloads.length === 1) {
-                entered();
-                await gate;
-                return reply("Stale scope.");
-            }
-            if (payloads.length === 2)
-                return toolReply("adjust_framing", {
-                    messageId: latestInstructionMessageId(
-                        JSON.stringify(payloads.at(-1)),
-                    ),
-                    content: {
-                        scope: "Pricing authority",
-                        questions: [
-                            {
-                                id: "pricing",
-                                shortLabel: "Pricing",
-                                text: "Who controls pricing authority?",
-                                rationale: "Locate pricing control.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply(
-                payloads.length === 3
-                    ? "The new direction is included."
-                    : "The queued question is now active.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                if (payloads.length === 1) {
+                    entered();
+                    await gate;
+                    return reply("Stale scope.");
+                }
+                if (payloads.length === 2)
+                    return toolReply("adjust_framing", {
+                        messageId: latestInstructionMessageId(
+                            JSON.stringify(payloads.at(-1)),
+                        ),
+                        content: {
+                            scope: "Pricing authority",
+                            questions: [
+                                {
+                                    id: "pricing",
+                                    shortLabel: "Pricing",
+                                    text: "Who controls pricing authority?",
+                                    rationale: "Locate pricing control.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply(
+                    payloads.length === 3
+                        ? "The new direction is included."
+                        : "The queued question is now active.",
+                );
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1293,15 +1334,17 @@ test("stopping a native response settles its cancelled tasks and reuses the conv
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => {
-            count++;
-            if (count === 1) {
-                entered();
-                await gate;
-                return reply("Cancelled answer.");
-            }
-            return reply("The requested continuation is ready.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async () => {
+                count++;
+                if (count === 1) {
+                    entered();
+                    await gate;
+                    return reply("Cancelled answer.");
+                }
+                return reply("The requested continuation is ready.");
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1356,12 +1399,10 @@ test("stopping a native response settles its cancelled tasks and reuses the conv
 
 test("superseded conversations retain readable history but cannot generate through the current definition", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async () =>
-            reply('{"kind":"complete","text":"Legacy response."}'),
-        ),
+    const provider = vi.fn(async () =>
+        reply('{"kind":"complete","text":"Legacy response."}'),
     );
+    vi.stubGlobal("fetch", ignoringFirstReply(provider));
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -1387,7 +1428,7 @@ test("superseded conversations retain readable history but cannot generate throu
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const sessions = await t.run((ctx) => ctx.db.query("piSessions").collect());
     expect(sessions).toHaveLength(0);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
     const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
@@ -1421,34 +1462,38 @@ test("successive steers retain their native submission identity across instructi
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            const index = count++;
-            if (index < 2) {
-                arrivals[index]?.();
-                await gates[index];
-            }
-            if (index === 2)
-                return toolReply("adjust_framing", {
-                    messageId: latestInstructionMessageId(String(init?.body)),
-                    content: {
-                        scope: "Workflow refinements",
-                        questions: [
-                            {
-                                id: "control",
-                                shortLabel: "Control",
-                                text: "Who controls the workflow?",
-                                rationale: "Locate workflow authority.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply(
-                index < 2
-                    ? "Outdated response."
-                    : "Both refinements are included.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                const index = count++;
+                if (index < 2) {
+                    arrivals[index]?.();
+                    await gates[index];
+                }
+                if (index === 2)
+                    return toolReply("adjust_framing", {
+                        messageId: latestInstructionMessageId(
+                            String(init?.body),
+                        ),
+                        content: {
+                            scope: "Workflow refinements",
+                            questions: [
+                                {
+                                    id: "control",
+                                    shortLabel: "Control",
+                                    text: "Who controls the workflow?",
+                                    rationale: "Locate workflow authority.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply(
+                    index < 2
+                        ? "Outdated response."
+                        : "Both refinements are included.",
+                );
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1502,70 +1547,74 @@ test("a malformed conversation continuation returns a refusal and the same respo
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            try {
-                const body = String(init?.body);
-                payloads.push(body);
-                if (payloads.length === 1)
-                    return toolReply("adjust_framing", {
-                        content: {
-                            scope: "Original exchange",
-                            questions: [
-                                {
-                                    id: "exchange",
-                                    shortLabel: "Exchange",
-                                    text: "What did the original exchange establish?",
-                                    rationale: "Recall the retained exchange.",
-                                },
-                            ],
-                        },
-                        eventBasis: { kind: "none" },
-                    });
-                if (payloads.length === 2) return reply(initialReply);
-                if (payloads.length === 3)
-                    return toolReply("consult_conversation", {});
-                const payload = JSON.parse(body);
-                const lastTool = payload.messages
-                    .filter(
-                        (message: { role: string }) => message.role === "tool",
-                    )
-                    .at(-1);
-                assert(lastTool && typeof lastTool.content === "string");
-                const result = JSON.parse(lastTool.content);
-                if (payloads.length === 4) {
-                    expect(result.kind).toBe("success");
-                    continuation = result.value.continueCursor;
-                    assert(typeof continuation === "string");
-                    expect(continuation).toMatch(/^history:/);
-                    return toolReply("consult_conversation", {
-                        cursor: "not-a-history-cursor",
-                    });
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                try {
+                    const body = String(init?.body);
+                    payloads.push(body);
+                    if (payloads.length === 1)
+                        return toolReply("adjust_framing", {
+                            content: {
+                                scope: "Original exchange",
+                                questions: [
+                                    {
+                                        id: "exchange",
+                                        shortLabel: "Exchange",
+                                        text: "What did the original exchange establish?",
+                                        rationale:
+                                            "Recall the retained exchange.",
+                                    },
+                                ],
+                            },
+                            eventBasis: { kind: "none" },
+                        });
+                    if (payloads.length === 2) return reply(initialReply);
+                    if (payloads.length === 3)
+                        return toolReply("consult_conversation", {});
+                    const payload = JSON.parse(body);
+                    const lastTool = payload.messages
+                        .filter(
+                            (message: { role: string }) =>
+                                message.role === "tool",
+                        )
+                        .at(-1);
+                    assert(lastTool && typeof lastTool.content === "string");
+                    const result = JSON.parse(lastTool.content);
+                    if (payloads.length === 4) {
+                        expect(result.kind).toBe("success");
+                        continuation = result.value.continueCursor;
+                        assert(typeof continuation === "string");
+                        expect(continuation).toMatch(/^history:/);
+                        return toolReply("consult_conversation", {
+                            cursor: "not-a-history-cursor",
+                        });
+                    }
+                    if (payloads.length === 5) {
+                        expect(result).toMatchObject({
+                            kind: "refused",
+                            code: "history_cursor_invalid",
+                            diagnostic: expect.stringContaining(
+                                "copy only continueCursor returned by the same history operation",
+                            ),
+                        });
+                        return toolReply("consult_conversation", {
+                            cursor: continuation,
+                        });
+                    }
+                    if (payloads.length === 6) {
+                        expect(result.kind).toBe("success");
+                        expect(JSON.stringify(result.value.entries)).toContain(
+                            initialReply,
+                        );
+                        return reply(finalReply);
+                    }
+                    throw new Error("Unexpected conversation recovery loop");
+                } catch (error) {
+                    providerErrors.push(error);
+                    throw error;
                 }
-                if (payloads.length === 5) {
-                    expect(result).toMatchObject({
-                        kind: "refused",
-                        code: "history_cursor_invalid",
-                        diagnostic: expect.stringContaining(
-                            "copy only continueCursor returned by the same history operation",
-                        ),
-                    });
-                    return toolReply("consult_conversation", {
-                        cursor: continuation,
-                    });
-                }
-                if (payloads.length === 6) {
-                    expect(result.kind).toBe("success");
-                    expect(JSON.stringify(result.value.entries)).toContain(
-                        initialReply,
-                    );
-                    return reply(finalReply);
-                }
-                throw new Error("Unexpected conversation recovery loop");
-            } catch (error) {
-                providerErrors.push(error);
-                throw error;
-            }
-        }),
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1629,37 +1678,39 @@ test("an invalid history cursor gives exact recovery guidance and permits readin
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(init.body);
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    content: {
-                        scope: "Requested boundary",
-                        questions: [
-                            {
-                                id: "boundary",
-                                shortLabel: "Boundary",
-                                text: "What boundary was requested?",
-                                rationale: "Recall the requested boundary.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            if (payloads.length === 2)
-                return reply("The requested boundary is retained.");
-            if (payloads.length === 3)
-                return toolReply("consult_mission_state", {
-                    cursor: "invented-turn-id",
-                });
-            if (payloads.length === 4)
-                return toolReply("consult_conversation", {});
-            if (payloads.length === 5)
-                return reply(
-                    "I can read our earlier exchange without changing the program.",
-                );
-            throw new Error("Unexpected history recovery loop");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(init.body);
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Requested boundary",
+                            questions: [
+                                {
+                                    id: "boundary",
+                                    shortLabel: "Boundary",
+                                    text: "What boundary was requested?",
+                                    rationale: "Recall the requested boundary.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                if (payloads.length === 2)
+                    return reply("The requested boundary is retained.");
+                if (payloads.length === 3)
+                    return toolReply("consult_mission_state", {
+                        cursor: "invented-turn-id",
+                    });
+                if (payloads.length === 4)
+                    return toolReply("consult_conversation", {});
+                if (payloads.length === 5)
+                    return reply(
+                        "I can read our earlier exchange without changing the program.",
+                    );
+                throw new Error("Unexpected history recovery loop");
+            }),
+        ),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -1762,7 +1813,7 @@ test.each([
         throw new Error("Unexpected native malformed-argument loop");
     });
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -1838,7 +1889,7 @@ test("missing native argument evidence blocks generation and a fresh analyst req
         throw new Error("Unexpected missing-argument retry");
     });
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -1908,7 +1959,7 @@ test("a corrected native framing operation succeeds after malformed original JSO
         throw new Error("Unexpected corrected-argument loop");
     });
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -1976,25 +2027,28 @@ test("a slash command's exact receipt enters the next native request once, witho
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    content: {
-                        scope: "Research control state",
-                        questions: [
-                            {
-                                id: "control",
-                                shortLabel: "Control",
-                                text: "Who controls the research state?",
-                                rationale: "Locate research control authority.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply("The current research state is available.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Research control state",
+                            questions: [
+                                {
+                                    id: "control",
+                                    shortLabel: "Control",
+                                    text: "Who controls the research state?",
+                                    rationale:
+                                        "Locate research control authority.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply("The current research state is available.");
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const originalSession = await t.run((ctx) =>
@@ -2045,35 +2099,37 @@ test("a command received during a tool reply does not deadlock the native respon
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => {
-            calls++;
-            if (calls === 1) {
-                await client.mutation(api.workbench.command, {
-                    runId,
-                    requestKey: "during-tool",
-                    command: "/pause",
-                    expectedGeneration: 1,
-                });
-                return toolReply("consult_run_state", {});
-            }
-            if (calls === 2)
-                return toolReply("adjust_framing", {
-                    content: {
-                        scope: "Research state",
-                        questions: [
-                            {
-                                id: "state",
-                                shortLabel: "State",
-                                text: "What is the current research state?",
-                                rationale:
-                                    "Establish whether research started.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply("Research has not started.");
-        }),
+        ignoringFirstReply(
+            vi.fn(async () => {
+                calls++;
+                if (calls === 1) {
+                    await client.mutation(api.workbench.command, {
+                        runId,
+                        requestKey: "during-tool",
+                        command: "/pause",
+                        expectedGeneration: 1,
+                    });
+                    return toolReply("consult_run_state", {});
+                }
+                if (calls === 2)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Research state",
+                            questions: [
+                                {
+                                    id: "state",
+                                    shortLabel: "State",
+                                    text: "What is the current research state?",
+                                    rationale:
+                                        "Establish whether research started.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply("Research has not started.");
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     expect(calls).toBe(3);
@@ -2108,37 +2164,39 @@ test("terminal recovery preserves a code-owned receipt instead of rewriting it a
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            if (payloads.length === 1)
-                controlText = (
-                    await client.mutation(api.workbench.command, {
-                        runId,
-                        requestKey: "during-final",
-                        command: "/pause",
-                        expectedGeneration: 1,
-                    })
-                ).text;
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    content: {
-                        scope: "Command outcome",
-                        questions: [
-                            {
-                                id: "outcome",
-                                shortLabel: "Outcome",
-                                text: "What was the command outcome?",
-                                rationale:
-                                    "Recall the recorded control outcome.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
-                });
-            return reply(
-                "A model explanation, separate from the control receipt.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                payloads.push(JSON.parse(init.body));
+                if (payloads.length === 1)
+                    controlText = (
+                        await client.mutation(api.workbench.command, {
+                            runId,
+                            requestKey: "during-final",
+                            command: "/pause",
+                            expectedGeneration: 1,
+                        })
+                    ).text;
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Command outcome",
+                            questions: [
+                                {
+                                    id: "outcome",
+                                    shortLabel: "Outcome",
+                                    text: "What was the command outcome?",
+                                    rationale:
+                                        "Recall the recorded control outcome.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                return reply(
+                    "A model explanation, separate from the control receipt.",
+                );
+            }),
+        ),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const session = await t.run((ctx) => ctx.db.query("piSessions").first());
@@ -2186,97 +2244,102 @@ test("native restoration after compaction preserves dated analyst fragments", as
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            try {
-                if (stage === "compacting") {
-                    stage = "invalid";
-                    return reply(
-                        "Earlier exchanges are retained in history. Consult the original analyst boundary before attributing it.",
-                    );
-                }
-                if (stage === "initial") {
-                    if (!initialSaved) {
-                        initialSaved = true;
-                        return toolReply("adjust_framing", {
-                            content: {
-                                scope: "Switching cost boundary",
-                                questions: [
-                                    {
-                                        id: "switching",
-                                        shortLabel: "Switching",
-                                        text: "What constrains switching?",
-                                        rationale: "Identify switching costs.",
-                                    },
-                                ],
-                            },
-                            eventBasis: { kind: "none" },
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                try {
+                    if (stage === "compacting") {
+                        stage = "invalid";
+                        return reply(
+                            "Earlier exchanges are retained in history. Consult the original analyst boundary before attributing it.",
+                        );
+                    }
+                    if (stage === "initial") {
+                        if (!initialSaved) {
+                            initialSaved = true;
+                            return toolReply("adjust_framing", {
+                                content: {
+                                    scope: "Switching cost boundary",
+                                    questions: [
+                                        {
+                                            id: "switching",
+                                            shortLabel: "Switching",
+                                            text: "What constrains switching?",
+                                            rationale:
+                                                "Identify switching costs.",
+                                        },
+                                    ],
+                                },
+                                eventBasis: { kind: "none" },
+                            });
+                        }
+                        return reply("Ready to discuss the question.");
+                    }
+                    if (stage === "retain")
+                        return reply(
+                            "Your original boundary is retained. ".repeat(260),
+                        );
+                    if (stage === "invalid") {
+                        const payload = JSON.parse(String(init?.body));
+                        const required = payload.messages.find(
+                            (m: { content: string }) =>
+                                m.content?.includes(
+                                    "Required current mission state:",
+                                ),
+                        );
+                        assert(required);
+                        const state = JSON.parse(
+                            required.content
+                                .split("Required current mission state:\n")[1]
+                                .split("\n")[0],
+                        );
+                        expect(
+                            state.conversationInstructions.messages[0]
+                                .receivedAt,
+                        ).toBe("2026-12-02T12:00:00.000Z");
+
+                        stage = "repair";
+                        return toolReply("consult_conversation", {
+                            cursor: JSON.stringify({
+                                cursor: "invalid",
+                                offset: 1,
+                            }),
                         });
                     }
-                    return reply("Ready to discuss the question.");
-                }
-                if (stage === "retain")
-                    return reply(
-                        "Your original boundary is retained. ".repeat(260),
-                    );
-                if (stage === "invalid") {
                     const payload = JSON.parse(String(init?.body));
-                    const required = payload.messages.find(
-                        (m: { content: string }) =>
-                            m.content?.includes(
-                                "Required current mission state:",
-                            ),
+                    const tool = payload.messages
+                        .filter(
+                            (message: { role: string }) =>
+                                message.role === "tool",
+                        )
+                        .at(-1);
+                    assert(tool);
+                    const result = JSON.parse(tool.content);
+                    if (stage === "repair") {
+                        expect(result.kind).toBe("refused");
+                        stage = "read";
+                        return toolReply("consult_conversation", {});
+                    }
+                    expect(result.kind).toBe("success");
+                    for (const entry of result.value.entries) {
+                        if (entry.role === "user")
+                            expect(entry.receivedAt).toBe(
+                                "2026-11-18T00:00:00.000Z",
+                            );
+                        restored.push(entry.content);
+                    }
+                    cursor = result.value.continueCursor;
+                    if (cursor)
+                        return toolReply("consult_conversation", { cursor });
+                    stage = "done";
+                    return reply(
+                        "Switching cost remains your research question. The saved program is unchanged.",
                     );
-                    assert(required);
-                    const state = JSON.parse(
-                        required.content
-                            .split("Required current mission state:\n")[1]
-                            .split("\n")[0],
-                    );
-                    expect(
-                        state.conversationInstructions.messages[0].receivedAt,
-                    ).toBe("2026-12-02T12:00:00.000Z");
-
-                    stage = "repair";
-                    return toolReply("consult_conversation", {
-                        cursor: JSON.stringify({
-                            cursor: "invalid",
-                            offset: 1,
-                        }),
-                    });
+                } catch (error) {
+                    errors.push(error);
+                    throw error;
                 }
-                const payload = JSON.parse(String(init?.body));
-                const tool = payload.messages
-                    .filter(
-                        (message: { role: string }) => message.role === "tool",
-                    )
-                    .at(-1);
-                assert(tool);
-                const result = JSON.parse(tool.content);
-                if (stage === "repair") {
-                    expect(result.kind).toBe("refused");
-                    stage = "read";
-                    return toolReply("consult_conversation", {});
-                }
-                expect(result.kind).toBe("success");
-                for (const entry of result.value.entries) {
-                    if (entry.role === "user")
-                        expect(entry.receivedAt).toBe(
-                            "2026-11-18T00:00:00.000Z",
-                        );
-                    restored.push(entry.content);
-                }
-                cursor = result.value.continueCursor;
-                if (cursor)
-                    return toolReply("consult_conversation", { cursor });
-                stage = "done";
-                return reply(
-                    "Switching cost remains your research question. The saved program is unchanged.",
-                );
-            } catch (error) {
-                errors.push(error);
-                throw error;
-            }
-        }),
+            }),
+        ),
     );
     // Pin the start: seeding otherwise begins at the wall clock, so after the fixed date below the later jump moved
     // backwards and the first turn's Pi writer lease was still live (`pi_writer_busy`).

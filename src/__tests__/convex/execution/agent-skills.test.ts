@@ -15,6 +15,7 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
     nativeToolReply,
@@ -154,10 +155,12 @@ test("the dispatched Workbench prompt ties launch statements to Start availabili
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init?.body));
-            throw new Error("Prompt captured");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init?.body));
+                throw new Error("Prompt captured");
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -410,84 +413,88 @@ test("native provider requests retain consulted method and annex text", async ()
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (url, init) => {
-            if (String(url).endsWith("/search"))
-                return Response.json({
-                    results: [
-                        {
-                            id: "dated",
-                            url: "https://example.com/release",
-                            title: "Release",
-                            publishedDate: "2026-10-28",
-                        },
-                    ],
-                });
-            if (String(url).endsWith("/contents"))
-                return Response.json({
-                    results: [
-                        {
-                            id: "dated",
-                            url: "https://example.com/release",
-                            text: "BOSTON, Oct. 29, 2026 (GLOBE NEWSWIRE) -- Routing remains subject to approval.",
-                        },
-                    ],
-                });
-            requests.push(String(init.body));
-            if (requests.length === 1)
-                return nativeToolReply("read", {
-                    path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
-                });
-            if (requests.length === 2)
-                return nativeToolReply("read", {
-                    path: "examples/worked-cases.md",
-                });
-            if (requests.length === 3)
-                return nativeToolReply("search_public_context", {
-                    query: "routing announcement",
-                });
-            if (requests.length === 4) {
-                const tools = JSON.parse(String(init.body)).messages.filter(
-                    (message: { role: string }) => message.role === "tool",
-                );
-                const searchResult = toolResultValue<{
-                    searchResults: { reference: string }[];
-                }>(tools.at(-1).content).value.searchResults[0];
-                assert(searchResult);
-                return nativeToolReply("acquire_document", {
-                    reference: searchResult.reference,
-                });
-            }
-            if (requests.length === 5) {
-                const tools = JSON.parse(String(init.body)).messages.filter(
-                    (message: { role: string }) => message.role === "tool",
-                );
-                const readingReference = toolResultValue(tools.at(-1).content)
-                    .value.readingReference as string;
-                return nativeToolReply("read_in_context", {
-                    reference: readingReference,
-                });
-            }
-            if (requests.length === 6)
-                return nativeToolReply("adjust_framing", {
-                    eventBasis: { kind: "none" },
-                    content: {
-                        scope: activity,
-                        questions: [
+        ignoringFirstReply(
+            vi.fn(async (url, init) => {
+                if (String(url).endsWith("/search"))
+                    return Response.json({
+                        results: [
                             {
-                                id: "control",
-                                shortLabel: "Control",
-                                text: "Who authorizes routing decisions?",
-                                rationale: "Investigate execution authority.",
+                                id: "dated",
+                                url: "https://example.com/release",
+                                title: "Release",
+                                publishedDate: "2026-10-28",
                             },
                         ],
-                    },
-                });
-            if (requests.length === 7)
-                return nativeTextReply(
-                    "The provisional program is saved; the event remains open.",
-                );
-            throw new Error("Unexpected generation");
-        }),
+                    });
+                if (String(url).endsWith("/contents"))
+                    return Response.json({
+                        results: [
+                            {
+                                id: "dated",
+                                url: "https://example.com/release",
+                                text: "BOSTON, Oct. 29, 2026 (GLOBE NEWSWIRE) -- Routing remains subject to approval.",
+                            },
+                        ],
+                    });
+                requests.push(String(init.body));
+                if (requests.length === 1)
+                    return nativeToolReply("read", {
+                        path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
+                    });
+                if (requests.length === 2)
+                    return nativeToolReply("read", {
+                        path: "examples/worked-cases.md",
+                    });
+                if (requests.length === 3)
+                    return nativeToolReply("search_public_context", {
+                        query: "routing announcement",
+                    });
+                if (requests.length === 4) {
+                    const tools = JSON.parse(String(init.body)).messages.filter(
+                        (message: { role: string }) => message.role === "tool",
+                    );
+                    const searchResult = toolResultValue<{
+                        searchResults: { reference: string }[];
+                    }>(tools.at(-1).content).value.searchResults[0];
+                    assert(searchResult);
+                    return nativeToolReply("acquire_document", {
+                        reference: searchResult.reference,
+                    });
+                }
+                if (requests.length === 5) {
+                    const tools = JSON.parse(String(init.body)).messages.filter(
+                        (message: { role: string }) => message.role === "tool",
+                    );
+                    const readingReference = toolResultValue(
+                        tools.at(-1).content,
+                    ).value.readingReference as string;
+                    return nativeToolReply("read_in_context", {
+                        reference: readingReference,
+                    });
+                }
+                if (requests.length === 6)
+                    return nativeToolReply("adjust_framing", {
+                        eventBasis: { kind: "none" },
+                        content: {
+                            scope: activity,
+                            questions: [
+                                {
+                                    id: "control",
+                                    shortLabel: "Control",
+                                    text: "Who authorizes routing decisions?",
+                                    rationale:
+                                        "Investigate execution authority.",
+                                },
+                            ],
+                        },
+                    });
+                if (requests.length === 7)
+                    return nativeTextReply(
+                        "The provisional program is saved; the event remains open.",
+                    );
+                throw new Error("Unexpected generation");
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -541,40 +548,42 @@ test("native framing method and receipt remain pinned to the current Workbench d
     const requests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            requests.push(String(init?.body));
-            if (requests.length === 1)
-                return nativeToolReply("read", {
-                    path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
-                });
-            if (requests.length === 2)
-                return nativeToolReply("read", {
-                    path: "examples/worked-cases.md",
-                });
-            if (requests.length === 3)
-                return nativeToolReply("adjust_framing", {
-                    eventBasis: {
-                        kind: "unresolved_event",
-                        activityExcerpt: activity,
-                        eventPhrase: "recent announcement",
-                        candidates: [],
-                    },
-                    content: {
-                        scope: activity,
-                        questions: [
-                            {
-                                id: "authority",
-                                shortLabel: "Authority",
-                                text: "Who approves orders?",
-                                rationale: "Identify execution authority.",
-                            },
-                        ],
-                    },
-                });
-            if (requests.length === 4)
-                return nativeTextReply("The provisional program is saved.");
-            throw new Error("Unexpected native generation");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                requests.push(String(init?.body));
+                if (requests.length === 1)
+                    return nativeToolReply("read", {
+                        path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
+                    });
+                if (requests.length === 2)
+                    return nativeToolReply("read", {
+                        path: "examples/worked-cases.md",
+                    });
+                if (requests.length === 3)
+                    return nativeToolReply("adjust_framing", {
+                        eventBasis: {
+                            kind: "unresolved_event",
+                            activityExcerpt: activity,
+                            eventPhrase: "recent announcement",
+                            candidates: [],
+                        },
+                        content: {
+                            scope: activity,
+                            questions: [
+                                {
+                                    id: "authority",
+                                    shortLabel: "Authority",
+                                    text: "Who approves orders?",
+                                    rationale: "Identify execution authority.",
+                                },
+                            ],
+                        },
+                    });
+                if (requests.length === 4)
+                    return nativeTextReply("The provisional program is saved.");
+                throw new Error("Unexpected native generation");
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -790,48 +799,50 @@ test("Sources provider input receives its native method and annex through the mi
     const compactionRequests: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            const wire = String(init.body);
-            if (!JSON.parse(wire).tools?.length) {
-                compactionRequests.push(wire);
-                return nativeTextReply(
-                    `Retain source-preparation, its original immutable ${sourcesPackageId} package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.`,
-                );
-            }
-            requests.push(wire);
-            if (requests.length === 1)
-                return nativeToolReply("read", {
-                    path: `/agent-skills/${sourcesPackageId}/source-preparation/SKILL.md`,
-                });
-            if (requests.length === 2)
-                return nativeToolReply("read", {
-                    path: "examples/worked-cases.md",
-                });
-            if (requests.length === 3)
-                return nativeToolReply("read", {
-                    path: "examples/worked-cases.md",
-                });
-            if (requests.length === 4)
-                return nativeToolReply("search_available_material", {
-                    reference: documentaryReference({
-                        issuer: "capture",
-                        captureId: f.captureId,
-                    }),
-                    query: "insurer approval",
-                });
-            if (requests.length === 5)
-                return nativeToolReply("submit_completion", {
-                    kind: "complete",
-                    needs: needs.map((need) => ({
-                        needId: need.id,
-                        gap: unexaminedGapDeclaration(),
-                        unperformed: [
-                            "Documentary checks remain unfinished in this deterministic fixture.",
-                        ],
-                    })),
-                });
-            throw new Error("Unexpected generation");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                const wire = String(init.body);
+                if (!JSON.parse(wire).tools?.length) {
+                    compactionRequests.push(wire);
+                    return nativeTextReply(
+                        `Retain source-preparation, its original immutable ${sourcesPackageId} package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.`,
+                    );
+                }
+                requests.push(wire);
+                if (requests.length === 1)
+                    return nativeToolReply("read", {
+                        path: `/agent-skills/${sourcesPackageId}/source-preparation/SKILL.md`,
+                    });
+                if (requests.length === 2)
+                    return nativeToolReply("read", {
+                        path: "examples/worked-cases.md",
+                    });
+                if (requests.length === 3)
+                    return nativeToolReply("read", {
+                        path: "examples/worked-cases.md",
+                    });
+                if (requests.length === 4)
+                    return nativeToolReply("search_available_material", {
+                        reference: documentaryReference({
+                            issuer: "capture",
+                            captureId: f.captureId,
+                        }),
+                        query: "insurer approval",
+                    });
+                if (requests.length === 5)
+                    return nativeToolReply("submit_completion", {
+                        kind: "complete",
+                        needs: needs.map((need) => ({
+                            needId: need.id,
+                            gap: unexaminedGapDeclaration(),
+                            unperformed: [
+                                "Documentary checks remain unfinished in this deterministic fixture.",
+                            ],
+                        })),
+                    });
+                throw new Error("Unexpected generation");
+            }),
+        ),
     );
     const running = f.t.action((ctx) =>
         runPiMission(
@@ -1057,47 +1068,49 @@ test.each([
     let calls = 0;
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => {
-            calls++;
-            if (calls === 6)
-                return nativeToolReply("adjust_framing", {
-                    content: {
-                        scope: "Investigate routing decisions.",
-                        questions: [
-                            {
-                                id: "routing",
-                                shortLabel: "Routing",
-                                text: "Who controls routing decisions?",
-                                rationale: "Locate authority.",
-                            },
-                        ],
-                    },
-                    eventBasis: { kind: "none" },
+        ignoringFirstReply(
+            vi.fn(async () => {
+                calls++;
+                if (calls === 6)
+                    return nativeToolReply("adjust_framing", {
+                        content: {
+                            scope: "Investigate routing decisions.",
+                            questions: [
+                                {
+                                    id: "routing",
+                                    shortLabel: "Routing",
+                                    text: "Who controls routing decisions?",
+                                    rationale: "Locate authority.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                if (calls >= 7)
+                    return nativeTextReply("The routing program is saved.");
+                return nativeToolReply("read", {
+                    path:
+                        calls === 1
+                            ? `/agent-skills/${packageId}/workbench-framing/SKILL.md`
+                            : "SKILL.md",
+                    ...(page === "EOF page"
+                        ? {
+                              offset:
+                                  skillResource(
+                                      {
+                                          packageId,
+                                          skillName: "workbench-framing",
+                                      },
+                                      `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
+                                  ).resource.content.split("\n").length - 1,
+                              limit: calls + 1,
+                          }
+                        : calls === 1
+                          ? {}
+                          : { offset: 1 }),
                 });
-            if (calls >= 7)
-                return nativeTextReply("The routing program is saved.");
-            return nativeToolReply("read", {
-                path:
-                    calls === 1
-                        ? `/agent-skills/${packageId}/workbench-framing/SKILL.md`
-                        : "SKILL.md",
-                ...(page === "EOF page"
-                    ? {
-                          offset:
-                              skillResource(
-                                  {
-                                      packageId,
-                                      skillName: "workbench-framing",
-                                  },
-                                  `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
-                              ).resource.content.split("\n").length - 1,
-                          limit: calls + 1,
-                      }
-                    : calls === 1
-                      ? {}
-                      : { offset: 1 }),
-            });
-        }),
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -1131,34 +1144,37 @@ test.each([
     const wires: string[] = [];
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (_url, init) => {
-            wires.push(String(init.body));
-            if (wires.length === 1) return nativeToolReply("read", input);
-            if (wires.length === 2)
-                return nativeToolReply("read", {
-                    path: "SKILL.md",
-                    offset: 1,
-                    limit: 1,
-                });
-            if (wires.length === 3)
-                return nativeToolReply("adjust_framing", {
-                    eventBasis: { kind: "none" },
-                    content: {
-                        scope: activity,
-                        questions: [
-                            {
-                                id: "control",
-                                shortLabel: "Control",
-                                text: "Who authorizes routing decisions?",
-                                rationale: "Investigate execution authority.",
-                            },
-                        ],
-                    },
-                });
-            if (wires.length === 4)
-                return nativeTextReply("The provisional program is saved.");
-            throw Error("Unexpected generation after completed correction");
-        }),
+        ignoringFirstReply(
+            vi.fn(async (_url, init) => {
+                wires.push(String(init.body));
+                if (wires.length === 1) return nativeToolReply("read", input);
+                if (wires.length === 2)
+                    return nativeToolReply("read", {
+                        path: "SKILL.md",
+                        offset: 1,
+                        limit: 1,
+                    });
+                if (wires.length === 3)
+                    return nativeToolReply("adjust_framing", {
+                        eventBasis: { kind: "none" },
+                        content: {
+                            scope: activity,
+                            questions: [
+                                {
+                                    id: "control",
+                                    shortLabel: "Control",
+                                    text: "Who authorizes routing decisions?",
+                                    rationale:
+                                        "Investigate execution authority.",
+                                },
+                            ],
+                        },
+                    });
+                if (wires.length === 4)
+                    return nativeTextReply("The provisional program is saved.");
+                throw Error("Unexpected generation after completed correction");
+            }),
+        ),
     );
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),

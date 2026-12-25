@@ -49,6 +49,7 @@ import {
     sourcesReadingInputHash,
     sourcesReadingUrl,
 } from "@convex/domain/documentReadingPlan";
+import { FIRST_REPLY_OPERATION } from "@convex/domain/firstReply";
 import { PRODUCER_CHECK_OPERATIONS } from "@convex/domain/producerCheckOperations";
 import {
     RESPONSE_CONTROL_LIMITS,
@@ -60,6 +61,10 @@ import {
     ownsScheduledEpoch,
 } from "@convex/execution/executionProtocol";
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
+import {
+    assertFirstReplySettlement,
+    reserveFirstReplyAttempt,
+} from "@convex/firstReplyAuthority";
 import {
     patchQualificationReceipt,
     qualificationAttemptReservationUsd,
@@ -838,6 +843,9 @@ export const recordAttempt = internalMutation({
     ): Promise<Infer<typeof recordAttemptResultValidator>> => {
         if (args.operation === filingIndexOperation)
             return recordFilingIndexAttempt(ctx, args);
+        const firstReply = args.operation === FIRST_REPLY_OPERATION;
+        if (firstReply && args.status === "started")
+            return reserveFirstReplyAttempt(ctx, args);
         if (
             args.status === "started" &&
             args.service === "model" &&
@@ -1177,7 +1185,8 @@ export const recordAttempt = internalMutation({
             }
         }
         requireProviderDiagnostic(args);
-        if (!framingLookup && (args.missionId || args.invocationId)) {
+        if (firstReply) await assertFirstReplySettlement(ctx, args);
+        else if (!framingLookup && (args.missionId || args.invocationId)) {
             const invocation = args.invocationId
                 ? await ctx.db.get(args.invocationId)
                 : null;

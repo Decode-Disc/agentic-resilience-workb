@@ -1,3 +1,8 @@
+import type { QueryCtx } from "@convex/_generated/server";
+import {
+    FIRST_REPLY_OPERATION,
+    FIRST_REPLY_SCHEMA_NAME,
+} from "@convex/domain/firstReply";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 
 export const nativePiFixtureProvider = openrouterProvider();
@@ -42,4 +47,35 @@ export function nativeToolReply(
         ].join("\n\n"),
         { headers: { "content-type": "text/event-stream" } },
     );
+}
+
+/**
+ * Answers the provisional first reply, which runs beside the agent's first turn, with nothing to
+ * say, so the wrapped provider sees only the calls its test is about. No note is stored.
+ */
+export function ignoringFirstReply(
+    provider: (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+    ) => Response | Promise<Response>,
+) {
+    return async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(init?.body).includes(`"name":"${FIRST_REPLY_SCHEMA_NAME}"`)
+            ? new Response(
+                  [
+                      `data: ${JSON.stringify({ id: "native-first-reply", choices: [{ index: 0, delta: { role: "assistant", content: '{"answer":"","uncertainty":"","firstCheck":""}' }, finish_reason: null }] })}`,
+                      `data: ${JSON.stringify({ id: "native-first-reply", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0 } })}`,
+                      "data: [DONE]",
+                      "",
+                  ].join("\n\n"),
+                  { headers: { "content-type": "text/event-stream" } },
+              )
+            : provider(input, init);
+}
+
+/** The provider receipts of the agent's own calls, without the first reply that runs beside them. */
+export function agentProviderCalls(ctx: Pick<QueryCtx, "db">) {
+    return ctx.db
+        .query("providerCalls")
+        .filter((q) => q.neq(q.field("operation"), FIRST_REPLY_OPERATION));
 }

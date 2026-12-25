@@ -86,3 +86,32 @@ export async function readTurnNotes(
             ...(provisional ? { provisional } : {}),
         }));
 }
+
+/** The turn's provisional first answer, a prior statement to the analyst rather than saved material. */
+export async function readProvisionalAnswer(
+    ctx: QueryCtx,
+    turnId: Doc<"agentConversationTurns">["_id"],
+) {
+    const note = await ctx.db
+        .query("agentTurnNotes")
+        .withIndex("by_turn", (q) => q.eq("turnId", turnId))
+        .filter((q) => q.eq(q.field("provisional"), true))
+        .first();
+    return note?.text;
+}
+
+/** Stores a turn's one provisional first answer, written by a call of its own. */
+export async function retainProvisionalAnswer(
+    ctx: MutationCtx,
+    turn: Doc<"agentConversationTurns">,
+    text: string,
+) {
+    if ((await readProvisionalAnswer(ctx, turn._id)) !== undefined) return;
+    await ctx.db.insert("agentTurnNotes", {
+        runId: turn.runId,
+        turnId: turn._id,
+        provisional: true,
+        text: boundTurnText(text),
+        createdAt: Date.now(),
+    });
+}

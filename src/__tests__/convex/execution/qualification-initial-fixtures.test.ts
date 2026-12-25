@@ -44,6 +44,7 @@ import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-r
 import { simulateSecRequests } from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
     nativeToolReply,
@@ -276,7 +277,7 @@ test("campaign coverage presets reach genuine Start pins on fresh dossiers", asy
     const network = vi.fn<typeof fetch>(async () => {
         throw new Error("Campaign coverage runs without provider I/O");
     });
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     const presets = [
         "balanced",
         "first_party_depth",
@@ -362,7 +363,7 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
     const network = vi.fn<typeof fetch>(async () => {
         throw new Error("Campaign replay must not access the network");
     });
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     await f.t.mutation(internal.execution.fixtures.activateWorkbench, {
         runId: f.runId,
         fixtureKey: f.args.fixtureKey,
@@ -783,126 +784,134 @@ test.each([
         },
     ];
     simulateSecRequests(
-        vi.fn<typeof fetch>(async (url, init) => {
-            if (String(url) === document.url)
-                return new Response(document.text, {
-                    status: 200,
-                    headers: { "content-type": "text/html; charset=utf-8" },
-                });
-            if (String(url).includes("data.sec.gov/submissions/"))
-                return Response.json({
-                    cik: "1818201",
-                    name: "CCC Intelligent Solutions Holdings Inc.",
-                    tickers: ["CCCS"],
-                    exchanges: ["NASDAQ"],
-                    filings: {
-                        recent: {
-                            accessionNumber: [],
-                            filingDate: [],
-                            form: [],
-                            primaryDocument: [],
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (url, init) => {
+                if (String(url) === document.url)
+                    return new Response(document.text, {
+                        status: 200,
+                        headers: { "content-type": "text/html; charset=utf-8" },
+                    });
+                if (String(url).includes("data.sec.gov/submissions/"))
+                    return Response.json({
+                        cik: "1818201",
+                        name: "CCC Intelligent Solutions Holdings Inc.",
+                        tickers: ["CCCS"],
+                        exchanges: ["NASDAQ"],
+                        filings: {
+                            recent: {
+                                accessionNumber: [],
+                                filingDate: [],
+                                form: [],
+                                primaryDocument: [],
+                            },
                         },
-                    },
-                });
-            if (String(url).endsWith("/search"))
-                return Response.json({
-                    results: directedMaterial.ccc.results.map(
-                        ({ text: _text, ...lead }) => lead,
-                    ),
-                });
-            if (String(url).endsWith("/contents"))
-                return Response.json({ results: directedMaterial.ccc.results });
-            try {
-                const request = JSON.parse(String(init?.body));
-                const section = request.messages.find(
-                    (message: { content: string }) =>
-                        message.content?.includes(
-                            "Required current mission state:",
+                    });
+                if (String(url).endsWith("/search"))
+                    return Response.json({
+                        results: directedMaterial.ccc.results.map(
+                            ({ text: _text, ...lead }) => lead,
                         ),
-                );
-                assert(section);
-                const state = JSON.parse(
-                    section.content
-                        .split("Required current mission state:\n")[1]
-                        .split("\n")[0],
-                );
-                if (state.definition.id === "sources_v1") {
-                    sourceRequests.push(section.content);
-                    const completionPayload = {
-                        kind: "complete",
-                        needs: state.activeWork.needs.map(
-                            (need: { id: string }) => ({
-                                needId: need.id,
-                                gap: unexaminedGapDeclaration(),
-                                unperformed: [
-                                    "Offline fixture ends before documentary collection.",
-                                ],
-                            }),
-                        ),
-                    };
-                    return state.constraints?.completion?.format === "tool"
-                        ? nativeToolReply(
-                              "submit_completion",
-                              completionPayload,
-                          )
-                        : nativeTextReply(JSON.stringify(completionPayload));
-                }
-                if (generation++ === 0) {
-                    expect(state.domain.coveragePreset).toBe(preset);
-                    return nativeToolReply("acquire_document", {
-                        reference: document.url,
                     });
-                }
-                const result = JSON.parse(
-                    request.messages
-                        .filter(
-                            (message: { role: string }) =>
-                                message.role === "tool",
-                        )
-                        .at(-1).content,
-                );
-                expect(
-                    result.kind,
-                    JSON.stringify({ generation, result }),
-                ).toBe("success");
-                if (generation === 2) {
-                    return nativeToolReply("read_in_context", {
-                        reference: result.value.readingReference,
+                if (String(url).endsWith("/contents"))
+                    return Response.json({
+                        results: directedMaterial.ccc.results,
                     });
-                }
-                if (generation === 3) {
-                    expect(result.value).toMatchObject({
-                        reference: expect.any(String),
-                        text: expect.stringMatching(/\S/u),
-                    });
-                    return nativeToolReply("adjust_framing", {
-                        content: { scope, questions },
-                        eventBasis: {
-                            kind: "unresolved_event",
-                            activityExcerpt: "estimate review",
-                            eventPhrase:
-                                "the latest validation-rights announcement",
-                            candidates: [
-                                {
-                                    id: "rights",
-                                    label: "validation rights",
-                                    basis: {
-                                        kind: "public",
-                                        references: [result.value.reference],
+                try {
+                    const request = JSON.parse(String(init?.body));
+                    const section = request.messages.find(
+                        (message: { content: string }) =>
+                            message.content?.includes(
+                                "Required current mission state:",
+                            ),
+                    );
+                    assert(section);
+                    const state = JSON.parse(
+                        section.content
+                            .split("Required current mission state:\n")[1]
+                            .split("\n")[0],
+                    );
+                    if (state.definition.id === "sources_v1") {
+                        sourceRequests.push(section.content);
+                        const completionPayload = {
+                            kind: "complete",
+                            needs: state.activeWork.needs.map(
+                                (need: { id: string }) => ({
+                                    needId: need.id,
+                                    gap: unexaminedGapDeclaration(),
+                                    unperformed: [
+                                        "Offline fixture ends before documentary collection.",
+                                    ],
+                                }),
+                            ),
+                        };
+                        return state.constraints?.completion?.format === "tool"
+                            ? nativeToolReply(
+                                  "submit_completion",
+                                  completionPayload,
+                              )
+                            : nativeTextReply(
+                                  JSON.stringify(completionPayload),
+                              );
+                    }
+                    if (generation++ === 0) {
+                        expect(state.domain.coveragePreset).toBe(preset);
+                        return nativeToolReply("acquire_document", {
+                            reference: document.url,
+                        });
+                    }
+                    const result = JSON.parse(
+                        request.messages
+                            .filter(
+                                (message: { role: string }) =>
+                                    message.role === "tool",
+                            )
+                            .at(-1).content,
+                    );
+                    expect(
+                        result.kind,
+                        JSON.stringify({ generation, result }),
+                    ).toBe("success");
+                    if (generation === 2) {
+                        return nativeToolReply("read_in_context", {
+                            reference: result.value.readingReference,
+                        });
+                    }
+                    if (generation === 3) {
+                        expect(result.value).toMatchObject({
+                            reference: expect.any(String),
+                            text: expect.stringMatching(/\S/u),
+                        });
+                        return nativeToolReply("adjust_framing", {
+                            content: { scope, questions },
+                            eventBasis: {
+                                kind: "unresolved_event",
+                                activityExcerpt: "estimate review",
+                                eventPhrase:
+                                    "the latest validation-rights announcement",
+                                candidates: [
+                                    {
+                                        id: "rights",
+                                        label: "validation rights",
+                                        basis: {
+                                            kind: "public",
+                                            references: [
+                                                result.value.reference,
+                                            ],
+                                        },
                                     },
-                                },
-                            ],
-                        },
-                    });
+                                ],
+                            },
+                        });
+                    }
+                    return nativeTextReply(
+                        "The provisional estimate-review program is saved. Choose Start research when ready.",
+                    );
+                } catch (error) {
+                    errors.push(error);
+                    throw error;
                 }
-                return nativeTextReply(
-                    "The provisional estimate-review program is saved. Choose Start research when ready.",
-                );
-            } catch (error) {
-                errors.push(error);
-                throw error;
-            }
-        }),
+            }),
+        ),
     );
     const f = await seedWorkbench(
         false,
@@ -1089,12 +1098,14 @@ test("original Nvidia request reaches the first native dispatch with an empty pr
     let first = "";
     vi.stubGlobal(
         "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            first = String(init?.body);
-            return nativeTextReply(
-                "Which crisis do you mean? The initial program remains open.",
-            );
-        }),
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (_url, init) => {
+                first = String(init?.body);
+                return nativeTextReply(
+                    "Which crisis do you mean? The initial program remains open.",
+                );
+            }),
+        ),
     );
     const f = await seedWorkbench(
         false,
@@ -1230,7 +1241,7 @@ test.each([
     const network = vi.fn<typeof fetch>(async () => {
         throw new Error("Frozen replay must not access network");
     });
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", ignoringFirstReply(network));
     const searchId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,

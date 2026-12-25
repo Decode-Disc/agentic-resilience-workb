@@ -1,6 +1,7 @@
 import { readFramingChronology } from "@convex/domain/framingChronology";
 import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
 import {
+    ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
@@ -588,34 +589,37 @@ test.each([
         };
     });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.stubGlobal("fetch", async (target: RequestInfo | URL) => {
-        if (String(target).endsWith("/search"))
-            return Response.json({
-                results: [
-                    {
-                        id: "new-event",
-                        url: "https://example.org/event",
-                        title: "New event",
-                        publishedDate: "2026-11-17",
-                    },
-                ],
-            });
-        if (String(target).endsWith("/contents"))
-            return Response.json({
-                results: [
-                    {
-                        id: "new-event",
-                        url: "https://example.org/event",
-                        title: "New event",
-                        publishedDate: "2026-11-17",
-                        text: "New CCC release gives insurers control of claims estimate reviews. ".repeat(
-                            100,
-                        ),
-                    },
-                ],
-            });
-        throw new Error("Unexpected live transport");
-    });
+    vi.stubGlobal(
+        "fetch",
+        ignoringFirstReply(async (target: RequestInfo | URL) => {
+            if (String(target).endsWith("/search"))
+                return Response.json({
+                    results: [
+                        {
+                            id: "new-event",
+                            url: "https://example.org/event",
+                            title: "New event",
+                            publishedDate: "2026-11-17",
+                        },
+                    ],
+                });
+            if (String(target).endsWith("/contents"))
+                return Response.json({
+                    results: [
+                        {
+                            id: "new-event",
+                            url: "https://example.org/event",
+                            title: "New event",
+                            publishedDate: "2026-11-17",
+                            text: "New CCC release gives insurers control of claims estimate reviews. ".repeat(
+                                100,
+                            ),
+                        },
+                    ],
+                });
+            throw new Error("Unexpected live transport");
+        }),
+    );
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
             publicContextAllowance: { searches: 1, readings: 2 },
@@ -733,32 +737,36 @@ async function setupChronologyDocuments({
     let onOpenRouter: ((body: unknown, url: string) => Response) | undefined;
     vi.stubGlobal(
         "fetch",
-        async (target: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(target);
-            if (url.endsWith("/search"))
-                return Response.json({
-                    results: documents.map(
-                        ({ id, url: docUrl, title, publishedDate }) => ({
-                            id,
-                            url: docUrl,
-                            title,
-                            publishedDate,
-                        }),
-                    ),
-                });
-            if (url.endsWith("/contents")) {
-                const targetUrl = JSON.parse(String(init?.body)).urls[0];
-                const found = documents.find((doc) => doc.url === targetUrl);
-                assert(found, `Unexpected URL: ${targetUrl}`);
-                return Response.json({ results: [found] });
-            }
-            if (onOpenRouter)
-                return onOpenRouter(
-                    init?.body ? JSON.parse(String(init.body)) : undefined,
-                    url,
-                );
-            throw new Error(`Unexpected external boundary: ${url}`);
-        },
+        ignoringFirstReply(
+            async (target: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(target);
+                if (url.endsWith("/search"))
+                    return Response.json({
+                        results: documents.map(
+                            ({ id, url: docUrl, title, publishedDate }) => ({
+                                id,
+                                url: docUrl,
+                                title,
+                                publishedDate,
+                            }),
+                        ),
+                    });
+                if (url.endsWith("/contents")) {
+                    const targetUrl = JSON.parse(String(init?.body)).urls[0];
+                    const found = documents.find(
+                        (doc) => doc.url === targetUrl,
+                    );
+                    assert(found, `Unexpected URL: ${targetUrl}`);
+                    return Response.json({ results: [found] });
+                }
+                if (onOpenRouter)
+                    return onOpenRouter(
+                        init?.body ? JSON.parse(String(init.body)) : undefined,
+                        url,
+                    );
+                throw new Error(`Unexpected external boundary: ${url}`);
+            },
+        ),
     );
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {

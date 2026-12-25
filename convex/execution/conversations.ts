@@ -664,6 +664,15 @@ async function requireConversationCapacity(
     if (tokens >= contextWindow) throw executionError("context_capacity");
 }
 
+/** Only the dossier's opening message can be answered without the conversation before it. */
+async function isFirstTurn(ctx: QueryCtx, runId: Id<"researchRuns">) {
+    const turns = await ctx.db
+        .query("agentConversationTurns")
+        .withIndex("by_run", (q) => q.eq("runId", runId))
+        .take(2);
+    return turns.length === 1;
+}
+
 /** Claims only instructions that fit the assembled context before admitting the mission. */
 export const startTurn = internalMutation({
     args: {
@@ -761,6 +770,19 @@ export const startTurn = internalMutation({
                 nativeInitialInstructionVersion: admitted.instructionVersion,
             });
         }
+        if (
+            !existingTurnId &&
+            !args.simulation &&
+            definition.id === "workbench_v1" &&
+            initialContext.workbenchOperationAdmission?.toolAvailability
+                ?.framing === "initial" &&
+            (await isFirstTurn(ctx, args.runId))
+        )
+            await ctx.scheduler.runAfter(
+                0,
+                internal.firstReplyActions.execute,
+                { missionId, expectedGeneration: turn.generation },
+            );
         return { turnId, missionId };
     },
 });

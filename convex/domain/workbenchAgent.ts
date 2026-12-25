@@ -30,6 +30,7 @@ import {
 } from "@convex/execution/operationNames";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
 import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
+import { readProvisionalAnswer } from "@convex/execution/turnNotes";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
 import {
     completeResponseControl,
@@ -799,10 +800,15 @@ export const workbenchDefinition: AgentDefinition & {
             { phaseCleanModelResearch: true },
         );
         if (base.kind === "blocked") return base;
+        // Added outside the shared facts: a prior statement to the analyst, never a fact to review against.
+        const provisionalAnswer = mission.conversationTurnId
+            ? await readProvisionalAnswer(ctx, mission.conversationTurnId)
+            : undefined;
         const state: typeof base = {
             ...base,
             context: {
                 ...base.context,
+                ...(provisionalAnswer ? { provisionalAnswer } : {}),
                 responseControl: await responseControlContext(
                     ctx,
                     mission,

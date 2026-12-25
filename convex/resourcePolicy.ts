@@ -79,6 +79,13 @@ export function nodeActionGenerationDeadline(startedAt: number) {
         startedAt + CONVEX_NODE_ACTION_TIMEOUT_MS - MODEL_SETTLEMENT_GRACE_MS
     );
 }
+/**
+ * Generation deadline of the provisional first answer, from the start of its action and capped by the
+ * mission deadline. A first answer arriving after the research has progressed is no longer useful.
+ * Source: 20 measured calls, median 2.7 s, longest 4.5 s. Expiry stores no first answer and leaves
+ * the research unaffected.
+ */
+export const FIRST_REPLY_TIMEOUT_MS = 20_000;
 /** Public controller catalogue retrieval only, never model generation completion. */
 export const RESPONSE_CONTROL_METADATA_TIMEOUT_MS = 30_000;
 /** Existing non-generative embedding receipt fence; expiry cannot authorize replay. */
