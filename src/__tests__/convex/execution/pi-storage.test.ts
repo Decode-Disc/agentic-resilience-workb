@@ -25,7 +25,6 @@ import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
 function database() {
     const commits: PiCommit[] = [];
-    let nextId = 1;
     let loseAcknowledgement = false;
     const store: PiCommitStore = {
         async scan(cursor) {
@@ -39,12 +38,6 @@ function database() {
             if (commit.sequence !== commits.length + 1)
                 throw new Error("sequence_conflict");
             commits.push(commit);
-            for (const write of JSON.parse(commit.payload)) {
-                nextId = Math.max(
-                    nextId,
-                    write.value?.id ?? write.record?.id ?? write.id ?? 1,
-                );
-            }
             if (loseAcknowledgement) {
                 loseAcknowledgement = false;
                 throw new Error("lost_acknowledgement");
@@ -53,9 +46,6 @@ function database() {
         },
         async find(key) {
             return commits.find((commit) => commit.key === key) ?? null;
-        },
-        async mintId() {
-            return ++nextId;
         },
     };
     return {
@@ -134,7 +124,6 @@ test.each([
             ...lease,
             key: "large-commit",
             textId,
-            nextId: 3,
             sequence: 1,
         });
         const abort = new AbortController();

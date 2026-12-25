@@ -201,7 +201,6 @@ export const executionTables = {
         epoch: v.number(),
         leaseUntil: v.number(),
         sequence: v.number(),
-        nextId: v.number(),
         retainedBytes: v.optional(v.number()),
     })
         .index("by_mission", ["missionId"])

@@ -128,7 +128,6 @@ export const claim = internalMutation({
                   ...fields,
                   missionId: args.missionId,
                   sequence: 0,
-                  nextId: 2,
                   retainedBytes: 0,
                   observationSequence: await contextObservationSequence(
                       ctx,
@@ -384,7 +383,6 @@ export const append = internalMutation({
             throw executionError("pi_storage_capacity");
         const writes: unknown = JSON.parse(args.payload);
         if (!Array.isArray(writes)) throw executionError("pi_commit_invalid");
-        let nextId = session.nextId;
         for (const write of writes) {
             if (!write || typeof write !== "object")
                 throw executionError("pi_commit_invalid");
@@ -403,7 +401,6 @@ export const append = internalMutation({
                 record.id < 1
             )
                 throw executionError("pi_commit_invalid");
-            nextId = Math.max(nextId, record.id + 1);
         }
         await ctx.db.insert("piCommits", {
             sessionId: session._id,
@@ -413,7 +410,6 @@ export const append = internalMutation({
         });
         await ctx.db.patch(session._id, {
             sequence: args.sequence,
-            nextId,
             retainedBytes,
         });
         return args.sequence;
@@ -457,17 +453,12 @@ export const publishCommit = internalMutation({
         key: v.string(),
         sequence: v.number(),
         textId: v.id("retainedTexts"),
-        nextId: v.number(),
     },
     returns: v.number(),
     handler: async (ctx, args) => {
         const session = await requirePiWriter(ctx, args, Date.now());
         const text = await completeRetainedText(ctx, args.textId);
-        if (
-            text.key !== `${session._id}:${args.key}` ||
-            !Number.isSafeInteger(args.nextId) ||
-            args.nextId < 2
-        )
+        if (text.key !== `${session._id}:${args.key}`)
             throw executionError("pi_commit_invalid");
         const previous = await ctx.db
             .query("piCommits")
@@ -500,7 +491,6 @@ export const publishCommit = internalMutation({
         await ctx.db.patch(session._id, {
             sequence: args.sequence,
             retainedBytes,
-            nextId: Math.max(args.nextId, session.nextId),
         });
         return args.sequence;
     },
@@ -527,18 +517,6 @@ export const readCommitFragment = internalQuery({
                 fragmentHashes: text.fragmentHashes,
             },
         };
-    },
-});
-
-export const mint = internalMutation({
-    args: leaseValidator.fields,
-    returns: v.number(),
-    handler: async (ctx, args) => {
-        const session = await requirePiWriter(ctx, args, Date.now());
-        if (!Number.isSafeInteger(session.nextId))
-            throw executionError("pi_id_exhausted");
-        await ctx.db.patch(session._id, { nextId: session.nextId + 1 });
-        return session.nextId;
     },
 });
 

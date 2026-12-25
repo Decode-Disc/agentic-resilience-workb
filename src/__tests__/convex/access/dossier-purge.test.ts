@@ -293,7 +293,6 @@ test("purge reaches execution children beyond two empty parent batches", async (
             epoch: 1,
             leaseUntil: 0,
             sequence: 1,
-            nextId: 2,
         });
         const staged = retainedTextParts("retained execution bytes");
         const fragment = {
