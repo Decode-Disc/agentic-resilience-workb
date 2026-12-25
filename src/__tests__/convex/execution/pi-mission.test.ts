@@ -875,15 +875,13 @@ test("Pi prepares the next tool round with one shared context read", async () =>
     let renewCalls = 0;
     let localOperations = 0;
     let dispatchedActions = 0;
-    const calls = { queries: 0, mutations: 0, actions: 0 };
     /** Calls made before the first admission, between admissions, and after the last. */
     const segments = [{ queries: 0, mutations: 0, actions: 0 }];
     const names: string[] = [];
-    function count(kind: keyof typeof calls, name: string) {
+    function count(kind: keyof (typeof segments)[number], name: string) {
         names.push(name);
         if (name === admission)
             segments.push({ queries: 0, mutations: 0, actions: 0 });
-        calls[kind]++;
         const segment = segments.at(-1);
         assert(segment);
         segment[kind]++;
@@ -983,11 +981,11 @@ test("Pi prepares the next tool round with one shared context read", async () =>
         actions,
     });
     const ceilings = [
-        ceiling(7, 19, 0),
-        ceiling(9, 20, 2),
-        ceiling(9, 19, 3),
-        ceiling(9, 19, 3),
-        ceiling(6, 14, 2),
+        ceiling(7, 10, 0),
+        ceiling(9, 15, 2),
+        ceiling(9, 14, 3),
+        ceiling(9, 14, 3),
+        ceiling(6, 11, 2),
     ];
     expect(segments).toHaveLength(ceilings.length);
     for (const [index, limit] of ceilings.entries()) {
@@ -996,9 +994,6 @@ test("Pi prepares the next tool round with one shared context read", async () =>
         for (const kind of ["queries", "mutations", "actions"] as const)
             expect(segment[kind]).toBeLessThanOrEqual(limit[kind]);
     }
-    expect(calls.queries).toBeLessThanOrEqual(40);
-    expect(calls.mutations).toBeLessThanOrEqual(91);
-    expect(calls.actions).toBeLessThanOrEqual(10);
 });
 
 test("a superseded Pi writer cannot retain a refusal on the replacement epoch's invocation", async () => {
