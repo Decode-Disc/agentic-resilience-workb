@@ -113,9 +113,10 @@ const persisted = (f: Fixture & { invocationId: Id<"agentInvocations"> }) =>
         ).filter((event) => event.kind === "continuation_ready"),
     }));
 
-const settleStep = getFunctionName(
-    internal.execution.invocationLifecycle.settleStep,
+const settlement = getFunctionName(
+    internal.execution.piControlReads.settlement,
 );
+const settleRound = getFunctionName(internal.execution.invocations.settle);
 
 test("a pending operation is executed before the round is settled", async () => {
     const f = await operationsRound();
@@ -129,18 +130,19 @@ test("a pending operation is executed before the round is settled", async () => 
     expect(state.mission?.lastSettledInvocationId).toBe(f.invocationId);
     expect(state.mission?.status).toBe("ready");
     expect(calls).toEqual([
-        settleStep,
+        settlement,
         getFunctionName(internal.execution.operations.dispatch),
-        settleStep,
+        settlement,
+        settleRound,
     ]);
 });
 
-test("settling a round twice has one effect and one call each time", async () => {
+test("a settled round is not written again", async () => {
     const f = await operationsRound();
     await settle(f);
     const once = await persisted(f);
 
-    expect(await settle(f)).toEqual([settleStep]);
+    expect(await settle(f)).toEqual([settlement]);
 
     const twice = await persisted(f);
     expect(twice.continuations).toHaveLength(1);

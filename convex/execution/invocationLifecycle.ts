@@ -103,10 +103,6 @@ import { RELINQUISHED_CALL } from "./journalReads";
 import { invocationScopeFields, missionScope } from "./missionData";
 import { hasOutstandingOperations } from "./operations";
 import {
-    nextPendingOperation,
-    requireRecoveryInvocation,
-} from "./piControlReads";
-import {
     type PiDispatchLease,
     piDispatchLeaseValidator,
     requirePiDispatchLease,
@@ -124,11 +120,7 @@ import {
     stageRetainedText,
     textFragmentValidator,
 } from "./retainedText";
-import {
-    invocationDocument,
-    missionDocument,
-    operationRequestDocument,
-} from "./tableValidators";
+import { invocationDocument, missionDocument } from "./tableValidators";
 
 export const appendVisibleOutput = internalMutation({
     args: {
@@ -1527,121 +1519,59 @@ export const finishOneShot = internalMutation({
     },
 });
 
-const settlementResult = v.object({
-    kind: v.union(v.literal("ready"), v.literal("waiting")),
-});
-
-/** Makes the mission ready to continue once every operation of its last returned invocation has completed. */
-async function settleReturnedInvocation(
-    ctx: MutationCtx,
-    invocation: Doc<"agentInvocations"> | null,
-    expectedGeneration: number,
-): Promise<Infer<typeof settlementResult>> {
-    if (!invocation?.missionId || invocation.status !== "returned")
-        throw executionError("invocation_pending");
-    const { mission } = await requireMissionAuthority(
-        ctx,
-        invocation.missionId,
-        expectedGeneration,
-    );
-    if (mission.lastInvocationId !== invocation._id)
-        throw executionError("stale_invocation");
-    if (mission.lastSettledInvocationId === invocation._id)
-        return { kind: "ready" };
-    const requests: Doc<"agentOperationRequests">[] = [];
-    for (const id of invocation.requestIds ?? []) {
-        const request = await ctx.db.get(id);
-        if (
-            !request ||
-            request.missionId !== mission._id ||
-            request.status !== "completed"
-        )
-            return { kind: "waiting" };
-        requests.push(request);
-    }
-    const { noProgressTurns, recoveryRead } = invocationProgressSettlement(
-        mission,
-        invocation,
-        requests,
-    );
-    await ctx.db.patch(mission._id, {
-        lastSettledInvocationId: invocation._id,
-        noProgressTurns,
-        recoveryRead,
-        status: "ready",
-        blockCode: undefined,
-    });
-    await recordMissionEvent(ctx, mission, {
-        kind: "continuation_ready",
-        cause: invocation.taskKey,
-        invocationId: invocation._id,
-        ...(recoveryRead?.restorationInvocationId === invocation._id
-            ? { observation: { recoveryRead, noProgressTurns } }
-            : {}),
-    });
-    return { kind: "ready" };
-}
-
 export const settle = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
     },
-    returns: settlementResult,
-    handler: async (ctx, args) =>
-        settleReturnedInvocation(
-            ctx,
-            await ctx.db.get(args.invocationId),
-            args.expectedGeneration,
-        ),
-});
-
-/**
- * One transaction for the worker's end of a tool round: hands back the next operation still to run, or settles the last invocation whose adopted response asked for operations.
- * A response retained as a text reference cannot be read here, so its invocation is returned for the worker to read and settle.
- */
-export const settleStep = internalMutation({
-    args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
-    returns: v.union(
-        v.object({
-            kind: v.literal("pending"),
-            request: operationRequestDocument,
-        }),
-        v.object({
-            kind: v.literal("reference"),
-            invocation: invocationDocument,
-        }),
-        v.object({ kind: v.literal("done") }),
-    ),
+    returns: v.object({
+        kind: v.union(v.literal("ready"), v.literal("waiting")),
+    }),
     handler: async (ctx, args) => {
+        const invocation = await ctx.db.get(args.invocationId);
+        if (!invocation?.missionId || invocation.status !== "returned")
+            throw executionError("invocation_pending");
         const { mission } = await requireMissionAuthority(
             ctx,
-            args.missionId,
+            invocation.missionId,
             args.expectedGeneration,
         );
-        const request = await nextPendingOperation(ctx, mission._id);
-        if (request) return { kind: "pending" as const, request };
-        if (!mission.lastInvocationId) return { kind: "done" as const };
-        const invocation = await requireRecoveryInvocation(ctx, {
-            invocationId: mission.lastInvocationId,
-            expectedGeneration: args.expectedGeneration,
-        });
-        if (invocation.status !== "returned") return { kind: "done" as const };
-        if (invocation.outputTextId)
-            return { kind: "reference" as const, invocation };
-        if (
-            !invocation.outputJson ||
-            JSON.parse(invocation.outputJson).kind !== "operations"
-        )
-            return { kind: "done" as const };
-        const settled = await settleReturnedInvocation(
-            ctx,
+        if (mission.lastInvocationId !== invocation._id)
+            throw executionError("stale_invocation");
+        if (mission.lastSettledInvocationId === invocation._id)
+            return { kind: "ready" as const };
+        const requests: Doc<"agentOperationRequests">[] = [];
+        for (const id of invocation.requestIds ?? []) {
+            const request = await ctx.db.get(id);
+            if (
+                !request ||
+                request.missionId !== mission._id ||
+                request.status !== "completed"
+            )
+                return { kind: "waiting" as const };
+            requests.push(request);
+        }
+        const { noProgressTurns, recoveryRead } = invocationProgressSettlement(
+            mission,
             invocation,
-            args.expectedGeneration,
+            requests,
         );
-        if (settled.kind !== "ready")
-            throw executionError("pending_operations");
-        return { kind: "done" as const };
+        await ctx.db.patch(mission._id, {
+            lastSettledInvocationId: invocation._id,
+            noProgressTurns,
+            recoveryRead,
+            status: "ready",
+            blockCode: undefined,
+        });
+        await recordMissionEvent(ctx, mission, {
+            kind: "continuation_ready",
+            cause: invocation.taskKey,
+            invocationId: invocation._id,
+            ...(recoveryRead?.restorationInvocationId === invocation._id
+                ? { observation: { recoveryRead, noProgressTurns } }
+                : {}),
+        });
+        return { kind: "ready" as const };
     },
 });
 

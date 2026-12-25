@@ -253,12 +253,10 @@ test.each([
             {
                 ...ctx,
                 runMutation: async (reference, ...args) => {
-                    // The first settlement step after a reply settles its tool round.
                     if (
                         !interrupted &&
-                        requests.length > 0 &&
                         getFunctionName(reference) ===
-                            "execution/invocationLifecycle:settleStep"
+                            "execution/invocations:settle"
                     ) {
                         interrupted = true;
                         if (interruption === "after")

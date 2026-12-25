@@ -981,10 +981,10 @@ test("Pi prepares the next tool round with one shared context read", async () =>
         actions,
     });
     const ceilings = [
-        ceiling(7, 10, 0),
-        ceiling(9, 15, 2),
-        ceiling(9, 14, 3),
-        ceiling(9, 14, 3),
+        ceiling(9, 8, 0),
+        ceiling(10, 15, 2),
+        ceiling(10, 14, 3),
+        ceiling(10, 14, 3),
         ceiling(6, 11, 2),
     ];
     expect(segments).toHaveLength(ceilings.length);

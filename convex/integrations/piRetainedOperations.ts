@@ -258,39 +258,40 @@ export function createPiRetainedOperations({
         if (await next()) throw executionError("pi_slice_complete");
     }
 
-    /** Runs what is pending and settles the finished tool round, in one call when nothing is pending. */
+    /** Runs what is pending, then settles the finished tool round if there is one. */
     async function settle() {
         let step:
             | FunctionReturnType<
-                  typeof internal.execution.invocationLifecycle.settleStep
+                  typeof internal.execution.piControlReads.settlement
               >
             | undefined;
         await drain(async () => {
-            step = await ctx.runMutation(
-                internal.execution.invocationLifecycle.settleStep,
+            step = await ctx.runQuery(
+                internal.execution.piControlReads.settlement,
                 args,
             );
             return step.kind === "pending" ? step.request : null;
         });
-        if (step?.kind !== "reference") return;
-        const output = await recoverPiInvocationBody(
-            ctx,
-            step.invocation,
-            "adopted",
-            args,
-            slice.context.abortSignal,
-        );
-        if (output && JSON.parse(output).kind === "operations") {
-            const settled = await ctx.runMutation(
-                internal.execution.invocations.settle,
-                {
-                    invocationId: step.invocation._id,
-                    expectedGeneration: args.expectedGeneration,
-                },
+        let invocationId =
+            step?.kind === "returned" ? step.invocationId : undefined;
+        if (step?.kind === "reference") {
+            const output = await recoverPiInvocationBody(
+                ctx,
+                step.invocation,
+                "adopted",
+                args,
+                slice.context.abortSignal,
             );
-            if (settled.kind !== "ready")
-                throw executionError("pending_operations");
+            if (output && JSON.parse(output).kind === "operations")
+                invocationId = step.invocation._id;
         }
+        if (!invocationId) return;
+        const settled = await ctx.runMutation(
+            internal.execution.invocations.settle,
+            { invocationId, expectedGeneration: args.expectedGeneration },
+        );
+        if (settled.kind !== "ready")
+            throw executionError("pending_operations");
     }
 
     return {
