@@ -47,6 +47,7 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
+import { pick } from "convex-helpers";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
@@ -467,6 +468,26 @@ export async function relinquishUnknownCalls(
     }
 }
 
+const retainedInvocationFields = [
+    "_id",
+    "status",
+    "blockCode",
+    "generation",
+    "adoptionGeneration",
+    "providerCallId",
+    "receivedWhileAuthorized",
+    "receivedOutputJson",
+    "receivedOutputTextId",
+    "rawOutputJson",
+    "rawOutputTextId",
+    "nativePreparation",
+] as const;
+const retainedInvocationValidator = v.object(
+    pick(invocationDocument.fields, [...retainedInvocationFields]),
+);
+/** What an admitted worker needs to recover or generate, without the input body. */
+export type RetainedInvocation = Infer<typeof retainedInvocationValidator>;
+
 export const begin = internalMutation({
     args: {
         missionId: v.id("agentMissions"),
@@ -500,6 +521,7 @@ export const begin = internalMutation({
             kind: v.literal("ready_reference"),
             invocationId: v.id("agentInvocations"),
             inputHash: v.string(),
+            retained: v.optional(retainedInvocationValidator),
         }),
         v.object({ kind: v.literal("blocked"), code: v.string() }),
     ),
@@ -550,8 +572,9 @@ export const begin = internalMutation({
                 existing.missionId !== mission._id
             )
                 throw executionError("invocation_identity_conflict");
+            let { adoptionGeneration } = existing;
             if (
-                (existing.adoptionGeneration ?? existing.generation) !==
+                (adoptionGeneration ?? existing.generation) !==
                 args.expectedGeneration
             ) {
                 if (
@@ -560,15 +583,22 @@ export const begin = internalMutation({
                     !canAdoptRetainedResponse(mission, existing)
                 )
                     throw executionError("invocation_identity_conflict");
-                await ctx.db.patch(existing._id, {
-                    adoptionGeneration: args.expectedGeneration,
-                });
+                adoptionGeneration = args.expectedGeneration;
+                await ctx.db.patch(existing._id, { adoptionGeneration });
             }
             if (args.returnInputReference || existing.inputTextId)
                 return {
                     kind: "ready_reference" as const,
                     invocationId: existing._id,
                     inputHash: admittedInputHash(existing),
+                    ...(args.returnInputReference
+                        ? {
+                              retained: pick(
+                                  { ...existing, adoptionGeneration },
+                                  [...retainedInvocationFields],
+                              ),
+                          }
+                        : {}),
                 };
             return {
                 kind: "ready" as const,
@@ -667,6 +697,30 @@ export const begin = internalMutation({
                 };
         }
         const input = invocationInputStorage(context.inputJson);
+        const nativePreparation =
+            args.preparedInputHash &&
+            args.preparedToolSetKey &&
+            args.preparedInstructionsHash &&
+            args.preparedSerializer
+                ? {
+                      ...(args.preparedObservationSequence !== undefined
+                          ? {
+                                observationSequence:
+                                    args.preparedObservationSequence,
+                            }
+                          : {}),
+                      ...(args.nativeInput?.controlSequence !== undefined
+                          ? {
+                                controlSequence:
+                                    args.nativeInput.controlSequence,
+                            }
+                          : {}),
+                      inputHash: args.preparedInputHash,
+                      toolSetKey: args.preparedToolSetKey,
+                      instructionsHash: args.preparedInstructionsHash,
+                      serializer: args.preparedSerializer,
+                  }
+                : undefined;
         const invocationId = await ctx.db.insert("agentInvocations", {
             purpose: args.purpose,
             conversationTurnId: mission.conversationTurnId,
@@ -701,31 +755,7 @@ export const begin = internalMutation({
                           projectSourcesOperationAdmission(snapshot),
                   }
                 : {}),
-            ...(args.preparedInputHash &&
-            args.preparedToolSetKey &&
-            args.preparedInstructionsHash &&
-            args.preparedSerializer
-                ? {
-                      nativePreparation: {
-                          ...(args.preparedObservationSequence !== undefined
-                              ? {
-                                    observationSequence:
-                                        args.preparedObservationSequence,
-                                }
-                              : {}),
-                          ...(args.nativeInput?.controlSequence !== undefined
-                              ? {
-                                    controlSequence:
-                                        args.nativeInput.controlSequence,
-                                }
-                              : {}),
-                          inputHash: args.preparedInputHash,
-                          toolSetKey: args.preparedToolSetKey,
-                          instructionsHash: args.preparedInstructionsHash,
-                          serializer: args.preparedSerializer,
-                      },
-                  }
-                : {}),
+            ...(nativePreparation ? { nativePreparation } : {}),
             progressCount: mission.progressKeys.length,
             createdAt: Date.now(),
         });
@@ -746,6 +776,12 @@ export const begin = internalMutation({
                 kind: "ready_reference" as const,
                 invocationId,
                 inputHash,
+                retained: {
+                    _id: invocationId,
+                    status: "started" as const,
+                    generation: mission.generation,
+                    ...(nativePreparation ? { nativePreparation } : {}),
+                },
             };
         return {
             kind: "ready" as const,

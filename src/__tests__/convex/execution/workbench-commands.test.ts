@@ -410,6 +410,7 @@ test("passive control synchronization paginates beyond one read batch", async ()
             command: "/pause",
             expectedGeneration: 1,
         });
+    let laterPages = 0;
     const count = await t.action(async (ctx) => {
         const storage = await openMissionPiStorage(
             ctx,
@@ -426,7 +427,17 @@ test("passive control synchronization paginates beyond one read batch", async ()
         try {
             const root = await harness.root(BACKGROUND_CONTEXT);
             await createNativeInputDelivery(
-                ctx,
+                {
+                    ...ctx,
+                    runQuery: (reference, ...parameters) => {
+                        if (
+                            getFunctionName(reference) ===
+                            "execution/piStore:pendingControlInputs"
+                        )
+                            laterPages++;
+                        return ctx.runQuery(reference, ...parameters);
+                    },
+                },
                 { missionId: active.missionId, expectedGeneration: 1 },
                 storage,
             ).synchronizeControls(root, BACKGROUND_CONTEXT);
@@ -444,6 +455,8 @@ test("passive control synchronization paginates beyond one read batch", async ()
         }
     });
     expect(count).toBe(23);
+    // The snapshot carries the first page.
+    expect(laterPages).toBe(1);
     expect(
         await t.run((ctx) =>
             ctx.db

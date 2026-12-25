@@ -1276,7 +1276,6 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
                 leaseUntil: Date.now() - 1,
                 sequence: 1,
                 settledSequence: 1,
-                nextId: 2,
             });
         const rows = await ctx.db
             .query("qualificationUsage")
@@ -1493,7 +1492,6 @@ test("qualificationContinuation treats a quiet local generation block as safe wh
                 epoch: 1,
                 leaseUntil: now - 1_000,
                 sequence: 2,
-                nextId: 3,
             }));
         await ctx.db.patch(sessionId, {
             leaseUntil: now - 1_000,

@@ -33,7 +33,6 @@ export type PiCommitStore = {
     ): Promise<{ commits: PiCommit[]; cursor: string | null }>;
     append(commit: PiCommit): Promise<number>;
     find(key: string): Promise<PiCommit | null>;
-    mintId(): Promise<number>;
     renewLease?(): Promise<void>;
 };
 
@@ -125,21 +124,6 @@ export async function openMissionPiStorage(
                         },
                     );
                 if (!textId) throw executionError("pi_commit_invalid");
-                const writes: StorageWrite[] = JSON.parse(commit.payload);
-                const nextId = writes.reduce(
-                    (next, write) =>
-                        Math.max(
-                            next,
-                            "value" in write
-                                ? write.value.id + 1
-                                : "record" in write
-                                  ? write.record.id + 1
-                                  : "id" in write
-                                    ? write.id + 1
-                                    : 2,
-                        ),
-                    2,
-                );
                 return ctx.runMutation(
                     internal.execution.piStore.publishCommit,
                     {
@@ -147,7 +131,6 @@ export async function openMissionPiStorage(
                         key: commit.key,
                         sequence: commit.sequence,
                         textId,
-                        nextId,
                     },
                 );
             },
@@ -162,8 +145,6 @@ export async function openMissionPiStorage(
                 ctx
                     .runMutation(internal.execution.piStore.renew, lease)
                     .then(() => undefined),
-            mintId: () =>
-                ctx.runMutation(internal.execution.piStore.mint, lease),
         },
         context,
         lease,
@@ -243,10 +224,7 @@ export class PiConvexStorage extends MemoryStorage {
 
     override async mintId<I extends Id<string>>(): Promise<I> {
         if (this.ended) throw new Error("pi_storage_closed");
-        const id = await this.store.mintId();
-        if (!Number.isSafeInteger(id) || id < 2)
-            throw new Error("ID space is exhausted");
-        return id as I;
+        return super.mintId();
     }
 
     override async close(context: Context): Promise<void> {

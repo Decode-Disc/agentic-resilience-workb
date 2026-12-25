@@ -23,6 +23,7 @@ import {
     type TaskId,
     type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
+import type { FunctionReturnType } from "convex/server";
 import { recoverPiInvocationBody } from "./piInvocation";
 import type { PiSlice } from "./piSlice";
 import type { PiConvexStorage } from "./piStorage";
@@ -233,12 +234,12 @@ export function createPiRetainedOperations({
         return text;
     }
 
-    async function drain() {
+    async function drain(
+        next: () => Promise<Doc<"agentOperationRequests"> | null> = () =>
+            ctx.runQuery(internal.execution.piControlReads.nextOperation, args),
+    ) {
         for (let count = 0; count < PI_RETAINED_OPERATION_BATCH; count++) {
-            const pending = await ctx.runQuery(
-                internal.execution.piControlReads.nextOperation,
-                args,
-            );
+            const pending = await next();
             if (!pending) return;
             const outcome = await dispatch(pending._id, pending.input.kind);
             if (outcome.kind === "waiting") {
@@ -254,50 +255,43 @@ export function createPiRetainedOperations({
                 adoptedWakes.add(pending._id);
             }
         }
-        if (
-            await ctx.runQuery(
-                internal.execution.piControlReads.nextOperation,
-                args,
-            )
-        )
-            throw executionError("pi_slice_complete");
+        if (await next()) throw executionError("pi_slice_complete");
     }
 
+    /** Runs what is pending, then settles the finished tool round if there is one. */
     async function settle() {
-        await drain();
-        const current = await ctx.runQuery(
-            internal.execution.piControlReads.state,
-            args,
-        );
-        if (!current.lastInvocationId) return;
-        const previous = await ctx.runQuery(
-            internal.execution.piControlReads.invocation,
-            {
-                invocationId: current.lastInvocationId,
-                expectedGeneration: args.expectedGeneration,
-            },
-        );
-        const output =
-            previous.status === "returned"
-                ? await recoverPiInvocationBody(
-                      ctx,
-                      previous,
-                      "adopted",
-                      args,
-                      slice.context.abortSignal,
-                  )
-                : undefined;
-        if (output && JSON.parse(output).kind === "operations") {
-            const settled = await ctx.runMutation(
-                internal.execution.invocations.settle,
-                {
-                    invocationId: previous._id,
-                    expectedGeneration: args.expectedGeneration,
-                },
+        let step:
+            | FunctionReturnType<
+                  typeof internal.execution.piControlReads.settlement
+              >
+            | undefined;
+        await drain(async () => {
+            step = await ctx.runQuery(
+                internal.execution.piControlReads.settlement,
+                args,
             );
-            if (settled.kind !== "ready")
-                throw executionError("pending_operations");
+            return step.kind === "pending" ? step.request : null;
+        });
+        let invocationId =
+            step?.kind === "returned" ? step.invocationId : undefined;
+        if (step?.kind === "reference") {
+            const output = await recoverPiInvocationBody(
+                ctx,
+                step.invocation,
+                "adopted",
+                args,
+                slice.context.abortSignal,
+            );
+            if (output && JSON.parse(output).kind === "operations")
+                invocationId = step.invocation._id;
         }
+        if (!invocationId) return;
+        const settled = await ctx.runMutation(
+            internal.execution.invocations.settle,
+            { invocationId, expectedGeneration: args.expectedGeneration },
+        );
+        if (settled.kind !== "ready")
+            throw executionError("pending_operations");
     }
 
     return {

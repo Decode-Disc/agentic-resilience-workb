@@ -4,9 +4,13 @@ import {
     retainedTextParts,
     stageRetainedText,
 } from "@convex/execution/retainedText";
+import { createNativeInputDelivery } from "@convex/integrations/piNativeInput";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as pi from "@earendil-works/pi-ai";
+import { getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
+import { nativeSession } from "@/__tests__/setup/native-state-observations";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -77,7 +81,7 @@ test("native input snapshots reference large analyst bodies without loading them
     const lease = await f.t.mutation(internal.execution.piStore.claim, {
         missionId: active.missionId,
         expectedGeneration: 1,
-        writer: "large-input",
+        writer: "state-observation-regression",
     });
     const snapshot = await f.t.mutation(
         internal.execution.piStore.inputSnapshot,
@@ -119,6 +123,34 @@ test("native input snapshots reference large analyst bodies without loading them
             contentHash: manifest.contentHash,
         }),
     ).rejects.toThrow("pi_writer_fenced");
+    await nativeSession(f, active.missionId, async (ctx, root, storage) => {
+        const indexes: unknown[] = [];
+        const delivery = createNativeInputDelivery(
+            {
+                ...ctx,
+                runQuery: (reference, ...args) => {
+                    if (
+                        getFunctionName(reference) ===
+                        "execution/piStore:nativeInputFragment"
+                    )
+                        indexes.push((args[0] as { index: number }).index);
+                    return ctx.runQuery(reference, ...args);
+                },
+            },
+            { missionId: active.missionId, expectedGeneration: 1 },
+            storage,
+        );
+        await delivery.synchronize(root, BACKGROUND_CONTEXT);
+        await delivery.synchronize(root, BACKGROUND_CONTEXT);
+        expect(indexes).toEqual([...parts.keys()]);
+        const entries = await root.entries(
+            { order: "ascending" },
+            100,
+            undefined,
+            BACKGROUND_CONTEXT,
+        );
+        expect(JSON.stringify(entries.items)).toContain(content);
+    });
 });
 
 async function gateFirstResponse() {

@@ -2,8 +2,15 @@ import { internal } from "@convex/_generated/api";
 import { openMissionPiStorage } from "@convex/integrations/piStorage";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { expect, test } from "vitest";
+import {
+    createRegistry,
+    type DocumentId,
+    Harness,
+    ROOT_CONVERSATION_ID,
+    type StorageWrite,
+} from "@earendil-works/pi-durable";
+import { getFunctionName } from "convex/server";
+import { assert, expect, test } from "vitest";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
 const claim = internal.execution.piStore.claim;
@@ -264,7 +271,6 @@ test("fragment staging charges persisted bytes once, publishes only complete com
             key: "immutable",
             sequence: 1,
             textId,
-            nextId: 3,
         }),
     ).rejects.toThrow("retained_text_incomplete");
     expect(
@@ -285,7 +291,6 @@ test("fragment staging charges persisted bytes once, publishes only complete com
         key: "immutable",
         sequence: 1,
         textId,
-        nextId: 3,
     };
     expect(
         await t.mutation(internal.execution.piStore.publishCommit, publication),
@@ -310,4 +315,155 @@ test("fragment staging charges persisted bytes once, publishes only complete com
     await expect(
         t.mutation(internal.execution.piStore.publishCommit, publication),
     ).rejects.toThrow("pi_writer_fenced");
+});
+
+type MissionStorage = Awaited<ReturnType<typeof openMissionPiStorage>>;
+
+async function seedNumberingMission() {
+    const { t, args } = await seedInspectedEvidence();
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId: args.runId,
+        corpusRevisionId: args.corpusRevisionId,
+        definitionId: "saved_material_inspection_v1",
+        requestKey: "pi-numbering",
+        expectedGeneration: args.executionGeneration,
+    });
+    const open = (
+        ctx: Parameters<typeof openMissionPiStorage>[0],
+        writer = "writer",
+    ) =>
+        openMissionPiStorage(
+            ctx,
+            missionId,
+            args.executionGeneration,
+            writer,
+            BACKGROUND_CONTEXT,
+        );
+    return { t, open };
+}
+
+const note = async (
+    storage: MissionStorage,
+    text: string,
+): Promise<StorageWrite & { type: "entry" }> => ({
+    type: "entry",
+    value: {
+        id: await storage.mintId(),
+        conversationId: ROOT_CONVERSATION_ID,
+        kind: "workbench.note",
+        data: { text },
+    },
+});
+
+const store = (storage: MissionStorage, writes: StorageWrite[]) =>
+    storage.commit([writes], () => {}, BACKGROUND_CONTEXT);
+
+const rootConversation: StorageWrite = {
+    type: "conversation",
+    value: { id: ROOT_CONVERSATION_ID },
+};
+
+test("records are numbered without a backend call and a reopen continues above the last stored document", async () => {
+    const { t, open } = await seedNumberingMission();
+    await t.action(async (ctx) => {
+        const calls: string[] = [];
+        const storage = await open({
+            ...ctx,
+            runQuery: async (reference, ...args) => {
+                calls.push(getFunctionName(reference));
+                return ctx.runQuery(reference, ...args);
+            },
+            runMutation: async (reference, ...args) => {
+                calls.push(getFunctionName(reference));
+                return ctx.runMutation(reference, ...args);
+            },
+        });
+        const opened = calls.length;
+        const entry = await note(storage, "first");
+        const documentId = await storage.mintId<DocumentId>();
+        expect(calls.slice(opened)).toEqual([]);
+        await store(storage, [rootConversation, entry]);
+        await store(storage, [
+            {
+                type: "document.create",
+                record: {
+                    id: documentId,
+                    kind: "workbench.numbering",
+                    key: "last",
+                    scope: { kind: "session" },
+                },
+                content: { kind: "base", version: 1, value: {} },
+            },
+        ]);
+        await storage.close(BACKGROUND_CONTEXT);
+        const reopened = await open(ctx);
+        await expect(reopened.mintId()).resolves.toBe(documentId + 1);
+        await reopened.close(BACKGROUND_CONTEXT);
+    });
+});
+
+test("a commit recovered after its lost acknowledgement is not numbered again", async () => {
+    const { t, open } = await seedNumberingMission();
+    await t.action(async (ctx) => {
+        let lost = false;
+        const storage = await open({
+            ...ctx,
+            runMutation: async (reference, ...args) => {
+                const result = await ctx.runMutation(reference, ...args);
+                if (
+                    !lost &&
+                    getFunctionName(reference) === "execution/piStore:append"
+                ) {
+                    lost = true;
+                    throw new Error("lost_acknowledgement");
+                }
+                return result;
+            },
+        });
+        const entry = await note(storage, "retained");
+        await expect(
+            store(storage, [rootConversation, entry]),
+        ).resolves.toEqual({ kind: "stored", stored: 1 });
+        expect(lost).toBe(true);
+        await expect(storage.mintId()).resolves.toBe(entry.value.id + 1);
+        await storage.close(BACKGROUND_CONTEXT);
+        const reopened = await open(ctx);
+        await expect(reopened.mintId()).resolves.toBe(entry.value.id + 1);
+        await reopened.close(BACKGROUND_CONTEXT);
+    });
+});
+
+test("a superseded writer cannot store a record it numbered and the replacement's records stay intact", async () => {
+    const { t, open } = await seedNumberingMission();
+    await t.action(async (ctx) => {
+        const superseded = await open(ctx, "superseded");
+        const late = await note(superseded, "late");
+        const { sessionId } = superseded;
+        assert(sessionId);
+        await t.run((db) =>
+            db.db.patch(sessionId, { leaseUntil: Date.now() - 1 }),
+        );
+        const replacement = await open(ctx, "replacement");
+        const kept = await note(replacement, "kept");
+        expect(kept.value.id).toBe(late.value.id);
+        await store(replacement, [rootConversation, kept]);
+        await expect(
+            store(superseded, [rootConversation, late]),
+        ).rejects.toThrow("pi_writer_fenced");
+        await replacement.close(BACKGROUND_CONTEXT);
+        const reopened = await open(ctx, "replacement");
+        expect(
+            await reopened.entry(kept.value.id, BACKGROUND_CONTEXT),
+        ).toMatchObject({ entry: { data: { text: "kept" } } });
+        await reopened.close(BACKGROUND_CONTEXT);
+    });
+});
+
+test("a closed storage refuses to number records", async () => {
+    const { t, open } = await seedNumberingMission();
+    await t.action(async (ctx) => {
+        const storage = await open(ctx);
+        await storage.close(BACKGROUND_CONTEXT);
+        await expect(storage.mintId()).rejects.toThrow("pi_storage_closed");
+    });
 });

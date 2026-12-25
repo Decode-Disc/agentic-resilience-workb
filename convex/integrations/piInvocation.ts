@@ -246,7 +246,10 @@ const bodyFields = {
 /** Reconstruct only the invocation body needed by the worker, verifying its retained identity. */
 export async function recoverPiInvocationBody(
     ctx: ActionCtx,
-    invocation: Doc<"agentInvocations">,
+    invocation: Pick<
+        Doc<"agentInvocations">,
+        "_id" | (typeof bodyFields)[keyof typeof bodyFields][number]
+    >,
     part: keyof typeof bodyFields,
     authority: { expectedGeneration: number; sessionId?: Id<"piSessions"> },
     signal?: AbortSignal,

@@ -28,6 +28,12 @@ type ControlInput = FunctionReturnType<
 type DeliveryStatus = "done" | "queued" | "deferred";
 type Delivery = { sequence: number; deliver(): Promise<DeliveryStatus> };
 type DeliveryResult = { hadQueued: boolean };
+type ObservationEvent = FunctionReturnType<
+    typeof internal.execution.piStore.pendingObservations
+>["entries"][number];
+type Frontier = FunctionReturnType<
+    typeof internal.execution.piStore.preparationFrontier
+>;
 
 /** Merges admitted messages and confirmed observations under the existing durable writer lease. */
 export function createNativeInputDelivery(
@@ -37,6 +43,20 @@ export function createNativeInputDelivery(
 ) {
     let syncingInputs: Promise<DeliveryResult> | undefined;
     let nativeInputs: NativeInput[] = [];
+    /**
+     * Retained texts already read and hash-verified. Callers take each message or
+     * event identity and its hash from a lease-checked read of this mission, so a
+     * hit cannot hand over a text that mission does not own.
+     */
+    const verifiedTexts = new Map<string, string>();
+    const verified = (
+        text: Parameters<typeof verifyRetainedText>[0],
+        content: string,
+    ) => {
+        const value = verifyRetainedText(text, content);
+        verifiedTexts.set(text.contentHash, value);
+        return value;
+    };
     const lease = () => {
         if (!storage.lease) throw executionError("pi_writer_fenced");
         return storage.lease;
@@ -47,6 +67,8 @@ export function createNativeInputDelivery(
         controlMessageId?: Id<"agentMessageDeliveries">,
     ) {
         if ("text" in message) return message.text;
+        const known = verifiedTexts.get(message.contentHash);
+        if (known !== undefined) return known;
         const scope = { ...lease(), ...message };
         const read = (index: number) => {
             context.abortSignal?.throwIfAborted();
@@ -63,15 +85,20 @@ export function createNativeInputDelivery(
         const parts = [first.content];
         for (let index = 1; index < first.fragmentCount; index++)
             parts.push((await read(index)).content);
-        return verifyRetainedText(
+        return verified(
             { ...first, contentHash: message.contentHash },
             parts.join(""),
         );
     }
-    async function controls(throughCreationTime: number) {
-        const result: ControlInput[] = [];
-        let cursor: string | null = null;
-        do {
+    async function controls({
+        controls: first,
+        controlsThroughCreationTime: throughCreationTime,
+    }: InputSnapshot) {
+        const result: ControlInput[] = first ? [...first.entries] : [];
+        let cursor: string | null = first?.cursor ?? null;
+        // Without a first page the query itself refuses a session that has no conversation.
+        let more = !first || cursor !== null;
+        while (more) {
             const page: FunctionReturnType<
                 typeof internal.execution.piStore.pendingControlInputs
             > = await ctx.runQuery(
@@ -87,7 +114,8 @@ export function createNativeInputDelivery(
             );
             result.push(...page.entries);
             cursor = page.cursor;
-        } while (cursor !== null);
+            more = cursor !== null;
+        }
         return result;
     }
     async function deliverControl(
@@ -171,9 +199,7 @@ export function createNativeInputDelivery(
             internal.execution.piStore.inputSnapshot,
             lease(),
         );
-        for (const exchange of await controls(
-            snapshot.controlsThroughCreationTime,
-        ))
+        for (const exchange of await controls(snapshot))
             await deliverControl(root, context, exchange);
     }
     async function writeObservation(
@@ -231,6 +257,30 @@ export function createNativeInputDelivery(
         );
         return "done" as const;
     }
+    async function observationText(
+        event: ObservationEvent,
+        context: Context,
+        firstFragment?: string,
+    ) {
+        const known = verifiedTexts.get(event.contentHash);
+        if (known !== undefined) return known;
+        const parts = firstFragment === undefined ? [] : [firstFragment];
+        for (let index = parts.length; index < event.fragmentCount; index++) {
+            context.abortSignal?.throwIfAborted();
+            parts.push(
+                await ctx.runQuery(
+                    internal.execution.piStore.readObservationFragment,
+                    {
+                        ...lease(),
+                        eventId: event.eventId,
+                        expectedHash: event.contentHash,
+                        index,
+                    },
+                ),
+            );
+        }
+        return verified(event, parts.join(""));
+    }
     async function* observations(
         root: Conversation,
         context: Context,
@@ -239,35 +289,25 @@ export function createNativeInputDelivery(
         if (snapshot.acknowledged === null) return;
         const through = snapshot.throughSequence;
         let after = snapshot.acknowledged;
+        let first = snapshot.observation;
         while (after < through) {
             context.abortSignal?.throwIfAborted();
-            const page = await ctx.runQuery(
-                internal.execution.piStore.pendingObservations,
-                { ...lease(), after, through },
-            );
-            const event = page.entries[0];
+            const event =
+                first ??
+                (
+                    await ctx.runQuery(
+                        internal.execution.piStore.pendingObservations,
+                        { ...lease(), after, through },
+                    )
+                ).entries[0];
+            const firstFragment = first?.firstFragment;
+            first = null;
             if (!event) throw executionError("native_observation_gap");
             yield {
                 sequence: event.sequence,
                 deliver: async () => {
-                    const parts: string[] = [];
-                    for (let index = 0; index < event.fragmentCount; index++) {
-                        context.abortSignal?.throwIfAborted();
-                        parts.push(
-                            await ctx.runQuery(
-                                internal.execution.piStore
-                                    .readObservationFragment,
-                                {
-                                    ...lease(),
-                                    eventId: event.eventId,
-                                    expectedHash: event.contentHash,
-                                    index,
-                                },
-                            ),
-                        );
-                    }
                     const value: unknown = JSON.parse(
-                        verifyRetainedText(event, parts.join("")),
+                        await observationText(event, context, firstFragment),
                     );
                     return writeObservation(root, context, {
                         requestId: `observation:${event.eventId}`,
@@ -344,9 +384,7 @@ export function createNativeInputDelivery(
                         : "done";
                 },
             }));
-            for (const exchange of await controls(
-                snapshot.controlsThroughCreationTime,
-            ))
+            for (const exchange of await controls(snapshot))
                 deliveries.push({
                     sequence: exchange.nativeInputSequence,
                     deliver: () => deliverControl(root, context, exchange),
@@ -384,41 +422,6 @@ export function createNativeInputDelivery(
             syncingInputs = undefined;
         }
     }
-    async function observationProof(
-        root: Conversation,
-        context: Context,
-        checkpoint: unknown,
-    ) {
-        if (
-            !checkpoint ||
-            typeof checkpoint !== "object" ||
-            !("cutoff" in checkpoint) ||
-            typeof checkpoint.cutoff !== "number"
-        )
-            throw executionError("pi_request_task_unavailable");
-        const page = await ctx.runQuery(
-            internal.execution.piStore.pendingObservations,
-            lease(),
-        );
-        if (page.acknowledged === null) return -1;
-        if (page.acknowledgedEntry === null) return page.acknowledged;
-        if (page.acknowledgedEntry > checkpoint.cutoff) return -1;
-        const retained = await storage.entry(
-            page.acknowledgedEntry as EntryId,
-            context,
-        );
-        const data = retained?.entry.data;
-        if (
-            retained?.entry.conversationId !== root.id ||
-            retained.entry.kind !== "application.observation" ||
-            !data ||
-            typeof data !== "object" ||
-            Array.isArray(data) ||
-            data.sequence !== page.acknowledged
-        )
-            throw executionError("native_observation_invalid");
-        return page.acknowledged;
-    }
     async function hasPendingObservations() {
         const page = await ctx.runQuery(
             internal.execution.piStore.pendingObservations,
@@ -429,15 +432,37 @@ export function createNativeInputDelivery(
             page.acknowledged < page.throughSequence
         );
     }
+    async function observationProof(
+        root: Conversation,
+        context: Context,
+        cutoff: number,
+        frontier: Frontier,
+    ) {
+        if (frontier.acknowledged === null) return -1;
+        if (frontier.acknowledgedEntry === null) return frontier.acknowledged;
+        if (frontier.acknowledgedEntry > cutoff) return -1;
+        const retained = await storage.entry(
+            frontier.acknowledgedEntry as EntryId,
+            context,
+        );
+        const data = retained?.entry.data;
+        if (
+            retained?.entry.conversationId !== root.id ||
+            retained.entry.kind !== "application.observation" ||
+            !data ||
+            typeof data !== "object" ||
+            Array.isArray(data) ||
+            data.sequence !== frontier.acknowledged
+        )
+            throw executionError("native_observation_invalid");
+        return frontier.acknowledged;
+    }
     async function controlProof(
         root: Conversation,
         context: Context,
         cutoff: number,
+        frontier: Frontier["control"],
     ) {
-        const frontier = await ctx.runQuery(
-            internal.execution.piStore.controlFrontier,
-            lease(),
-        );
         if (!frontier) return 0;
         const submission = await storage.submissionByRequest(
             root.id,
@@ -458,20 +483,13 @@ export function createNativeInputDelivery(
         return frontier.sequence;
     }
 
-    async function proof(
+    async function inputProof(
         root: Conversation,
         context: Context,
         transcript: TranscriptContext,
-        checkpoint: unknown,
+        cutoff: EntryId,
+        control: Frontier["control"],
     ) {
-        if (
-            !checkpoint ||
-            typeof checkpoint !== "object" ||
-            !("cutoff" in checkpoint) ||
-            typeof checkpoint.cutoff !== "number"
-        )
-            throw executionError("pi_request_task_unavailable");
-        const cutoff = checkpoint.cutoff as EntryId;
         const messageIds: Id<"agentMessageDeliveries">[] = [];
         for (const input of nativeInputs) {
             const submission = await storage.submissionByRequest(
@@ -500,7 +518,48 @@ export function createNativeInputDelivery(
         return {
             messageIds,
             toolSetKey: modelToolSetKey(getCurrentTools(transcript.messages)),
-            controlSequence: await controlProof(root, context, cutoff),
+            controlSequence: await controlProof(root, context, cutoff, control),
+        };
+    }
+
+    /**
+     * Proves what a request's checkpoint contains, against one read of both
+     * frontiers taken now. Analyst inputs and controls need the transcript.
+     */
+    async function proof(
+        root: Conversation,
+        context: Context,
+        checkpoint: unknown,
+        transcript?: TranscriptContext,
+    ) {
+        if (
+            !checkpoint ||
+            typeof checkpoint !== "object" ||
+            !("cutoff" in checkpoint) ||
+            typeof checkpoint.cutoff !== "number"
+        )
+            throw executionError("pi_request_task_unavailable");
+        const cutoff = checkpoint.cutoff as EntryId;
+        const frontier = await ctx.runQuery(
+            internal.execution.piStore.preparationFrontier,
+            lease(),
+        );
+        return {
+            observationSequence: await observationProof(
+                root,
+                context,
+                cutoff,
+                frontier,
+            ),
+            nativeInput: transcript
+                ? await inputProof(
+                      root,
+                      context,
+                      transcript,
+                      cutoff,
+                      frontier.control,
+                  )
+                : undefined,
         };
     }
 
@@ -509,7 +568,6 @@ export function createNativeInputDelivery(
         synchronizeControls,
         synchronizeObservations,
         proof,
-        observationProof,
         hasPendingObservations,
     };
 }

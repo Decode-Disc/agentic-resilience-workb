@@ -462,6 +462,29 @@ export const invocationFragment = internalQuery({
     },
 });
 
+/** The retained operation a mission still has to see through, oldest unsettled state first. */
+async function nextPendingOperation(
+    ctx: QueryCtx,
+    missionId: Id<"agentMissions">,
+) {
+    for (const status of [
+        "observed",
+        "waiting",
+        "running",
+        "pending",
+        "unknown",
+    ] as const) {
+        const request = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_status", (q) =>
+                q.eq("missionId", missionId).eq("status", status),
+            )
+            .first();
+        if (request) return request;
+    }
+    return null;
+}
+
 export const nextOperation = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
     returns: v.union(operationRequestDocument, v.null()),
@@ -471,22 +494,56 @@ export const nextOperation = internalQuery({
             args.missionId,
             args.expectedGeneration,
         );
-        for (const status of [
-            "observed",
-            "waiting",
-            "running",
-            "pending",
-            "unknown",
-        ] as const) {
-            const request = await ctx.db
-                .query("agentOperationRequests")
-                .withIndex("by_mission_and_status", (q) =>
-                    q.eq("missionId", args.missionId).eq("status", status),
-                )
-                .first();
-            if (request) return request;
-        }
-        return null;
+        return nextPendingOperation(ctx, args.missionId);
+    },
+});
+
+/**
+ * What ends a tool round, from one read: the next operation still to run, or the last invocation when its adopted response asked for operations.
+ * A query, because most rounds of a starting worker have nothing to settle and a mutation loads its whole module closure; `invocations.settle` rechecks everything it writes.
+ * A response retained as a text reference cannot be read here, so its invocation is returned for the worker to read.
+ */
+export const settlement = internalQuery({
+    args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
+    returns: v.union(
+        v.object({
+            kind: v.literal("pending"),
+            request: operationRequestDocument,
+        }),
+        v.object({
+            kind: v.literal("returned"),
+            invocationId: v.id("agentInvocations"),
+        }),
+        v.object({
+            kind: v.literal("reference"),
+            invocation: invocationDocument,
+        }),
+        v.object({ kind: v.literal("settled") }),
+    ),
+    handler: async (ctx, args) => {
+        const { mission } = await requireMissionAuthority(
+            ctx,
+            args.missionId,
+            args.expectedGeneration,
+        );
+        const request = await nextPendingOperation(ctx, mission._id);
+        if (request) return { kind: "pending" as const, request };
+        if (!mission.lastInvocationId) return { kind: "settled" as const };
+        const invocation = await requireRecoveryInvocation(ctx, {
+            invocationId: mission.lastInvocationId,
+            expectedGeneration: args.expectedGeneration,
+        });
+        if (
+            invocation.status !== "returned" ||
+            mission.lastSettledInvocationId === invocation._id
+        )
+            return { kind: "settled" as const };
+        if (invocation.outputTextId)
+            return { kind: "reference" as const, invocation };
+        return invocation.outputJson &&
+            JSON.parse(invocation.outputJson).kind === "operations"
+            ? { kind: "returned" as const, invocationId: invocation._id }
+            : { kind: "settled" as const };
     },
 });
 

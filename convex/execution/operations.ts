@@ -91,7 +91,6 @@ import {
     sessionForMission,
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
-import { missionDocument } from "./tableValidators";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
 type Input = Infer<typeof requestInputValidator>;
@@ -204,7 +203,13 @@ export async function registerOperationWaitEvent(
     return eventId;
 }
 
-function declaredOperation(input: Input, mission: Doc<"agentMissions">) {
+/** The pinned agent definition an operation is declared in. */
+type DefinitionPin = Pick<
+    Doc<"agentMissions">,
+    "definitionId" | "definitionVersion"
+>;
+
+function declaredOperation(input: Input, mission: DefinitionPin) {
     return input.kind === "invalid"
         ? undefined
         : getAgentDefinition(mission.definitionId, mission.definitionVersion)
@@ -245,7 +250,7 @@ function admittedOperationRefusalCode(
     return undefined;
 }
 
-function operationFor(input: Input, mission: Doc<"agentMissions">) {
+function operationFor(input: Input, mission: DefinitionPin) {
     const operation = declaredOperation(input, mission);
     if (!operation) throw executionError("operation_not_allowed");
     return operation;
@@ -1044,6 +1049,10 @@ async function claimOperationInTx(
         missionId: state.mission._id,
         runId: state.runId,
         input: request.input,
+        agent: {
+            definitionId: state.mission.definitionId,
+            definitionVersion: state.mission.definitionVersion,
+        },
     };
 }
 
@@ -1055,6 +1064,10 @@ export const claim = internalMutation({
             missionId: v.optional(v.id("agentMissions")),
             runId: v.id("researchRuns"),
             input: operationInputValidator,
+            agent: v.object({
+                definitionId: agentDefinitionIdValidator,
+                definitionVersion: v.number(),
+            }),
         }),
         v.object({
             kind: v.literal("outcome"),
@@ -1826,14 +1839,7 @@ export const dispatch = internalAction({
             | import("./operationContracts").HistoryReadReceipt
             | undefined;
         try {
-            const mission = await ctx.runQuery(
-                internal.execution.operations.missionForDispatch,
-                {
-                    missionId: claimed.missionId,
-                    expectedGeneration: args.expectedGeneration,
-                },
-            );
-            const operation = operationFor(claimed.input, mission);
+            const operation = operationFor(claimed.input, claimed.agent);
             if (!operation.execute)
                 throw executionError("operation_not_dispatched");
             const executeArgs = {
@@ -2172,10 +2178,9 @@ export const executeLocal = internalMutation({
                 ...scope,
                 outcome: claimed.outcome,
             });
-        const mission = await ctx.db.get(claimed.missionId);
-        if (!mission) throw executionError("mission_unavailable");
-        const operation = operationFor(claimed.input, mission);
-        const input = { ...scope, ...claimed };
+        const { agent, ...claim } = claimed;
+        const operation = operationFor(claim.input, agent);
+        const input = { ...scope, ...claim };
         const validateResult = (result: OperationExecutionResult) =>
             validateOperationExecutionResult(
                 operation,
@@ -2241,19 +2246,6 @@ export const settleLocalRollback = internalMutation({
                       },
         });
     },
-});
-
-export const missionForDispatch = internalQuery({
-    args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
-    returns: missionDocument,
-    handler: async (ctx, args) =>
-        (
-            await requireMissionAuthority(
-                ctx,
-                args.missionId,
-                args.expectedGeneration,
-            )
-        ).mission,
 });
 
 export const expire = internalMutation({
