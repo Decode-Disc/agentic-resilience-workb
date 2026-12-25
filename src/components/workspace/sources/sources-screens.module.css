@@ -111,7 +111,7 @@
     @apply min-w-[0] font-medium;
     overflow-wrap: anywhere;
 }
-.unreadDate {
+.unreadDetail {
     @apply shrink-0 text-[12.5px] text-muted-foreground tabular-nums;
 }
 .unreadIcon {

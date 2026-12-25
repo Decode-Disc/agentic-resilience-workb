@@ -435,6 +435,61 @@ test("the Progress Sources result lists the documents found but not read", () =>
     );
 });
 
+test("supplied documents left unopened are listed apart from search results", () => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        unreadSearchResults: unreadSearchResults.slice(0, 1),
+        unopenedSuppliedDocuments: [
+            {
+                sourceId: otherId,
+                title: "Interoperability guide",
+                url: "https://example.org/guide",
+                reason: "not_opened",
+            },
+            {
+                sourceId: "source-third" as Id<"sources">,
+                title: "Partner terms",
+                url: "https://example.org/terms",
+                reason: "unreadable",
+            },
+            {
+                sourceId: "source-fourth" as Id<"sources">,
+                title: "example.org",
+                url: "https://example.org/pricing?plan=team",
+                reason: "not_opened",
+            },
+        ],
+    });
+    renderPreparation();
+    fireEvent.click(
+        screen.getByRole("button", { name: /Supplied by you, not opened.*3/ }),
+    );
+    const list = screen.getByRole("list", {
+        name: "Documents you supplied that were not opened",
+    });
+    const guide = within(list).getByRole("link", {
+        name: /Interoperability guide/,
+    });
+    expect(guide.getAttribute("href")).toBe("https://example.org/guide");
+    expect(guide.textContent).not.toContain("Could not be read");
+    expect(
+        within(list).getByRole("link", {
+            name: /Partner terms.*Could not be read/,
+        }),
+    ).toBeTruthy();
+    expect(
+        within(list).getByRole("link", {
+            name: /example\.org\/pricing\?plan=team/,
+        }),
+    ).toBeTruthy();
+    expect(
+        screen.getByRole("button", { name: /Found, not read.*1/ }),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(
+        /not_opened|unreadable|unopenedSupplied/,
+    );
+});
+
 test("the found-not-read line is absent when nothing was left unread", () => {
     renderPreparation();
     expect(

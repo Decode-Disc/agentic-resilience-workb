@@ -161,14 +161,18 @@ export interface SourcesPreparationView {
     };
     questions: readonly NeedQuestion[];
     needs: readonly DocumentaryNeed[];
-    /** Documents discovery found but left unread at handoff; the date is absent when unknown. */
-    unreadDocuments: readonly {
-        sourceId: string;
-        title: string;
-        url: string;
-        date?: string;
-    }[];
+    /** Documents the analyst supplied that preparation left unopened at handoff; the detail names a failed reading. */
+    unopenedSupplied: readonly UnreadDocument[];
+    /** Documents discovery found but left unread at handoff; the detail is the publication date when known. */
+    unreadDocuments: readonly UnreadDocument[];
     researchNotice?: string;
+}
+
+interface UnreadDocument {
+    sourceId: string;
+    title: string;
+    url: string;
+    detail?: string;
 }
 
 const discoveryMeta: Record<DiscoveryOutcome, string> = {
@@ -242,7 +246,14 @@ export function SourcesPreparationResult({
                 needs={view.needs}
                 onOpenSource={onOpenSource}
             />
-            <FoundNotRead
+            <UnreadDocuments
+                label="Supplied by you, not opened"
+                listLabel="Documents you supplied that were not opened"
+                documents={view.unopenedSupplied}
+            />
+            <UnreadDocuments
+                label="Found, not read"
+                listLabel="Documents found but not read"
                 documents={view.unreadDocuments}
                 onOpenLibrary={onOpenUnreadDocuments}
             />
@@ -299,12 +310,16 @@ function QuietDisclosure({
     );
 }
 
-/** Documents found by discovery but never read, each opening its original; secondary to the needs. */
-function FoundNotRead({
+/** Documents preparation did not read, each opening its original; secondary to the needs. */
+function UnreadDocuments({
+    label,
+    listLabel,
     documents,
     onOpenLibrary,
 }: {
-    documents: SourcesPreparationView["unreadDocuments"];
+    label: string;
+    listLabel: string;
+    documents: readonly UnreadDocument[];
     onOpenLibrary?: () => void;
 }) {
     const [open, setOpen] = useState(false);
@@ -313,16 +328,14 @@ function FoundNotRead({
         <QuietDisclosure
             open={open}
             onOpenChange={setOpen}
-            label="Found, not read"
+            label={label}
             detail={
                 <span className={styles.unreadCount}>
                     <span aria-hidden="true">· </span>
                     {documents.length}
                 </span>
             }>
-            <ul
-                className={styles.unreadList}
-                aria-label="Documents found but not read">
+            <ul className={styles.unreadList} aria-label={listLabel}>
                 {documents.map((document) => (
                     <li key={document.sourceId} className={styles.unreadItem}>
                         <a
@@ -333,9 +346,9 @@ function FoundNotRead({
                             <span className={styles.unreadTitle}>
                                 {document.title}
                             </span>
-                            {document.date && (
-                                <span className={styles.unreadDate}>
-                                    {document.date}
+                            {document.detail && (
+                                <span className={styles.unreadDetail}>
+                                    {document.detail}
                                 </span>
                             )}
                             <span

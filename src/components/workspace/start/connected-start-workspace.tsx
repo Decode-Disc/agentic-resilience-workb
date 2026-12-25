@@ -1057,7 +1057,7 @@ function StartWorkspaceContent({
                     key={instruction.id}
                     className="rounded-md border p-3 text-sm">
                     <p className="font-medium">{instruction.need}</p>
-                    <p className="text-muted-foreground">
+                    <p className="wrap-anywhere text-muted-foreground">
                         {instruction.outcome}
                     </p>
                 </div>
