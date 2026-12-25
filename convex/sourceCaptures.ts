@@ -26,6 +26,10 @@ import {
 } from "@convex/domain/sourcesContracts";
 import { replacementTitle } from "@convex/domain/sourceTitle";
 import { executionError } from "@convex/execution/errors";
+import {
+    isResumedExecution,
+    scheduledJobIsOver,
+} from "@convex/execution/executionProtocol";
 import { recordContextObservation } from "@convex/execution/journal";
 import { readSourcesReplay } from "@convex/qualificationSourceReplay";
 import { getDocumentSize, v } from "convex/values";
@@ -200,7 +204,26 @@ export const reserveFramingUpload = internalMutation({
             .query("sourceCaptures")
             .withIndex("by_capture_key", (q) => q.eq("captureKey", captureKey))
             .unique();
-        if (owned) return { source, capture: owned, shouldExecute: false };
+        if (owned) {
+            // Only the resumed run of a lost acquisition takes over its own unfinished reading.
+            const resumed =
+                isResumedExecution(target.request) &&
+                ["reserved", "uploaded"].includes(owned.status);
+            if (!resumed)
+                return { source, capture: owned, shouldExecute: false };
+            if (owned.storageId) await ctx.storage.delete(owned.storageId);
+            const restarted = {
+                status: "reserved" as const,
+                storageId: undefined,
+                updatedAt: now,
+            };
+            await ctx.db.patch(owned._id, restarted);
+            return {
+                source,
+                capture: { ...owned, ...restarted },
+                shouldExecute: true,
+            };
+        }
 
         for (const status of ["committed", "reserved", "uploaded"] as const) {
             const existing = await ctx.db
@@ -212,8 +235,10 @@ export const reserveFramingUpload = internalMutation({
                         .eq("status", status),
                 )
                 .first();
-            if (existing)
+            if (!existing) continue;
+            if (!(await readingWasInterrupted(ctx, existing)))
                 return { source, capture: existing, shouldExecute: false };
+            await closeInterruptedCapture(ctx, existing);
         }
         const captureId = await ctx.db.insert("sourceCaptures", {
             protocol: "documentary_v1",
@@ -282,9 +307,34 @@ async function readingWasInterrupted(
     )
         return false;
     const request = await ctx.db.get(capture.operationRequestId);
+    if (
+        !request ||
+        !["running", "waiting", "observed"].includes(request.status)
+    )
+        return true;
+    const execution = request.scheduledExecution;
     return (
-        !request || !["running", "waiting", "observed"].includes(request.status)
+        request.status === "waiting" &&
+        !!execution &&
+        "jobId" in execution &&
+        (await scheduledJobIsOver(ctx, execution.jobId))
     );
+}
+
+/** Records that an interrupted reading's outcome is unknown, so it stops standing for a read under way. */
+async function closeInterruptedCapture(
+    ctx: MutationCtx,
+    capture: Doc<"sourceCaptures">,
+) {
+    const outcome = {
+        status: capture.storageId
+            ? ("orphaned" as const)
+            : ("unavailable" as const),
+        failureCode: "attempt_outcome_unknown",
+        updatedAt: Date.now(),
+    };
+    await ctx.db.patch(capture._id, outcome);
+    return { ...capture, ...outcome };
 }
 
 export const reserveUpload = internalMutation({
@@ -419,15 +469,7 @@ export const reserveUpload = internalMutation({
                         company,
                         shouldExecute: false,
                     };
-                const outcome = {
-                    status: previous.storageId
-                        ? ("orphaned" as const)
-                        : ("unavailable" as const),
-                    failureCode: "attempt_outcome_unknown",
-                    updatedAt: Date.now(),
-                };
-                await ctx.db.patch(previous._id, outcome);
-                previous = { ...previous, ...outcome };
+                previous = await closeInterruptedCapture(ctx, previous);
                 // Only the preparation that research resumed may repeat its own unperformed reading.
                 if (previous.preparationId !== preparation._id)
                     return {

@@ -193,6 +193,7 @@ export type AgentOperationDefinition = AgentOperationContract &
                           > | null>;
                           /** The system never pays for the same model call again on its own. */
                           retryUnavailable?: never;
+                          resumeInterrupted?: never;
                       }
                     | {
                           scheduledRecovery?: never;
@@ -201,6 +202,11 @@ export type AgentOperationDefinition = AgentOperationContract &
                               kind: "unavailable";
                               code: CatalogRefusalCode;
                           };
+                          /** Admits one more run of this same request after its process died; absent when the lost outcome is only reported. */
+                          resumeInterrupted?: (
+                              ctx: MutationCtx,
+                              request: Doc<"agentOperationRequests">,
+                          ) => Promise<boolean>;
                           /** Names the input that asks again for an unavailable result, or null when its owner's policy admits no retry. */
                           retryUnavailable?: (
                               ctx: QueryCtx,
@@ -284,6 +290,11 @@ export function ownsScheduledEpoch(
         request.scheduledExecution?.epoch === epoch &&
         request.scheduledExecution.dispatchGeneration === generation
     );
+}
+
+/** Past its first epoch, a scheduled execution without model recovery is the one resumption of a lost run. */
+export function isResumedExecution(request: Doc<"agentOperationRequests">) {
+    return (request.scheduledExecution?.epoch ?? 1) > 1;
 }
 
 /** A scheduled mutation sees its own wake as in progress, and Convex rejects self-cancellation. */

@@ -147,7 +147,6 @@ const serviceOptions: ReadonlyArray<FilterOption> = [
     { value: "exa", label: "Independent web discovery" },
     { value: "url_metadata", label: "Public URL inspection" },
     { value: "firecrawl", label: "Firecrawl page reader" },
-    { value: "pdf", label: "PDF processing" },
 ];
 
 /** Applies the shared status, service and period rule to one provider call. */

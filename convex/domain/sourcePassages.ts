@@ -10,7 +10,6 @@ import { sha256Hex, stableStringify } from "./hashing";
 import { SOURCE_RETRIEVAL_VERSION } from "./sourceRetrievalPolicy";
 
 export const LOCATOR_VERSION = "web-v1";
-export const PDF_LOCATOR_VERSION = "pdf-v1";
 
 export { completeCharacterBoundary } from "./hashing";
 
@@ -27,24 +26,7 @@ const webLocatorValidator = v.object({
     contextAfter: v.optional(v.string()),
 });
 
-const pdfLocatorValidator = v.object({
-    kind: v.literal("pdf"),
-    canonicalUrl: v.string(),
-    sourceVersionHash: v.string(),
-    pageNumber: v.number(),
-    headingPath: v.optional(v.array(v.string())),
-    exactQuotation: v.string(),
-    startOffset: v.optional(v.number()),
-    endOffset: v.optional(v.number()),
-    boundingText: v.optional(v.string()),
-    contextBefore: v.optional(v.string()),
-    contextAfter: v.optional(v.string()),
-});
-
-export const sourceLocatorValidator = v.union(
-    webLocatorValidator,
-    pdfLocatorValidator,
-);
+export const sourceLocatorValidator = webLocatorValidator;
 
 export type WebLocator = {
     kind: "web";
@@ -59,21 +41,7 @@ export type WebLocator = {
     contextAfter?: string;
 };
 
-export type PdfLocator = {
-    kind: "pdf";
-    canonicalUrl: string;
-    sourceVersionHash: string;
-    pageNumber: number;
-    headingPath?: string[];
-    exactQuotation: string;
-    startOffset?: number;
-    endOffset?: number;
-    boundingText?: string;
-    contextBefore?: string;
-    contextAfter?: string;
-};
-
-export type SourceLocator = WebLocator | PdfLocator;
+export type SourceLocator = WebLocator;
 
 export type NormalizedPassage = {
     order: number;
@@ -84,7 +52,6 @@ export type NormalizedPassage = {
     contextBefore?: string;
     contextAfter?: string;
     headingPath?: string[];
-    pageNumber?: number;
 };
 
 type ExtractedPassage = NormalizedPassage & {
@@ -490,143 +457,6 @@ export function extractPassagesFromNormalizedText(args: {
 }
 
 /**
- * Extracts structured passages from page-separated PDF content.
- * Offsets are page-relative.
- */
-export function extractPdfPassagesFromPages(
-    pages: ReadonlyArray<{
-        pageNumber: number;
-        text: string;
-        headingPath?: string[];
-    }>,
-    args: {
-        canonicalUrl: string;
-        sourceVersionHash: string;
-        maxPassages?: number;
-        maxQuotationChars?: number;
-    },
-): NormalizedPassage[] {
-    const maxPassages = args.maxPassages ?? MAX_PASSAGES_PER_SOURCE;
-    const maxChars = args.maxQuotationChars ?? MAX_QUOTATION_CHARS;
-    const passages: NormalizedPassage[] = [];
-
-    for (const page of pages) {
-        if (passages.length >= maxPassages) {
-            break;
-        }
-
-        const lines = page.text.split("\n");
-        const currentHeadingPath: string[] = page.headingPath
-            ? [...page.headingPath]
-            : [];
-        let currentBlock = "";
-        let blockStartOffset = 0;
-        let runningOffset = 0;
-
-        function flushBlock() {
-            const trimmed = currentBlock.trim();
-            if (trimmed.length > 0 && passages.length < maxPassages) {
-                const quotation =
-                    trimmed.length > maxChars
-                        ? trimmed.slice(0, maxChars)
-                        : trimmed;
-                const quotationHash = sha256Hex(quotation);
-                const order = passages.length;
-
-                const contextBefore =
-                    blockStartOffset > 0
-                        ? page.text
-                              .slice(
-                                  Math.max(0, blockStartOffset - 150),
-                                  blockStartOffset,
-                              )
-                              .trim()
-                        : undefined;
-                const blockEndOffset = blockStartOffset + trimmed.length;
-                const contextAfter =
-                    blockEndOffset < page.text.length
-                        ? page.text
-                              .slice(
-                                  blockEndOffset,
-                                  Math.min(
-                                      page.text.length,
-                                      blockEndOffset + 150,
-                                  ),
-                              )
-                              .trim()
-                        : undefined;
-
-                const locator: PdfLocator = {
-                    kind: "pdf",
-                    canonicalUrl: args.canonicalUrl,
-                    sourceVersionHash: args.sourceVersionHash,
-                    pageNumber: page.pageNumber,
-                    ...(currentHeadingPath.length > 0
-                        ? { headingPath: [...currentHeadingPath] }
-                        : {}),
-                    exactQuotation: quotation,
-                    startOffset: blockStartOffset,
-                    endOffset: blockStartOffset + quotation.length,
-                    boundingText:
-                        trimmed.length > 300 ? trimmed.slice(0, 300) : trimmed,
-                    ...(contextBefore ? { contextBefore } : {}),
-                    ...(contextAfter ? { contextAfter } : {}),
-                };
-
-                passages.push({
-                    order,
-                    exactQuotation: quotation,
-                    quotationHash,
-                    locatorVersion: PDF_LOCATOR_VERSION,
-                    locator,
-                    pageNumber: page.pageNumber,
-                    ...(contextBefore ? { contextBefore } : {}),
-                    ...(contextAfter ? { contextAfter } : {}),
-                    ...(currentHeadingPath.length > 0
-                        ? { headingPath: [...currentHeadingPath] }
-                        : {}),
-                });
-            }
-            currentBlock = "";
-        }
-
-        for (const line of lines) {
-            const trimmedLine = line.trim();
-            const lineOffset = runningOffset;
-            runningOffset += line.length + 1;
-
-            if (!trimmedLine) {
-                flushBlock();
-                continue;
-            }
-
-            if (
-                trimmedLine.startsWith("# ") ||
-                trimmedLine.startsWith("## ") ||
-                trimmedLine.startsWith("### ")
-            ) {
-                flushBlock();
-                const headingText = trimmedLine.replace(/^#+\s*/, "");
-                currentHeadingPath.length = 0;
-                currentHeadingPath.push(headingText);
-                continue;
-            }
-
-            if (!currentBlock) {
-                blockStartOffset = lineOffset;
-                currentBlock = trimmedLine;
-            } else {
-                currentBlock += `\n${trimmedLine}`;
-            }
-        }
-
-        flushBlock();
-    }
-
-    return passages;
-}
-
-/**
  * Prepares an immutable document snapshot for any number of exact citation checks.
  * Each locator retains its own version-hash and bounds checks. Keep the returned
  * function scoped to processing this document rather than caching it globally.
@@ -644,46 +474,11 @@ export function preparePassageReproduction(
             : new TextDecoder().decode(storedArtifact);
 
     const artifactHash = sha256Hex(bytes);
-    let pages: string[] | undefined;
     return (locator) => {
         if (artifactHash !== locator.sourceVersionHash) {
             throw new Error(
                 `Source version hash mismatch: expected ${locator.sourceVersionHash}, computed ${artifactHash}`,
             );
-        }
-
-        if (locator.kind === "pdf") {
-            pages ??= text.split(/\f\n?/);
-            const pageText = pages[locator.pageNumber - 1];
-            if (pageText === undefined) {
-                throw new Error(
-                    `Page ${locator.pageNumber} not found in stored artifact (${pages.length} pages available)`,
-                );
-            }
-
-            if (
-                typeof locator.startOffset !== "number" ||
-                typeof locator.endOffset !== "number" ||
-                locator.startOffset < 0 ||
-                locator.endOffset > pageText.length ||
-                locator.startOffset > locator.endOffset
-            ) {
-                throw new Error(
-                    `Invalid PDF passage character offsets: page=${locator.pageNumber}, startOffset=${locator.startOffset}, endOffset=${locator.endOffset}, pageLength=${pageText.length}`,
-                );
-            }
-
-            const slice = pageText.slice(
-                locator.startOffset,
-                locator.endOffset,
-            );
-            if (slice !== locator.exactQuotation) {
-                throw new Error(
-                    `PDF passage quotation mismatch at page ${locator.pageNumber} offsets [${locator.startOffset}, ${locator.endOffset}]: expected exact quotation does not match stored slice`,
-                );
-            }
-
-            return slice;
         }
 
         if (

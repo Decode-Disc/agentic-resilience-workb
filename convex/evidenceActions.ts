@@ -20,7 +20,6 @@ import type {
 import { createExaContentsAdapter } from "./integrations/exa";
 import { configuredExaContentsClient } from "./integrations/exaContentsClient";
 import { retrieveAndNormalizeExaFiling } from "./integrations/exaEvidence";
-import { retrieveAndNormalizePublicPdf } from "./integrations/publicPdfEvidence";
 import { createSecCompanyResolver } from "./integrations/sec";
 import { retrieveAndNormalizeSecFiling } from "./integrations/secEvidence";
 import {
@@ -54,9 +53,6 @@ const recordAttemptRef = internal.providerCalls.recordAttempt;
 
 const recordConfigurationFailureRef =
     internal.providerCalls.recordConfigurationFailure;
-
-const assertExecutionFenceQueryRef =
-    internal.evidenceArtifacts.assertExecutionFenceQuery;
 
 export type RetrieveSourceResult = {
     status: "succeeded" | "partial" | "failed";
@@ -297,7 +293,6 @@ async function persistEvidenceArtifact(
             normalizerVersion: retrievalResult.normalizerVersion,
             mediaType: retrievalResult.mediaType,
             byteCount: retrievalResult.byteCount,
-            pageCount: retrievalResult.pageCount,
             canonicalUrl: retrievalResult.canonicalUrl,
             retrievalVersion: retrievalResult.retrievalVersion,
             retrievalMetadata: retrievalResult.retrievalMetadata,
@@ -753,17 +748,11 @@ export const retrieveAndNormalizeManualSource = internalAction({
                         throw classified;
                     continue;
                 }
-                return metadata.contentType === "application/pdf"
-                    ? await ctx.runAction(
-                          internal.evidenceActions
-                              .retrieveAndNormalizePublicPdfSource,
-                          args,
-                      )
-                    : await ctx.runAction(
-                          internal.evidenceActions
-                              .retrieveAndNormalizeExaSource,
-                          args,
-                      );
+                // Exa reads web pages and PDFs alike.
+                return await ctx.runAction(
+                    internal.evidenceActions.retrieveAndNormalizeExaSource,
+                    args,
+                );
             }
             throw new Error(
                 "Approved source metadata inspection exhausted its attempts",
@@ -778,134 +767,5 @@ export const retrieveAndNormalizeManualSource = internalAction({
                         : "Approved source metadata inspection failed",
             });
         }
-    },
-});
-
-export const retrieveAndNormalizePublicPdfSource = internalAction({
-    args: actionArgs,
-    returns: actionReturns,
-    handler: async (ctx, args): Promise<RetrieveSourceResult> => {
-        const frozenData = (await ctx.runQuery(getFrozenSourceForExecutionRef, {
-            runId: args.runId,
-            corpusRevisionId: args.corpusRevisionId,
-            sourceId: args.sourceId,
-            acceptedDecisionId: args.acceptedDecisionId,
-            executionGeneration: args.executionGeneration,
-        })) as FrozenSourceData | null;
-
-        if (!frozenData?.source) {
-            try {
-                await ctx.runMutation(updateEvidenceSourceStatusRef, {
-                    runId: args.runId,
-                    corpusRevisionId: args.corpusRevisionId,
-                    sourceId: args.sourceId,
-                    acceptedDecisionId: args.acceptedDecisionId,
-                    executionGeneration: args.executionGeneration,
-                    status: "failed",
-                    failureReason:
-                        "Frozen source not found or execution is no longer active",
-                });
-            } catch {
-                // Stale generation
-            }
-            return {
-                status: "failed" as const,
-                failureReason: "Frozen source not found or execution inactive",
-            };
-        }
-
-        const existing = terminalSourceResult(frozenData);
-        if (existing) return existing;
-        const materialized = await materializePreparedSource(
-            ctx,
-            args,
-            frozenData,
-        );
-        if (materialized) return materialized;
-        const { source } = frozenData;
-
-        try {
-            await ctx.runMutation(updateEvidenceSourceStatusRef, {
-                runId: args.runId,
-                corpusRevisionId: args.corpusRevisionId,
-                sourceId: args.sourceId,
-                acceptedDecisionId: args.acceptedDecisionId,
-                executionGeneration: args.executionGeneration,
-                status: "running",
-            });
-        } catch (fenceError) {
-            return {
-                status: "failed" as const,
-                failureReason:
-                    fenceError instanceof Error
-                        ? fenceError.message
-                        : "Execution fence rejected running status",
-            };
-        }
-
-        const deps = {
-            beforeResolve: async () => {
-                await ctx.runQuery(assertExecutionFenceQueryRef, {
-                    runId: args.runId,
-                    corpusRevisionId: args.corpusRevisionId,
-                    sourceId: args.sourceId,
-                    acceptedDecisionId: args.acceptedDecisionId,
-                    executionGeneration: args.executionGeneration,
-                });
-            },
-            resolveAddresses: async (hostname: string) => {
-                const records = await lookup(hostname, {
-                    all: true,
-                    verbatim: true,
-                });
-                return records.map((record) => record.address);
-            },
-            request: requestPinnedPublicSource,
-            now: Date.now,
-            operationScope: `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`,
-            recordAttempt: async (attempt: {
-                operation: string;
-                operationKey: string;
-                status: "started" | "succeeded" | "failed";
-                attempt: number;
-                latencyMs?: number;
-                errorCode?: string;
-            }) => {
-                return (await ctx.runMutation(recordAttemptRef, {
-                    runId: args.runId,
-                    corpusRevisionId: args.corpusRevisionId,
-                    sourceId: args.sourceId,
-                    acceptedDecisionId: args.acceptedDecisionId,
-                    executionGeneration: args.executionGeneration,
-                    workflowVersion: 2,
-                    stepKey: "extracting_evidence",
-                    service: "pdf",
-                    operation: attempt.operation,
-                    operationKey: attempt.operationKey,
-                    status: attempt.status,
-                    attempt: attempt.attempt,
-                    latencyMs: attempt.latencyMs,
-                    errorCode: attempt.errorCode,
-                })) as { shouldExecute: boolean };
-            },
-        };
-
-        const input: ApprovedSourceRetrievalInput = {
-            runId: args.runId,
-            corpusRevisionId: args.corpusRevisionId,
-            sourceId: args.sourceId,
-            acceptedDecisionId: args.acceptedDecisionId,
-            executionGeneration: args.executionGeneration,
-            canonicalUrl: source.canonicalUrl,
-            origin: "analyst_url",
-            providerReference: source.providerReference,
-        };
-
-        const retrievalResult = await retrieveAndNormalizePublicPdf(
-            deps,
-            input,
-        );
-
-        return await persistEvidenceArtifact(ctx, args, retrievalResult);
     },
 });

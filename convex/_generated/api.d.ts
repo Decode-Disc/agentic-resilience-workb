@@ -64,6 +64,7 @@ import type * as domain_framingModelSchema from "../domain/framingModelSchema.js
 import type * as domain_framingProvenance from "../domain/framingProvenance.js";
 import type * as domain_framingUrls from "../domain/framingUrls.js";
 import type * as domain_hashing from "../domain/hashing.js";
+import type * as domain_interruptedAcquisition from "../domain/interruptedAcquisition.js";
 import type * as domain_invitationCodes from "../domain/invitationCodes.js";
 import type * as domain_manualSourceIntake from "../domain/manualSourceIntake.js";
 import type * as domain_preparedAnalystWording from "../domain/preparedAnalystWording.js";
@@ -254,7 +255,6 @@ import type * as integrations_piToolArguments from "../integrations/piToolArgume
 import type * as integrations_piTurnPreparation from "../integrations/piTurnPreparation.js";
 import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
 import type * as integrations_previewConfiguration from "../integrations/previewConfiguration.js";
-import type * as integrations_publicPdfEvidence from "../integrations/publicPdfEvidence.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
 import type * as integrations_responseContract from "../integrations/responseContract.js";
 import type * as integrations_sec from "../integrations/sec.js";
@@ -391,6 +391,7 @@ declare const fullApi: ApiFromModules<{
   "domain/framingProvenance": typeof domain_framingProvenance;
   "domain/framingUrls": typeof domain_framingUrls;
   "domain/hashing": typeof domain_hashing;
+  "domain/interruptedAcquisition": typeof domain_interruptedAcquisition;
   "domain/invitationCodes": typeof domain_invitationCodes;
   "domain/manualSourceIntake": typeof domain_manualSourceIntake;
   "domain/preparedAnalystWording": typeof domain_preparedAnalystWording;
@@ -581,7 +582,6 @@ declare const fullApi: ApiFromModules<{
   "integrations/piTurnPreparation": typeof integrations_piTurnPreparation;
   "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;
   "integrations/previewConfiguration": typeof integrations_previewConfiguration;
-  "integrations/publicPdfEvidence": typeof integrations_publicPdfEvidence;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
   "integrations/responseContract": typeof integrations_responseContract;
   "integrations/sec": typeof integrations_sec;

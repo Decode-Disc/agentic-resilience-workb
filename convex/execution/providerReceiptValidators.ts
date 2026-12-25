@@ -39,7 +39,6 @@ export const providerCallsTable = defineTable({
         v.literal("exa"),
         v.literal("wikidata"),
         v.literal("url_metadata"),
-        v.literal("pdf"),
         v.literal("firecrawl"),
     ),
     operation: v.string(),
@@ -160,7 +159,6 @@ export const serviceValidator = v.union(
     v.literal("exa"),
     v.literal("wikidata"),
     v.literal("url_metadata"),
-    v.literal("pdf"),
     v.literal("firecrawl"),
 );
 const providerCallStatusValidator = v.union(
@@ -178,6 +176,14 @@ export const recordAttemptResultValidator = v.object({
     status: providerCallStatusValidator,
     errorCode: v.optional(v.string()),
     retryable: v.optional(v.boolean()),
+    /** What an existing retrieval receipt already holds, for a run that finds it. */
+    recorded: v.optional(
+        v.object({
+            errorCode: v.optional(v.string()),
+            dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
+            textCut: v.optional(v.boolean()),
+        }),
+    ),
 });
 
 export const providerAttemptValidator = v.object({

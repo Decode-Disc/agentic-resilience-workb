@@ -20,12 +20,12 @@ import {
     sourcesPreparationValidator,
 } from "@convex/domain/sourcesContracts";
 import { responseControlPolicy } from "@convex/domain/workbenchResponseControlContracts";
-import { webPageReaderSettingsValidator } from "./deploymentSettingsEffective";
 import { authTables } from "@convex-dev/auth/server";
 import { vWorkflowId } from "@convex-dev/workflow";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
+import { webPageReaderSettingsValidator } from "./deploymentSettingsEffective";
 import {
     aiTaskExecutionModeValidator,
     claimClassificationValidator,
@@ -973,7 +973,6 @@ export default defineSchema({
         storageId: v.id("_storage"),
         mediaType: v.string(),
         byteCount: v.number(),
-        pageCount: v.optional(v.number()),
         canonicalUrl: v.string(),
         retrievalVersion: v.string(),
         retrievalMetadata: v.optional(
@@ -985,9 +984,6 @@ export default defineSchema({
                 providerReference: v.optional(v.string()),
                 searchTime: v.optional(v.number()),
                 costDollars: v.optional(v.number()),
-                contentType: v.optional(v.string()),
-                pageCount: v.optional(v.number()),
-                pdfFingerprint: v.optional(v.string()),
             }),
         ),
         executionGeneration: v.number(),

@@ -983,7 +983,7 @@ test.each([
     else await expect(result).rejects.toThrow("attempt_identity_conflict");
 });
 
-test("a framing document whose reading process dies is reported unavailable without holding the conversation", async () => {
+test("a framing document whose reading process dies is read once more without holding the conversation", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const handler = (action: unknown) =>
         vi.spyOn(
@@ -995,19 +995,29 @@ test("a framing document whose reading process dies is reported unavailable with
         new Error("Process died"),
     );
     const reported = vi.spyOn(console, "error").mockReturnValueOnce();
+    simulatePublisher(
+        () =>
+            new Response(
+                '<meta property="article:published_time" content="2026-11-17"><p>The issuer disclosed the policy.</p>',
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
     const f = await framingPage();
     await vi.advanceTimersByTimeAsync(1);
     await f.t.finishInProgressScheduledFunctions();
     expect(reported).toHaveBeenCalledTimes(1);
 
-    expect(
-        await dispatchFixtureOperation(f.t, {
+    const check = () =>
+        dispatchFixtureOperation(f.t, {
             requestId: f.requestId,
             expectedGeneration: 1,
-        }),
-    ).toEqual({ kind: "unavailable", code: "operation_outcome_unknown" });
+        });
+    expect(await check()).toMatchObject({ kind: "waiting" });
+    await vi.advanceTimersByTimeAsync(1);
+    await f.t.finishInProgressScheduledFunctions();
 
-    expect(reader).toHaveBeenCalledTimes(1);
+    expect(await check()).toMatchObject({ kind: "success" });
+    expect(reader).toHaveBeenCalledTimes(2);
     const requests = await f.t.run(({ db }) =>
         db.query("agentOperationRequests").collect(),
     );

@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
+import { resumeInterruptedAcquisition } from "@convex/domain/interruptedAcquisition";
 import {
     acquireDocumentResult,
     readInContextResult,
@@ -63,6 +64,7 @@ export const acquireDocumentOperation: NamedAgentOperation<
     unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
     identity: operationReuseIdentity,
     retryUnavailable: sourcesAcquisitionRetry,
+    resumeInterrupted: resumeInterruptedAcquisition,
     scheduledAction: internal.sourceCaptureActions.acquireDocument,
     async pin(ctx, mission, input, _runId, admitted) {
         if (input.kind !== "acquire_document")

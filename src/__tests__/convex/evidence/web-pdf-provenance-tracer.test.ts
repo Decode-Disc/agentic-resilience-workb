@@ -5,12 +5,6 @@ import { lookup } from "node:dns/promises";
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { preparePassageReproduction } from "@convex/domain/sourcePassages";
-import {
-    clearPdfFixtures,
-    registerPdfFixture,
-    retrieveAndNormalizePublicPdf,
-} from "@convex/integrations/publicPdfEvidence";
-import { MAX_APPROVED_SOURCE_BYTES } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 // Workflow's deterministic test environment temporarily removes process.
 // Load Node action dependencies before scheduled workflows begin executing.
@@ -85,24 +79,6 @@ const retrieveAndNormalizeExaSource = makeFunctionReference<
         failureReason?: string;
     }
 >("evidenceActions:retrieveAndNormalizeExaSource");
-
-const retrieveAndNormalizePublicPdfSource = makeFunctionReference<
-    "action",
-    {
-        runId: Id<"researchRuns">;
-        corpusRevisionId: Id<"corpusRevisions">;
-        sourceId: Id<"sources">;
-        acceptedDecisionId: Id<"sourceDecisions">;
-        executionGeneration: number;
-        workerKey?: string;
-    },
-    {
-        status: "succeeded" | "partial" | "failed";
-        sourceVersionId?: Id<"sourceVersions">;
-        reused?: boolean;
-        failureReason?: string;
-    }
->("evidenceActions:retrieveAndNormalizePublicPdfSource");
 
 const listSourcePassages = makeFunctionReference<
     "query",
@@ -308,12 +284,11 @@ async function createApprovedCorpusScenario(
     };
 }
 
-describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
+describe("Phase 5 Exa Provenance Tracers", () => {
     const originalEnv = { ...process.env };
 
     beforeEach(() => {
         vi.useFakeTimers();
-        clearPdfFixtures();
         exaGetContents.mockReset();
         mockPinnedRequest.mockReset();
         vi.mocked(lookup).mockClear();
@@ -321,7 +296,6 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
 
     afterEach(() => {
         process.env = { ...originalEnv };
-        clearPdfFixtures();
         vi.useRealTimers();
     });
 
@@ -394,23 +368,14 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
             expect(exaGetContents).toHaveBeenCalledTimes(1);
         });
 
-        test("manual extensionless PDFs use PDF retrieval after safe redirects", async () => {
+        test("manual extensionless PDFs are read through Exa without downloading the document", async () => {
             vi.useFakeTimers();
+            process.env.EXA_API_KEY = "test-exa-key";
             const t = convexTest(schema, modules);
             rateLimiterTest.register(t);
             workflowTest.register(t);
             const canonicalUrl = "https://example.com/download";
             const finalUrl = "https://reports.example.com/public-document";
-            const bytes = "%PDF-1.4 extensionless PDF fixture";
-            registerPdfFixture({
-                bytes,
-                pages: [
-                    {
-                        pageNumber: 1,
-                        text: "The platform public documentation describes its integration and workflow APIs.",
-                    },
-                ],
-            });
             const scenario = await createApprovedCorpusScenario(t, {
                 sources: [
                     {
@@ -425,46 +390,45 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
                 startPhase5,
                 { runId: scenario.runId, requestKey: "manual-pdf-format" },
             );
-            mockPinnedRequest.mockImplementation(
-                async (
-                    url: string,
-                    _address: string,
-                    options?: { allowPdfBody?: boolean },
-                ) =>
-                    url === canonicalUrl
-                        ? new Response(null, {
-                              status: 302,
-                              headers: { location: finalUrl },
-                          })
-                        : new Response(options?.allowPdfBody ? bytes : null, {
-                              headers: {
-                                  "content-type":
-                                      "application/pdf; version=1.4",
-                              },
-                          }),
+            mockPinnedRequest.mockImplementation(async (url: string) =>
+                url === canonicalUrl
+                    ? new Response(null, {
+                          status: 302,
+                          headers: { location: finalUrl },
+                      })
+                    : new Response(null, {
+                          headers: {
+                              "content-type": "application/pdf; version=1.4",
+                          },
+                      }),
             );
-            const args = {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration,
-            };
+            exaGetContents.mockResolvedValueOnce({
+                results: [
+                    {
+                        id: "manual-pdf",
+                        url: canonicalUrl,
+                        text: "The platform public documentation describes its integration and workflow APIs.",
+                    },
+                ],
+            });
             const result = await t.action(
                 internal.evidenceActions.retrieveAndNormalizeManualSource,
-                args,
+                {
+                    runId: scenario.runId,
+                    corpusRevisionId: scenario.corpusRevisionId,
+                    sourceId: scenario.firstAccepted.sourceId,
+                    acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
+                    executionGeneration,
+                },
             );
             expect(result.status).toBe("succeeded");
             const sourceVersionId = result.sourceVersionId;
             if (!sourceVersionId) throw new Error("Expected PDF version");
             expect(
                 await t.run((ctx) => ctx.db.get(sourceVersionId)),
-            ).toMatchObject({
-                retrievalVersion: "pdf-direct-v1",
-                canonicalUrl: finalUrl,
-                pageCount: 1,
-            });
-            expect(exaGetContents).not.toHaveBeenCalled();
+            ).toMatchObject({ retrievalVersion: "exa-contents-v1" });
+            expect(mockPinnedRequest).toHaveBeenCalledTimes(2);
+            expect(exaGetContents).toHaveBeenCalledTimes(1);
             expect(
                 mockPinnedRequest.mock.calls.every(
                     (call) => call[1] === "93.184.216.34",
@@ -732,6 +696,43 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
             expect(statusDoc?.status).toBe("succeeded");
         });
 
+        test("a text cut at the Exa limit is committed as partial and stays partial on replay", async () => {
+            process.env.EXA_API_KEY = "test-exa-key";
+            const t = convexTest(schema, modules);
+            rateLimiterTest.register(t);
+            workflowTest.register(t);
+            const scenario = await createApprovedCorpusScenario(t);
+            await scenario.asOwner.mutation(startPhase5, {
+                runId: scenario.runId,
+                requestKey: "req-truncated",
+            });
+            exaGetContents.mockResolvedValueOnce({
+                results: [
+                    {
+                        id: "exa-long",
+                        url: scenario.firstAccepted.url,
+                        text: "a".repeat(1_000_000),
+                    },
+                ],
+            });
+            const args = {
+                runId: scenario.runId,
+                corpusRevisionId: scenario.corpusRevisionId,
+                sourceId: scenario.firstAccepted.sourceId,
+                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
+                executionGeneration: 2,
+            };
+            const result = await t.action(retrieveAndNormalizeExaSource, args);
+            expect(result).toMatchObject({
+                status: "partial",
+                failureReason: "Only part of this document was available.",
+            });
+            expect(
+                await t.action(retrieveAndNormalizeExaSource, args),
+            ).toMatchObject({ ...result, reused: true });
+            expect(exaGetContents).toHaveBeenCalledTimes(1);
+        });
+
         test("Exa paid work disabled: records failed attempt, marks status failed with paid_work_disabled, creates no SourceVersion", async () => {
             process.env.EXA_API_KEY = "test-key";
             const t = convexTest(schema, modules);
@@ -827,400 +828,6 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
         });
     });
 
-    describe("Safe Public PDF Provenance Tracer", () => {
-        test("registered OCR limitations survive PDF commit and replay", async () => {
-            vi.useFakeTimers();
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-            const bytes = "%PDF-1.4 partially scanned fixture";
-            registerPdfFixture({
-                bytes,
-                pages: [
-                    {
-                        pageNumber: 1,
-                        text: "The documented platform provides a public integration API for claims workflows.",
-                    },
-                    { pageNumber: 2, text: "" },
-                ],
-                ocrUnavailablePages: 1,
-            });
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://example.com/partly-scanned.pdf",
-                        title: "Partly scanned",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-            const { executionGeneration } = await scenario.asOwner.mutation(
-                startPhase5,
-                { runId: scenario.runId, requestKey: "ocr-limitation" },
-            );
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(bytes, {
-                    headers: { "content-type": "application/pdf" },
-                }),
-            );
-            const args = {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration,
-            };
-            const result = await t.action(
-                retrieveAndNormalizePublicPdfSource,
-                args,
-            );
-            expect(result.status).toBe("partial");
-            expect(result.failureReason).toBe(
-                "pdf_acquisition_partial: 1 of 2 pages had no extractable text",
-            );
-            const sourceVersionId = result.sourceVersionId;
-            if (!sourceVersionId)
-                throw new Error("Expected committed partial version");
-            const version = await t.run((ctx) => ctx.db.get(sourceVersionId));
-            expect(version?.pageCount).toBe(2);
-            const passages = await t.query(listSourcePassages, {
-                sourceVersionId,
-            });
-            expect(passages).toHaveLength(1);
-            expect(passages[0]?.locator).toMatchObject({
-                kind: "pdf",
-                pageNumber: 1,
-            });
-            expect(
-                await t.action(retrieveAndNormalizePublicPdfSource, args),
-            ).toMatchObject({ ...result, reused: true });
-            expect(mockPinnedRequest).toHaveBeenCalledTimes(1);
-        });
-
-        test("authorized fixture PDF happy path: normalizes fixture PDF pages, stores blob, commits SourceVersion with pageCount, commits SourcePassages with PdfLocator, and exact replay succeeds", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const fixtureBytes = new TextEncoder().encode(
-                "%PDF-1.4 mock pdf fixture data for CCC whitepaper",
-            );
-            const fixturePages = [
-                {
-                    pageNumber: 1,
-                    text: "# Executive Summary\n\nCCC Intelligent Solutions cloud platform architectures provide fault-isolated claims routing.",
-                    headingPath: ["Executive Summary"],
-                },
-                {
-                    pageNumber: 2,
-                    text: "# Architectural Resilience\n\nWorkflows decouple carrier estimate ingestion from repair shop telemetry.",
-                    headingPath: ["Architectural Resilience"],
-                },
-            ];
-
-            registerPdfFixture("ccc-whitepaper-fixture", {
-                bytes: fixtureBytes,
-                pages: fixturePages,
-            });
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://analyst-whitepapers.example.com/ccc-whitepaper.pdf",
-                        title: "CCC Architecture Whitepaper",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-start-pdf-1",
-            });
-
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(fixtureBytes, {
-                    status: 200,
-                    headers: {
-                        "content-type": "application/pdf",
-                        "content-length": String(fixtureBytes.byteLength),
-                    },
-                }),
-            );
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("succeeded");
-            expect(result.sourceVersionId).toBeDefined();
-            const sourceVersionId = result.sourceVersionId;
-            if (!sourceVersionId) {
-                throw new Error("Expected sourceVersionId to be defined");
-            }
-
-            const version = await t.run(async (ctx) =>
-                ctx.db.get(sourceVersionId),
-            );
-            if (!version) {
-                throw new Error("Expected committed SourceVersion");
-            }
-            expect(version).toMatchObject({
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                pageCount: 2,
-                mediaType: "text/plain",
-                normalizerVersion: "pdf-fixture-v1",
-                retrievalVersion: "pdf-direct-v1",
-                canonicalUrl:
-                    "https://analyst-whitepapers.example.com/ccc-whitepaper.pdf",
-                executionGeneration: 2,
-            });
-
-            const storedBlob = await t.run(async (ctx) => {
-                const blob = await ctx.storage.get(version.storageId);
-                return blob ? await blob.text() : null;
-            });
-            expect(storedBlob).toContain("\f\n");
-            if (!storedBlob) {
-                throw new Error("Expected stored blob text");
-            }
-
-            const passages = await t.query(listSourcePassages, {
-                sourceVersionId,
-            });
-            expect(passages.length).toBe(2);
-            const reproduce = preparePassageReproduction(storedBlob);
-            for (const passage of passages) {
-                expect(passage.locator.kind).toBe("pdf");
-                expect(passage.locator.sourceVersionHash).toBe(
-                    version.contentHash,
-                );
-                expect([1, 2]).toContain(passage.locator.pageNumber);
-                const replayed = reproduce(passage.locator);
-                expect(replayed).toBe(passage.exactQuotation);
-            }
-        });
-
-        test("non-fixture PDF: returns normalizer_unavailable, creates no SourceVersion, performs no Unstructured call", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const unknownPdfBytes = new TextEncoder().encode(
-                "%PDF-1.4 unknown arbitrary pdf bytes",
-            );
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://unknown.example.com/arbitrary.pdf",
-                        title: "Arbitrary PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-start-pdf-unknown",
-            });
-
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(unknownPdfBytes, {
-                    status: 200,
-                    headers: {
-                        "content-type": "application/pdf",
-                        "content-length": String(unknownPdfBytes.byteLength),
-                    },
-                }),
-            );
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(result.failureReason).toMatch(
-                /normalizer is unavailable|normalizer_unavailable/i,
-            );
-
-            expect(
-                await readSingleSourceArtifacts(
-                    t,
-                    scenario.firstAccepted.sourceId,
-                ),
-            ).toEqual({ versions: [], passages: [], storage: [] });
-
-            const statusDoc = await t.run(async (ctx) =>
-                ctx.db
-                    .query("evidenceSourceStatuses")
-                    .withIndex(
-                        "by_run_and_execution_generation_and_source",
-                        (q) =>
-                            q
-                                .eq("runId", scenario.runId)
-                                .eq("executionGeneration", 2)
-                                .eq(
-                                    "sourceId",
-                                    scenario.firstAccepted.sourceId,
-                                ),
-                    )
-                    .unique(),
-            );
-            expect(statusDoc?.status).toBe("failed");
-        });
-
-        test.each([
-            0, 1,
-        ])("PDF byte boundary: %i bytes beyond the authorized limit", async (excessBytes) => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-            const bytes = new Uint8Array(
-                MAX_APPROVED_SOURCE_BYTES + excessBytes,
-            );
-            registerPdfFixture("pdf-byte-boundary", {
-                bytes,
-                pages: [
-                    {
-                        pageNumber: 1,
-                        text: "The platform coordinates documented claims workflows.",
-                    },
-                ],
-            });
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://size.example.com/report.pdf",
-                        title: "Byte boundary fixture PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "pdf-byte-boundary",
-            });
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(bytes, {
-                    headers: { "content-type": "application/pdf" },
-                }),
-            );
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-            if (excessBytes === 1) {
-                expect(result.status).toBe("failed");
-                expect(result.failureReason).toBe(
-                    `PDF byte size ${MAX_APPROVED_SOURCE_BYTES + 1} exceeds limit of ${MAX_APPROVED_SOURCE_BYTES} bytes`,
-                );
-                expect(
-                    await readSingleSourceArtifacts(
-                        t,
-                        scenario.firstAccepted.sourceId,
-                    ),
-                ).toEqual({ versions: [], passages: [], storage: [] });
-            } else {
-                expect(result.failureReason).toBeUndefined();
-                expect(result).toMatchObject({ status: "succeeded" });
-                expect(result.sourceVersionId).toBeDefined();
-                const artifacts = await readSingleSourceArtifacts(
-                    t,
-                    scenario.firstAccepted.sourceId,
-                );
-                expect(artifacts.versions).toEqual([
-                    expect.objectContaining({
-                        _id: result.sourceVersionId,
-                        sourceId: scenario.firstAccepted.sourceId,
-                    }),
-                ]);
-                expect(artifacts.passages).toEqual([
-                    expect.objectContaining({
-                        sourceVersionId: result.sourceVersionId,
-                        exactQuotation:
-                            "The platform coordinates documented claims workflows.",
-                    }),
-                ]);
-                expect(artifacts.storage).toHaveLength(1);
-            }
-        });
-
-        test("PDF page limit: fails when fixture exceeds 400 pages", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const pages = Array.from({ length: 401 }, (_, i) => ({
-                pageNumber: i + 1,
-                text: `Page ${i + 1} content`,
-            }));
-            const fixtureBytes = new TextEncoder().encode(
-                "%PDF-1.4 401 pages fixture",
-            );
-            registerPdfFixture("oversized-pages-fixture", {
-                bytes: fixtureBytes,
-                pages,
-            });
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://pages.example.com/oversized.pdf",
-                        title: "Oversized Pages PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-start-pdf-pages",
-            });
-
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(fixtureBytes, {
-                    status: 200,
-                    headers: {
-                        "content-type": "application/pdf",
-                        "content-length": String(fixtureBytes.byteLength),
-                    },
-                }),
-            );
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(result.failureReason).toMatch(
-                /exceeds maximum limit of 400 pages/i,
-            );
-        });
-    });
-
     describe("Mixed Sources Workflow & Execution Fences", () => {
         test("mixed sources workflow execution: one source fails while another succeeds, both end terminal, workflow finishes cleanly", async () => {
             vi.useFakeTimers();
@@ -1228,19 +835,6 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
             const t = convexTest(schema, modules);
             rateLimiterTest.register(t);
             workflowTest.register(t);
-
-            const fixtureBytes = new TextEncoder().encode(
-                "%PDF-1.4 valid ccc report",
-            );
-            registerPdfFixture("valid-report", {
-                bytes: fixtureBytes,
-                pages: [
-                    {
-                        pageNumber: 1,
-                        text: "# Report\n\nValid report content.",
-                    },
-                ],
-            });
 
             const scenario = await createApprovedCorpusScenario(t, {
                 sources: [
@@ -1251,8 +845,8 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
                         decisions: ["accepted"],
                     },
                     {
-                        url: "https://unknown.example.com/failing-unknown.pdf",
-                        title: "Failing Non-Fixture PDF Source",
+                        url: "https://unknown.example.com/archive.bin",
+                        title: "Failing Unsupported Source",
                         origin: "analyst_url",
                         decisions: ["accepted"],
                     },
@@ -1296,21 +890,20 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
             expect(succeeded.status).toBe("succeeded");
 
             mockPinnedRequest.mockResolvedValueOnce(
-                new Response(new TextEncoder().encode("%PDF-1.4 unknown"), {
-                    status: 200,
-                    headers: {
-                        "content-type": "application/pdf",
-                        "content-length": "16",
-                    },
+                new Response(null, {
+                    headers: { "content-type": "application/octet-stream" },
                 }),
             );
-            const failed = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: failedSource.sourceId,
-                acceptedDecisionId: failedSource.lastDecisionId,
-                executionGeneration: 2,
-            });
+            const failed = await t.action(
+                internal.evidenceActions.retrieveAndNormalizeManualSource,
+                {
+                    runId: scenario.runId,
+                    corpusRevisionId: scenario.corpusRevisionId,
+                    sourceId: failedSource.sourceId,
+                    acceptedDecisionId: failedSource.lastDecisionId,
+                    executionGeneration: 2,
+                },
+            );
             expect(failed.status).toBe("failed");
 
             const statuses = await t.run(async (ctx) =>
@@ -1486,497 +1079,6 @@ describe("Phase 5 Exa and Safe Public PDF Provenance Tracers", () => {
 
             expect(result.status).toBe("failed");
             expect(exaGetContents).toHaveBeenCalledTimes(0);
-        });
-
-        test("H3: PDF rejects initial private IP without making HTTP request", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const dnsPromises = await import("node:dns/promises");
-            (dnsPromises.lookup as any).mockResolvedValueOnce([
-                { address: "127.0.0.1", family: 4 },
-            ]);
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://private.example.com/doc.pdf",
-                        title: "Private PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-pdf-private-dns",
-            });
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(result.failureReason).toMatch(
-                /public network|non_public_destination/i,
-            );
-            expect(mockPinnedRequest).toHaveBeenCalledTimes(0);
-        });
-
-        test("H3: PDF rejects redirect to private IP without making HTTP request to redirect target", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const dnsPromises = await import("node:dns/promises");
-            // First hop resolves to public IP
-            (dnsPromises.lookup as any).mockResolvedValueOnce([
-                { address: "93.184.216.34", family: 4 },
-            ]);
-            // Redirect hop resolves to private IP
-            (dnsPromises.lookup as any).mockResolvedValueOnce([
-                { address: "192.168.1.1", family: 4 },
-            ]);
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://initial.example.com/redirect.pdf",
-                        title: "Redirect PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-pdf-redirect-private",
-            });
-
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(null, {
-                    status: 302,
-                    headers: {
-                        location: "https://rebinding.example.com/target.pdf",
-                    },
-                }),
-            );
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(result.failureReason).toMatch(
-                /public network|non_public_destination/i,
-            );
-            // HTTP was only called for hop 1, NOT for redirect target
-            expect(mockPinnedRequest).toHaveBeenCalledTimes(1);
-        });
-
-        test("H5: PDF fixture lookup by SHA-256 only; marker strings and 1-byte mutations return normalizer_unavailable", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const exactBytes = new TextEncoder().encode(
-                "%PDF-1.4 EXACT FIXTURE CONTENT FOR SHA CHECK",
-            );
-            registerPdfFixture("exact-fixture-key", {
-                bytes: exactBytes,
-                pages: [{ pageNumber: 1, text: "# Page\n\nExact content." }],
-            });
-
-            const mutatedBytes = new Uint8Array(exactBytes);
-            const lastByte = mutatedBytes[mutatedBytes.length - 1] ?? 0;
-            mutatedBytes[mutatedBytes.length - 1] = lastByte ^ 0xff;
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://mutated.example.com/mutated.pdf",
-                        title: "Mutated PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-pdf-mutated",
-            });
-
-            mockPinnedRequest.mockResolvedValueOnce(
-                new Response(mutatedBytes, {
-                    status: 200,
-                    headers: {
-                        "content-type": "application/pdf",
-                        "content-length": String(mutatedBytes.byteLength),
-                    },
-                }),
-            );
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(result.failureReason).toMatch(
-                /normalizer is unavailable|normalizer_unavailable/i,
-            );
-        });
-
-        test("Task5: beforeResolve fence blocks DNS resolution and HTTP calls if cancelled immediately before DNS", async () => {
-            const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-            const request = vi.fn(async () => new Response("dummy"));
-            const beforeResolve = vi.fn(async () => {
-                throw new Error(
-                    "Research execution fence violation: run is cancelled",
-                );
-            });
-
-            const result = await retrieveAndNormalizePublicPdf(
-                {
-                    beforeResolve,
-                    resolveAddresses,
-                    request: request as any,
-                },
-                {
-                    runId: "run1" as any,
-                    corpusRevisionId: "rev1" as any,
-                    sourceId: "src1" as any,
-                    acceptedDecisionId: "dec1" as any,
-                    executionGeneration: 1,
-                    canonicalUrl: "https://example.com/cancelled.pdf",
-                    origin: "analyst_url",
-                },
-            );
-
-            expect(result.status).toBe("failed");
-            expect(beforeResolve).toHaveBeenCalledTimes(1);
-            expect(resolveAddresses).toHaveBeenCalledTimes(0);
-            expect(request).toHaveBeenCalledTimes(0);
-        });
-
-        test("Task5: beforeResolve fence blocks redirect hop DNS and HTTP if revoked between hops", async () => {
-            let hopCount = 0;
-            const beforeResolve = vi.fn(async () => {
-                hopCount += 1;
-                if (hopCount > 1) {
-                    throw new Error(
-                        "Research execution fence violation: decision revoked before redirect DNS",
-                    );
-                }
-            });
-            const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-            const request = vi.fn(
-                async () =>
-                    new Response(null, {
-                        status: 302,
-                        headers: {
-                            location:
-                                "https://redirect-target.example.com/target.pdf",
-                        },
-                    }),
-            );
-
-            const result = await retrieveAndNormalizePublicPdf(
-                {
-                    beforeResolve,
-                    resolveAddresses,
-                    request: request as any,
-                },
-                {
-                    runId: "run1" as any,
-                    corpusRevisionId: "rev1" as any,
-                    sourceId: "src1" as any,
-                    acceptedDecisionId: "dec1" as any,
-                    executionGeneration: 1,
-                    canonicalUrl: "https://example.com/initial.pdf",
-                    origin: "analyst_url",
-                },
-            );
-
-            expect(result.status).toBe("failed");
-            expect(beforeResolve).toHaveBeenCalledTimes(2);
-            // DNS and HTTP only called on hop 1, NOT on hop 2
-            expect(resolveAddresses).toHaveBeenCalledTimes(1);
-            expect(request).toHaveBeenCalledTimes(1);
-        });
-
-        test("Task5: retrieveAndNormalizePublicPdfSource issues 0 DNS and 0 HTTP calls when run cancelled before DNS", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const dnsPromises = await import("node:dns/promises");
-            (dnsPromises.lookup as any).mockClear();
-            mockPinnedRequest.mockClear();
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://example.com/fence-test.pdf",
-                        title: "Fence PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-pdf-fence-cancel",
-            });
-
-            // Cancel the run
-            await t.run(async (ctx) => {
-                await ctx.db.patch(scenario.runId, { executionStatus: "idle" });
-            });
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(dnsPromises.lookup as any).toHaveBeenCalledTimes(0);
-            expect(mockPinnedRequest).toHaveBeenCalledTimes(0);
-        });
-
-        test("Task5: retrieveAndNormalizePublicPdfSource issues 0 DNS and 0 HTTP calls when source decision revoked before DNS", async () => {
-            const t = convexTest(schema, modules);
-            rateLimiterTest.register(t);
-            workflowTest.register(t);
-
-            const dnsPromises = await import("node:dns/promises");
-            (dnsPromises.lookup as any).mockClear();
-            mockPinnedRequest.mockClear();
-
-            const scenario = await createApprovedCorpusScenario(t, {
-                sources: [
-                    {
-                        url: "https://example.com/fence-test-revoke.pdf",
-                        title: "Fence Revoke PDF",
-                        origin: "analyst_url",
-                        decisions: ["accepted"],
-                    },
-                ],
-            });
-
-            await scenario.asOwner.mutation(startPhase5, {
-                runId: scenario.runId,
-                requestKey: "req-pdf-fence-revoke",
-            });
-
-            // Revoke source decision
-            await t.run(async (ctx) => {
-                const revId = await ctx.db.insert("sourceDecisions", {
-                    runId: scenario.runId,
-                    corpusRevisionId: scenario.corpusRevisionId,
-                    sourceId: scenario.firstAccepted.sourceId,
-                    decision: "rejected",
-                    decisionKey: `dec-${scenario.firstAccepted.sourceId}-rev`,
-                    occurredAt: 200,
-                });
-                const item = await ctx.db
-                    .query("sourceReviewItems")
-                    .withIndex("by_revision_and_source", (q) =>
-                        q
-                            .eq("corpusRevisionId", scenario.corpusRevisionId)
-                            .eq("sourceId", scenario.firstAccepted.sourceId),
-                    )
-                    .unique();
-                if (item) {
-                    await ctx.db.patch(item._id, {
-                        decision: "rejected",
-                        latestDecisionId: revId,
-                    });
-                }
-            });
-
-            const result = await t.action(retrieveAndNormalizePublicPdfSource, {
-                runId: scenario.runId,
-                corpusRevisionId: scenario.corpusRevisionId,
-                sourceId: scenario.firstAccepted.sourceId,
-                acceptedDecisionId: scenario.firstAccepted.lastDecisionId,
-                executionGeneration: 2,
-            });
-
-            expect(result.status).toBe("failed");
-            expect(dnsPromises.lookup as any).toHaveBeenCalledTimes(0);
-            expect(mockPinnedRequest).toHaveBeenCalledTimes(0);
-        });
-
-        test("Task5: PDF retry taxonomy: retries only transient status codes", async () => {
-            for (const [statusCode, expectedCalls] of [
-                [503, 2],
-                [501, 1],
-                [505, 1],
-            ] as const) {
-                let attempts = 0;
-                const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-                const request = vi.fn(async () => {
-                    attempts += 1;
-                    if (attempts === 1) {
-                        return new Response("Server error", {
-                            status: statusCode,
-                            headers: { "content-type": "text/plain" },
-                        });
-                    }
-                    const fixtureBytes = new TextEncoder().encode(
-                        "%PDF-1.4 retry recovered bytes",
-                    );
-                    return new Response(fixtureBytes, {
-                        status: 200,
-                        headers: {
-                            "content-type": "application/pdf",
-                            "content-length": String(fixtureBytes.byteLength),
-                        },
-                    });
-                });
-
-                registerPdfFixture("retry-recovered-key", {
-                    bytes: "%PDF-1.4 retry recovered bytes",
-                    pages: [{ pageNumber: 1, text: "Recovered page text" }],
-                });
-
-                const result = await retrieveAndNormalizePublicPdf(
-                    {
-                        resolveAddresses,
-                        request: request as any,
-                    },
-                    {
-                        runId: "run1" as any,
-                        corpusRevisionId: "rev1" as any,
-                        sourceId: "src1" as any,
-                        acceptedDecisionId: "dec1" as any,
-                        executionGeneration: 1,
-                        canonicalUrl: `https://example.com/retry-${statusCode}.pdf`,
-                        origin: "analyst_url",
-                    },
-                );
-
-                expect(result.status).toBe(
-                    expectedCalls === 2 ? "succeeded" : "failed",
-                );
-                expect(request).toHaveBeenCalledTimes(expectedCalls);
-            }
-        });
-
-        test("Task5: PDF retry taxonomy: does NOT retry on arbitrary error message containing 500 without typed status", async () => {
-            const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-            const request = vi.fn(async () => {
-                throw new Error(
-                    "HTTP 500 Internal Server Error in downstream proxy",
-                );
-            });
-
-            const result = await retrieveAndNormalizePublicPdf(
-                {
-                    resolveAddresses,
-                    request: request as any,
-                },
-                {
-                    runId: "run1" as any,
-                    corpusRevisionId: "rev1" as any,
-                    sourceId: "src1" as any,
-                    acceptedDecisionId: "dec1" as any,
-                    executionGeneration: 1,
-                    canonicalUrl: "https://example.com/untyped-500.pdf",
-                    origin: "analyst_url",
-                },
-            );
-
-            expect(result.status).toBe("failed");
-            // Must NOT retry arbitrary untyped error message
-            expect(request).toHaveBeenCalledTimes(1);
-        });
-
-        test("Task5 defect 3: PDF retry taxonomy: ordinary TypeError not retried", async () => {
-            const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-            const request = vi.fn(async () => {
-                throw new TypeError("Cannot read properties of undefined");
-            });
-
-            const result = await retrieveAndNormalizePublicPdf(
-                {
-                    resolveAddresses,
-                    request: request as any,
-                },
-                {
-                    runId: "run1" as any,
-                    corpusRevisionId: "rev1" as any,
-                    sourceId: "src1" as any,
-                    acceptedDecisionId: "dec1" as any,
-                    executionGeneration: 1,
-                    canonicalUrl: "https://example.com/type-error.pdf",
-                    origin: "analyst_url",
-                },
-            );
-
-            expect(result.status).toBe("failed");
-            expect(request).toHaveBeenCalledTimes(1);
-        });
-
-        test("Task5 defect 3: PDF retry taxonomy: TypeError with ETIMEDOUT code is retried", async () => {
-            let calls = 0;
-            const resolveAddresses = vi.fn(async () => ["93.184.216.34"]);
-            const request = vi.fn(async () => {
-                calls += 1;
-                if (calls === 1) {
-                    const err = new TypeError("fetch failed");
-                    (err as any).code = "ETIMEDOUT";
-                    throw err;
-                }
-                return new Response("%PDF-1.4 pdf-timeout-recovered", {
-                    status: 200,
-                    headers: { "content-type": "application/pdf" },
-                });
-            });
-
-            registerPdfFixture("pdf-timeout-recovered-key", {
-                bytes: "%PDF-1.4 pdf-timeout-recovered",
-                pages: [{ pageNumber: 1, text: "Recovered page text" }],
-            });
-
-            const result = await retrieveAndNormalizePublicPdf(
-                {
-                    resolveAddresses,
-                    request: request as any,
-                },
-                {
-                    runId: "run1" as any,
-                    corpusRevisionId: "rev1" as any,
-                    sourceId: "src1" as any,
-                    acceptedDecisionId: "dec1" as any,
-                    executionGeneration: 1,
-                    canonicalUrl: "https://example.com/etimedout.pdf",
-                    origin: "analyst_url",
-                },
-            );
-
-            expect(result.status).toBe("succeeded");
-            expect(request).toHaveBeenCalledTimes(2);
         });
     });
 });
