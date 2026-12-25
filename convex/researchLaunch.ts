@@ -12,7 +12,7 @@ import {
     SOURCE_CANDIDATE_LIMIT,
 } from "./resourcePolicy";
 import { readWorkspace } from "./runWorkspace";
-import { insertPendingManualSource } from "./sources";
+import { insertPendingManualSource } from "./domain/pendingManualSource";
 
 export const createFramingDossier = internalMutation({
     args: {

@@ -3,7 +3,7 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     readingEntry,
     storedReadingTarget,
-} from "@convex/domain/documentaryAccess";
+} from "@convex/domain/documentReadingPlan";
 import {
     dateEvidenceValidator,
     unionDateEvidence,

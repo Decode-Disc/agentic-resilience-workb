@@ -7,7 +7,10 @@ import {
     requestPublicationDate,
     sourcesReadingAuthority,
 } from "@convex/documentReading";
-import { storedReadingTarget } from "@convex/domain/documentaryAccess";
+import {
+    framingReadingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentReadingPlan";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
@@ -16,7 +19,6 @@ import {
     textDateEvidence,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
-import { framingReadingEntry } from "@convex/domain/documentReadingPlan";
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {

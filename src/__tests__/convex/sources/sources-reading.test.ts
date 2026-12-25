@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { insertPendingManualSource } from "@convex/domain/pendingManualSource";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
     completeSources,
@@ -6,7 +7,6 @@ import {
 } from "@convex/domain/sources";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { approvedPassagesForMission } from "@convex/sourceRetrieval";
-import { insertPendingManualSource } from "@convex/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";

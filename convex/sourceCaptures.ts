@@ -1,13 +1,15 @@
 import {
     requireFramingAcquisitionRequest,
     requireSourcesAcquisitionRequest,
-    storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
+import {
+    retainedSecReadingUrl,
+    storedReadingTarget,
+} from "@convex/domain/documentReadingPlan";
 import {
     dateEvidenceValidator,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
-import { retainedSecReadingUrl } from "@convex/domain/documentReadingPlan";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
