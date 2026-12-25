@@ -177,25 +177,17 @@ export const readerPages: ReaderPage[] = [
         passages: [
             {
                 id: "p3",
-                kind: "fact",
-                meta: `¶3 · ${controlLabels.supported}`,
-                highlight: "selected",
+                highlight: "cited",
                 text: "Insurers can configure workflows that route estimates and photos between their own teams and repair facilities.",
             },
             {
                 id: "p4",
-                kind: "counter",
-                label: controlLabels.conflict,
-                meta: "¶4 · vs Q2 call",
-                highlight: "conflict",
+                highlight: "contradicted",
                 text: "Assignment decisions follow rules each insurer sets within the platform.",
             },
             {
                 id: "p5",
-                kind: "hypothesis",
-                label: "Projection",
-                meta: "¶5 · outlook",
-                highlight: "projection",
+                highlight: "cited",
                 text: "The company expects participation in its network to continue to grow.",
             },
             {
@@ -234,8 +226,8 @@ export const readerContributions: ReaderContribution[] = [
     },
     {
         id: "a31",
-        // A documentary conflict is presented as counter-evidence, as the live mapping does.
-        kind: "counter",
+        kind: "fact",
+        contradicted: true,
         label: "Fact",
         meta: "p. 8 ¶4",
         questions: ["Q1"],

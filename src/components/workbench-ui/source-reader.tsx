@@ -10,6 +10,7 @@ import {
     useState,
 } from "react";
 import Icon from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
     Collapsible,
@@ -25,6 +26,7 @@ import {
 import { ResponsivePopover } from "@/components/ui/responsive-popover";
 import { cn } from "@/lib/utils";
 import {
+    ClaimGlyph,
     type ClaimTone,
     claimLabels,
     controlLabels,
@@ -38,10 +40,8 @@ import styles from "./source-reader.module.css";
 export interface ReaderPassage {
     id: string;
     text: ReactNode;
-    kind?: ClaimTone;
-    label?: string;
-    meta?: string;
-    highlight?: "selected" | "conflict" | "projection";
+    /** Whether the passage is cited, and whether a contribution citing it is contradicted; never the kind of claim. */
+    highlight?: "cited" | "contradicted";
     quiet?: boolean;
 }
 export interface ReaderPage {
@@ -75,7 +75,10 @@ export interface ReaderPriorDecision {
 }
 export interface ReaderContribution {
     id: string;
+    /** What the document states, whatever its control concluded. */
     kind: ClaimTone;
+    /** Another passage disagrees with this contribution. */
+    contradicted?: boolean;
     label?: string;
     meta: string;
     status: ReactNode;
@@ -153,9 +156,8 @@ export interface SourceReaderProps {
 }
 
 const highlights = {
-    selected: styles.selectedHighlight,
-    conflict: styles.conflictHighlight,
-    projection: styles.projectionHighlight,
+    cited: styles.citedHighlight,
+    contradicted: styles.contradictedHighlight,
 };
 const allQuestions = "all";
 
@@ -988,7 +990,7 @@ function ActiveFilterLine({ label, text }: { label: string; text: string }) {
 
 function isConflict(citation: Citation) {
     return citation.contributions.some(
-        (contribution) => contribution.kind === "counter",
+        (contribution) => contribution.contradicted,
     );
 }
 
@@ -1003,6 +1005,12 @@ function NoteLineSummary({ citation }: { citation: Citation }) {
                 <span className="wb-meta">
                     +{citation.contributions.length - 1}
                 </span>
+            )}
+            {isConflict(citation) && (
+                <Badge tone="counter">
+                    <ClaimGlyph kind="counter" />
+                    {controlLabels.conflict}
+                </Badge>
             )}
         </span>
     );
@@ -1029,9 +1037,15 @@ function foldPassages(
 
 function markerSummary(citation: Citation) {
     const [first] = citation.contributions;
-    if (citation.contributions.length > 1)
-        return `${citation.contributions.length} notes`;
-    return first ? (first.label ?? claimLabels[first.kind]) : "";
+    const summary =
+        citation.contributions.length > 1
+            ? `${citation.contributions.length} notes`
+            : first
+              ? (first.label ?? claimLabels[first.kind])
+              : "";
+    return isConflict(citation)
+        ? `${summary} · ${controlLabels.conflict}`
+        : summary;
 }
 
 /** The earlier decision stays folded until the analyst asks for it; remounting resets only this disclosure. */

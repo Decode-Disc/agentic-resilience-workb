@@ -10,15 +10,15 @@ const pages: ComponentProps<typeof SourceReader>["pages"] = [
         section: "Business",
         passages: [
             { id: "plain", text: "An uncited opening passage." },
-            { id: "a", kind: "fact", text: "Insurers configure workflows." },
-            { id: "b", kind: "counter", text: "Rules are set by insurers." },
+            { id: "a", text: "Insurers configure workflows." },
+            { id: "b", text: "Rules are set by insurers." },
         ],
     },
     {
         id: "s2",
         label: "Excerpt 2",
         section: "Outlook",
-        passages: [{ id: "c", kind: "hypothesis", text: "Growth continues." }],
+        passages: [{ id: "c", text: "Growth continues." }],
     },
 ];
 const contributions: ComponentProps<typeof SourceReader>["contributions"] = [
@@ -34,7 +34,8 @@ const contributions: ComponentProps<typeof SourceReader>["contributions"] = [
     },
     {
         id: "c2",
-        kind: "counter",
+        kind: "fact",
+        contradicted: true,
         meta: "FY2025",
         status: null,
         text: "The call describes recommended routing.",
@@ -98,7 +99,7 @@ test("cited passages are numbered in reading order across excerpts and one marke
             .map((marker) => marker.getAttribute("aria-label")),
     ).toEqual([
         "Citation 1: Fact",
-        "Citation 2: 2 notes",
+        "Citation 2: 2 notes · Contradicted",
         "Citation 3: Hypothesis",
     ]);
     expect(position().textContent).toBe("Citation 1 of 3");
@@ -154,6 +155,28 @@ test("below the margin width an explicit note line opens a citation's note", () 
     expect(line.textContent).toContain("Hide note");
     fireEvent.click(line);
     expect(screen.queryByText("Network participation should grow.")).toBeNull();
+});
+
+test("a folded note line names a contradiction even when another contribution comes first", () => {
+    renderReader({
+        contributions: contributions.map((item) =>
+            item.id === "c2"
+                ? { ...item, contradicted: undefined }
+                : item.id === "c3"
+                  ? { ...item, contradicted: true }
+                  : item,
+        ),
+    });
+    const line = screen.getByRole("button", {
+        name: "Show note for citation 2: 2 notes · Contradicted",
+    });
+    expect(within(line).getByText("Contradicted")).toBeTruthy();
+    // The kind keeps its own badge; the contradiction never replaces it.
+    expect(within(line).getByText("Fact")).toBeTruthy();
+    const uncontested = screen.getByRole("button", {
+        name: "Show note for citation 1: Fact",
+    });
+    expect(within(uncontested).queryByText("Contradicted")).toBeNull();
 });
 
 test("in the margin layout a marker toggles its own note", () => {

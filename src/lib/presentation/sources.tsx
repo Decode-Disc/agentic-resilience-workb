@@ -9,8 +9,8 @@ import type { DocumentaryNeed } from "@/components/workbench-ui/documentary-need
 import {
     ClaimGlyph,
     type ClaimTone,
-    controlLabels,
     readingLabels as captureReadingLabels,
+    controlLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
 import type { SourceKindSummary } from "@/components/workbench-ui/source-kind-cards";
@@ -22,6 +22,7 @@ import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
+    ReaderPassage,
     ReaderPriorDecision,
 } from "@/components/workbench-ui/source-reader";
 import type { SourceReaderListItem } from "@/components/workbench-ui/source-reader-list";
@@ -1177,6 +1178,12 @@ function documentaryCommentary(
     return internalDetails ? undefined : normalized;
 }
 
+function isContradicted({
+    conclusion,
+}: Pick<Reading["contributions"][number], "conclusion">) {
+    return conclusion === "documentary_conflict";
+}
+
 /** Reader document: cited excerpts with their neighbours, never invented pages, and contributions in documentary terms. */
 export function sourcesReaderDocument(
     reading: Reading,
@@ -1184,33 +1191,24 @@ export function sourcesReaderDocument(
 ) {
     const labels = questionLabels(overview);
     const needs = new Map(overview?.needs.map((need) => [need.id, need]));
-    const citing = new Map<number, Reading["contributions"][number]>();
+    const highlights = new Map<number, ReaderPassage["highlight"]>();
+    // One contradiction marks the passage, whatever its other contributions conclude.
     for (const contribution of reading.contributions)
         for (const order of contribution.passageOrders)
-            if (!citing.has(order)) citing.set(order, contribution);
+            if (isContradicted(contribution))
+                highlights.set(order, "contradicted");
+            else if (!highlights.has(order)) highlights.set(order, "cited");
     const pages: ReaderPage[] = reading.sections.map((section, index) => ({
         id: section.id,
         label: `Excerpt ${index + 1}`,
         section: section.heading ?? "Document",
         passages: section.passages.map((passage) => {
-            const contribution = citing.get(passage.order);
-            const kind = contribution
-                ? contribution.conclusion === "documentary_conflict"
-                    ? ("counter" as const)
-                    : documentaryKinds[contribution.kind].tone
-                : undefined;
+            const highlight = highlights.get(passage.order);
             return {
                 id: `p${passage.order}`,
                 text: passage.quotation,
-                ...(contribution && kind
-                    ? {
-                          kind,
-                          label: documentaryKinds[contribution.kind].label,
-                          highlight:
-                              kind === "counter"
-                                  ? ("conflict" as const)
-                                  : ("selected" as const),
-                      }
+                ...(highlight
+                    ? { highlight }
                     : reading.excerpts === "cited"
                       ? { quiet: true }
                       : {}),
@@ -1296,7 +1294,7 @@ export function sourcesReaderDocument(
         const citedEvidence = prior.evidence.find(
             (item) =>
                 item.captureId === reading.capture?.captureId &&
-                citing.has(item.passageOrder) &&
+                highlights.has(item.passageOrder) &&
                 pageOf.has(`p${item.passageOrder}`),
         );
         const passageId = citedEvidence
@@ -1409,10 +1407,8 @@ export function sourcesReaderDocument(
                     : undefined;
             return {
                 id: contribution.id,
-                kind:
-                    contribution.conclusion === "documentary_conflict"
-                        ? "counter"
-                        : documentaryKinds[contribution.kind].tone,
+                kind: documentaryKinds[contribution.kind].tone,
+                contradicted: isContradicted(contribution),
                 label: documentaryKinds[contribution.kind].label,
                 meta: [period, attribution].filter(Boolean).join(" · "),
                 status: (

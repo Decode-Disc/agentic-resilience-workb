@@ -306,12 +306,7 @@ const annualReport = source({
                               quiet: true,
                               text: "[Illustrative excerpt] The company describes a platform that connects insurers, repair facilities and other participants across the auto claims lifecycle.",
                           },
-                          ...page.passages.map((passage) => ({
-                              ...passage,
-                              label:
-                                  annualContributionLabels[passage.id] ??
-                                  passage.label,
-                          })),
+                          ...page.passages,
                       ],
                   }
                 : page,
@@ -363,10 +358,7 @@ const readerSources: readonly IllustrativeSource[] = [
                     passages: [
                         {
                             id: "routing",
-                            kind: "counter",
-                            label: documentaryKinds.asserted_fact.label,
-                            meta: "vs 10-K p. 8 ¶4",
-                            highlight: "conflict",
+                            highlight: "contradicted",
                             text: "[Illustrative excerpt] Our platform recommends where each claim should be repaired.",
                         },
                         {
@@ -381,7 +373,8 @@ const readerSources: readonly IllustrativeSource[] = [
             contributions: [
                 {
                     id: "routing",
-                    kind: "counter",
+                    kind: "fact",
+                    contradicted: true,
                     label: documentaryKinds.asserted_fact.label,
                     meta: "Prepared remarks",
                     questions: ["Q1"],
