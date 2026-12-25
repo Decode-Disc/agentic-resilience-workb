@@ -253,6 +253,7 @@ import type * as integrations_piModelRequest from "../integrations/piModelReques
 import type * as integrations_piNativeInput from "../integrations/piNativeInput.js";
 import type * as integrations_piReplyPublication from "../integrations/piReplyPublication.js";
 import type * as integrations_piRetainedOperations from "../integrations/piRetainedOperations.js";
+import type * as integrations_piRunFailure from "../integrations/piRunFailure.js";
 import type * as integrations_piSlice from "../integrations/piSlice.js";
 import type * as integrations_piStorage from "../integrations/piStorage.js";
 import type * as integrations_piToolArguments from "../integrations/piToolArguments.js";
@@ -585,6 +586,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/piNativeInput": typeof integrations_piNativeInput;
   "integrations/piReplyPublication": typeof integrations_piReplyPublication;
   "integrations/piRetainedOperations": typeof integrations_piRetainedOperations;
+  "integrations/piRunFailure": typeof integrations_piRunFailure;
   "integrations/piSlice": typeof integrations_piSlice;
   "integrations/piStorage": typeof integrations_piStorage;
   "integrations/piToolArguments": typeof integrations_piToolArguments;
