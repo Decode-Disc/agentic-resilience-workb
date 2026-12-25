@@ -1,4 +1,6 @@
+import { api } from "@convex/_generated/api";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { assert, expect, test, vi } from "vitest";
 import {
     ignoringFirstReply,
@@ -260,4 +262,68 @@ test("public discovery lets Workbench inspect dated search results and reformula
             ?.progressKeys,
     ).toHaveLength(3);
     expect(observed.run?.sourcePreparationId).toBeUndefined();
+}, 30000);
+
+test("a web search, an opened page and a method reading are each named as the step they were", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const packageId = getAgentDefinition("workbench_v1").skills?.packageId;
+    const url = "https://example.com/announcement";
+    let generation = 0;
+    vi.stubGlobal(
+        "fetch",
+        ignoringFirstReply(
+            vi.fn<typeof fetch>(async (input) => {
+                if (String(input).endsWith("/search"))
+                    return Response.json({
+                        results: [{ id: "lead", url, title: "Announcement" }],
+                        costDollars: { total: 0.007 },
+                    });
+                if (String(input).endsWith("/contents"))
+                    return Response.json({
+                        results: [],
+                        costDollars: { total: 0 },
+                    });
+                generation++;
+                if (generation === 1)
+                    return toolReply("search_public_context", {
+                        query: "announcement",
+                    });
+                if (generation === 2)
+                    return toolReply("acquire_document", { reference: url });
+                if (generation === 3)
+                    return toolReply("read", {
+                        path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
+                    });
+                return reply("The program still needs your review.");
+            }),
+        ),
+    );
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60000,
+        "Investigate the recent announcement.",
+        undefined,
+        currentVersions.workbench_v1,
+        "balanced",
+        false,
+        { publicContextBudget: { searches: 3, readings: 2 } },
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    const turn = await t.run((ctx) =>
+        ctx.db.query("agentConversationTurns").first(),
+    );
+    assert(turn);
+
+    const work = await client.query(api.workbench.turnWork, {
+        runId,
+        turnId: turn._id,
+    });
+
+    expect(work.operations.map(({ title }) => title)).toEqual([
+        "Search the web",
+        "Open a web page",
+        "Read the research method",
+    ]);
 }, 30000);

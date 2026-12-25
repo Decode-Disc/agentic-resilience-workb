@@ -437,8 +437,11 @@ const turnView = v.object({
     ),
     deferred: v.optional(v.boolean()),
 });
-const operationTitles: Partial<
-    Record<Doc<"agentOperationRequests">["input"]["kind"], string>
+/** Kinds only local validation definitions declare; they get no analyst wording of their own. */
+const FIXTURE_STEP_TITLE = "Run a test step";
+const operationTitles: Record<
+    Doc<"agentOperationRequests">["input"]["kind"],
+    string
 > = {
     adjust_framing: "Adjust the research program",
     consult_run_state: "Inspect dossier progress",
@@ -454,6 +457,13 @@ const operationTitles: Partial<
     discover_sources_for_need: "Find material for a research need",
     submit_documentary_qualification: "Prepare documentary contributions",
     request_documentary_check: "Check a documentary statement",
+    search_public_context: "Search the web",
+    acquire_document: "Open a web page",
+    read: "Read the research method",
+    invalid: "Attempt a step that could not be applied",
+    check_fixture_value: FIXTURE_STEP_TITLE,
+    request_fixture_validation: FIXTURE_STEP_TITLE,
+    wait_fixture_result: FIXTURE_STEP_TITLE,
 };
 const operationResults: Partial<
     Record<Doc<"agentOperationRequests">["input"]["kind"], string>
@@ -479,6 +489,11 @@ const operationResults: Partial<
     request_documentary_check:
         "A documentary check returned its findings and limits.",
     check_response_coherence: "Response consistency assessment returned.",
+    search_public_context:
+        "The web search returned its outcome; search results are not supporting evidence.",
+    acquire_document:
+        "The page request returned its outcome; an opened page is not yet supporting evidence.",
+    read: "The research method was read.",
 };
 
 /** Titles a one-line step summary can name before it stops being readable; the rest are counted. */
@@ -572,9 +587,7 @@ async function readMissionOperations(
                               : "Work in progress.";
                 return {
                     id: r._id,
-                    title:
-                        operationTitles[r.input.kind] ??
-                        "Inspect dossier material",
+                    title: operationTitles[r.input.kind],
                     status: r.status,
                     succeeded: success !== undefined,
                     summary,
