@@ -96,6 +96,10 @@ _Avoid_: Synthesis Agent
 The **Research partner**'s complete handling of one **Analyst** message, from its admission to the answer, possibly spanning several operations.
 _Avoid_: turn, session
 
+**Provisional answer**:
+The short, unverified answer given to the opening message of a **Dossier** while the **Research partner** starts its work and before it has read any **Document**. The **Reply** that follows says what the documents changed in it.
+_Avoid_: preliminary finding, draft reply
+
 **Steer**:
 Bringing an **Analyst** message into the **Reply** in progress instead of queuing it for the next one.
 _Avoid_: interrupt

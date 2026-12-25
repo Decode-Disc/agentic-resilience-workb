@@ -54,6 +54,7 @@ import type * as domain_executionValidationAgent from "../domain/executionValida
 import type * as domain_executionValidationContracts from "../domain/executionValidationContracts.js";
 import type * as domain_executionValidationOperations from "../domain/executionValidationOperations.js";
 import type * as domain_filingCopies from "../domain/filingCopies.js";
+import type * as domain_firstReply from "../domain/firstReply.js";
 import type * as domain_framingAdvisories from "../domain/framingAdvisories.js";
 import type * as domain_framingChronology from "../domain/framingChronology.js";
 import type * as domain_framingCondition from "../domain/framingCondition.js";
@@ -210,6 +211,9 @@ import type * as execution_simulation from "../execution/simulation.js";
 import type * as execution_tableValidators from "../execution/tableValidators.js";
 import type * as execution_toolParameterGuidance from "../execution/toolParameterGuidance.js";
 import type * as execution_turnNotes from "../execution/turnNotes.js";
+import type * as firstReply from "../firstReply.js";
+import type * as firstReplyActions from "../firstReplyActions.js";
+import type * as firstReplyAuthority from "../firstReplyAuthority.js";
 import type * as fixtureManifestStore from "../fixtureManifestStore.js";
 import type * as fixtures_browserModelMetadata from "../fixtures/browserModelMetadata.js";
 import type * as fixtures_cccShowcase from "../fixtures/cccShowcase.js";
@@ -255,6 +259,7 @@ import type * as integrations_piToolArguments from "../integrations/piToolArgume
 import type * as integrations_piTurnPreparation from "../integrations/piTurnPreparation.js";
 import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
 import type * as integrations_previewConfiguration from "../integrations/previewConfiguration.js";
+import type * as integrations_qualificationRelayFetch from "../integrations/qualificationRelayFetch.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
 import type * as integrations_responseContract from "../integrations/responseContract.js";
 import type * as integrations_sec from "../integrations/sec.js";
@@ -381,6 +386,7 @@ declare const fullApi: ApiFromModules<{
   "domain/executionValidationContracts": typeof domain_executionValidationContracts;
   "domain/executionValidationOperations": typeof domain_executionValidationOperations;
   "domain/filingCopies": typeof domain_filingCopies;
+  "domain/firstReply": typeof domain_firstReply;
   "domain/framingAdvisories": typeof domain_framingAdvisories;
   "domain/framingChronology": typeof domain_framingChronology;
   "domain/framingCondition": typeof domain_framingCondition;
@@ -537,6 +543,9 @@ declare const fullApi: ApiFromModules<{
   "execution/tableValidators": typeof execution_tableValidators;
   "execution/toolParameterGuidance": typeof execution_toolParameterGuidance;
   "execution/turnNotes": typeof execution_turnNotes;
+  firstReply: typeof firstReply;
+  firstReplyActions: typeof firstReplyActions;
+  firstReplyAuthority: typeof firstReplyAuthority;
   fixtureManifestStore: typeof fixtureManifestStore;
   "fixtures/browserModelMetadata": typeof fixtures_browserModelMetadata;
   "fixtures/cccShowcase": typeof fixtures_cccShowcase;
@@ -582,6 +591,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/piTurnPreparation": typeof integrations_piTurnPreparation;
   "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;
   "integrations/previewConfiguration": typeof integrations_previewConfiguration;
+  "integrations/qualificationRelayFetch": typeof integrations_qualificationRelayFetch;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
   "integrations/responseContract": typeof integrations_responseContract;
   "integrations/sec": typeof integrations_sec;
