@@ -345,3 +345,141 @@ test.each([
         before,
     );
 });
+
+const REVIEW_SCOPE = "Investigate insurer estimate review";
+const commonQuestion = {
+    id: "common",
+    shortLabel: "Control",
+    text: "Who controls estimate approval?",
+    rationale: "Locate the decision authority.",
+};
+const eventQuestion = (id: string, candidateIds?: string[]) => ({
+    id,
+    shortLabel: id,
+    text: `What does ${id} let repair shops change?`,
+    rationale: "Distinguish access from decision authority.",
+    ...(candidateIds ? { candidateIds } : {}),
+});
+
+/** An open event with cited readings, and the Research partner saves that name them. */
+async function setupCompetingEvents() {
+    const f = await seedFramingDateCapture();
+    expect(await f.settle(shownPublicationDate())).toMatchObject({
+        kind: "success",
+    });
+    const run = async (
+        cause: string,
+        input: Parameters<
+            typeof f.t.mutation<typeof internal.execution.operations.enqueue>
+        >[1]["input"],
+    ) =>
+        dispatchFixtureOperation(f.t, {
+            requestId: await f.t.mutation(
+                internal.execution.operations.enqueue,
+                {
+                    missionId: f.active.missionId,
+                    expectedGeneration: 1,
+                    cause,
+                    input,
+                },
+            ),
+            expectedGeneration: 1,
+        });
+    const read = await run("read-competing-events", {
+        kind: "read_in_context",
+        reference: f.acquisition.readingReference,
+    });
+    assert(read.kind === "success", JSON.stringify(read));
+    const { reference } = JSON.parse(read.valueJson);
+    let saves = 0;
+    const program = () => f.client.query(api.framing.get, { runId: f.runId });
+    const save = async (
+        questions: (typeof commonQuestion & { candidateIds?: string[] })[],
+        candidateIds = ["rule", "portal"],
+    ) => {
+        const before = await program();
+        assert(before);
+        return run(`save-${++saves}`, {
+            kind: "adjust_framing",
+            messageId: f.message._id,
+            expectedRevision: before.revision,
+            eventBasis: {
+                kind: "unresolved_event",
+                activityExcerpt: "insurer estimate review",
+                eventPhrase: "review using",
+                candidates: candidateIds.map((id) => ({
+                    id,
+                    label: `Carrier ${id} change`,
+                    basis: { kind: "public", references: [reference] },
+                })),
+            },
+            content: { scope: REVIEW_SCOPE, questions },
+        });
+    };
+    return { ...f, program, save };
+}
+
+test("a save names each competing event that no question investigates", async () => {
+    const { program, save } = await setupCompetingEvents();
+    const before = await program();
+
+    const refused = await save([
+        commonQuestion,
+        eventQuestion("rule", ["rule"]),
+        eventQuestion("portal"),
+    ]);
+
+    assert(refused.kind === "refused", JSON.stringify(refused));
+    expect(refused).toMatchObject({
+        code: "framing_event_basis_invalid",
+        issues: [{ path: "content.questions" }],
+    });
+    const [issue] = refused.issues ?? [];
+    expect(issue?.expected).toContain('"portal"');
+    expect(issue?.expected).not.toContain('"rule"');
+    expect(await program()).toEqual(before);
+
+    expect(
+        await save([
+            commonQuestion,
+            eventQuestion("rule", ["rule"]),
+            eventQuestion("portal", ["portal"]),
+        ]),
+    ).toMatchObject({ kind: "success" });
+});
+
+test("a single possible event needs no question of its own", async () => {
+    const { save } = await setupCompetingEvents();
+    expect(await save([commonQuestion], ["rule"])).toMatchObject({
+        kind: "success",
+    });
+});
+
+test("removing an event's question is refused to the Research partner and respected from the analyst", async () => {
+    const { client, runId, program, save } = await setupCompetingEvents();
+    const linked = [
+        commonQuestion,
+        eventQuestion("rule", ["rule"]),
+        eventQuestion("portal", ["portal"]),
+    ];
+    expect(await save(linked)).toMatchObject({ kind: "success" });
+    expect(await save(linked.slice(0, 2))).toMatchObject({
+        kind: "refused",
+        issues: [{ path: "content.questions" }],
+    });
+
+    const saved = await program();
+    assert(saved);
+    await client.mutation(api.framing.save, {
+        runId,
+        expectedRevision: saved.revision,
+        requestKey: "analyst-removes-portal",
+        content: { scope: REVIEW_SCOPE, questions: linked.slice(0, 2) },
+    });
+    expect(
+        await save([
+            { ...commonQuestion, rationale: "Locate who approves." },
+            ...linked.slice(1, 2),
+        ]),
+    ).toMatchObject({ kind: "success" });
+});

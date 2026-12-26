@@ -5,10 +5,6 @@ import {
 } from "@convex/execution/operationNames";
 import { defineRefusalCatalog } from "@convex/execution/refusalCatalog";
 
-/** Framing-basis diagnostic shared with the workbench method (v20 uncertainty text). */
-export const framingEventBasisDiagnostic =
-    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible event that materially changes the program with displayed passage references — including any passage-backed alternative offered in a clarification — while keeping routine earnings, financing or valuation commentary out of candidates. Keep scope neutral across candidates; when multiple candidates materially change the program, include both common baseline activity question(s) (omitting candidateIds) and candidate-specific question(s) (listing applicable candidateIds) rather than making every question common or binding every question to one candidate. Omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Never call an older candidate the newest or latest dated issuer announcement when a newer dated issuer release was observed, and do not present observed search results as an exhaustive ranking. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.";
-
 /** Workbench-specific framing, approval and source-request refusal codes. */
 export const workbenchRefusals = defineRefusalCatalog({
     framing_public_context_required: {
@@ -31,12 +27,14 @@ export const workbenchRefusals = defineRefusalCatalog({
     framing_event_basis_required: {
         defaultKind: "refused",
         nature: "permanent",
-        diagnostic: framingEventBasisDiagnostic,
+        diagnostic:
+            "The scope changed without an eventBasis, so nothing was saved. Declare the eventBasis of the new scope and save again.",
     },
     framing_event_basis_invalid: {
         defaultKind: "refused",
         nature: "permanent",
-        diagnostic: framingEventBasisDiagnostic,
+        diagnostic:
+            "The event basis or its links to the questions are invalid, so nothing was saved. Correct each listed field and save again.",
     },
     framing_search_results_unhandled: {
         defaultKind: "refused",

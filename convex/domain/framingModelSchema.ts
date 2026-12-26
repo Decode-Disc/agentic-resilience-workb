@@ -23,7 +23,7 @@ const unresolved = z.strictObject({
     activityExcerpt: z
         .string()
         .describe(
-            "Verbatim activity appearing in the analyst request and scope, without surrounding quotation marks.",
+            "Activity copied word for word from the analyst request, without surrounding quotation marks. The same words must appear unchanged in content.scope.",
         ),
     eventPhrase: z
         .string()
@@ -49,7 +49,7 @@ const initial = z.strictObject({
         scope: z
             .string()
             .describe(
-                "The economic activity and boundaries of the investigation. Under unresolved_event, stay neutral across candidates rather than anchoring scope to one candidate.",
+                "The economic activity and boundaries of the investigation. Under unresolved_event, include the words of eventBasis.activityExcerpt unchanged, and stay neutral across candidates rather than anchoring scope to one candidate.",
             ),
         questions: z.array(
             z.strictObject({

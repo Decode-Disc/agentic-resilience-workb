@@ -399,6 +399,31 @@ function requireActivityAnchor({
     return resolved;
 }
 
+/**
+ * Competing events that no question investigates. An event already without a question in the
+ * saved program stays accepted: the analyst may have removed that question.
+ */
+function uninvestigatedCandidates(
+    candidates: { id: string }[],
+    content: Infer<typeof framingContentValidator>,
+    saved: {
+        questions: Infer<typeof framingContentValidator>["questions"];
+        basis: UnresolvedRevisionBasis | undefined;
+    },
+) {
+    if (candidates.length < 2) return [];
+    return candidates
+        .map(({ id }) => id)
+        .filter(
+            (id) =>
+                !content.questions.some((q) => q.candidateIds?.includes(id)) &&
+                (!saved.basis?.candidates.some((c) => c.id === id) ||
+                    saved.questions.some((q) =>
+                        questionCandidateIds(saved.basis, q).includes(id),
+                    )),
+        );
+}
+
 /** Resolve independent v20 repairs before adopting any part of the program. */
 export async function prepareUnresolvedFraming(
     ctx: QueryCtx,
@@ -533,6 +558,15 @@ export async function prepareUnresolvedFraming(
                 expected: `Describe the economic stake without restating ${JSON.stringify(match)}.`,
             });
     }
+    const uninvestigated = uninvestigatedCandidates(candidates, content, {
+        questions: current.content.questions,
+        basis: previous,
+    });
+    if (uninvestigated.length)
+        issues.push({
+            path: "content.questions",
+            expected: `No question lists ${JSON.stringify(uninvestigated)} in candidateIds. List each ID on the question about that event, add that question, or remove the candidate.`,
+        });
     if (issues.length)
         throw persistedExecutionError(
             code,

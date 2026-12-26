@@ -135,9 +135,6 @@ test("the current framing method leaves launch readiness to the research status"
     );
     // Start availability is owned by the research status; the method must not promise a launch.
     expect(current.skill).not.toMatch(/launchable/i);
-    expect(current.skill).toContain(
-        "An open event does not prevent saving a useful provisional program.",
-    );
     // Teaching examples must not reproduce a qualification case.
     expect(current.examples).not.toMatch(/\bCCC\b|estimate review/);
 });

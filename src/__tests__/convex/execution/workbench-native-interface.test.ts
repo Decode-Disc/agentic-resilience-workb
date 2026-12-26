@@ -208,10 +208,10 @@ test.each([
                     new Date(originalMessage.createdAt).toISOString(),
                 );
                 expect(requests[0]).toContain(
-                    "An activityExcerpt must be copied verbatim",
+                    "The same words must appear unchanged in content.scope",
                 );
                 expect(requests[0]).toContain(
-                    "Never substitute the latest dated announcement",
+                    "save a provisional program first",
                 );
                 expect(requests[0]).toContain('"focus"');
                 if (unavailable && requests.length === 1)
