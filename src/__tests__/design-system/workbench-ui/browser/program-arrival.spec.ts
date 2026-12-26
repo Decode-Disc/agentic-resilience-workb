@@ -102,6 +102,29 @@ for (const width of [390, 1440]) {
             await expect.poll(() => fromEnd(page)).toBeLessThan(2);
         });
 
+        test("stays at the end once the thread is scrolled there without a gesture", async ({
+            page,
+        }) => {
+            await page.goto(
+                "/?layout=start&screen=program-arrival&program=existing&moment=saved",
+            );
+            await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+            await next(page);
+            await next(page);
+            await expectReplyStart(page);
+            // Assistive technology and find-in-page scroll without any pointer, wheel or key event.
+            await log(page).evaluate((node) => {
+                node.scrollTop = node.scrollHeight;
+            });
+            await page
+                .getByRole("textbox", {
+                    name: "Refine the framing in your own words",
+                })
+                .fill("One\nTwo\nThree\nFour");
+            await page.waitForTimeout(300);
+            await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+        });
+
         test("follows a new message sent while reading the reply from its start", async ({
             page,
         }) => {

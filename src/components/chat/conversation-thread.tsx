@@ -42,11 +42,13 @@ export type ConversationThreadProps = ComponentProps<"section"> & {
     visible?: boolean;
 };
 
+/** A reply held at its start; `placed` once the thread has been moved there. */
+type HeldReply = { messageId: string; placed: boolean };
 type ThreadContext = {
     variant: ConversationThreadVariant;
     visible: boolean;
     /** The reply being read from its start, until the reader moves the thread. */
-    readingFrom: RefObject<string | null>;
+    readingFrom: RefObject<HeldReply | null>;
     /** Whether the last settled layout showed the end, so an arriving reply sees where the reader was before it. */
     atEnd: RefObject<boolean>;
 };
@@ -73,20 +75,31 @@ function isAwayFromEnd(viewport: HTMLElement) {
     );
 }
 
-/** Moves to the start of the reply being read, or as near as its length allows; without one, to the end. */
-function restoreReadingPosition(
+/** How far the reply being read sits below its reading position; negative once the thread is scrolled past it. */
+function distanceToReadingPosition(
     viewport: HTMLElement,
-    messageId: string | null,
+    held: HeldReply | null,
 ) {
     const reply =
-        messageId &&
-        viewport.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-    viewport.scrollTop = reply
-        ? viewport.scrollTop +
-          reply.getBoundingClientRect().top -
-          viewport.getBoundingClientRect().top -
-          REPLY_START_OFFSET_PX
-        : viewport.scrollHeight;
+        held &&
+        viewport.querySelector(
+            `[data-message-id="${CSS.escape(held.messageId)}"]`,
+        );
+    return reply
+        ? reply.getBoundingClientRect().top -
+              viewport.getBoundingClientRect().top -
+              REPLY_START_OFFSET_PX
+        : null;
+}
+
+/** Moves to the start of the reply being read, or as near as its length allows; without one, to the end. */
+function restoreReadingPosition(viewport: HTMLElement, held: HeldReply | null) {
+    const distance = distanceToReadingPosition(viewport, held);
+    if (held && distance !== null) held.placed = true;
+    viewport.scrollTop =
+        distance === null
+            ? viewport.scrollHeight
+            : viewport.scrollTop + distance;
 }
 function useThread(part: string) {
     const context = useContext(Context);
@@ -106,7 +119,7 @@ export function ConversationThread({
     className,
     ...props
 }: ConversationThreadProps) {
-    const readingFrom = useRef<string | null>(null);
+    const readingFrom = useRef<HeldReply | null>(null);
     const atEnd = useRef(true);
     return (
         <AssistantRuntimeProvider runtime={runtime}>
@@ -215,7 +228,9 @@ export function ConversationThreadLog({
     const [reading, setReading] = useState(false);
     const readFrom = useCallback(
         (messageId: string | null) => {
-            readingFrom.current = messageId;
+            readingFrom.current = messageId
+                ? { messageId, placed: false }
+                : null;
             setReading(messageId !== null);
         },
         [readingFrom],
@@ -251,8 +266,18 @@ export function ConversationThreadLog({
                 }, SCROLL_JUMP_REVEAL_DELAY_MS);
             }
         };
-        viewport.addEventListener("scroll", measure, { passive: true });
         const release = () => readFrom(null);
+        const onScroll = () => {
+            const held = readingFrom.current;
+            // Restoring never goes past the reading position, so something else moved the thread, with or without a gesture.
+            if (
+                held?.placed &&
+                (distanceToReadingPosition(viewport, held) ?? 0) < -1
+            )
+                release();
+            measure();
+        };
+        viewport.addEventListener("scroll", onScroll, { passive: true });
         for (const gesture of READER_GESTURES)
             viewport.addEventListener(gesture, release, { passive: true });
         const observer = new ResizeObserver(() => {
@@ -265,7 +290,7 @@ export function ConversationThreadLog({
         measure();
         return () => {
             clearTimeout(revealTimeout);
-            viewport.removeEventListener("scroll", measure);
+            viewport.removeEventListener("scroll", onScroll);
             for (const gesture of READER_GESTURES)
                 viewport.removeEventListener(gesture, release);
             observer.disconnect();
