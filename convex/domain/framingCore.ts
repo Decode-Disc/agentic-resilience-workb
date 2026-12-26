@@ -14,6 +14,7 @@ import {
     requireFramingEditAuthority,
     researchQuestionCapacity,
 } from "@convex/domain/framingEditAuthority";
+import { holdProgramForReply } from "@convex/domain/framingPresentation";
 import {
     framingBasisAfterEdit,
     framingDocumentaryFieldIssues,
@@ -617,6 +618,11 @@ export async function persistWorkbenchFraming(
         type: "agent",
         missionId,
     });
+    await holdProgramForReply(
+        ctx,
+        missionId,
+        prepared.run.currentFramingRevisionId,
+    );
     const { advisory, diagnostic } = state;
     const advisories =
         advisory &&

@@ -61,6 +61,8 @@ import {
 } from "@/lib/presentation/sources";
 import {
     conversationOperations,
+    FINISHING_REPLY_COPY,
+    programSteps,
     questionCapacityCopy,
     researchProgramReadiness,
     researchStartRefusalCopy,
@@ -82,6 +84,7 @@ import {
     documentCountLabel,
 } from "./dossier-documents";
 import { CitedSource, FramingCitationReader } from "./framing-citations";
+import { ProgramPreparation } from "./program-preparation";
 import { programLabels } from "./program-slots";
 import {
     availableResearchControl,
@@ -363,6 +366,18 @@ function StartWorkspaceContent({
         framing?.content.questions.length ?? 0,
     );
     const inspecting = !launched || detail === "framing";
+    const { programUpdate } = snapshot;
+    const updateHeld = programUpdate === "updating";
+    /** Set while the first program is still to come: its place shows the work instead of the conversation. */
+    const preparing = updateHeld ? null : programUpdate;
+    /** The reply a saved program waits for; once both appear it is read from its start. */
+    const [awaitedTurnId, setAwaitedTurnId] = useState<string>();
+    const waitingTurnId =
+        programUpdate === "ready" || updateHeld
+            ? snapshot.activeWork?.turn._id
+            : undefined;
+    if (waitingTurnId && waitingTurnId !== awaitedTurnId)
+        setAwaitedTurnId(waitingTurnId);
     const running =
         !!state?.activeTurn && state.execution?.status !== "blocked";
     const control = (operation: Promise<unknown>) => {
@@ -747,8 +762,26 @@ function StartWorkspaceContent({
                     previewTurns.get(snapshot.activeWork.turn._id) ??
                     snapshot.activeWork.turn,
             }),
+            ...(preparing && { liveLabel: "Working" }),
+            ...(updateHeld &&
+                snapshot.activeWork.operations.every(
+                    ({ status }) => status === "completed",
+                ) && { liveLabel: FINISHING_REPLY_COPY }),
             ...stoppingLabel,
         });
+    const shownTurns = [
+        ...work.values(),
+        ...(startingTurn ? [startingTurn] : []),
+    ].map((turn) =>
+        preparing && turn.id === snapshot.activeWork?.turn._id
+            ? {
+                  ...turn,
+                  entries: turn.entries.filter(
+                      ({ kind }) => kind !== "operation",
+                  ),
+              }
+            : turn,
+    );
     const captured = snapshot.sources.filter(
         (s) => s.state === "captured",
     ).length;
@@ -1003,11 +1036,7 @@ function StartWorkspaceContent({
                                         run.researchStartedAt ?? run.updatedAt,
                                 })),
                             ].sort((a, b) => a.time - b.time)}
-                            turns={
-                                startingTurn
-                                    ? [...work.values(), startingTurn]
-                                    : [...work.values()]
-                            }
+                            turns={shownTurns}
                             missions={missions}
                             agents={agents}
                         />
@@ -1179,14 +1208,28 @@ function StartWorkspaceContent({
                     e.kind === "operation" ? [e.operation] : [],
                 ),
             )}
-            onChangeScope={!launched ? () => beginEdit("scope") : undefined}
-            scope={framing?.content.scope || "Scope being prepared"}
+            onChangeScope={
+                !launched && !updateHeld && programUpdate !== "ready"
+                    ? () => beginEdit("scope")
+                    : undefined
+            }
+            scope={
+                framing?.content.scope ||
+                (preparing ? "In preparation" : "Scope being prepared")
+            }
+            programPending={Boolean(preparing)}
             questions={programLabels(
                 framing?.content.questions ?? [],
                 openEvent,
                 (q) => q.shortLabel,
             )}
-            programState={launched ? "Accepted" : "Proposed · not started"}
+            programState={
+                launched
+                    ? "Accepted"
+                    : updateHeld
+                      ? "Updating"
+                      : "Proposed · not started"
+            }
             onSelectQuestion={
                 !launched ? (id) => setRevealedQuestion({ id }) : undefined
             }
@@ -1300,6 +1343,17 @@ function StartWorkspaceContent({
                     : undefined
             }
             questionTitles={snapshot.questionTitles}
+            preparation={
+                preparing && (
+                    <ProgramPreparation
+                        steps={programSteps(
+                            snapshot.activeWork?.operations ?? [],
+                            preparing,
+                        )}
+                    />
+                )
+            }
+            updateHeld={updateHeld}
             collapsible
             title={launched ? "Accepted research program" : undefined}
             questions={programQuestions}
@@ -1435,6 +1489,11 @@ function StartWorkspaceContent({
                             runtime={conversation.runtime}
                             context={context}
                             conversation={log}
+                            arrivingReplyId={
+                                awaitedTurnId && !waitingTurnId
+                                    ? `reply:${awaitedTurnId}`
+                                    : undefined
+                            }
                             action={program}
                             actionLabel={
                                 launched ? "Research program" : "Pending action"

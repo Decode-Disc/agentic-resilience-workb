@@ -221,7 +221,7 @@ describe("Start presentation without backend providers", () => {
         const program = renderFramingWithFirstQuestionOpen();
         fireEvent.click(program.getByRole("button", { name: "Edit question" }));
         const editor = within(
-            program.getByRole("region", { name: "Framing summary" }),
+            program.getByRole("list", { name: "Framed questions" }),
         ).getByRole("textbox", { name: "Edit framed question" });
         expect(document.activeElement).toBe(editor);
         fireEvent.change(editor, {
@@ -239,8 +239,8 @@ describe("Start presentation without backend providers", () => {
         ).toBe(true);
         fireEvent.click(program.getByRole("button", { name: "Save question" }));
         expect(
-            program.getByRole("heading", {
-                name: "Who can change routing rules?",
+            program.getByRole("button", {
+                name: /Who can change routing rules\?/,
             }),
         ).toBeTruthy();
         expect(
@@ -266,7 +266,11 @@ describe("Start presentation without backend providers", () => {
             program.getByRole("region", { name: "Framing summary" })
                 .textContent,
         ).toBe(original);
-        await waitFor(() => expect(document.activeElement).toBe(edit));
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                program.getByRole("button", { name: "Edit question" }),
+            ),
+        );
     });
     it("keeps shifted and composing Enter inside the composer and sends an ordinary Enter", async () => {
         sessionStorage.clear();

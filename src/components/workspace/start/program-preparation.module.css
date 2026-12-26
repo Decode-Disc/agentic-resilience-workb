@@ -1,0 +1,51 @@
+.steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 4px 14px 14px;
+    list-style: none;
+    font-size: 13px;
+    line-height: 20px;
+}
+.steps > li {
+    display: flex;
+    gap: 10px;
+    min-width: 0;
+}
+.text {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+}
+.label {
+    color: var(--muted-foreground);
+}
+[data-state="running"] .label {
+    color: var(--foreground);
+    font-weight: 500;
+}
+.subject {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+}
+.name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.site {
+    flex: none;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}

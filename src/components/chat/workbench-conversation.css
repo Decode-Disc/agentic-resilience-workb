@@ -1580,10 +1580,10 @@ summary:hover > .chat-pending-toggle {
     grid-column: 1 / -1;
 }
 @media (max-width: 640px) {
-    /* Keep the count and toggle visible when the folded title does not fit. */
+    /* Beside a footer the folded title does not fit: keep the count and toggle visible. */
     [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
             :has([data-pending-footer-note])
-        )
+        ):has(> [data-slot="conversation-pending-footer"])
         > [data-slot="conversation-pending-details"]
         > summary
         > span:first-child {
@@ -1685,7 +1685,16 @@ summary:hover > .chat-pending-toggle {
         ):not(:has(~ [data-slot="conversation-pending-footer"])) {
         border-radius: var(--pending-card-radius);
     }
-    &[data-expanded="false"] {
+    /* Folded, the program and its footer share one row and one outline; without a footer the card closes itself. */
+    &[data-expanded="false"]:not(
+            :has(> [data-slot="conversation-pending-footer"])
+        )
+        > [data-slot="conversation-pending-details"] {
+        grid-column: 1 / -1;
+        border: var(--pending-border);
+        background: var(--pending-surface);
+    }
+    &[data-expanded="false"]:has(> [data-slot="conversation-pending-footer"]) {
         > [data-slot="conversation-pending-details"] {
             border: var(--pending-border);
             border-right: 0;

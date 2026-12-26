@@ -1,4 +1,5 @@
 import { api } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { assert, expect, test, vi } from "vitest";
@@ -273,10 +274,18 @@ test("a web search, an opened page and a method reading are each named as the st
     const packageId = getAgentDefinition("workbench_v1").skills?.packageId;
     const url = "https://example.com/announcement";
     let generation = 0;
+    const shownSteps = async () =>
+        (
+            await fixture.client.query(api.workbench.snapshot, {
+                runId: fixture.runId,
+            })
+        ).activeWork?.operations.map(({ framingStep }) => framingStep);
+    let whileReading: Awaited<ReturnType<typeof shownSteps>>;
     vi.stubGlobal(
         "fetch",
         ignoringFirstReply(
             vi.fn<typeof fetch>(async (input) => {
+                if (generation === 2) whileReading ??= await shownSteps();
                 if (String(input).endsWith("/search"))
                     return Response.json({
                         results: [{ id: "lead", url, title: "Announcement" }],
@@ -292,8 +301,20 @@ test("a web search, an opened page and a method reading are each named as the st
                     return toolReply("search_public_context", {
                         query: "announcement",
                     });
-                if (generation === 2)
-                    return toolReply("acquire_document", { reference: url });
+                if (generation === 2) {
+                    const [search] = await fixture.t.run((ctx) =>
+                        ctx.db.query("agentOperationRequests").collect(),
+                    );
+                    assert(search);
+                    return toolReply("acquire_document", {
+                        reference: documentaryReference({
+                            issuer: "operation",
+                            operationId: search._id,
+                            item: "searchResult",
+                            index: 0,
+                        }),
+                    });
+                }
                 if (generation === 3)
                     return toolReply("read", {
                         path: `/agent-skills/${packageId}/workbench-framing/SKILL.md`,
@@ -331,5 +352,15 @@ test("a web search, an opened page and a method reading are each named as the st
         "Search the web",
         "Open a web page",
         "Read the research method",
+    ]);
+    // The page is already named by its search result while it is still being read.
+    const named = [
+        { kind: "search", query: "announcement" },
+        { kind: "page", url, title: "Announcement" },
+    ];
+    expect(whileReading).toEqual(named);
+    expect(work.operations.map(({ framingStep }) => framingStep)).toEqual([
+        ...named,
+        undefined,
     ]);
 }, 30000);
