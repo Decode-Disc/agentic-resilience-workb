@@ -7,6 +7,7 @@ import {
 } from "@/__tests__/helpers/browser-observations";
 import {
     editFirstQuestion,
+    framedQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -142,7 +143,7 @@ test("question actions stay in the program and keep the ordinary draft", async (
         .getByRole("button", { name: "Add question", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Can agents alter pricing power?" }),
+        framedQuestion(page, "Can agents alter pricing power?"),
     ).toBeVisible();
     await expect(input).toHaveValue("Keep my unsent message.");
     await reviewResearchProgram(page);
@@ -164,10 +165,8 @@ test("question actions stay in the program and keep the ordinary draft", async (
     await page
         .getByRole("button", { name: "Save question", exact: true })
         .click();
-    await expect(
-        page.getByRole("heading", { name: "Who can change pricing?" }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+    await expect(framedQuestion(page, "Who can change pricing?")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Q5 / })).toHaveAttribute(
         "aria-expanded",
         "true",
     );
@@ -177,9 +176,7 @@ test("question actions stay in the program and keep the ordinary draft", async (
         .click();
     await editor.fill("Discard this edit");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(
-        page.getByRole("heading", { name: "Who can change pricing?" }),
-    ).toBeVisible();
+    await expect(framedQuestion(page, "Who can change pricing?")).toBeVisible();
 });
 
 test("stopping a turn retains its partial answer after reload", async ({
@@ -310,12 +307,9 @@ test("failed question submission preserves both drafts and retries once", async 
         .getByRole("button", { name: "Add question", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", {
-            name: "Who can redirect this workflow?",
-            exact: true,
-        }),
+        framedQuestion(page, "Who can redirect this workflow?"),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+    await expect(page.getByRole("button", { name: /^Q5 / })).toHaveAttribute(
         "aria-expanded",
         "true",
     );

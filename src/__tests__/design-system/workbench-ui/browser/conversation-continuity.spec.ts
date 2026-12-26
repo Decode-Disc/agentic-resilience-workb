@@ -4,6 +4,7 @@ import {
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
 import {
+    framedQuestion,
     inspectResearchProgram,
     openFirstQuestion,
     reviewResearchProgram,
@@ -312,10 +313,10 @@ for (const width of [1440, 390]) {
             }),
         ).toHaveCount(0);
         await openFirstQuestion(program);
-        const question = program.getByRole("heading", {
-            name: "Does CCC control coordination, or supply replaceable modules?",
-            exact: true,
-        });
+        const question = framedQuestion(
+            program,
+            "Does CCC control coordination, or supply replaceable modules?",
+        );
         await expect(question).toBeVisible();
         await header.focus();
         await page.keyboard.press("Enter");

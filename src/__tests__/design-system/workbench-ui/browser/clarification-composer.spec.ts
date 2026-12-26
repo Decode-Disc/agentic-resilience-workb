@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
+    framedQuestion,
     openFirstQuestion,
 } from "@/__tests__/helpers/research-program";
 
@@ -46,12 +47,7 @@ for (const width of [1440, 390]) {
         ).toHaveCount(0);
         await openFirstQuestion(page);
         await expect(
-            page
-                .getByRole("region", { name: "Proposed framing", exact: true })
-                .getByRole("heading", {
-                    name: "Who controls access to the repair network?",
-                    exact: true,
-                }),
+            framedQuestion(page, "Who controls access to the repair network?"),
         ).toBeVisible();
         await expect(page.getByRole("textbox")).toHaveValue(
             "Keep my unsent message.",

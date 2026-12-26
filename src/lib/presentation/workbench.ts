@@ -129,6 +129,96 @@ export function workbenchTurn(work: Work): ConversationTurnSnapshot {
         ],
     };
 }
+/** One line of the work shown where the research program will appear. */
+export type ProgramStep = {
+    id: string;
+    label: string;
+    state: ConversationWorkItem["state"];
+    /** What was searched, or the page's title; shown beside the label. */
+    subject?: string;
+    url?: string;
+};
+
+const PREPARING_PROGRAM_COPY = "Working on the research program";
+
+const PROGRAM_STEP_LABELS = {
+    search: {
+        running: "Searching the web",
+        completed: "Searched the web",
+        interrupted: "Could not search the web",
+    },
+    page: {
+        running: "Reading",
+        completed: "Read",
+        interrupted: "Could not read",
+    },
+    program: {
+        running: PREPARING_PROGRAM_COPY,
+        completed: "Research program drafted",
+    },
+} as const;
+
+/**
+ * The recorded steps that build a research program, then what the reply is doing now. Between two steps nothing
+ * records what is being written, so the last line only says what is known: the program is not saved yet, or it is.
+ */
+export function programSteps(
+    operations: readonly Operation[],
+    update: "preparing" | "ready",
+): ProgramStep[] {
+    const steps = operations.flatMap(
+        ({ id, status, succeeded, framingStep: step }): ProgramStep[] => {
+            if (!step) return [];
+            const state =
+                status !== "completed"
+                    ? "running"
+                    : succeeded
+                      ? "completed"
+                      : "interrupted";
+            if (step.kind === "program")
+                // A refused save is corrected and tried again; the work details keep the attempt.
+                return state === "interrupted"
+                    ? []
+                    : [
+                          {
+                              id,
+                              state,
+                              label: PROGRAM_STEP_LABELS.program[state],
+                          },
+                      ];
+            return [
+                {
+                    id,
+                    state,
+                    label: PROGRAM_STEP_LABELS[step.kind][state],
+                    ...(step.kind === "search"
+                        ? { subject: step.query }
+                        : { subject: step.title, url: step.url }),
+                },
+            ];
+        },
+    );
+    return steps.some(({ state }) => state === "running")
+        ? steps
+        : [
+              ...steps,
+              {
+                  id: "current",
+                  state: "running",
+                  label:
+                      update === "ready"
+                          ? FINISHING_REPLY_COPY
+                          : PREPARING_PROGRAM_COPY,
+              },
+          ];
+}
+
+/** The program is saved and nothing else is recorded as running: only the reply is left. */
+export const FINISHING_REPLY_COPY = "Finishing the reply";
+/** Why the program cannot be changed or started while a newer version waits for its reply. */
+export const PROGRAM_UPDATE_HELD_COPY =
+    "You can change the program once the reply appears.";
+
 export function workbenchFailureCopy(code?: string) {
     if (code === "public_context_allowance_unavailable")
         return "Public searches and readings are not available for this dossier, so this request cannot continue. Your dossier and messages are saved.";

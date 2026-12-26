@@ -11,9 +11,14 @@ import { questionCandidateIds } from "@convex/domain/framingCondition";
 import { framingWriteReceipt } from "@convex/domain/framingContracts";
 import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
 import {
+    presentedFraming,
+    programUpdateValidator,
+} from "@convex/domain/framingPresentation";
+import {
     analystFramingUncertainty,
     readFramingCitation,
 } from "@convex/domain/framingProvenance";
+import { framingStep, framingStepValidator } from "@convex/domain/framingSteps";
 import {
     formatResearchSummary,
     readResearchControlState,
@@ -419,6 +424,8 @@ const operationView = v.object({
     summary: v.string(),
     sourceId: v.optional(v.id("sources")),
     subject: v.optional(v.string()),
+    /** Present for the steps that build the research program. */
+    framingStep: v.optional(framingStepValidator),
     approvalRequestId: v.optional(v.id("approvalRequests")),
     createdAt: v.number(),
 });
@@ -564,6 +571,7 @@ async function readMissionOperations(
                     "sourceId" in r.input ? r.input.sourceId : undefined;
                 const source = sourceId ? await ctx.db.get(sourceId) : null;
                 const approvalRequestId = approvalRequestIdFromOperation(r);
+                const step = framingStep(r, requests);
                 const success =
                     r.outcome?.kind === "success" && !r.adoptionRefusalCode
                         ? r.outcome
@@ -594,6 +602,7 @@ async function readMissionOperations(
                     summary,
                     createdAt: r.createdAt,
                     ...(sourceId ? { sourceId, subject: source?.title } : {}),
+                    ...(step ? { framingStep: step } : {}),
                     ...(approvalRequestId ? { approvalRequestId } : {}),
                 };
             }),
@@ -695,7 +704,9 @@ export const snapshot = query({
         sourcesDecisionRequestId: v.union(v.id("approvalRequests"), v.null()),
         availableCommands: v.array(workbenchCommand),
         company: v.union(companySnapshotValidator, v.null()),
+        /** The version the analyst sees, which a program waiting for its reply does not replace yet. */
         framing: v.union(schema.doc("framingRevisions"), v.null()),
+        programUpdate: programUpdateValidator,
         questionTitles: v.optional(v.boolean()),
         framingClarification: v.optional(v.string()),
         clarifiedQuestionId: v.optional(v.string()),
@@ -778,9 +789,19 @@ export const snapshot = query({
     }),
     handler: async (ctx, { runId }) => {
         const { run } = await requireWorkspaceRun(ctx, runId);
-        const framing = run.currentFramingRevisionId
-            ? await ctx.db.get(run.currentFramingRevisionId)
+        const conversation = await ctx.db
+            .query("agentConversations")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .unique();
+        const turn = conversation?.activeTurnId
+            ? await ctx.db.get(conversation.activeTurnId)
             : null;
+        const { framing, programUpdate } = await presentedFraming(
+            ctx,
+            run,
+            conversation,
+            turn,
+        );
         const beforeIdentification =
             framing?.eventBasis?.kind === "analyst" &&
             framing.eventBasis.clarifiedRevisionId
@@ -809,13 +830,6 @@ export const snapshot = query({
             run.companySnapshot,
             run.companyId ? await ctx.db.get(run.companyId) : null,
         );
-        const conversation = await ctx.db
-            .query("agentConversations")
-            .withIndex("by_run", (q) => q.eq("runId", runId))
-            .unique();
-        const turn = conversation?.activeTurnId
-            ? await ctx.db.get(conversation.activeTurnId)
-            : null;
         const limit = sourceDossierCandidateLimit(run.sourcePreparationId);
         const records = await ctx.db
             .query("sources")
@@ -887,7 +901,6 @@ export const snapshot = query({
             outcome: request.outcome,
         }));
         const research = await readResearchState(ctx, run, {
-            framing,
             preparation,
             mission: sourcesMission,
             reads,
@@ -926,6 +939,7 @@ export const snapshot = query({
                     : [],
             company: company ?? null,
             framing,
+            programUpdate,
             questionTitles:
                 conversation?.definitionVersion ===
                 currentVersions.workbench_v1,

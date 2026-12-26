@@ -1,8 +1,11 @@
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import {
+    framedQuestion,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"])
@@ -66,10 +69,10 @@ for (const width of [1440, 390])
             });
             await add.click();
             await expect(
-                page.getByRole("heading", {
-                    name: "Who can change the claims routing rules?",
-                    exact: true,
-                }),
+                framedQuestion(
+                    page,
+                    "Who can change the claims routing rules?",
+                ),
             ).toBeVisible();
             await expect(ordinary).toHaveValue("Keep my ordinary draft.");
             await reviewResearchProgram(page);

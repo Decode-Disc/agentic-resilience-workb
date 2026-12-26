@@ -13,6 +13,8 @@ import {
     type ComponentProps,
     createContext,
     type ReactNode,
+    type RefObject,
+    useCallback,
     useContext,
     useId,
     useLayoutEffect,
@@ -40,7 +42,14 @@ export type ConversationThreadProps = ComponentProps<"section"> & {
     visible?: boolean;
 };
 
-type ThreadContext = { variant: ConversationThreadVariant; visible: boolean };
+type ThreadContext = {
+    variant: ConversationThreadVariant;
+    visible: boolean;
+    /** The reply being read from its start, until the reader moves the thread. */
+    readingFrom: RefObject<string | null>;
+    /** Whether the last settled layout showed the end, so an arriving reply sees where the reader was before it. */
+    atEnd: RefObject<boolean>;
+};
 const Context = createContext<ThreadContext | null>(null);
 /** Portal content follows the visibility of a kept-mounted conversation. */
 export function useConversationVisible() {
@@ -48,6 +57,37 @@ export function useConversationVisible() {
 }
 const SCROLL_END_TOLERANCE_PX = 40;
 const SCROLL_JUMP_REVEAL_DELAY_MS = 150;
+/** Leaves the line that summarizes a reply's work visible above its first sentence. */
+const REPLY_START_OFFSET_PX = 48;
+const READER_GESTURES = [
+    "wheel",
+    "touchstart",
+    "pointerdown",
+    "keydown",
+] as const;
+
+function isAwayFromEnd(viewport: HTMLElement) {
+    return (
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop >
+        SCROLL_END_TOLERANCE_PX
+    );
+}
+
+/** Moves to the start of the reply being read, or as near as its length allows; without one, to the end. */
+function restoreReadingPosition(
+    viewport: HTMLElement,
+    messageId: string | null,
+) {
+    const reply =
+        messageId &&
+        viewport.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    viewport.scrollTop = reply
+        ? viewport.scrollTop +
+          reply.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top -
+          REPLY_START_OFFSET_PX
+        : viewport.scrollHeight;
+}
 function useThread(part: string) {
     const context = useContext(Context);
     if (!context)
@@ -66,10 +106,13 @@ export function ConversationThread({
     className,
     ...props
 }: ConversationThreadProps) {
+    const readingFrom = useRef<string | null>(null);
+    const atEnd = useRef(true);
     return (
         <AssistantRuntimeProvider runtime={runtime}>
             <TooltipProvider>
-                <Context.Provider value={{ variant, visible }}>
+                <Context.Provider
+                    value={{ variant, visible, readingFrom, atEnd }}>
                     <section
                         aria-label="Conversation"
                         data-slot="conversation-thread"
@@ -101,7 +144,7 @@ export function ConversationThreadDock({
     className,
     ...props
 }: ComponentProps<"div">) {
-    useThread("ConversationThreadDock");
+    const { readingFrom, atEnd } = useThread("ConversationThreadDock");
     const ref = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
         const dock = ref.current;
@@ -113,18 +156,15 @@ export function ConversationThreadDock({
             const viewport = host.querySelector<HTMLElement>(
                 '[data-slot="conversation-thread-log"]',
             );
-            const following =
-                viewport &&
-                viewport.scrollHeight -
-                    viewport.clientHeight -
-                    viewport.scrollTop <=
-                    SCROLL_END_TOLERANCE_PX;
+            const following = viewport && !isAwayFromEnd(viewport);
             host.style.setProperty(
                 "--conversation-dock-height",
                 `${dock.getBoundingClientRect().height}px`,
             );
-            // Padding changes do not resize the observed transcript; preserve its end anchor here.
-            if (following) viewport.scrollTop = viewport.scrollHeight;
+            // Padding changes do not resize the observed transcript; preserve its anchor here.
+            if (following)
+                restoreReadingPosition(viewport, readingFrom.current);
+            if (viewport) atEnd.current = !isAwayFromEnd(viewport);
         };
         measure();
         const observer = new ResizeObserver(measure);
@@ -133,7 +173,7 @@ export function ConversationThreadDock({
             observer.disconnect();
             host.style.removeProperty("--conversation-dock-height");
         };
-    }, []);
+    }, [readingFrom, atEnd]);
     return (
         <div
             {...props}
@@ -150,6 +190,8 @@ export function ConversationThreadLog({
     children,
     scrollToBottomOnInitialize = true,
     respondingAgent,
+    arrivingReplyId,
+    autoScroll,
     ...props
 }: Omit<ComponentProps<"div">, "ref"> &
     Pick<
@@ -158,24 +200,44 @@ export function ConversationThreadLog({
     > & {
         /** Display name of the agent answering in this thread; the end control says when it is still responding. */
         respondingAgent?: string;
+        /**
+         * A reply to read from its start rather than followed to its end. It applies when the id is set, only if the
+         * reader was at the end, and lasts until they move the thread or start another reply.
+         */
+        arrivingReplyId?: string;
     }) {
     const responding = useAuiState((s) => s.thread.isRunning);
     const activityId = useId();
-    const { variant } = useThread("ConversationThreadLog");
+    const { variant, readingFrom, atEnd } = useThread("ConversationThreadLog");
     const reduceMotion = useReducedMotion();
     const viewportRef = useRef<HTMLDivElement>(null);
     const [showJump, setShowJump] = useState(false);
+    const [reading, setReading] = useState(false);
+    const readFrom = useCallback(
+        (messageId: string | null) => {
+            readingFrom.current = messageId;
+            setReading(messageId !== null);
+        },
+        [readingFrom],
+    );
+    useLayoutEffect(() => {
+        if (arrivingReplyId) readFrom(atEnd.current ? arrivingReplyId : null);
+    }, [arrivingReplyId, readFrom, atEnd]);
+    useLayoutEffect(() => {
+        if (!responding || !readingFrom.current || !viewportRef.current) return;
+        // The reader answered from here: show their message and the reply that starts.
+        readFrom(null);
+        restoreReadingPosition(viewportRef.current, null);
+    }, [responding, readingFrom, readFrom]);
     useLayoutEffect(() => {
         const viewport = viewportRef.current;
         const content = viewport?.firstElementChild;
         if (!viewport || !content) return;
         let revealTimeout: ReturnType<typeof setTimeout> | undefined;
         let revealed = false;
-        const awayFromEnd = () =>
-            viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop >
-            SCROLL_END_TOLERANCE_PX;
         const measure = () => {
-            if (!awayFromEnd()) {
+            atEnd.current = !isAwayFromEnd(viewport);
+            if (atEnd.current) {
                 clearTimeout(revealTimeout);
                 revealTimeout = undefined;
                 revealed = false;
@@ -183,23 +245,32 @@ export function ConversationThreadLog({
             } else if (!revealed && revealTimeout === undefined) {
                 revealTimeout = setTimeout(() => {
                     revealTimeout = undefined;
-                    if (!awayFromEnd()) return;
+                    if (!isAwayFromEnd(viewport)) return;
                     revealed = true;
                     setShowJump(true);
                 }, SCROLL_JUMP_REVEAL_DELAY_MS);
             }
         };
         viewport.addEventListener("scroll", measure, { passive: true });
-        const observer = new ResizeObserver(measure);
+        const release = () => readFrom(null);
+        for (const gesture of READER_GESTURES)
+            viewport.addEventListener(gesture, release, { passive: true });
+        const observer = new ResizeObserver(() => {
+            if (readingFrom.current)
+                restoreReadingPosition(viewport, readingFrom.current);
+            measure();
+        });
         observer.observe(viewport);
         observer.observe(content);
         measure();
         return () => {
             clearTimeout(revealTimeout);
             viewport.removeEventListener("scroll", measure);
+            for (const gesture of READER_GESTURES)
+                viewport.removeEventListener(gesture, release);
             observer.disconnect();
         };
-    }, []);
+    }, [readingFrom, readFrom, atEnd]);
     return (
         <ThreadPrimitive.ViewportProvider>
             <div
@@ -212,6 +283,8 @@ export function ConversationThreadLog({
                     aria-label="Conversation scroll area"
                     tabIndex={0}
                     data-slot="conversation-thread-log"
+                    // Following the end would pull the reader away from the start of the reply.
+                    autoScroll={reading ? false : autoScroll}
                     scrollToBottomOnRunStart={false}
                     scrollToBottomOnInitialize={scrollToBottomOnInitialize}
                     className={cn(
@@ -245,6 +318,7 @@ export function ConversationThreadLog({
                                 ? activityId
                                 : undefined
                         }
+                        onClick={() => readFrom(null)}
                         behavior={reduceMotion ? "instant" : "smooth"}
                         className="absolute left-1/2 -translate-x-1/2 rounded-full disabled:hidden border! border-primary"
                         style={{
