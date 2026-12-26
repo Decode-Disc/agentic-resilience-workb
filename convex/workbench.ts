@@ -91,6 +91,7 @@ import { retainOperationEffect } from "@convex/execution/operations";
 import { sessionForMission } from "@convex/execution/piSession";
 import {
     pauseResearch,
+    readMissionWorkTime,
     readResearchControlReadiness,
     researchControlConfirmation,
     resumeResearch,
@@ -747,6 +748,7 @@ export const snapshot = query({
                 interruptionDetail: v.optional(v.string()),
                 startedAt: v.number(),
                 finishedAt: v.optional(v.number()),
+                pausedMs: v.number(),
                 operations: v.array(operationView),
                 operationsLimited: v.boolean(),
             }),
@@ -893,19 +895,6 @@ export const snapshot = query({
         const sourcesPhase =
             research.sources?.phase ??
             sourcesPreparationPhase(run, preparation, sourcesMission);
-        // The last recorded event ends the working time, so waiting for the analyst never counts as work.
-        const sourcesLastEvent =
-            sourcesMission &&
-            (sourcesMission.status === "completed" ||
-                (sourcesPhase !== "collecting" && sourcesPhase !== "waiting"))
-                ? await ctx.db
-                      .query("agentExecutionEvents")
-                      .withIndex("by_mission_and_sequence", (q) =>
-                          q.eq("missionId", sourcesMission._id),
-                      )
-                      .order("desc")
-                      .first()
-                : null;
         const resumeReadiness = await readResearchControlReadiness(
             ctx,
             run,
@@ -967,10 +956,13 @@ export const snapshot = query({
                               preparation?.settlementRequestedAt !== undefined)
                               ? formatResearchSummary(research)
                               : undefined,
-                      startedAt: sourcesMission.createdAt,
-                      ...(sourcesLastEvent
-                          ? { finishedAt: sourcesLastEvent.occurredAt }
-                          : {}),
+                      ...(await readMissionWorkTime(
+                          ctx,
+                          sourcesMission,
+                          sourcesMission.status !== "completed" &&
+                              (sourcesPhase === "collecting" ||
+                                  sourcesPhase === "waiting"),
+                      )),
                       ...(await readMissionOperations(ctx, sourcesMission._id)),
                   }
                 : null,

@@ -166,7 +166,6 @@ export async function resolveSourcesAcquisition(
         if (
             issuer?.runId !== state.run._id ||
             issuer.missionId !== mission._id ||
-            issuer.expectedGeneration !== mission.generation ||
             issuer.adoptedAt === undefined ||
             issuer.input.kind !== "read_in_context" ||
             issuer.outcome?.kind !== "success"
@@ -298,7 +297,7 @@ export async function sourcesAcquisitionRetry(
         const sourceId = data.work.find(
             ({ requestId }) => requestId === request._id,
         )?.sourceId;
-        // A link shown by an earlier reading expires with its generation; the source it became does not.
+        // A resume retries the source a link was read as, even when the link itself is a copy of it.
         const reference =
             sourceId &&
             request.expectedGeneration < mission.generation &&

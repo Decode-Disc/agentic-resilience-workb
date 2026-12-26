@@ -822,18 +822,14 @@ function StartWorkspaceContent({
                       : handingOff
                         ? "Finishing"
                         : sourcePresentation.label,
-                  startedAt:
-                      (snapshot.sourcesWork?.startedAt ?? run.researchStartedAt)
-                          ? new Date(
-                                snapshot.sourcesWork?.startedAt ??
-                                    run.researchStartedAt ??
-                                    run._creationTime,
-                            ).toISOString()
-                          : undefined,
+                  startedAt: snapshot.sourcesWork
+                      ? new Date(snapshot.sourcesWork.startedAt).toISOString()
+                      : undefined,
                   operations: sourceOperations,
                   finishedAt: snapshot.sourcesWork?.finishedAt
                       ? new Date(snapshot.sourcesWork.finishedAt).toISOString()
                       : undefined,
+                  pausedMs: snapshot.sourcesWork?.pausedMs,
                   summary: pausing
                       ? "Finishing the current step"
                       : handingOff

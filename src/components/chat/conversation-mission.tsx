@@ -22,6 +22,8 @@ export type ConversationMissionSnapshot = {
     stateLabel?: string;
     startedAt?: string;
     finishedAt?: string;
+    /** Time between the start and the end when the mission was stopped, not working. */
+    pausedMs?: number;
     operations: readonly ConversationWorkItem[];
     summary?: string;
     details?: ReactNode;
@@ -44,6 +46,7 @@ export function ConversationMission({
     const duration = conversationWorkDuration(
         mission.startedAt,
         running ? now : mission.finishedAt,
+        mission.pausedMs,
     );
     const count =
         mission.summary ??

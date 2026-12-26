@@ -208,6 +208,35 @@ it("refreshes a running duration and fixes it at the supplied completion time", 
     }
 });
 
+it("counts only working time after a pause", () => {
+    vi.useFakeTimers();
+    try {
+        vi.setSystemTime(new Date("2026-10-31T11:22:09Z"));
+        render(
+            <ConversationMission
+                agent={agents.sources}
+                mission={{
+                    id: "resumed",
+                    agentId: "sources",
+                    title: "Source preparation",
+                    state: "running",
+                    startedAt: "2026-10-31T10:00:00Z",
+                    pausedMs: 80 * 60_000,
+                    operations: [],
+                }}
+            />,
+        );
+        const timer = screen.getByRole("timer", {
+            name: "Source researcher work duration",
+        });
+        expect(timer.textContent).toBe("2m 09s");
+        act(() => vi.advanceTimersByTime(1000));
+        expect(timer.textContent).toBe("2m 10s");
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
 it("shows supplied mission progress without inventing a zero operation count", () => {
     render(
         <ConversationMission

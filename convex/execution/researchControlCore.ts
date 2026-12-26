@@ -30,10 +30,7 @@ import {
 import { executionError } from "./errors";
 import type { ExecutionErrorCode } from "./refusalCodes";
 import { recordContextObservation } from "./journal";
-import {
-    generationInterruption,
-    isRecoverableInterruption,
-} from "./missionData";
+import { isRecoverableInterruption, isResumableStop } from "./missionData";
 
 async function recordControl(
     ctx: MutationCtx,
@@ -57,6 +54,67 @@ async function recordControl(
             ? { type: "visitor", visitorId: run.ownerVisitorId }
             : { type: "system" },
     );
+}
+
+const RESEARCH_STOPS = [
+    "research_paused",
+    "research_interrupted",
+    "research_time_limit",
+] as const;
+
+/** Reads when a research mission actually worked. Its time runs from its start; each recorded stop suspends it until the next Resume, whatever is recorded in between. */
+export async function readMissionWorkTime(
+    ctx: QueryCtx,
+    mission: Doc<"agentMissions">,
+    working: boolean,
+): Promise<{ startedAt: number; finishedAt?: number; pausedMs: number }> {
+    const transitions = (
+        await Promise.all(
+            [...RESEARCH_STOPS, "research_resumed" as const].map((kind) =>
+                ctx.db
+                    .query("agentExecutionEvents")
+                    .withIndex("by_run_and_kind", (q) =>
+                        q
+                            .eq("runId", mission.runId)
+                            .eq("kind", kind)
+                            .gte("_creationTime", mission._creationTime),
+                    )
+                    .collect(),
+            ),
+        )
+    )
+        .flat()
+        .sort((a, b) => a._creationTime - b._creationTime);
+    let pausedMs = 0;
+    let stoppedAt: number | undefined;
+    for (const { kind, occurredAt } of transitions) {
+        if (kind !== "research_resumed") stoppedAt ??= occurredAt;
+        else if (stoppedAt !== undefined) {
+            pausedMs += occurredAt - stoppedAt;
+            stoppedAt = undefined;
+        }
+    }
+    const time = { startedAt: mission.createdAt, pausedMs };
+    if (working) return time;
+    if (stoppedAt !== undefined) return { ...time, finishedAt: stoppedAt };
+    const events = () => ctx.db.query("agentExecutionEvents");
+    const ended =
+        (await events()
+            .withIndex("by_mission_and_kind", (q) =>
+                q
+                    .eq("missionId", mission._id)
+                    .eq("kind", `mission_${mission.status}`),
+            )
+            .order("desc")
+            .first()) ??
+        // A dossier can fail or end around a mission that recorded no end of its own.
+        (await events()
+            .withIndex("by_mission_and_sequence", (q) =>
+                q.eq("missionId", mission._id),
+            )
+            .order("desc")
+            .first());
+    return { ...time, finishedAt: ended?.occurredAt };
 }
 
 /** One state projection owns the meaning of research transitions for native observation delivery. */
@@ -265,7 +323,7 @@ export async function suspendResearchAtTimeLimit(
         mission.status !== "blocked" ||
         (mission.blockCode !== "execution_deadline" &&
             mission.blockCode !== "operation_outcome_unknown" &&
-            generationInterruption(mission.blockCode) === undefined) ||
+            !isResumableStop(mission.blockCode)) ||
         mission.deadlineAt > Date.now() ||
         definition.executionScope !== "research" ||
         !definition.continuationAfterDeadline

@@ -93,6 +93,12 @@ export const documentaryRefusals = defineRefusalCatalog({
         diagnostic:
             "Use a reference from an adopted observation in this mission. No document was read by this refused operation.",
     },
+    framing_observation_stale: {
+        defaultKind: "refused",
+        nature: "permanent_for_reference",
+        diagnostic:
+            "This reference was issued under earlier instructions, documentary needs or a different active message, so nothing was read from it. Search or read the saved document again under the current request to obtain a current reference.",
+    },
     source_search_result_invalid: {
         defaultKind: "refused",
         nature: "permanent",
