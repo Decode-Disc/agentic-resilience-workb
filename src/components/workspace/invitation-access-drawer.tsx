@@ -5,7 +5,7 @@ import { ArrowRight01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import Icon from "@/components/icon";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,7 @@ export function InvitationAccessDrawer({
     onAdmitted,
 }: InvitationAccessDrawerProps) {
     const claimInvitation = useAction(api.invitations.claim);
+    const codeInputRef = useRef<HTMLInputElement>(null);
     const [code, setCode] = useState("");
     const [error, setError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -73,7 +74,9 @@ export function InvitationAccessDrawer({
             onOpenChange={onOpenChange}
             swipeDirection="up"
             showSwipeHandle>
-            <DrawerContent className="mx-auto w-full max-w-3xl">
+            <DrawerContent
+                className="mx-auto w-full max-w-3xl"
+                initialFocus={codeInputRef}>
                 <DrawerHeader className="mx-auto w-full max-w-xl px-5 pt-6 text-left">
                     <DrawerTitle className="text-micro">
                         Protected access
@@ -93,6 +96,7 @@ export function InvitationAccessDrawer({
                             Access code
                         </Label>
                         <InputOTP
+                            ref={codeInputRef}
                             id="invitation-code"
                             value={code}
                             onChange={(nextCode) => {
