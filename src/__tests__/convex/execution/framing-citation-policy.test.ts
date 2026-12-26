@@ -403,16 +403,18 @@ async function setupCompetingEvents() {
             kind: "adjust_framing",
             messageId: f.message._id,
             expectedRevision: before.revision,
-            eventBasis: {
-                kind: "unresolved_event",
-                activityExcerpt: "insurer estimate review",
-                eventPhrase: "review using",
-                candidates: candidateIds.map((id) => ({
-                    id,
-                    label: `Carrier ${id} change`,
-                    basis: { kind: "public", references: [reference] },
-                })),
-            },
+            eventBasis: candidateIds.length
+                ? {
+                      kind: "unresolved_event",
+                      activityExcerpt: "insurer estimate review",
+                      eventPhrase: "review using",
+                      candidates: candidateIds.map((id) => ({
+                          id,
+                          label: `Carrier ${id} change`,
+                          basis: { kind: "public", references: [reference] },
+                      })),
+                  }
+                : { kind: "none" },
             content: { scope: REVIEW_SCOPE, questions },
         });
     };
@@ -480,6 +482,44 @@ test("removing an event's question is refused to the Research partner and respec
         await save([
             { ...commonQuestion, rationale: "Locate who approves." },
             ...linked.slice(1, 2),
+        ]),
+    ).toMatchObject({ kind: "success" });
+});
+
+test("an empty candidate list means the question names no event", async () => {
+    const { program, save } = await setupCompetingEvents();
+    const unlinked = { ...commonQuestion, candidateIds: [] };
+
+    expect(
+        await save([{ ...commonQuestion, candidateIds: ["rule"] }], []),
+    ).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        issues: [{ path: "content.questions[0].candidateIds" }],
+    });
+    expect(await save([unlinked], [])).toMatchObject({ kind: "success" });
+    expect((await program())?.content.questions).toEqual([commonQuestion]);
+
+    expect(
+        await save([
+            unlinked,
+            eventQuestion("rule", ["rule"]),
+            eventQuestion("portal", []),
+        ]),
+    ).toMatchObject({
+        kind: "refused",
+        issues: [
+            {
+                path: "content.questions",
+                expected: expect.stringContaining('"portal"'),
+            },
+        ],
+    });
+    expect(
+        await save([
+            unlinked,
+            eventQuestion("rule", ["rule"]),
+            eventQuestion("portal", ["portal"]),
         ]),
     ).toMatchObject({ kind: "success" });
 });

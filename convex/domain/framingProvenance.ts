@@ -539,11 +539,9 @@ export async function prepareUnresolvedFraming(
     for (const [i, q] of content.questions.entries()) {
         const path = `content.questions[${i}]`;
         if (
-            q.candidateIds &&
-            (!q.candidateIds.length ||
-                q.candidateIds.some(
-                    (id, j, all) => !ids.has(id) || all.indexOf(id) !== j,
-                ))
+            q.candidateIds?.some(
+                (id, j, all) => !ids.has(id) || all.indexOf(id) !== j,
+            )
         )
             issues.push({
                 path: `${path}.candidateIds`,

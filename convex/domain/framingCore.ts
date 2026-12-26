@@ -355,7 +355,14 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_version_conflict");
     const { messageId: causingMessageId } = request.input;
-    const content: FramingSave["content"] = request.input.content;
+    // An empty list names no candidate, exactly like an omitted one.
+    const content: FramingSave["content"] = {
+        ...request.input.content,
+        questions: request.input.content.questions.map(
+            ({ candidateIds, ...question }) =>
+                candidateIds?.length ? { ...question, candidateIds } : question,
+        ),
+    };
     const inputBasis = request.input.eventBasis;
     const savedBasis = currentRevision.eventBasis;
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
