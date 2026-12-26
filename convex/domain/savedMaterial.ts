@@ -22,7 +22,11 @@ import {
     parseDocumentaryReference,
     type ReferencedSavedMaterialOperation,
 } from "@convex/domain/savedMaterialOperations";
-import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import {
+    completeCharacterBoundary,
+    sha256Hex,
+    stableStringify,
+} from "@convex/domain/sourcePassages";
 import {
     documentMetadata,
     modelSourceDocumentMetadata,
@@ -40,7 +44,10 @@ import {
     type OperationObservationOutcome,
     operationHasStarted,
 } from "@convex/execution/executionProtocol";
-import { MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES as MAX_SEARCH_RESULT_BYTES } from "@convex/resourcePolicy";
+import {
+    MAX_OPERATION_RESULT_BYTES,
+    MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES as MAX_SEARCH_RESULT_BYTES,
+} from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 
@@ -628,53 +635,163 @@ export async function executeReferencedMaterialOperation(
                 internal.sourcesMission.inspectCaptureExamination,
                 authority,
             );
-            const value = {
+            const observedDestinations =
+                mayAcquireObservedDestinations &&
+                capture.observedDestinations?.length
+                    ? capture.observedDestinations.map(
+                          (destination, index) => ({
+                              urlPreview: Array.from(destination.url)
+                                  .slice(0, 80)
+                                  .join(""),
+                              acquisitionReference: documentaryReference({
+                                  issuer: "operation",
+                                  operationId: args.requestId,
+                                  item: "destination",
+                                  index,
+                              }),
+                          }),
+                      )
+                    : undefined;
+            const passageReference = documentaryReference({
+                issuer: "operation",
+                operationId: args.requestId,
+                item: "passage",
+                index: 0,
+            });
+            const nextToken = documentaryReference({
+                issuer: "operation",
+                operationId: args.requestId,
+                item: "next",
+            });
+            const buildContextValue = (
+                text: string,
+                range: { startOffset: number; endOffset: number },
+                indexedPassages: typeof reading.indexedPassages,
+            ) => ({
                 ...(examination ? { examination } : {}),
                 ...base,
                 kind: "read_in_context" as const,
-                text: reading.text,
+                text,
                 readKind: reading.readKind,
-                range: reading.range,
+                range,
                 captureCharacters: reading.captureCharacters,
-                ...(mayAcquireObservedDestinations &&
-                capture.observedDestinations?.length
-                    ? {
-                          observedDestinations:
-                              capture.observedDestinations.map(
-                                  (destination, index) => ({
-                                      urlPreview: Array.from(destination.url)
-                                          .slice(0, 80)
-                                          .join(""),
-                                      acquisitionReference:
-                                          documentaryReference({
-                                              issuer: "operation",
-                                              operationId: args.requestId,
-                                              item: "destination",
-                                              index,
-                                          }),
-                                  }),
-                              ),
-                      }
-                    : {}),
+                ...(observedDestinations ? { observedDestinations } : {}),
                 ...(reading.indexedPassage
                     ? { indexedPassage: reading.indexedPassage }
                     : {}),
-                reference: documentaryReference({
-                    issuer: "operation",
-                    operationId: args.requestId,
-                    item: "passage",
-                    index: 0,
-                }),
-                ...(reading.range.endOffset < reading.captureCharacters
-                    ? {
-                          nextReference: documentaryReference({
-                              issuer: "operation",
-                              operationId: args.requestId,
-                              item: "next",
-                          }),
-                      }
+                ...(indexedPassages !== undefined ? { indexedPassages } : {}),
+                reference: passageReference,
+                ...(range.endOffset < reading.captureCharacters
+                    ? { nextReference: nextToken }
                     : {}),
-            };
+            });
+            const utf8Bytes = (candidate: unknown) =>
+                new TextEncoder().encode(JSON.stringify(candidate)).length;
+            let value = buildContextValue(
+                reading.text,
+                reading.range,
+                reading.indexedPassages,
+            );
+            if (
+                utf8Bytes(value) > MAX_OPERATION_RESULT_BYTES &&
+                reading.indexedPassages !== undefined
+            ) {
+                let kept = reading.indexedPassages.slice(0, -1);
+                let fitted = false;
+                while (kept.length > 0) {
+                    const trimmedEnd = Math.max(
+                        ...kept.map((p) => p.range.endOffset),
+                    );
+                    const dropped = reading.indexedPassages.slice(kept.length);
+                    // Only cut at trimmedEnd if every dropped passage extends past it (never drop a nested passage).
+                    if (dropped.every((p) => p.range.endOffset > trimmedEnd)) {
+                        const trimmedRange = {
+                            startOffset: reading.range.startOffset,
+                            endOffset: trimmedEnd,
+                        };
+                        const trimmedText = reading.text.slice(
+                            0,
+                            trimmedEnd - reading.range.startOffset,
+                        );
+                        const candidate = buildContextValue(
+                            trimmedText,
+                            trimmedRange,
+                            kept,
+                        );
+                        if (
+                            utf8Bytes(candidate) <= MAX_OPERATION_RESULT_BYTES
+                        ) {
+                            value = candidate;
+                            fitted = true;
+                            break;
+                        }
+                    }
+                    kept = kept.slice(0, -1);
+                }
+                if (!fitted) {
+                    // When dropping indexedPassages, anchor fallback slicing at the requested offset to guarantee forward progress.
+                    const requestedStart = Math.max(
+                        reading.range.startOffset,
+                        reading.requestedOffset,
+                    );
+                    const fallbackText = reading.text.slice(
+                        requestedStart - reading.range.startOffset,
+                    );
+                    const fallbackRange = {
+                        startOffset: requestedStart,
+                        endOffset: requestedStart + fallbackText.length,
+                    };
+                    let candidate = buildContextValue(
+                        fallbackText,
+                        fallbackRange,
+                        [],
+                    );
+                    if (utf8Bytes(candidate) > MAX_OPERATION_RESULT_BYTES) {
+                        const firstCharEnd =
+                            fallbackText.length > 0 &&
+                            completeCharacterBoundary(fallbackText, 1) === 0
+                                ? Math.min(2, fallbackText.length)
+                                : Math.min(1, fallbackText.length);
+                        let lo = firstCharEnd;
+                        let hi = fallbackText.length;
+                        while (lo < hi) {
+                            const mid = Math.ceil((lo + hi) / 2);
+                            const sliceEnd = completeCharacterBoundary(
+                                fallbackText,
+                                mid,
+                            );
+                            const probe = buildContextValue(
+                                fallbackText.slice(0, sliceEnd),
+                                {
+                                    startOffset: requestedStart,
+                                    endOffset: requestedStart + sliceEnd,
+                                },
+                                [],
+                            );
+                            if (
+                                utf8Bytes(probe) <= MAX_OPERATION_RESULT_BYTES
+                            ) {
+                                lo = mid;
+                            } else {
+                                hi = mid - 1;
+                            }
+                        }
+                        const finalSliceEnd = Math.max(
+                            firstCharEnd,
+                            completeCharacterBoundary(fallbackText, lo),
+                        );
+                        candidate = buildContextValue(
+                            fallbackText.slice(0, finalSliceEnd),
+                            {
+                                startOffset: requestedStart,
+                                endOffset: requestedStart + finalSliceEnd,
+                            },
+                            [],
+                        );
+                    }
+                    value = candidate;
+                }
+            }
             return {
                 kind: "success",
                 value,
@@ -682,7 +799,7 @@ export async function executeReferencedMaterialOperation(
                 progressKey: sha256Hex(
                     stableStringify({
                         ...base,
-                        range: reading.range,
+                        range: value.range,
                     }),
                 ),
             };
