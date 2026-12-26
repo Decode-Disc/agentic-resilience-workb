@@ -29,6 +29,8 @@ class ResizeObserverMock {
 describe("InvitationAccessDrawer", () => {
     beforeAll(() => {
         vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+        // jsdom has no layout; input-otp hit-tests once its input has focus.
+        document.elementFromPoint = () => null;
     });
 
     beforeEach(() => {
@@ -44,6 +46,7 @@ describe("InvitationAccessDrawer", () => {
 
     afterAll(() => {
         vi.unstubAllGlobals();
+        Reflect.deleteProperty(document, "elementFromPoint");
     });
 
     test("submits an access code from a top drawer", async () => {
@@ -91,6 +94,22 @@ describe("InvitationAccessDrawer", () => {
             visitorId: "visitor-1",
             role: "analyst",
         });
+    });
+
+    test("puts the cursor in the access code as soon as the drawer opens", async () => {
+        render(
+            <InvitationAccessDrawer
+                open
+                onOpenChange={vi.fn()}
+                onAdmitted={onAdmitted}
+            />,
+        );
+
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                screen.getByLabelText(/Access code/i),
+            ),
+        );
     });
 
     test("keeps an incomplete code inline instead of calling Convex", async () => {
