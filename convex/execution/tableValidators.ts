@@ -585,6 +585,7 @@ export const executionTables = {
         .index("by_mission_and_kind", ["missionId", "kind"])
         .index("by_request_and_kind", ["requestId", "kind"])
         .index("by_invocation_and_kind", ["invocationId", "kind"])
+        .index("by_run_and_kind", ["runId", "kind"])
         .index("by_run", ["runId"]),
     approvalRequests: defineTable({
         runId: v.id("researchRuns"),

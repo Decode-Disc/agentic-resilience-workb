@@ -58,6 +58,14 @@ export function generationInterruption(code: string | undefined) {
           : undefined;
 }
 
+/** Stops whose cause does not outlast them, so the same mission can continue once the analyst resumes. The stale-reference stop predates returning that refusal to the agent. */
+export function isResumableStop(code: string | undefined) {
+    return (
+        generationInterruption(code) !== undefined ||
+        code === "framing_observation_stale"
+    );
+}
+
 /** Execution and generation interruptions retain their mission; a blocked executor is not a terminal business result. Resume still enforces receipt, authority and capacity checks. */
 export function isRecoverableInterruption(
     mission: Doc<"agentMissions">,
@@ -67,7 +75,7 @@ export function isRecoverableInterruption(
         mission.status === "blocked" &&
         (mission.blockCode === "execution_interrupted" ||
             mission.blockCode === "execution_time_limit" ||
-            (generationInterruption(mission.blockCode) !== undefined &&
+            (isResumableStop(mission.blockCode) &&
                 (mission.executionScope === "conversation" ||
                     (run.startMode === "framed" &&
                         supportsResearchControl(run)))))

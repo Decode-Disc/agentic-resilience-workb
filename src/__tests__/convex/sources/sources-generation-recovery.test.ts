@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { recordMissionEvent } from "@convex/execution/authority";
 import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -202,4 +203,234 @@ test.each([
         lifecycleState: "sources_prepared",
         executionStatus: "idle",
     });
+});
+
+/** The Source researcher asks to read a passage its earlier search returned. */
+async function seedPassageReading() {
+    const seeded = await seedFramedSources();
+    const { f, completion } = seeded;
+    const search = await f.t.run((ctx) => ctx.db.get(f.readRequestId));
+    assert(search?.outcome?.kind === "success");
+    const [passage] = JSON.parse(search.outcome.valueJson).passages;
+    const bodies: string[] = [];
+    /** Runs while the model's first reply, the reading, is on its way. */
+    let duringFirstReply = async () => {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+            bodies.push(String(init?.body));
+            if (bodies.length > 1)
+                return nativeToolReply("submit_completion", completion);
+            await duringFirstReply();
+            return nativeToolReply("read_in_context", {
+                reference: passage.reference,
+            });
+        }),
+    );
+    const settle = () =>
+        f.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    const run = async () => {
+        const current = await f.t.run((ctx) => ctx.db.get(f.runId));
+        assert(current);
+        return current;
+    };
+    return {
+        ...seeded,
+        bodies,
+        run,
+        settle,
+        mission: () => f.t.run((ctx) => ctx.db.get(f.missionId)),
+        reading: () =>
+            f.t.run((ctx) =>
+                ctx.db
+                    .query("agentOperationRequests")
+                    .filter((q) =>
+                        q.eq(q.field("input.kind"), "read_in_context"),
+                    )
+                    .unique(),
+            ),
+        startWorker: async (whileReplying = async () => {}) => {
+            duringFirstReply = whileReplying;
+            await f.t.mutation(internal.execution.missions.resume, {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                simulation: false,
+            });
+            await settle();
+        },
+        pause: async () => {
+            await client(f).mutation(api.execution.researchControl.pause, {
+                runId: f.runId,
+                expectedGeneration: (await run()).executionGeneration,
+            });
+        },
+        resume: async () => {
+            await client(f).mutation(api.execution.researchControl.resume, {
+                runId: f.runId,
+                expectedGeneration: (await run()).executionGeneration,
+            });
+            await settle();
+        },
+    };
+}
+
+test("a passage found before the analyst paused is read once research resumes", async () => {
+    const s = await seedPassageReading();
+    await s.startWorker(s.pause);
+    expect(await s.run()).toMatchObject({
+        executionStatus: "paused",
+        pauseReason: "analyst",
+    });
+    expect(await s.reading()).toMatchObject({ status: "pending" });
+
+    await s.resume();
+
+    expect(await s.reading()).toMatchObject({
+        status: "completed",
+        outcome: { kind: "success" },
+    });
+    expect(await s.mission()).toMatchObject({ status: "completed" });
+    expect(s.bodies).toHaveLength(2);
+});
+
+test("a passage found before the documentary needs changed is refused to the agent, which continues", async () => {
+    const s = await seedPassageReading();
+    await s.startWorker(() =>
+        s.f.t.run(async (ctx) => {
+            const preparation = await ctx.db.get(s.f.preparationId);
+            assert(preparation?.sourcesMission);
+            await ctx.db.patch(preparation._id, {
+                sourcesMission: {
+                    ...preparation.sourcesMission,
+                    needListRevision:
+                        preparation.sourcesMission.needListRevision + 1,
+                },
+            });
+        }),
+    );
+
+    expect(await s.reading()).toMatchObject({
+        status: "completed",
+        outcome: { kind: "refused", code: "framing_observation_stale" },
+    });
+    expect(await s.mission()).toMatchObject({ status: "completed" });
+    expect(s.bodies).toHaveLength(2);
+    expect(s.bodies[1]).toContain("framing_observation_stale");
+});
+
+test.each([
+    ["within its window", false],
+    ["after its window ended", true],
+])("the analyst resumes a preparation already stopped by a refused passage, %s", async (_case, expired) => {
+    const s = await seedPassageReading();
+    await s.startWorker(s.pause);
+    // The stop recorded before this refusal was returned to the agent.
+    await s.f.t.run(async (ctx) => {
+        await ctx.db.patch(s.f.missionId, {
+            status: "blocked",
+            blockCode: "framing_observation_stale",
+        });
+        await ctx.db.patch(s.f.runId, { pauseReason: "execution_interrupted" });
+    });
+    if (expired) {
+        vi.advanceTimersByTime(61_000);
+        await s.resume();
+        expect(await s.run()).toMatchObject({
+            executionStatus: "paused",
+            pauseReason: "sources_time_limit",
+        });
+        const decision = await s.f.t.run((ctx) =>
+            ctx.db
+                .query("approvalRequests")
+                .filter((q) => q.eq(q.field("status"), "pending"))
+                .unique(),
+        );
+        assert(decision);
+        expect(decision.action).toBe("continue_sources_preparation");
+        return;
+    }
+
+    await s.resume();
+
+    expect(await s.reading()).toMatchObject({ outcome: { kind: "success" } });
+    expect(await s.mission()).toMatchObject({ status: "completed" });
+});
+
+const HOUR = 3_600_000;
+
+/** What the dossier reports about the Source researcher's working time, as the analyst's screen reads it. */
+async function reportedWork(
+    f: Awaited<ReturnType<typeof seedPassageReading>>["f"],
+) {
+    const { sourcesWork } = await client(f).query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    assert(sourcesWork);
+    const { startedAt, finishedAt, pausedMs } = sourcesWork;
+    return {
+        finishedAt,
+        pausedMs,
+        workedMs: (finishedAt ?? Date.now()) - startedAt - pausedMs,
+    };
+}
+
+const recordLateEvent = (
+    f: Awaited<ReturnType<typeof seedPassageReading>>["f"],
+) =>
+    f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        await recordMissionEvent(ctx, mission, {
+            kind: "mission_waiting",
+            cause: "fixture",
+        });
+    });
+
+test("time spent paused never counts as Source researcher work, during the pause or after it", async () => {
+    const s = await seedPassageReading();
+    await s.f.t.run((ctx) =>
+        ctx.db.patch(s.f.preparationId, { deadlineAt: Date.now() + 3 * HOUR }),
+    );
+    await s.startWorker(s.pause);
+    const paused = await reportedWork(s.f);
+    expect(paused.finishedAt).toBeDefined();
+    expect(paused.pausedMs).toBe(0);
+
+    vi.advanceTimersByTime(HOUR);
+    await recordLateEvent(s.f);
+    expect(await reportedWork(s.f)).toEqual(paused);
+
+    await client(s.f).mutation(api.execution.researchControl.resume, {
+        runId: s.f.runId,
+        expectedGeneration: (await s.run()).executionGeneration,
+    });
+    const resumed = await reportedWork(s.f);
+    expect(resumed.finishedAt).toBeUndefined();
+    expect(resumed.pausedMs).toBeGreaterThanOrEqual(HOUR);
+    expect(resumed.workedMs).toBe(paused.workedMs);
+
+    await s.settle();
+    const completed = await reportedWork(s.f);
+    expect(completed.workedMs).toBeLessThan(paused.workedMs + 60_000);
+    vi.advanceTimersByTime(HOUR);
+    await recordLateEvent(s.f);
+    expect(await reportedWork(s.f)).toEqual(completed);
+});
+
+test("a time limit recorded while research is already stopped does not add the wait to the work", async () => {
+    const s = await seedPassageReading();
+    await s.startWorker(s.pause);
+    const paused = await reportedWork(s.f);
+    await s.f.t.run(async (ctx) => {
+        await ctx.db.patch(s.f.missionId, {
+            status: "blocked",
+            blockCode: "framing_observation_stale",
+        });
+        await ctx.db.patch(s.f.runId, { pauseReason: "execution_interrupted" });
+    });
+    vi.advanceTimersByTime(HOUR);
+    await s.resume();
+    expect(await s.run()).toMatchObject({ pauseReason: "sources_time_limit" });
+
+    expect(await reportedWork(s.f)).toEqual(paused);
 });

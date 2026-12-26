@@ -86,6 +86,8 @@ function recoverableWorkbenchRefusal(
         : undefined;
     if (workbenchRefusals.has(code))
         return workbenchRefusals.refused(code, extra);
+    if (code === "framing_observation_stale")
+        return documentaryRefusals.refused(code, extra);
     if (code === "version_conflict" || code === "stale_instructions")
         return commonRefusals.refused(code, extra);
     return undefined;

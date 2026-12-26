@@ -42,12 +42,6 @@ export const workbenchRefusals = defineRefusalCatalog({
         diagnostic:
             "Search results are unread and are dated newer than the cited documents. Read each one, or list its reference in setAsideResults with the reason it does not change the event or program, then save again.",
     },
-    framing_observation_stale: {
-        defaultKind: "refused",
-        nature: "permanent",
-        diagnostic:
-            "The observation belongs to earlier instructions or a different active message. Discover or read evidence under the current authorized request before using it.",
-    },
     framing_read_only: {
         defaultKind: "refused",
         nature: "permanent",

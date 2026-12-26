@@ -772,7 +772,9 @@ async function pageShowingLink(linked = "https://example.org/annex") {
             typeof internal.execution.operations.enqueue
         >["input"],
     ) => {
-        const scope = { expectedGeneration: 3 };
+        const run = await f.t.run(({ db }) => db.get(f.runId));
+        assert(run);
+        const scope = { expectedGeneration: run.executionGeneration };
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,
             { missionId: f.missionId, ...scope, cause, input },
@@ -796,7 +798,22 @@ async function pageShowingLink(linked = "https://example.org/annex") {
     return { ...f, linked, requestLink };
 }
 
-test("resuming research reads a failed link again after the reading that showed it expires", async () => {
+test("a link shown before the analyst paused can be followed once research resumes", async () => {
+    const f = await pageShowingLink();
+    await f.pauseAndResume();
+
+    const followed = await dispatchSourcesOperation(
+        f.t,
+        await f.requestLink("read-link"),
+    );
+
+    assert(followed.kind === "success", JSON.stringify(followed));
+    expect(JSON.parse(followed.valueJson)).toMatchObject({
+        canonicalUrl: f.linked,
+    });
+});
+
+test("resuming research reads a failed link again", async () => {
     const f = await pageShowingLink();
     const exa = exaAfter(2, serviceUnavailable);
     simulatePublisher((target) =>

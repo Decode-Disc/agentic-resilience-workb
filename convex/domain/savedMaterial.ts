@@ -490,11 +490,7 @@ export async function resolveDocumentaryMaterialReference(
             issuer.instructionVersion !== frame.instructions.instructionVersion)
     )
         throw executionError("framing_observation_stale");
-    if (
-        (issuer.adoptionGeneration ?? issuer.expectedGeneration) !==
-        mission.generation
-    )
-        throw executionError("framing_observation_stale");
+    // An adopted observation outlives the generation that adopted it: Pause and Resume change no fact it rests on.
 
     let extent: Infer<typeof referencedReadExtent> = { kind: "beginning" };
     if (input.kind === "read_in_context") {

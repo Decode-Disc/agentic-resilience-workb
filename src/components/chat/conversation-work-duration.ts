@@ -12,16 +12,17 @@ export function useWorkClock(ticking: boolean) {
     return now;
 }
 
-/** Computes elapsed work once for live mission timers and retained response summaries. Invalid or missing timestamps have no displayed duration. */
+/** Computes working time once for live mission timers and retained response summaries, leaving out time spent stopped. Invalid or missing timestamps have no displayed duration. */
 export function conversationWorkDuration(
     startedAt: string | undefined,
     endedAt: string | number | undefined,
+    pausedMs = 0,
 ) {
     if (!startedAt || endedAt === undefined) return undefined;
     const start = Date.parse(startedAt);
     const end = typeof endedAt === "number" ? endedAt : Date.parse(endedAt);
     if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined;
-    const seconds = Math.max(0, Math.round((end - start) / 1000));
+    const seconds = Math.max(0, Math.round((end - start - pausedMs) / 1000));
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const remainder = seconds % 60;
