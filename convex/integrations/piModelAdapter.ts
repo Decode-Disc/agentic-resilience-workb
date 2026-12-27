@@ -1,3 +1,4 @@
+import { isDocumentaryControl } from "@convex/domain/documentaryControls";
 import { MAX_MODEL_OPERATION_OUTPUT_BYTES } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import type {
@@ -11,13 +12,21 @@ import { agentOperationInputSchema, piInstructionSection } from "./modelInput";
 /** Native execution and offline calibration use the same tool metadata. */
 export async function piToolMetadata(
     name: string,
-    operation: Pick<AgentOperationDefinition, "description" | "inputValidator">,
+    operation: Pick<
+        AgentOperationDefinition,
+        "description" | "inputValidator"
+    > &
+        Partial<Pick<AgentOperationDefinition, "effectKind">>,
 ) {
+    const parallel =
+        operation.effectKind === "read" || isDocumentaryControl(name);
     return {
         name,
         description: operation.description,
         replay: "safe" as const,
-        executionMode: "sequential" as const,
+        executionMode: parallel
+            ? ("parallel" as const)
+            : ("sequential" as const),
         outputLimits: {
             maxBytes: MAX_MODEL_OPERATION_OUTPUT_BYTES,
         },

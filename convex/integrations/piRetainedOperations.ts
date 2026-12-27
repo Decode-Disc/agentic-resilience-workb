@@ -2,6 +2,10 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import {
+    documentaryControlTargets,
+    isDocumentaryControl,
+} from "@convex/domain/documentaryControls";
+import {
     type AgentDefinition,
     modelOperationOutcome,
     type OperationOutcome,
@@ -12,6 +16,7 @@ import {
     executionFailureCode,
 } from "@convex/execution/errors";
 import {
+    MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
     PI_IN_SLICE_POLL_INTERVAL_MS,
     PI_IN_SLICE_WAIT_MS,
     PI_OPERATION_WAIT_POLL_MS,
@@ -46,8 +51,75 @@ export function createPiRetainedOperations({
     slice: PiSlice;
 }) {
     const waitedInSlice = new Set<Id<"agentOperationRequests">>();
-    const pendingToolWakes = new Set<Id<"agentOperationRequests">>();
     const adoptedWakes = new Set<Id<"agentOperationRequests">>();
+    const heldTargets: string[][] = [];
+    const controlWaiters = new Set<() => void>();
+    let blockedControls = 0;
+    let settledControls = 0;
+
+    /** Resolves when a control of this slice settles. */
+    async function nextControlSettlement(signal: AbortSignal) {
+        signal.throwIfAborted();
+        await new Promise<void>((resolve, reject) => {
+            const wake = () => {
+                signal.removeEventListener("abort", abort);
+                resolve();
+            };
+            const abort = () => {
+                controlWaiters.delete(wake);
+                reject(signal.reason);
+            };
+            controlWaiters.add(wake);
+            signal.addEventListener("abort", abort, { once: true });
+        });
+    }
+
+    /** Runs a control once a slot is free and no control in flight shares its target. */
+    async function inControlSlot<T>(
+        targets: string[],
+        signal: AbortSignal,
+        run: () => Promise<T>,
+    ) {
+        while (
+            heldTargets.length >= MAX_CONCURRENT_DOCUMENTARY_CONTROLS ||
+            heldTargets.some((held) => held.some((t) => targets.includes(t)))
+        )
+            await nextControlSettlement(signal);
+        heldTargets.push(targets);
+        try {
+            return await run();
+        } finally {
+            heldTargets.splice(heldTargets.indexOf(targets), 1);
+            settledControls++;
+            for (const wake of controlWaiters) wake();
+            controlWaiters.clear();
+        }
+    }
+
+    /** Dispatches a control, waiting for its siblings while the remaining budget does not admit it beside them. */
+    async function dispatchControl(
+        request: Pick<Doc<"agentOperationRequests">, "_id" | "input">,
+        signal: AbortSignal,
+    ) {
+        for (;;) {
+            const settledBefore = settledControls;
+            const outcome = await dispatch(request._id, request.input.kind);
+            if (
+                outcome.kind !== "unavailable" ||
+                outcome.code !== "operation_in_progress"
+            )
+                return outcome;
+            // A sibling that settled during the dispatch already freed what this control lacked.
+            if (settledControls !== settledBefore) continue;
+            if (blockedControls + 1 >= heldTargets.length) return outcome;
+            blockedControls++;
+            try {
+                await nextControlSettlement(signal);
+            } finally {
+                blockedControls--;
+            }
+        }
+    }
 
     async function dispatch(
         requestId: Id<"agentOperationRequests">,
@@ -94,6 +166,20 @@ export function createPiRetainedOperations({
         });
     }
 
+    async function sleepAbortable(ms: number, signal: AbortSignal) {
+        signal.throwIfAborted();
+        await new Promise<void>((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                signal.removeEventListener("abort", done);
+                resolve();
+            };
+            const timer = setTimeout(done, Math.max(1, ms));
+            signal.addEventListener("abort", done, { once: true });
+        });
+        signal.throwIfAborted();
+    }
+
     async function waitBrieflyInSlice(
         requestId: Id<"agentOperationRequests">,
         signal: AbortSignal,
@@ -114,18 +200,10 @@ export function createPiRetainedOperations({
             }
             const remaining = until - Date.now();
             if (remaining <= 0) break;
-            await new Promise<void>((resolve) => {
-                const done = () => {
-                    clearTimeout(timer);
-                    signal.removeEventListener("abort", done);
-                    resolve();
-                };
-                const timer = setTimeout(
-                    done,
-                    Math.min(remaining, PI_IN_SLICE_POLL_INTERVAL_MS),
-                );
-                signal.addEventListener("abort", done, { once: true });
-            });
+            await sleepAbortable(
+                Math.min(remaining, PI_IN_SLICE_POLL_INTERVAL_MS),
+                signal,
+            );
         }
         signal.throwIfAborted();
         return undefined;
@@ -182,22 +260,49 @@ export function createPiRetainedOperations({
 
     /** The text the operation tool returns: dispatch, a brief wait, then a durable wait task. */
     async function resultText(
-        request: {
-            _id: Id<"agentOperationRequests">;
-            input: Pick<Doc<"agentOperationRequests">["input"], "kind">;
-        },
+        request: Pick<Doc<"agentOperationRequests">, "_id" | "input">,
         api: ToolExecutionApi,
         toolContext: Context,
     ): Promise<string> {
-        let outcome = await dispatch(request._id, request.input.kind);
-        if (outcome.kind === "waiting") {
-            const ready = await waitBrieflyInSlice(
-                request._id,
-                toolContext.abortSignal ?? slice.signal,
+        const signal =
+            toolContext.abortSignal && toolContext.abortSignal !== slice.signal
+                ? AbortSignal.any([toolContext.abortSignal, slice.signal])
+                : slice.signal;
+        if (!isDocumentaryControl(request.input.kind))
+            return awaitedText(
+                request,
+                await dispatch(request._id, request.input.kind),
+                signal,
+                api,
+                toolContext,
             );
+        return inControlSlot(
+            documentaryControlTargets(request.input),
+            signal,
+            async () =>
+                awaitedText(
+                    request,
+                    await dispatchControl(request, signal),
+                    signal,
+                    api,
+                    toolContext,
+                ),
+        );
+    }
+
+    async function awaitedText(
+        request: Pick<Doc<"agentOperationRequests">, "_id">,
+        dispatched: OperationOutcome,
+        signal: AbortSignal,
+        api: ToolExecutionApi,
+        toolContext: Context,
+    ): Promise<string> {
+        let outcome = dispatched;
+        if (outcome.kind === "waiting") {
+            const ready = await waitBrieflyInSlice(request._id, signal);
             if (ready && ready.kind !== "waiting") {
-                (toolContext.abortSignal ?? slice.signal).throwIfAborted();
-                pendingToolWakes.add(request._id);
+                signal.throwIfAborted();
+                adoptedWakes.add(request._id);
                 outcome = ready;
             }
         }
@@ -227,11 +332,68 @@ export function createPiRetainedOperations({
             text = result.state.outcome.result;
             if (waitedInSlice.has(request._id)) {
                 const current = await wakeStatus(request._id);
-                if (current.outcome && current.outcome.kind !== "waiting")
-                    pendingToolWakes.add(request._id);
+                if (current.outcome && current.outcome.kind !== "waiting") {
+                    adoptedWakes.add(request._id);
+                }
             }
         }
         return text;
+    }
+
+    async function waitAnyBrieflyInSlice(
+        requestIds: readonly Id<"agentOperationRequests">[],
+        signal: AbortSignal,
+    ) {
+        for (const id of requestIds) waitedInSlice.add(id);
+        const deadline = slice.waitUntil(PI_IN_SLICE_WAIT_MS);
+        while (Date.now() < deadline) {
+            signal.throwIfAborted();
+            const statuses = await Promise.all(
+                requestIds.map(async (id) => ({
+                    id,
+                    status: await wakeStatus(id),
+                })),
+            );
+            signal.throwIfAborted();
+            const settled = statuses.find(
+                (entry) =>
+                    entry.status.outcome &&
+                    entry.status.outcome.kind !== "waiting" &&
+                    (entry.status.status === "observed" ||
+                        entry.status.status === "completed"),
+            );
+            if (settled) {
+                await dispatch(settled.id);
+                return settled.id;
+            }
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            await sleepAbortable(
+                Math.min(PI_IN_SLICE_POLL_INTERVAL_MS, remaining),
+                signal,
+            );
+        }
+        signal.throwIfAborted();
+        return null;
+    }
+
+    /** The request a drain settles before anything else; none while only controls, or work they hold back, remain. */
+    function nextToSettle(
+        requests: Doc<"agentOperationRequests">[],
+        controlsWaiting: boolean,
+    ) {
+        const settling = requests.find(
+            ({ status, input }) =>
+                status !== "pending" &&
+                !(status === "waiting" && isDocumentaryControl(input.kind)),
+        );
+        if (settling) return settling;
+        const next = requests.find(({ status }) => status === "pending");
+        if (!next || isDocumentaryControl(next.input.kind)) return;
+        // Another effect cannot start beside a control: dispatching it would only be refused until that control settles.
+        const isRead =
+            definition.operations[next.input.kind]?.effectKind === "read";
+        return controlsWaiting && !isRead ? undefined : next;
     }
 
     async function drain(
@@ -239,23 +401,69 @@ export function createPiRetainedOperations({
             ctx.runQuery(internal.execution.piControlReads.nextOperation, args),
     ) {
         for (let count = 0; count < PI_RETAINED_OPERATION_BATCH; count++) {
-            const pending = await next();
-            if (!pending) return;
-            const outcome = await dispatch(pending._id, pending.input.kind);
-            if (outcome.kind === "waiting") {
-                const ready = await waitBrieflyInSlice(
-                    pending._id,
-                    slice.signal,
+            const first = await next();
+            if (!first) return;
+            // Anything engaged comes before what is pending, so only a control in first place can have others to join it.
+            const requests = isDocumentaryControl(first.input.kind)
+                ? await ctx.runQuery(
+                      internal.execution.piControlReads.pendingOperations,
+                      { ...args, limit: PI_RETAINED_OPERATION_BATCH },
+                  )
+                : [first];
+            const waiting = requests.filter(
+                ({ status, input }) =>
+                    status === "waiting" && isDocumentaryControl(input.kind),
+            );
+            const settling = nextToSettle(requests, waiting.length > 0);
+            if (settling) {
+                const outcome = await dispatch(
+                    settling._id,
+                    settling.input.kind,
                 );
-                if (!ready || ready.kind === "waiting") {
-                    slice.resumeAfter(Date.now() + PI_OPERATION_WAIT_POLL_MS);
-                    throw executionError("pi_slice_complete");
+                if (outcome.kind === "waiting") {
+                    const ready = await waitBrieflyInSlice(
+                        settling._id,
+                        slice.signal,
+                    );
+                    if (!ready || ready.kind === "waiting") yieldSlice();
+                    slice.signal.throwIfAborted();
+                    adoptedWakes.add(settling._id);
                 }
-                slice.signal.throwIfAborted();
-                adoptedWakes.add(pending._id);
+                continue;
             }
+            // Only controls can progress: fill the free slots, then wait for whichever settles first.
+            const held = waiting.map(({ _id, input }) => ({
+                id: _id,
+                targets: documentaryControlTargets(input),
+            }));
+            for (const { _id, input, status } of requests) {
+                if (held.length >= MAX_CONCURRENT_DOCUMENTARY_CONTROLS) break;
+                if (status !== "pending" || !isDocumentaryControl(input.kind))
+                    continue;
+                const targets = documentaryControlTargets(input);
+                if (
+                    held.some((h) => h.targets.some((t) => targets.includes(t)))
+                )
+                    continue;
+                const outcome = await dispatch(_id, input.kind);
+                if (outcome.kind === "waiting") held.push({ id: _id, targets });
+            }
+            if (!held.length) continue;
+            const settled = await waitAnyBrieflyInSlice(
+                held.map(({ id }) => id),
+                slice.signal,
+            );
+            if (!settled) yieldSlice();
+            slice.signal.throwIfAborted();
+            adoptedWakes.add(settled);
         }
         if (await next()) throw executionError("pi_slice_complete");
+    }
+
+    /** Ends this worker's work until a retained result is worth looking for again. */
+    function yieldSlice(): never {
+        slice.resumeAfter(Date.now() + PI_OPERATION_WAIT_POLL_MS);
+        throw executionError("pi_slice_complete");
     }
 
     /** Runs what is pending, then settles the finished tool round if there is one. */
@@ -301,11 +509,6 @@ export function createPiRetainedOperations({
         task: waitOperation,
         drain,
         settle,
-        /** Counts the results a finished tool round has handed to the model. */
-        adoptPendingWakes() {
-            for (const id of pendingToolWakes) adoptedWakes.add(id);
-            pendingToolWakes.clear();
-        },
         adoptedWakeCount: () => adoptedWakes.size,
     };
 }

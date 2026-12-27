@@ -25,6 +25,7 @@ import {
 import {
     assertQualificationAllowance,
     patchQualificationReceipt,
+    qualificationAdmitsModelCalls,
     qualificationCategory,
     qualificationDispatchUnknown,
     qualificationModelReservationUsd,
@@ -377,7 +378,7 @@ export async function reserveModelAttempt(
         mission?.modelLimits ?? readPreparationLimits(preparation ?? undefined),
     );
     if (blocked) throw sourcePreparationError(blocked);
-    if (preparation)
+    if (preparation && !preparation.modelLimits)
         await ctx.db.patch(preparation._id, {
             modelLimits: readPreparationLimits(preparation),
         });
@@ -388,6 +389,76 @@ export async function reserveModelAttempt(
             dispatches: budget.dispatches + 1,
         },
     });
+}
+
+/** The one-shot model capacity a preparation's calls are priced on. */
+export async function structuredModelCapacity(
+    ctx: QueryCtx,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+) {
+    const model = preparation.modelRevisionId
+        ? await ctx.db.get(preparation.modelRevisionId)
+        : null;
+    if (!model) throw sourcePreparationError("missing_configuration");
+    return {
+        contextWindow: model.descriptor.contextWindow,
+        maxTokens: preparationModelOutputLimit({
+            model: model.model,
+            descriptor: model.descriptor,
+        }),
+    };
+}
+
+/**
+ * Whether the remaining budget admits one more preparation call while the engaged requests hold, or are about to hold, theirs.
+ * It only decides to wait: once nothing is engaged, the reservation itself admits or refuses the call.
+ */
+export async function modelAttemptFitsBeside(
+    ctx: QueryCtx,
+    mission: Doc<"agentMissions">,
+    request: Doc<"agentOperationRequests">,
+    engaged: readonly Doc<"agentOperationRequests">[],
+) {
+    const run = await ctx.db.get(mission.runId);
+    const preparation =
+        request.pin?.kind === "sources_v1"
+            ? await ctx.db.get(request.pin.preparationId)
+            : null;
+    if (!run || !preparation) return true;
+    let unreserved = 0;
+    for (const { _id } of engaged) {
+        const call = await ctx.db
+            .query("providerCalls")
+            .withIndex("by_operation_request_and_attempt", (q) =>
+                q.eq("operationRequestId", _id),
+            )
+            .order("desc")
+            .first();
+        if (call?.status !== "started") unreserved++;
+    }
+    const budget = readPreparationBudget(run);
+    if (
+        preparationBudgetBlock(
+            {
+                ...budget,
+                reserved: budget.reserved + unreserved,
+                dispatches: budget.dispatches + unreserved,
+            },
+            mission.modelLimits ?? readPreparationLimits(preparation),
+        )
+    )
+        return false;
+    // Without configured scenarios a grant never releases a reservation, so waiting would free nothing.
+    if (!run.browserTestContextId || !preparation.modelRevisionId) return true;
+    return qualificationAdmitsModelCalls(
+        ctx,
+        run.browserTestContextId,
+        run._id,
+        qualificationModelReservationUsd(
+            await structuredModelCapacity(ctx, preparation),
+        ),
+        unreserved + 1,
+    );
 }
 
 export async function qualificationInvocationCapacity(

@@ -313,6 +313,44 @@ export async function assertQualificationAllowance(
     }
 }
 
+/** Whether the grant still covers several more model calls held at once. True when no configurable grant applies. */
+export async function qualificationAdmitsModelCalls(
+    ctx: QueryCtx,
+    contextId: Id<"browserTestContexts">,
+    runId: Id<"researchRuns">,
+    reservationUsd: number,
+    calls: number,
+) {
+    const context = await ctx.db.get(contextId);
+    const lot = context?.campaignLotId
+        ? await ctx.db.get(context.campaignLotId)
+        : null;
+    const campaign = lot ? await ctx.db.get(lot.campaignId) : null;
+    for (const [scopedRunId, limits] of qualificationAllowanceScopes(
+        context,
+        lot,
+        campaign,
+        runId,
+    ) ?? []) {
+        const row = await readQualificationUsage(ctx, contextId, scopedRunId);
+        if (
+            row &&
+            exceededQualificationAllowance(
+                limits,
+                {
+                    ...row.usage,
+                    model: row.usage.model + calls - 1,
+                    costUsd: row.usage.costUsd + (calls - 1) * reservationUsd,
+                },
+                "model",
+                reservationUsd,
+            )
+        )
+            return false;
+    }
+    return true;
+}
+
 /** Keep accounting projections in the same transaction as every factual receipt update, including late billing. */
 export async function patchQualificationReceipt(
     ctx: MutationCtx,

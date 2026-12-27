@@ -13,6 +13,10 @@ import {
     isLoopbackDeployment,
     requireBrowserTestOwner,
 } from "@convex/domain/browserFixtureAccess";
+import {
+    documentaryControlTargets,
+    isDocumentaryControl,
+} from "@convex/domain/documentaryControls";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
@@ -22,6 +26,7 @@ import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
 import {
     CONVEX_NODE_ACTION_TIMEOUT_MS,
     DOSSIER_PURGE_PARENT_SCAN_BYTES,
+    MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
     MAX_OPERATION_RESULT_BYTES,
 } from "@convex/resourcePolicy";
 import { workflow } from "@convex/workflow";
@@ -91,6 +96,7 @@ import {
     sessionForMission,
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
+import { modelAttemptFitsBeside } from "./providerCallReceipts";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
 type Input = Infer<typeof requestInputValidator>;
@@ -847,6 +853,33 @@ const claimOperationInTxArgs = v.object({
     piLease: v.optional(piDispatchLeaseValidator),
 });
 
+/** Whether a control may start beside the operations already engaged. Otherwise it stays pending and is offered again when one settles. */
+async function documentaryControlMayJoin(
+    ctx: MutationCtx,
+    state: Awaited<ReturnType<typeof authority>>,
+    request: Doc<"agentOperationRequests">,
+    engaged: Doc<"agentOperationRequests">[],
+) {
+    if (!isDocumentaryControl(request.input.kind)) return false;
+    const effects = engaged.filter(
+        ({ input }) =>
+            input.kind === "invalid" ||
+            operationFor(input, state.mission)?.effectKind !== "read",
+    );
+    // Reads hold no budget a control could wait for.
+    if (!effects.length) return true;
+    const targets = new Set(documentaryControlTargets(request.input));
+    return (
+        effects.length < MAX_CONCURRENT_DOCUMENTARY_CONTROLS &&
+        effects.every(
+            ({ input }) =>
+                isDocumentaryControl(input.kind) &&
+                !documentaryControlTargets(input).some((t) => targets.has(t)),
+        ) &&
+        (await modelAttemptFitsBeside(ctx, state.mission, request, effects))
+    );
+}
+
 async function claimOperationInTx(
     ctx: MutationCtx,
     args: Infer<typeof claimOperationInTxArgs>,
@@ -973,21 +1006,23 @@ async function claimOperationInTx(
         };
     if (state.operation?.effectKind !== "read") {
         const missionId = state.mission._id;
-        for (const status of ["running", "waiting"] as const) {
-            const active = await ctx.db
+        const engaged: Doc<"agentOperationRequests">[] = [];
+        for (const status of ["running", "waiting"] as const)
+            for (const row of await ctx.db
                 .query("agentOperationRequests")
                 .withIndex("by_mission_and_status", (q) =>
                     q.eq("missionId", missionId).eq("status", status),
                 )
-                .first();
-            if (active && active._id !== request._id)
-                return {
-                    kind: "outcome" as const,
-                    outcome: commonRefusals.unavailable(
-                        "operation_in_progress",
-                    ),
-                };
-        }
+                .collect())
+                if (row._id !== request._id) engaged.push(row);
+        if (
+            engaged.length > 0 &&
+            !(await documentaryControlMayJoin(ctx, state, request, engaged))
+        )
+            return {
+                kind: "outcome" as const,
+                outcome: commonRefusals.unavailable("operation_in_progress"),
+            };
     }
     if (atomicLocal && !state.operation?.executeInTransaction)
         throw executionError("operation_not_allowed");

@@ -97,6 +97,21 @@ export const BROWSER_QUALIFICATION_MAX_REQUESTS = 20;
 export const BROWSER_QUALIFICATION_MAX_COST_USD = 0.5;
 /** Historical aggregate Sources receipt envelope, including technical I/O. */
 export const MAX_SOURCES_QUALIFICATION_RECEIPTS = 128;
+/**
+ * Maximum independent documentary controls (`submit_documentary_qualification` /
+ * `request_documentary_check`) admitted concurrently within one Source preparation turn.
+ * Kind: concurrency bound, not a work or time cutoff.
+ * Purpose: allow independent captures submitted in the same turn to overlap while staying
+ * within qualification budget reservation ceilings; controls of the same source or capture stay sequential,
+ * and a budget that cannot hold one more reservation lowers the effective concurrency.
+ * Unit: simultaneous in-flight documentary control operations per mission.
+ * Source: 3-arm paid measurement on 6 recorded controls (`z-ai/glm-5.3-flash`, 2026-12-26):
+ * concurrency=3 cut wall clock from 305.1 s to 155.9 s (1.96x speedup), while lighter
+ * reasoning (`low`) yielded no speedup (326.4 s).
+ * Exhaustion behavior: additional independent controls stay pending and start when one settles;
+ * a direct dispatch past the ceiling receives `operation_in_progress`.
+ */
+export const MAX_CONCURRENT_DOCUMENTARY_CONTROLS = 3;
 export const SOURCE_PREPARATION_WORK_LIMIT = 120;
 export const SOURCE_PREPARATION_INCIDENT_LIMIT = 40;
 export const COMPANY_SEARCH_RESULT_LIMIT = 40;

@@ -15,6 +15,7 @@ import {
     selectionInstruction,
 } from "@convex/execution/conversationBodies";
 import {
+    MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
     NATIVE_WORKER_POLICY,
     PERSISTENCE_PAGE_SIZE,
     PI_OPERATION_WAIT_POLL_MS,
@@ -348,33 +349,40 @@ async function unchangedScheduledWait(
         .withIndex("by_mission_and_status", (q) =>
             q.eq("missionId", mission._id).eq("status", "waiting"),
         )
-        .take(2);
-    const request = waiting[0];
+        .take(MAX_CONCURRENT_DOCUMENTARY_CONTROLS + 1);
     if (
-        waiting.length !== 1 ||
-        !request?.scheduledExecution ||
-        request.scheduledExecution.dispatchGeneration !== mission.generation ||
-        request.outcome ||
-        request.effect
+        waiting.length === 0 ||
+        waiting.length > MAX_CONCURRENT_DOCUMENTARY_CONTROLS
     )
         return false;
-    const scheduled = request.scheduledExecution;
-    const jobId =
-        scheduled.phase === "queued" || scheduled.phase === "running"
-            ? scheduled.jobId
-            : scheduled.phase === "waiting_provider"
-              ? scheduled.wakeId
-              : undefined;
-    if (jobId && !(await scheduledJobIsOver(ctx, jobId))) return true;
-    if (scheduled.phase !== "waiting_provider") return false;
-    const call = await ctx.db.get(scheduled.callId);
-    if (
-        !call?.billing?.wakeId ||
-        call.operationRequestId !== request._id ||
-        call.operationEpoch !== scheduled.epoch
-    )
-        return false;
-    return !(await scheduledJobIsOver(ctx, call.billing.wakeId));
+    for (const request of waiting) {
+        if (
+            !request.scheduledExecution ||
+            request.scheduledExecution.dispatchGeneration !==
+                mission.generation ||
+            request.outcome ||
+            request.effect
+        )
+            return false;
+        const scheduled = request.scheduledExecution;
+        const jobId =
+            scheduled.phase === "queued" || scheduled.phase === "running"
+                ? scheduled.jobId
+                : scheduled.phase === "waiting_provider"
+                  ? scheduled.wakeId
+                  : undefined;
+        if (jobId && !(await scheduledJobIsOver(ctx, jobId))) continue;
+        if (scheduled.phase !== "waiting_provider") return false;
+        const call = await ctx.db.get(scheduled.callId);
+        if (
+            !call?.billing?.wakeId ||
+            call.operationRequestId !== request._id ||
+            call.operationEpoch !== scheduled.epoch ||
+            (await scheduledJobIsOver(ctx, call.billing.wakeId))
+        )
+            return false;
+    }
+    return true;
 }
 
 async function blockNativeSettlement(
