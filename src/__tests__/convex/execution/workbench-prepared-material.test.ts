@@ -3,6 +3,7 @@ import { readResearchState } from "@convex/domain/researchState";
 import type { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -721,6 +722,7 @@ async function preparedContributions(
     details: string[],
     restricted: number[] = [],
     uses: { overall: DocumentaryUse; forNeed: DocumentaryUse }[] = [],
+    otherNeed: number[] = [],
 ) {
     const f = await preparedConversation();
     await f.t.run(async (ctx) => {
@@ -768,7 +770,9 @@ async function preparedContributions(
         const contributions = details.map((detail, index) => ({
             id: `contribution-${index}`,
             version: 1,
-            needIds: ["common-context"],
+            needIds: [
+                otherNeed.includes(index) ? "another-need" : "common-context",
+            ],
             statement: `Illustrative statement ${index}.`,
             period: "2026",
             modality: "description",
@@ -826,11 +830,18 @@ async function preparedContributions(
                     ],
                     needs: data.result.needs.map((need) => ({
                         ...need,
-                        contributions: identities.map(({ id, version }) => ({
-                            qualificationTaskId,
-                            contributionId: id,
-                            version,
-                        })),
+                        contributions: identities.flatMap(
+                            ({ id, version }, index) =>
+                                otherNeed.includes(index)
+                                    ? []
+                                    : [
+                                          {
+                                              qualificationTaskId,
+                                              contributionId: id,
+                                              version,
+                                          },
+                                      ],
+                        ),
                     })),
                 },
             },
@@ -883,7 +894,7 @@ async function consultAll(f: Awaited<ReturnType<typeof preparedConversation>>) {
 }
 
 const shownIds = (part: PreparedNeedInspection) =>
-    (part.controlledContributions ?? []).flatMap((qualification) =>
+    (part.controlledDocuments ?? []).flatMap((qualification) =>
         qualification.contributions.map(({ id }) => id),
     );
 
@@ -902,7 +913,7 @@ test("a consulted need names the use for that need apart from the overall use th
         narrowedUses,
     );
     const [part] = await consultAll(f);
-    const contributions = (part?.controlledContributions ?? []).flatMap(
+    const contributions = (part?.controlledDocuments ?? []).flatMap(
         (qualification) => qualification.contributions,
     );
     expect(
@@ -940,6 +951,34 @@ test("a consulted need names the use for that need apart from the overall use th
         inThisResult: 4,
         notReturnable: 0,
         remaining: 0,
+    });
+});
+
+test("every list of a consulted need states the total of that need and leaves out the document's other needs", async () => {
+    const f = await preparedContributions(
+        ["a", "b", "c", "d", "e"],
+        [0],
+        [],
+        [1, 3, 4],
+    );
+    const [part] = await consultAll(f);
+    assert(part);
+    // The shared state projection adds a total to any list without one, so a new bare list fails here.
+    expect(withContextListTotals(part)).toEqual(part);
+    expect(part).toMatchObject({
+        controlledDocumentsTotal: 1,
+        documentsTotal: 1,
+        restrictionsTotal: 1,
+        outcome: { contributionsTotal: 2, unperformedTotal: 1 },
+        contributionCounts: { total: 2 },
+    });
+    expect(part.controlledDocuments?.[0]?.contributionsTotal).toBe(2);
+    expect(part.controlledDocuments?.[0]).not.toHaveProperty(
+        "contributionCount",
+    );
+    expect(part.documents[0]).toMatchObject({
+        contributions: [{ id: "contribution-0" }, { id: "contribution-2" }],
+        contributionsTotal: 2,
     });
 });
 
@@ -1003,6 +1042,12 @@ test("a need above one result is read in bounded parts holding each contribution
             inThisResult: shown.length,
             notReturnable: 0,
             remaining: 40 - read,
+        });
+        expect(part).toMatchObject({
+            restrictionsTotal: 2,
+            outcome: { contributionsTotal: 40 },
+            controlledDocuments: [{ contributionsTotal: 40 }],
+            documents: [{ contributionsTotal: 40 }],
         });
         expect(part.outcome.gap).toEqual(gapDeclaration(fullGap));
         expect(part.outcome.unperformed).toEqual([unperformed]);

@@ -31,8 +31,7 @@ type Inspection = Infer<typeof preparedNeedInspectionValidator>;
 type CompleteNeed = Omit<
     Inspection,
     "contributionCounts" | "unreturnedContributions" | "continuation"
-> &
-    Required<Pick<Inspection, "controlledContributions">>;
+>;
 
 const identityKey = (taskId: string, contributionId: string, version: number) =>
     JSON.stringify([taskId, contributionId, version]);
@@ -50,7 +49,7 @@ function paginate(
     complete: CompleteNeed,
     continuationAt: (offset: number) => string,
 ) {
-    const units = complete.controlledContributions.flatMap((qualification) =>
+    const units = complete.controlledDocuments.flatMap((qualification) =>
         qualification.contributions.map((contribution) => ({
             taskId: qualification.taskId,
             contribution,
@@ -105,7 +104,7 @@ function paginate(
         return {
             ...complete,
             outcome: { ...complete.outcome, contributions },
-            controlledContributions: complete.controlledContributions.flatMap(
+            controlledDocuments: complete.controlledDocuments.flatMap(
                 (qualification) => {
                     const kept = slice.flatMap((unit, index) =>
                         unit.taskId === qualification.taskId &&
@@ -232,56 +231,105 @@ export async function readPreparedNeed(
                     );
         }
     }
+    const ofNeed = new Set(
+        outcome.contributions.map((entry) =>
+            identityKey(
+                entry.qualificationTaskId,
+                entry.contributionId,
+                entry.version,
+            ),
+        ),
+    );
+    // The document's own counts cover its other needs too, so they are left out beside this need's rows.
+    const controlledDocuments = (
+        await controlledSourcesContributions(ctx, preparation, reads)
+    ).flatMap(
+        ({
+            contributionCount: _documentTotal,
+            restrictionCount: _documentRestrictions,
+            ...qualification
+        }) => {
+            const contributions = qualification.contributions
+                .filter((contribution) => contribution.needIds.includes(needId))
+                .map(({ useStatus: _overall, ...contribution }) => {
+                    const useForThisNeed =
+                        contribution.needs[needId] ?? ("blocked" as const);
+                    return {
+                        ...contribution,
+                        useForThisNeed,
+                        useStatusForThisNeed:
+                            useForThisNeed === "blocked"
+                                ? ("inspection_only" as const)
+                                : ("support_with_restrictions" as const),
+                        restrictions: contribution.restrictions.filter(
+                            (restriction) =>
+                                restriction.needIds.includes(null) ||
+                                restriction.needIds.includes(needId),
+                        ),
+                    };
+                });
+            return contributions.length
+                ? [
+                      {
+                          ...qualification,
+                          contributions,
+                          contributionsTotal: contributions.length,
+                      },
+                  ]
+                : [];
+        },
+    );
+    const documents = prepared.material.documents
+        .filter((document) => qualifications.has(document.qualificationTaskId))
+        .map((document) => {
+            const contributions = document.contributions.filter((entry) =>
+                ofNeed.has(
+                    identityKey(
+                        document.qualificationTaskId,
+                        entry.id,
+                        entry.version,
+                    ),
+                ),
+            );
+            return {
+                ...document,
+                contributions,
+                contributionsTotal: contributions.length,
+            };
+        });
+    const restrictions = prepared.restrictions.filter(
+        (restriction) =>
+            (restriction.needId === undefined ||
+                restriction.needId === needId) &&
+            restrictedVersions.has(
+                JSON.stringify([
+                    restriction.contributionId,
+                    restriction.version,
+                ]),
+            ),
+    );
     const complete: CompleteNeed = {
         preparationId: prepared.preparationId,
         needListRevision: prepared.material.needListRevision,
         ...(prepared.documentaryAssessment
             ? { documentaryAssessment: prepared.documentaryAssessment }
             : {}),
-        need,
-        outcome,
-        controlledContributions: (
-            await controlledSourcesContributions(ctx, preparation, reads)
-        )
-            .map((qualification) => ({
-                ...qualification,
-                contributions: qualification.contributions
-                    .filter((contribution) =>
-                        contribution.needIds.includes(needId),
-                    )
-                    .map(({ useStatus: _overall, ...contribution }) => {
-                        const useForThisNeed =
-                            contribution.needs[needId] ?? ("blocked" as const);
-                        return {
-                            ...contribution,
-                            useForThisNeed,
-                            useStatusForThisNeed:
-                                useForThisNeed === "blocked"
-                                    ? ("inspection_only" as const)
-                                    : ("support_with_restrictions" as const),
-                            restrictions: contribution.restrictions.filter(
-                                (restriction) =>
-                                    restriction.needIds.includes(null) ||
-                                    restriction.needIds.includes(needId),
-                            ),
-                        };
-                    }),
-            }))
-            .filter((qualification) => qualification.contributions.length),
-        documents: prepared.material.documents.filter((document) =>
-            qualifications.has(document.qualificationTaskId),
-        ),
-        restrictions: prepared.restrictions.filter(
-            (restriction) =>
-                (restriction.needId === undefined ||
-                    restriction.needId === needId) &&
-                restrictedVersions.has(
-                    JSON.stringify([
-                        restriction.contributionId,
-                        restriction.version,
-                    ]),
-                ),
-        ),
+        need: { ...need, questionIdsTotal: need.questionIds.length },
+        outcome: {
+            ...outcome,
+            contributionsTotal: outcome.contributions.length,
+            unperformedTotal: outcome.unperformed.length,
+            workRequestIdsTotal: outcome.workRequestIds.length,
+            ...(outcome.coverageReadings
+                ? { coverageReadingsTotal: outcome.coverageReadings.length }
+                : {}),
+        },
+        controlledDocuments,
+        controlledDocumentsTotal: controlledDocuments.length,
+        documents,
+        documentsTotal: documents.length,
+        restrictions,
+        restrictionsTotal: restrictions.length,
         nextCapability: prepared.nextCapability,
     };
     const contentHash = sha256Hex(stableStringify(complete));

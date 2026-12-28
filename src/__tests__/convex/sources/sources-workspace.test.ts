@@ -869,7 +869,7 @@ test("context-only effective permission reaches Sources and Workbench without an
         ]),
     );
     expect(context.documentaryPreparation).toMatchObject({
-        controlledContributions: [
+        controlledDocuments: [
             expect.objectContaining({
                 sourceId: f.sourceId,
                 contributions: [

@@ -442,8 +442,7 @@ const controlledSourcesProjectionValidator = v.object({
     controlTaskId: v.id("aiTaskResults"),
     limitations: v.array(v.string()),
     examination: v.optional(documentaryExaminationValidator.members[1]),
-    restrictionCount: v.optional(v.number()),
-    contributionCount: v.number(),
+    contributionsTotal: v.number(),
     contributions: v.array(
         v.object({
             ...documentaryContributionValidator.fields,
@@ -530,17 +529,36 @@ export const captureExaminationValidator = v.union(
     }),
 );
 export const retainedCaptureExaminationValidator = captureExaminationValidator;
+/**
+ * What an agent reads about one need. Every list covers that need only and has a `<name>Total` for the
+ * whole need, which stays the same in every part of a long result.
+ */
 export const preparedNeedInspectionValidator = v.object({
     preparationId: preparedMaterialInspectionValidator.fields.preparationId,
     needListRevision: v.number(),
-    need: documentaryNeedValidator,
-    outcome: preparedNeedOutcomeValidator,
+    need: v.object({
+        ...documentaryNeedValidator.fields,
+        questionIdsTotal: v.number(),
+    }),
+    outcome: v.object({
+        ...preparedNeedOutcomeValidator.fields,
+        contributionsTotal: v.number(),
+        unperformedTotal: v.number(),
+        workRequestIdsTotal: v.number(),
+        coverageReadingsTotal: v.optional(v.number()),
+    }),
     documentaryAssessment: v.optional(documentaryAssessmentValidator),
-    controlledContributions: v.optional(
-        v.array(controlledSourcesProjectionValidator),
+    controlledDocuments: v.array(controlledSourcesProjectionValidator),
+    controlledDocumentsTotal: v.number(),
+    documents: v.array(
+        v.object({
+            ...preparedDocumentValidator.fields,
+            contributionsTotal: v.number(),
+        }),
     ),
-    documents: v.array(preparedDocumentValidator),
+    documentsTotal: v.number(),
     restrictions: v.array(restrictedContributionValidator),
+    restrictionsTotal: v.number(),
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
     contributionCounts: v.object({
         total: v.number(),

@@ -403,7 +403,7 @@ test.each([
         expect(
             new TextEncoder().encode(JSON.stringify(status)).length,
         ).toBeGreaterThan(32 * 1024);
-        expect(status.controlledContributions.length).toBeGreaterThan(0);
+        expect(status.controlledDocuments.length).toBeGreaterThan(0);
         const material = domain.availableMaterials.find(
             (item: { sourceId: string }) => item.sourceId === f.sourceId,
         );

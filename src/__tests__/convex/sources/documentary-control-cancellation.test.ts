@@ -296,7 +296,7 @@ test.each([
     expect(common).toMatchObject({
         kind: "available",
         value: {
-            controlledContributions: [
+            controlledDocuments: [
                 {
                     contributions: [
                         {
@@ -311,7 +311,7 @@ test.each([
     expect(restricted).toMatchObject({
         kind: "available",
         value: {
-            controlledContributions: [
+            controlledDocuments: [
                 {
                     contributions: [
                         {

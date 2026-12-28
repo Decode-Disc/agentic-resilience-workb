@@ -216,7 +216,7 @@ export async function readWorkbenchFacts(
                       ),
                       unreadSearchResults,
                       unopenedSuppliedDocuments,
-                      controlledContributions: controlled,
+                      controlledDocuments: controlled,
                   },
               }
             : {}),
