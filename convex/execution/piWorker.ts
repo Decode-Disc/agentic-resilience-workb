@@ -3,6 +3,7 @@
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { v } from "convex/values";
@@ -14,7 +15,8 @@ export const run = internalAction({
         token: v.string(),
     },
     returns: v.null(),
-    handler: async (ctx, args) => {
+    handler: async (actionCtx, args) => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const executionDeadlineAt = nodeActionGenerationDeadline(Date.now());
         const writer = crypto.randomUUID();
         const ready = await ctx.runMutation(

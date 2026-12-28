@@ -60,6 +60,6 @@ export function configurableCampaign() {
         maximumAttempts: 2,
         expiresAt: Date.now() + 3600000,
         perLot: { model: 60, search: 6, acquisition: 18, costUsd: 3 },
-        total: { model: 120, search: 12, acquisition: 36, costUsd: 6 },
+        total: { model: 240, search: 24, acquisition: 72, costUsd: 12 },
     };
 }

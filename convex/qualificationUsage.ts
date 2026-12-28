@@ -235,7 +235,7 @@ export function qualificationUsageResolved(
     return !!row && row.unknown === 0 && row.conflicts === 0;
 }
 
-export function qualificationAllowanceScopes(
+function qualificationAllowanceScopes(
     context: Doc<"browserTestContexts"> | null,
     lot: Doc<"qualificationLots"> | null,
     campaign: Doc<"qualificationCampaigns"> | null,

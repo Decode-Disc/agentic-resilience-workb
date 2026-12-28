@@ -15,8 +15,8 @@ import { v } from "convex/values";
 export const execute = internalAction({
     args: scheduledOperationArgs,
     returns: v.union(operationOutcomeValidator, v.null()),
-    handler: async (ctx, args) =>
-        executeScheduledOperation(ctx, args, async () => {
+    handler: async (actionCtx, args) =>
+        executeScheduledOperation(actionCtx, args, async (ctx) => {
             const admitted = await ctx.runQuery(
                 internal.execution.operations.readScheduledInput,
                 args,

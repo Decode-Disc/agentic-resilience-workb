@@ -22,6 +22,7 @@ import {
 import { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { boundedOperationIssues } from "@convex/execution/operationContracts";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     configuredExaHttpDiscovery,
     DiscoveryRequestError,
@@ -89,9 +90,10 @@ export const execute = internalAction({
     },
     returns: operationOutcomeValidator,
     handler: async (
-        ctx,
+        actionCtx,
         { piLease, ...args },
     ): Promise<Infer<typeof operationOutcomeValidator>> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const hostDeadline = nodeActionGenerationDeadline(Date.now());
         try {
             const authority = await ctx.runQuery(

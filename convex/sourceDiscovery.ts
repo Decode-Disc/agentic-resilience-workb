@@ -1,13 +1,13 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
-    readingEntry,
-    storedReadingTarget,
-} from "@convex/domain/documentReadingPlan";
-import {
     dateEvidenceValidator,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentReadingPlan";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     documentMetadata,
@@ -21,7 +21,7 @@ import {
 } from "@convex/qualificationSourceReplay";
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
-    simulatedSourceSearchResult,
+    simulatedSourceSearchResults,
     sourcesSimulationEnabled,
 } from "@convex/sourcesSimulation";
 import { type Infer, v } from "convex/values";
@@ -169,20 +169,17 @@ export const persistSearchResults = internalMutation({
                 stableStringify(args.searchResults) !==
                     stableStringify(
                         (replay
-                            ? sourcesReplaySearchResults(replay).slice(
-                                  0,
-                                  args.searchResults.length,
-                              )
-                            : [simulatedSourceSearchResult(run._id)]
-                        ).map((searchResult) => ({
-                            ...searchResult,
-                            origin: "exa",
-                            category: "search_result",
-                        })),
+                            ? sourcesReplaySearchResults(replay)
+                            : simulatedSourceSearchResults(run._id)
+                        )
+                            .slice(0, args.searchResults.length)
+                            .map((searchResult) => ({
+                                ...searchResult,
+                                origin: "exa",
+                                category: "search_result",
+                            })),
                     ) ||
-                (replay &&
-                    (args.searchResults.length === 0 ||
-                        args.searchResults.length > replay.documents.length))
+                args.searchResults.length === 0
             )
                 throw sourcePreparationError("discovery_result_invalid");
             await ctx.runQuery(internal.sourcesMission.assertActive, {

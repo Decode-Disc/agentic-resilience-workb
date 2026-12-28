@@ -7,10 +7,6 @@ import {
     requestPublicationDate,
     sourcesReadingAuthority,
 } from "@convex/documentReading";
-import {
-    framingReadingEntry,
-    storedReadingTarget,
-} from "@convex/domain/documentReadingPlan";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
@@ -19,6 +15,10 @@ import {
     textDateEvidence,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
+import {
+    framingReadingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentReadingPlan";
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
@@ -57,7 +57,7 @@ import {
     nodeActionGenerationDeadline,
 } from "@convex/resourcePolicy";
 import {
-    simulatedSourceSearchResult,
+    simulatedSourceSearchResults,
     simulatedSourceText,
 } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -146,8 +146,9 @@ export async function capturePreparedSource(
         if (
             simulation &&
             !replay &&
-            source.canonicalUrl !==
-                simulatedSourceSearchResult(capture.runId).canonicalUrl
+            !simulatedSourceSearchResults(capture.runId).some(
+                (result) => result.canonicalUrl === source.canonicalUrl,
+            )
         )
             throw sourcePreparationError("acquisition_target_invalid");
         const preparation = await ctx.runQuery(
@@ -379,285 +380,307 @@ export const acquireDocument = internalAction({
     args: scheduledOperationArgs,
     returns: v.union(operationOutcomeValidator, v.null()),
     async handler(
-        ctx,
+        actionCtx,
         scheduledArgs,
     ): Promise<Infer<typeof operationOutcomeValidator> | null> {
         const { requestId, expectedGeneration } = scheduledArgs;
         const args = { requestId, expectedGeneration };
-        return executeScheduledOperation(ctx, scheduledArgs, async () => {
-            const scheduled = await ctx.runQuery(
-                internal.execution.operations.readScheduledInput,
-                scheduledArgs,
-            );
-            if (
-                scheduled.pin.kind === "documentary_v1" &&
-                scheduled.pin.scope.kind === "sources"
-            ) {
-                // Only an allowlisted domain code proves reserve refused cleanly, so only reserve sits in this try; any other reserve failure is left to the dispatch failure classifier, and capture or retention failures must never be relabelled refused.
-                let reserved: FunctionReturnType<
-                    typeof internal.sourcesMission.reserve
-                >;
-                try {
-                    reserved = await ctx.runMutation(
-                        internal.sourcesMission.reserve,
-                        scheduledArgs,
-                    );
-                } catch (error) {
-                    const code = executionFailureCode(error);
-                    if (!code || !isSourcesDomainRefusalCode(code)) throw error;
-                    return { kind: "refused" as const, code };
-                }
+        return executeScheduledOperation(
+            actionCtx,
+            scheduledArgs,
+            async (ctx) => {
+                const scheduled = await ctx.runQuery(
+                    internal.execution.operations.readScheduledInput,
+                    scheduledArgs,
+                );
                 if (
-                    reserved.input.kind !== "acquire_document" ||
-                    !reserved.sourceId
-                )
-                    throw executionFailure("acquisition_target_invalid");
-                const result = await capturePreparedSource(ctx, {
-                    preparationId: reserved.preparation._id,
-                    sourceId: reserved.sourceId,
-                    operationRequestId: args.requestId,
-                });
-                if (
-                    result.status === "unavailable" ||
-                    !result.sourceCaptureId
+                    scheduled.pin.kind === "documentary_v1" &&
+                    scheduled.pin.scope.kind === "sources"
                 ) {
-                    return result.reasonCode &&
-                        (documentaryRefusals.has(result.reasonCode) ||
-                            commonRefusals.has(result.reasonCode))
+                    // Only an allowlisted domain code proves reserve refused cleanly, so only reserve sits in this try; any other reserve failure is left to the dispatch failure classifier, and capture or retention failures must never be relabelled refused.
+                    let reserved: FunctionReturnType<
+                        typeof internal.sourcesMission.reserve
+                    >;
+                    try {
+                        reserved = await ctx.runMutation(
+                            internal.sourcesMission.reserve,
+                            scheduledArgs,
+                        );
+                    } catch (error) {
+                        const code = executionFailureCode(error);
+                        if (!code || !isSourcesDomainRefusalCode(code))
+                            throw error;
+                        return { kind: "refused" as const, code };
+                    }
+                    if (
+                        reserved.input.kind !== "acquire_document" ||
+                        !reserved.sourceId
+                    )
+                        throw executionFailure("acquisition_target_invalid");
+                    const result = await capturePreparedSource(ctx, {
+                        preparationId: reserved.preparation._id,
+                        sourceId: reserved.sourceId,
+                        operationRequestId: args.requestId,
+                    });
+                    if (
+                        result.status === "unavailable" ||
+                        !result.sourceCaptureId
+                    ) {
+                        return result.reasonCode &&
+                            (documentaryRefusals.has(result.reasonCode) ||
+                                commonRefusals.has(result.reasonCode))
+                            ? {
+                                  kind: "unavailable" as const,
+                                  code: result.reasonCode,
+                              }
+                            : documentaryRefusals.unavailable(
+                                  "capture_unavailable",
+                              );
+                    }
+                    await ctx.runMutation(
+                        internal.sourcesMission.retainCapture,
+                        {
+                            ...scheduledArgs,
+                            captureId: result.sourceCaptureId,
+                        },
+                    );
+                    const dated = await result.dateDocument?.();
+                    const { capture, indexed, document } = await ctx.runQuery(
+                        internal.sourceCaptures.acquiredDocumentaryCapture,
+                        {
+                            ...args,
+                            captureId: result.sourceCaptureId,
+                        },
+                    );
+                    return documentaryCaptureOutcome(
+                        args.requestId,
+                        capture,
+                        dated ?? document,
+                        indexed,
+                    );
+                }
+                const authority = await ctx.runQuery(
+                    internal.workbenchPublicContext.forExecution,
+                    args,
+                );
+                const reference = authority.suppliedReference;
+                if (authority.operation !== "acquire_document" || !reference)
+                    throw executionFailure("operation_not_allowed");
+                if (authority.replay?.unavailable)
+                    return commonRefusals.unavailable("missing_configuration");
+                const reservation = await ctx
+                    .runMutation(
+                        internal.sourceCaptures.reserveFramingUpload,
+                        args,
+                    )
+                    .catch((error: unknown) => {
+                        if (
+                            executionFailureCode(error) ===
+                            "source_search_result_limit"
+                        )
+                            return null;
+                        throw error;
+                    });
+                if (!reservation)
+                    return documentaryRefusals.unavailable(
+                        "source_search_result_limit",
+                    );
+                const { capture, source, shouldExecute } = reservation;
+                if (!shouldExecute) {
+                    if (capture.status === "committed") {
+                        const { indexed, document } = await ctx.runQuery(
+                            internal.sourceCaptures.acquiredDocumentaryCapture,
+                            { ...args, captureId: capture._id },
+                        );
+                        return documentaryCaptureOutcome(
+                            args.requestId,
+                            capture,
+                            document,
+                            indexed,
+                        );
+                    }
+                    if (!capture.failureCode)
+                        return documentaryRefusals.unavailable(
+                            "inspection_in_progress",
+                        );
+                    return documentaryRefusals.has(capture.failureCode) ||
+                        commonRefusals.has(capture.failureCode)
                         ? {
                               kind: "unavailable" as const,
-                              code: result.reasonCode,
+                              code: capture.failureCode,
                           }
                         : documentaryRefusals.unavailable(
                               "capture_unavailable",
                           );
                 }
-                await ctx.runMutation(internal.sourcesMission.retainCapture, {
-                    ...scheduledArgs,
-                    captureId: result.sourceCaptureId,
-                });
-                const dated = await result.dateDocument?.();
-                const { capture, indexed, document } = await ctx.runQuery(
-                    internal.sourceCaptures.acquiredDocumentaryCapture,
-                    {
-                        ...args,
-                        captureId: result.sourceCaptureId,
-                    },
+
+                const owner = {
+                    captureId: capture._id,
+                    operationRequestId: args.requestId,
+                };
+                let unattached: Id<"_storage"> | undefined;
+                const deadlineAt = Math.min(
+                    authority.deadlineAt,
+                    nodeActionGenerationDeadline(Date.now()),
                 );
-                return documentaryCaptureOutcome(
-                    args.requestId,
-                    capture,
-                    dated ?? document,
-                    indexed,
-                );
-            }
-            const authority = await ctx.runQuery(
-                internal.workbenchPublicContext.forExecution,
-                args,
-            );
-            const reference = authority.suppliedReference;
-            if (authority.operation !== "acquire_document" || !reference)
-                throw executionFailure("operation_not_allowed");
-            if (authority.replay?.unavailable)
-                return commonRefusals.unavailable("missing_configuration");
-            const reservation = await ctx
-                .runMutation(internal.sourceCaptures.reserveFramingUpload, args)
-                .catch((error: unknown) => {
-                    if (
-                        executionFailureCode(error) ===
-                        "source_search_result_limit"
-                    )
-                        return null;
-                    throw error;
-                });
-            if (!reservation)
-                return documentaryRefusals.unavailable(
-                    "source_search_result_limit",
-                );
-            const { capture, source, shouldExecute } = reservation;
-            if (!shouldExecute) {
-                if (capture.status === "committed") {
-                    const { indexed, document } = await ctx.runQuery(
-                        internal.sourceCaptures.acquiredDocumentaryCapture,
-                        { ...args, captureId: capture._id },
+                try {
+                    const acquisition = await readFramingDocument(
+                        ctx,
+                        args,
+                        authority,
+                        reference,
+                        deadlineAt,
                     );
+                    if (acquisition.kind === "unavailable") {
+                        await ctx.runMutation(
+                            internal.sourceCaptures.markUnavailable,
+                            {
+                                ...owner,
+                                failureCode: acquisition.code,
+                            },
+                        );
+                        return acquisition;
+                    }
+                    const { url, text, dateEvidence } = acquisition.value;
+                    const fromExa = acquisition.value.channel === "exa";
+                    const normalized = normalizeQualificationText(
+                        fromExa && !authority.replay
+                            ? normalizeExaText(text).normalizedText
+                            : text,
+                    );
+                    if (!normalized.normalizedText)
+                        throw executionFailure("source_read_unavailable");
+                    const textEvidence = textDateEvidence(
+                        normalized.normalizedText,
+                        secReportSourceForReading(
+                            acquisition.value.channel,
+                            acquisition.value.entry,
+                        ),
+                    );
+                    const observedDateEvidence = captureDateEvidence(
+                        dateEvidence,
+                        textEvidence,
+                    );
+                    const representationCompleteness =
+                        acquisition.value.representationCompleteness;
+                    await ctx.runQuery(
+                        internal.workbenchPublicContext.forExecution,
+                        args,
+                    );
+                    const storageId = await ctx.storage.store(
+                        new Blob([normalized.normalizedText], {
+                            type: "text/plain; charset=utf-8",
+                        }),
+                    );
+                    unattached = storageId;
+                    await ctx.runMutation(
+                        internal.sourceCaptures.attachStorage,
+                        {
+                            ...owner,
+                            storageId,
+                        },
+                    );
+                    unattached = undefined;
+                    const recorded = {
+                        contentHash: normalized.contentHash,
+                        byteCount: normalized.byteCount,
+                        document: {
+                            title: source.title,
+                            form: source.secForm ?? null,
+                        },
+                        representationCompleteness,
+                        resolvedUrl: url,
+                        retrievalVersion: acquisition.value.retrievalVersion,
+                        normalizerVersion: capture.normalizerVersion,
+                        retrievedAt: Date.now(),
+                        ...(acquisition.value.pageDeclarations
+                            ? {
+                                  pageDeclarations: boundedPageDeclarations(
+                                      acquisition.value.pageDeclarations
+                                          .pageExamined,
+                                      acquisition.value.pageDeclarations.items,
+                                      [],
+                                  ),
+                              }
+                            : {}),
+                    };
+                    let saved: {
+                        capture: Doc<"sourceCaptures">;
+                        document: AcquiredDocument;
+                        indexed?: boolean;
+                    };
+                    try {
+                        saved = {
+                            capture: { ...capture, ...recorded },
+                            document: await ctx.runMutation(
+                                internal.sourceCaptures.finalize,
+                                {
+                                    ...owner,
+                                    ...recorded,
+                                    pageTitle: acquisition.value.title,
+                                    secForm: acquisition.value.secForm,
+                                    dateEvidence: observedDateEvidence,
+                                },
+                            ),
+                        };
+                    } catch (error) {
+                        if (
+                            executionFailureCode(error) ||
+                            preparationFailureCode(error)
+                        )
+                            throw error;
+                        const replay = await ctx.runMutation(
+                            internal.sourceCaptures.reserveFramingUpload,
+                            args,
+                        );
+                        if (replay.capture.status !== "committed") throw error;
+                        saved = await ctx.runQuery(
+                            internal.sourceCaptures.acquiredDocumentaryCapture,
+                            { ...args, captureId: replay.capture._id },
+                        );
+                    }
                     return documentaryCaptureOutcome(
                         args.requestId,
-                        capture,
-                        document,
-                        indexed,
+                        saved.capture,
+                        await dateSavedDocument(
+                            ctx,
+                            framingReadingAuthority(
+                                ctx,
+                                args,
+                                authority,
+                                deadlineAt,
+                            ),
+                            acquisition.value.webPageUrl,
+                            saved.document,
+                            owner,
+                        ),
+                        saved.indexed,
                     );
-                }
-                if (!capture.failureCode)
-                    return documentaryRefusals.unavailable(
-                        "inspection_in_progress",
-                    );
-                return documentaryRefusals.has(capture.failureCode) ||
-                    commonRefusals.has(capture.failureCode)
-                    ? {
-                          kind: "unavailable" as const,
-                          code: capture.failureCode,
-                      }
-                    : documentaryRefusals.unavailable("capture_unavailable");
-            }
-
-            const owner = {
-                captureId: capture._id,
-                operationRequestId: args.requestId,
-            };
-            let unattached: Id<"_storage"> | undefined;
-            const deadlineAt = Math.min(
-                authority.deadlineAt,
-                nodeActionGenerationDeadline(Date.now()),
-            );
-            try {
-                const acquisition = await readFramingDocument(
-                    ctx,
-                    args,
-                    authority,
-                    reference,
-                    deadlineAt,
-                );
-                if (acquisition.kind === "unavailable") {
+                } catch (error) {
+                    if (unattached)
+                        await ctx.runMutation(
+                            internal.evidenceArtifacts
+                                .deleteUnreferencedArtifact,
+                            {
+                                storageId: unattached,
+                            },
+                        );
+                    const code = executionFailureCode(error);
                     await ctx.runMutation(
                         internal.sourceCaptures.markUnavailable,
                         {
                             ...owner,
-                            failureCode: acquisition.code,
+                            failureCode: code ?? "inspection_failed",
                         },
                     );
-                    return acquisition;
+                    if (code === "capture_invalid")
+                        return documentaryRefusals.unavailable(
+                            "capture_invalid",
+                        );
+                    throw error;
                 }
-                const { url, text, dateEvidence } = acquisition.value;
-                const fromExa = acquisition.value.channel === "exa";
-                const normalized = normalizeQualificationText(
-                    fromExa && !authority.replay
-                        ? normalizeExaText(text).normalizedText
-                        : text,
-                );
-                if (!normalized.normalizedText)
-                    throw executionFailure("source_read_unavailable");
-                const textEvidence = textDateEvidence(
-                    normalized.normalizedText,
-                    secReportSourceForReading(
-                        acquisition.value.channel,
-                        acquisition.value.entry,
-                    ),
-                );
-                const observedDateEvidence = captureDateEvidence(
-                    dateEvidence,
-                    textEvidence,
-                );
-                const representationCompleteness =
-                    acquisition.value.representationCompleteness;
-                await ctx.runQuery(
-                    internal.workbenchPublicContext.forExecution,
-                    args,
-                );
-                const storageId = await ctx.storage.store(
-                    new Blob([normalized.normalizedText], {
-                        type: "text/plain; charset=utf-8",
-                    }),
-                );
-                unattached = storageId;
-                await ctx.runMutation(internal.sourceCaptures.attachStorage, {
-                    ...owner,
-                    storageId,
-                });
-                unattached = undefined;
-                const recorded = {
-                    contentHash: normalized.contentHash,
-                    byteCount: normalized.byteCount,
-                    document: {
-                        title: source.title,
-                        form: source.secForm ?? null,
-                    },
-                    representationCompleteness,
-                    resolvedUrl: url,
-                    retrievalVersion: acquisition.value.retrievalVersion,
-                    normalizerVersion: capture.normalizerVersion,
-                    retrievedAt: Date.now(),
-                    ...(acquisition.value.pageDeclarations
-                        ? {
-                              pageDeclarations: boundedPageDeclarations(
-                                  acquisition.value.pageDeclarations
-                                      .pageExamined,
-                                  acquisition.value.pageDeclarations.items,
-                                  [],
-                              ),
-                          }
-                        : {}),
-                };
-                let saved: {
-                    capture: Doc<"sourceCaptures">;
-                    document: AcquiredDocument;
-                    indexed?: boolean;
-                };
-                try {
-                    saved = {
-                        capture: { ...capture, ...recorded },
-                        document: await ctx.runMutation(
-                            internal.sourceCaptures.finalize,
-                            {
-                                ...owner,
-                                ...recorded,
-                                pageTitle: acquisition.value.title,
-                                secForm: acquisition.value.secForm,
-                                dateEvidence: observedDateEvidence,
-                            },
-                        ),
-                    };
-                } catch (error) {
-                    if (
-                        executionFailureCode(error) ||
-                        preparationFailureCode(error)
-                    )
-                        throw error;
-                    const replay = await ctx.runMutation(
-                        internal.sourceCaptures.reserveFramingUpload,
-                        args,
-                    );
-                    if (replay.capture.status !== "committed") throw error;
-                    saved = await ctx.runQuery(
-                        internal.sourceCaptures.acquiredDocumentaryCapture,
-                        { ...args, captureId: replay.capture._id },
-                    );
-                }
-                return documentaryCaptureOutcome(
-                    args.requestId,
-                    saved.capture,
-                    await dateSavedDocument(
-                        ctx,
-                        framingReadingAuthority(
-                            ctx,
-                            args,
-                            authority,
-                            deadlineAt,
-                        ),
-                        acquisition.value.webPageUrl,
-                        saved.document,
-                        owner,
-                    ),
-                    saved.indexed,
-                );
-            } catch (error) {
-                if (unattached)
-                    await ctx.runMutation(
-                        internal.evidenceArtifacts.deleteUnreferencedArtifact,
-                        {
-                            storageId: unattached,
-                        },
-                    );
-                const code = executionFailureCode(error);
-                await ctx.runMutation(internal.sourceCaptures.markUnavailable, {
-                    ...owner,
-                    failureCode: code ?? "inspection_failed",
-                });
-                if (code === "capture_invalid")
-                    return documentaryRefusals.unavailable("capture_invalid");
-                throw error;
-            }
-        });
+            },
+        );
     },
 });
 

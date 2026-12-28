@@ -56,6 +56,10 @@ export function createPiRetainedOperations({
     const controlWaiters = new Set<() => void>();
     let blockedControls = 0;
     let settledControls = 0;
+    const inFlight = new Map<
+        Id<"agentOperationRequests">,
+        Promise<OperationOutcome>
+    >();
 
     /** Resolves when a control of this slice settles. */
     async function nextControlSettlement(signal: AbortSignal) {
@@ -121,7 +125,25 @@ export function createPiRetainedOperations({
         }
     }
 
-    async function dispatch(
+    /**
+     * Calls of one round that ask the same thing share a stored request. The server takes a second dispatch of a
+     * running request for a lost one and blocks the mission, so overlapping dispatches join the one in flight.
+     */
+    function dispatch(
+        requestId: Id<"agentOperationRequests">,
+        operationKind?: Doc<"agentOperationRequests">["input"]["kind"],
+    ): Promise<OperationOutcome> {
+        let pending = inFlight.get(requestId);
+        if (!pending) {
+            pending = dispatchToServer(requestId, operationKind).finally(() =>
+                inFlight.delete(requestId),
+            );
+            inFlight.set(requestId, pending);
+        }
+        return pending;
+    }
+
+    async function dispatchToServer(
         requestId: Id<"agentOperationRequests">,
         operationKind?: Doc<"agentOperationRequests">["input"]["kind"],
     ): Promise<OperationOutcome> {

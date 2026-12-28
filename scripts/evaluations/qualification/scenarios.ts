@@ -756,30 +756,28 @@ export async function runCampaignScenarios(
                         return false;
                     }
                     if (
-                        state === "sources_prepared" &&
+                        (state === "sources_prepared" ||
+                            (state === "sources_material_available" &&
+                                !s.preparation?.sourcesMission?.captureIds
+                                    .length)) &&
                         s.run.lifecycleState !== "sources_prepared" &&
                         s.run.executionStatus === "paused" &&
                         s.sourcesMission?.status === "blocked" &&
                         !s.sourcesMission.piActiveWriter &&
-                        (s.sourcesMission.deadlineAt <= Date.now() ||
-                            (s.sourcesMission.blockCode ===
-                                "qualification_budget_exhausted" &&
-                                (
-                                    await beforeObservationDeadline(
-                                        deadline,
-                                        () =>
-                                            client.query(
-                                                ref(
-                                                    internal.execution.fixtures
-                                                        .qualificationContinuation,
-                                                ),
-                                                {
-                                                    runId: c.runId,
-                                                    fixtureKey: c.fixtureKey,
-                                                },
-                                            ),
-                                    )
-                                ).terminalModelBudgetStop))
+                        (
+                            await beforeObservationDeadline(deadline, () =>
+                                client.query(
+                                    ref(
+                                        internal.execution.fixtures
+                                            .qualificationContinuation,
+                                    ),
+                                    {
+                                        runId: c.runId,
+                                        fixtureKey: c.fixtureKey,
+                                    },
+                                ),
+                            )
+                        ).terminalSourcesStop
                     )
                         throw new QualificationFailure(
                             `sources_blocked:${s.sourcesMission.blockCode ?? "mission_blocked"}`,

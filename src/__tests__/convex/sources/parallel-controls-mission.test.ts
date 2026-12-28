@@ -39,6 +39,48 @@ test(
 );
 
 test(
+    "a read requested beside three controls does not delay their overlap and returns in request order",
+    async () => {
+        const f = await parallelControlsFixture(3);
+        const [first, second, third] = f.documents;
+        assert(first && second && third);
+        const turn = await driveControlTurn(
+            f,
+            [
+                f.qualify(first, 1),
+                {
+                    callId: "call-2",
+                    name: "consult_mission_state",
+                    rawArgs: "{}",
+                },
+                f.qualify(second, 3),
+                f.qualify(third, 4),
+            ],
+            80_000,
+        );
+        const starts = turn.controls.map((c) => c.startedAt);
+        expect(turn.controls).toHaveLength(3);
+        // All three start in the first worker, not once the read has made the round sequential.
+        expect(Math.max(...starts) - Math.min(...starts)).toBeLessThan(5_000);
+        expect(turn.overlap).toBe(3);
+        expect(
+            turn.requests
+                .filter((r) => r.input.kind !== "search_available_material")
+                .map((r) => [r.input.kind, r.outcome?.kind]),
+        ).toEqual([
+            ["submit_documentary_qualification", "success"],
+            ["consult_mission_state", "success"],
+            ["submit_documentary_qualification", "success"],
+            ["submit_documentary_qualification", "success"],
+        ]);
+        expect(
+            turn.returned.map((message) => /call-\d/.exec(message)?.[0]),
+        ).toEqual(["call-1", "call-2", "call-3", "call-4"]);
+    },
+    TIMEOUT_MS,
+);
+
+test(
     "a search requested beside a running control waits for it without reopening workers",
     async () => {
         const f = await parallelControlsFixture(3);
@@ -92,6 +134,8 @@ test(
         );
         expect(turn.overlap).toBe(1);
         expect(controlOutcomes(turn)).toEqual(["success", "success"]);
+        expect(turn.returned).toHaveLength(2);
+        expect(turn.returned.join()).not.toContain("operation_in_progress");
     },
     TIMEOUT_MS,
 );

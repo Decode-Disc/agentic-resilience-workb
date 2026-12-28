@@ -97,6 +97,7 @@ import {
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
 import { modelAttemptFitsBeside } from "./providerCallReceipts";
+import { withWriteConflictRetry } from "./writeConflicts";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
 type Input = Infer<typeof requestInputValidator>;
@@ -145,10 +146,11 @@ export async function purgeDossierOperationBatch(
 
 /** Runs in the scheduled action itself; no parent action remains open to await another worker. */
 export async function executeScheduledOperation(
-    ctx: ActionCtx,
+    actionCtx: ActionCtx,
     args: ScheduledOperationArgs,
-    execute: () => Promise<Outcome>,
+    execute: (ctx: ActionCtx) => Promise<Outcome>,
 ): Promise<Outcome | null> {
+    const ctx = withWriteConflictRetry(actionCtx);
     let phase: Parameters<typeof classifyDispatchFailure>[1] =
         "before_callback";
     try {
@@ -158,7 +160,7 @@ export async function executeScheduledOperation(
         );
         if (!started) return null;
         phase = "effect_callback";
-        const outcome = await execute();
+        const outcome = await execute(ctx);
         return await ctx.runMutation(
             internal.execution.operations.recordResult,
             {
@@ -1856,7 +1858,8 @@ export const dispatch = internalAction({
         piLease: v.optional(piDispatchLeaseValidator),
     },
     returns: operationOutcomeValidator,
-    handler: async (ctx, { piLease, ...args }): Promise<Outcome> => {
+    handler: async (actionCtx, { piLease, ...args }): Promise<Outcome> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const claimed = await ctx.runMutation(
             internal.execution.operations.claim,
             { ...args, piLease },

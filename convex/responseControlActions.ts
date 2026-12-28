@@ -7,6 +7,7 @@ import {
 } from "@convex/domain/workbenchResponseControlContracts";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     checkResponseCoherence,
     verifyResponseControlModel,
@@ -27,9 +28,10 @@ export const execute = internalAction({
     },
     returns: responseReviewResult,
     handler: async (
-        ctx,
+        actionCtx,
         { piLease, ...args },
     ): Promise<Infer<typeof responseReviewResult>> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const executionDeadlineAt = nodeActionGenerationDeadline(Date.now());
         let job: FunctionReturnType<
             typeof internal.responseControl.forExecution

@@ -215,6 +215,7 @@ import type * as execution_simulation from "../execution/simulation.js";
 import type * as execution_tableValidators from "../execution/tableValidators.js";
 import type * as execution_toolParameterGuidance from "../execution/toolParameterGuidance.js";
 import type * as execution_turnNotes from "../execution/turnNotes.js";
+import type * as execution_writeConflicts from "../execution/writeConflicts.js";
 import type * as firstReply from "../firstReply.js";
 import type * as firstReplyActions from "../firstReplyActions.js";
 import type * as firstReplyAuthority from "../firstReplyAuthority.js";
@@ -552,6 +553,7 @@ declare const fullApi: ApiFromModules<{
   "execution/tableValidators": typeof execution_tableValidators;
   "execution/toolParameterGuidance": typeof execution_toolParameterGuidance;
   "execution/turnNotes": typeof execution_turnNotes;
+  "execution/writeConflicts": typeof execution_writeConflicts;
   firstReply: typeof firstReply;
   firstReplyActions: typeof firstReplyActions;
   firstReplyAuthority: typeof firstReplyAuthority;

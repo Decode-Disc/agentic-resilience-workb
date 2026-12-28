@@ -22,7 +22,7 @@ import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient
 import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { sourcesReplaySearchResults } from "@convex/qualificationSourceReplay";
 import { SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS } from "@convex/resourcePolicy";
-import { simulatedSourceSearchResult } from "@convex/sourcesSimulation";
+import { simulatedSourceSearchResults } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
 
@@ -92,7 +92,7 @@ export async function discoverForNeed(
             ? {
                   searchResults: replay
                       ? sourcesReplaySearchResults(replay)
-                      : [simulatedSourceSearchResult(preparation.runId)],
+                      : simulatedSourceSearchResults(preparation.runId),
                   rejected: 0,
                   costDollars: 0,
                   searchTime: 0,

@@ -10,6 +10,7 @@ import {
     SOURCES_QUALIFICATION_ENVELOPE,
 } from "@convex/qualificationAccess";
 import { requireCampaignLot } from "@convex/qualificationCampaignAccess";
+import { MAX_CONCURRENT_DOCUMENTARY_CONTROLS } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 
 /** Local, campaign-bound fixture authority. A revoked simulation throws before any live fallback. */
@@ -88,12 +89,16 @@ export async function sourcesQualificationEnabled(
 }
 
 /** Frozen search response shared with search-result admission; no network lookup or provider receipt. */
-export function simulatedSourceSearchResult(runId: Id<"researchRuns">) {
-    return {
-        canonicalUrl: `https://example.com/simulation/${runId}`,
-        title: "Simulation only: documentary workflow",
-        providerReference: "sources-simulation-v1",
-    };
+export function simulatedSourceSearchResults(runId: Id<"researchRuns">) {
+    // One document per control that may run at once, so a rehearsal exercises them together.
+    return Array.from(
+        { length: MAX_CONCURRENT_DOCUMENTARY_CONTROLS },
+        (_, index) => ({
+            canonicalUrl: `https://example.com/simulation/${runId}${index ? `/${index + 1}` : ""}`,
+            title: "Simulation only: documentary workflow",
+            providerReference: "sources-simulation-v1",
+        }),
+    );
 }
 
 /** Version 2 owns logical work limits per scenario; legacy grants retain their frozen envelope. */
@@ -132,7 +137,13 @@ export async function sourcesQualificationEnvelope(
         ),
         acquisitions: Math.min(
             60,
-            Math.max(1, scenario.limits?.acquisition ?? budget.acquisition),
+            Math.max(
+                // A simulated acquisition costs nothing and must reach every simulated document.
+                campaign.manifest.mode === "deterministic"
+                    ? MAX_CONCURRENT_DOCUMENTARY_CONTROLS
+                    : 1,
+                scenario.limits?.acquisition ?? budget.acquisition,
+            ),
         ),
         controls: 160,
     };

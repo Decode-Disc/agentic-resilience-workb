@@ -9,6 +9,19 @@ import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { asSchema } from "ai";
 import { agentOperationInputSchema, piInstructionSection } from "./modelInput";
 
+/**
+ * A round of tool calls runs in parallel only when every tool it calls is parallel: reads and documentary controls.
+ * `effectKind` is required so that a caller cannot drop it unnoticed; only the completion tool has none.
+ */
+export function piExecutionMode(
+    name: string,
+    effectKind: AgentOperationDefinition["effectKind"] | undefined,
+) {
+    return effectKind === "read" || isDocumentaryControl(name)
+        ? ("parallel" as const)
+        : ("sequential" as const);
+}
+
 /** Native execution and offline calibration use the same tool metadata. */
 export async function piToolMetadata(
     name: string,
@@ -18,15 +31,11 @@ export async function piToolMetadata(
     > &
         Partial<Pick<AgentOperationDefinition, "effectKind">>,
 ) {
-    const parallel =
-        operation.effectKind === "read" || isDocumentaryControl(name);
     return {
         name,
         description: operation.description,
         replay: "safe" as const,
-        executionMode: parallel
-            ? ("parallel" as const)
-            : ("sequential" as const),
+        executionMode: piExecutionMode(name, operation.effectKind),
         outputLimits: {
             maxBytes: MAX_MODEL_OPERATION_OUTPUT_BYTES,
         },

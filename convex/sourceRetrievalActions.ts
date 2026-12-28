@@ -23,6 +23,7 @@ import {
     shortRetrievalQuery,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     embedSourceTexts,
     SOURCE_EMBEDDING_PROFILE,
@@ -34,9 +35,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, action, internalAction } from "./_generated/server";
 import {
     MAX_NORMALIZED_ARTIFACT_BYTES,
+    SOURCE_CONTEXT_MAX_PASSAGES,
     SOURCE_CONTEXT_NEIGHBOR_CHARACTERS,
     SOURCE_CONTEXT_PAGE_CHARACTERS,
-    SOURCE_CONTEXT_MAX_PASSAGES,
 } from "./resourcePolicy";
 import {
     approvedSourceScope,
@@ -296,7 +297,8 @@ export const indexCapture = internalAction({
         embeddingComplete: v.boolean(),
         degradationReason: v.optional(v.string()),
     }),
-    handler: (ctx, args) => ensureSourceCaptureIndex(ctx, args),
+    handler: (ctx, args) =>
+        ensureSourceCaptureIndex(withWriteConflictRetry(ctx), args),
 });
 
 const retrieved = v.object({
@@ -540,7 +542,8 @@ export async function retrieveSourcePassages(
 export const retrieve = internalAction({
     args: retrievalArgs,
     returns: retrieved,
-    handler: (ctx, args) => retrieveSourcePassages(ctx, args),
+    handler: (ctx, args) =>
+        retrieveSourcePassages(withWriteConflictRetry(ctx), args),
 });
 
 type ApprovedIndexIdentity = {
@@ -819,9 +822,10 @@ export const readDocumentaryForOperation = internalAction({
     },
     returns: documentaryMaterialReadResult,
     async handler(
-        ctx,
+        actionCtx,
         { cursor, ...authority },
     ): Promise<Infer<typeof documentaryMaterialReadResult>> {
+        const ctx = withWriteConflictRetry(actionCtx);
         const allowed = await ctx.runQuery(
             internal.sourceRetrieval.documentaryCaptureForOperation,
             authority,
@@ -1011,7 +1015,8 @@ export const readApprovedMaterialForMission = internalAction({
         request: approvedMaterialReadRequest,
     },
     returns: approvedMaterialReadResult,
-    handler: async (ctx, args): Promise<ApprovedMaterialReadResult> => {
+    handler: async (actionCtx, args): Promise<ApprovedMaterialReadResult> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         if (
             args.request.kind === "contexts" &&
             (!args.request.passageOrders.length ||

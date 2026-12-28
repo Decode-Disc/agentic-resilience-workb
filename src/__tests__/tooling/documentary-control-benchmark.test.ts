@@ -255,6 +255,67 @@ test("stops cleanly before exceeding maxCostUsd without dispatching extra calls"
     expect(report.totalCostUsd).toBeCloseTo(0.8, 4);
 });
 
+test("the spend ceiling counts calls still in flight and accepts an exact fit", async () => {
+    let parallelEntered: () => void = () => {};
+    const parallelStarted = new Promise<void>((resolve) => {
+        parallelEntered = resolve;
+    });
+    const held: (() => void)[] = [];
+    const execute = vi.fn(
+        async (
+            sample: DocumentaryControlSample,
+            route: { model: string },
+            armName: string,
+        ): Promise<DocumentaryControlAttempt> => {
+            if (armName === "parallel_baseline") {
+                await new Promise<void>((resolve) => {
+                    held.push(resolve);
+                    parallelEntered();
+                });
+            }
+            return {
+                status: "succeeded",
+                model: route.model,
+                latencyMs: 1,
+                dispatchOutcome: "response_received",
+                reportedCost: 0.25,
+                output: makeControlOutput(`contrib-${sample.id}`),
+            };
+        },
+    );
+
+    const running = runDocumentaryControlBenchmark({
+        samples: [makeSample("s1"), makeSample("s2"), makeSample("s3")],
+        route: { model: "openai/gpt-5-mini" },
+        baselineEffort: "high",
+        lighterEffort: "low",
+        concurrency: 3,
+        confirmPaid: true,
+        // Three sequential calls, then room for exactly two more.
+        maxCostUsd: 1.25,
+        estimatedCallCostUsd: 0.25,
+        execute,
+    });
+    // Every parallel worker has decided by the time this continuation runs.
+    await parallelStarted;
+    expect(held).toHaveLength(2);
+    for (const release of held) release();
+    const report = await running;
+
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(
+        report.arms.map(({ callCount, stoppedByBudget }) => ({
+            callCount,
+            stoppedByBudget,
+        })),
+    ).toEqual([
+        { callCount: 3, stoppedByBudget: false },
+        { callCount: 2, stoppedByBudget: true },
+        { callCount: 0, stoppedByBudget: true },
+    ]);
+    expect(report.totalCostUsd).toBe(1.25);
+});
+
 test("compareControlDecisions ignores restriction ordering and detects target/maximumUse diffs", () => {
     const baseline = makeControlOutput("c1", {
         restrictions: [

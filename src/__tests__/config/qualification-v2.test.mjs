@@ -1456,12 +1456,67 @@ test("backend authentication refreshes expiring credentials before protected req
     assert(signedOut);
 });
 
-for (const status of ["failed", "cancelled", "idle", "paused"])
-    test(`research handoff ${status === "idle" ? "accepts a blocked Sources mission after its idle partial handoff" : `stops on terminal ${status} state before another scenario`}`, async () => {
+for (const [
+    status,
+    blockCode,
+    stopped,
+    state = "sources_prepared",
+    captured = false,
+    held,
+] of [
+    ["failed", "qualification_budget_exhausted", false],
+    ["cancelled", "qualification_budget_exhausted", false],
+    ["idle", "qualification_budget_exhausted", false],
+    ["paused", "qualification_budget_exhausted", true],
+    ["paused", "transport_unavailable", true],
+    ["paused", "transport_unavailable", true, "sources_material_available"],
+    [
+        "paused",
+        "transport_unavailable",
+        true,
+        "sources_material_available",
+        true,
+    ],
+    ["paused", "transport_unavailable", false],
+    ...[
+        {
+            label: "once its deadline has passed",
+            stopped: false,
+            // Still inside the grace the observation wait grants after it.
+            pastDeadline: true,
+        },
+        {
+            label: "while the run is not paused",
+            run: { executionStatus: "running" },
+        },
+        {
+            label: "while the run is already prepared",
+            run: { lifecycleState: "sources_prepared" },
+        },
+        {
+            label: "while the mission is not blocked",
+            sourcesMission: { status: "waiting" },
+        },
+        {
+            label: "while a writer is active",
+            sourcesMission: { piActiveWriter: "writer" },
+        },
+    ].map((held) => [
+        "paused",
+        "transport_unavailable",
+        held.stopped ?? true,
+        "sources_material_available",
+        false,
+        held,
+    ]),
+])
+    test(`research handoff ${held ? `keeps waiting on a blocked preparation ${held.label}` : captured ? "hands off the documents a blocked preparation already captured" : status === "idle" ? "accepts a blocked Sources mission after its idle partial handoff" : status === "paused" && !stopped ? `keeps waiting on ${blockCode} while work can still settle` : `stops waiting for ${state} on terminal ${status} state (${blockCode}) before another scenario`}`, async () => {
         const root = mkdtempSync(join(tmpdir(), "backend-terminal-research-"));
         const base = configurableCampaign();
-        const scenarios =
-            status === "idle" ? base.scenarios.slice(0, 1) : base.scenarios;
+        const handsOff = status === "idle" || captured;
+        const scenarios = handsOff
+            ? base.scenarios.slice(0, 1)
+            : base.scenarios;
         const manifest = campaignManifestSchema.parse({
             ...base,
             executionSurface: "backend",
@@ -1472,14 +1527,13 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
                     {
                         id: "handoff",
                         action: "wait_for",
-                        state: "sources_prepared",
+                        state,
                     },
                 ],
             })),
-            expectations:
-                status === "idle"
-                    ? base.expectations.slice(0, 1)
-                    : base.expectations,
+            expectations: handsOff
+                ? base.expectations.slice(0, 1)
+                : base.expectations,
         });
         writeFileSync(
             join(root, "protocol.json"),
@@ -1506,7 +1560,7 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
                             "execution/fixtures:qualificationContinuation"
                         )
                             return {
-                                terminalModelBudgetStop: status === "paused",
+                                terminalSourcesStop: stopped,
                             };
                         if (
                             getFunctionName(reference) !==
@@ -1532,11 +1586,22 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
                                         ? "sources_prepared"
                                         : "draft",
                                 executionStatus: status,
+                                ...held?.run,
                             },
+                            ...(captured && {
+                                preparation: {
+                                    sourcesMission: {
+                                        captureIds: ["capture"],
+                                    },
+                                },
+                            }),
                             sourcesMission: {
                                 status: "blocked",
-                                blockCode: "qualification_budget_exhausted",
-                                deadlineAt: Date.now() + 3600000,
+                                blockCode,
+                                deadlineAt:
+                                    Date.now() +
+                                    (held?.pastDeadline ? -1 : 3600000),
+                                ...held?.sourcesMission,
                             },
                         };
                     },
@@ -1552,7 +1617,7 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
                 "http://127.0.0.1:3210",
                 root,
                 manifest,
-                () => reads > (status === "idle" ? 12 : 3),
+                () => reads > (handsOff ? 12 : 3),
                 {
                     query: async () => ({ status: "active" }),
                     mutation: async () => {
@@ -1560,7 +1625,7 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
                     },
                 },
             );
-        if (status === "idle") {
+        if (handsOff) {
             await execute();
             assert.equal(existsSync(join(root, "claims/failure.json")), false);
             assert.match(
@@ -1569,21 +1634,19 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
             );
             return;
         }
+        const expected =
+            status !== "paused"
+                ? `research_${status}`
+                : stopped && !held
+                  ? `sources_blocked:${blockCode}`
+                  : "interrupted";
         await assert.rejects(execute, {
-            code:
-                status === "paused"
-                    ? "sources_blocked:qualification_budget_exhausted"
-                    : `research_${status}`,
+            code: expected,
         });
         const failure = JSON.parse(
             readFileSync(join(root, "claims/failure.json"), "utf8"),
         );
-        assert.match(
-            failure.reason,
-            status === "paused"
-                ? /sources_blocked:qualification_budget_exhausted/
-                : new RegExp(`research_${status}`),
-        );
+        assert.match(failure.reason, new RegExp(expected));
         assert.equal(failure.step, "handoff");
         assert.equal(existsSync(join(root, "creative")), false);
     });

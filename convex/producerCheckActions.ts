@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { normalizedHost } from "@convex/domain/producerConfirmation";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     configuredExaHttpDiscovery,
     DiscoveryRequestError,
@@ -69,7 +70,8 @@ export const step = internalAction({
         attempt: v.number(),
     },
     returns: v.null(),
-    handler: async (ctx, args): Promise<null> => {
+    handler: async (actionCtx, args): Promise<null> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const request = await ctx.runMutation(
             internal.producerCheck.open,
             args,

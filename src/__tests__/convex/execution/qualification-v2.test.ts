@@ -2,8 +2,10 @@ import "@/__tests__/setup/public-dns";
 import { readFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import type { MutationCtx } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { retainInvocationPayload } from "@convex/execution/journal";
+import { settleLostProviderAttempt } from "@convex/execution/providerCallReceipts";
 import {
     campaignManifestSchema,
     campaignPreparationSchema,
@@ -1229,7 +1231,7 @@ test.each([
     else expect(state.usage?.usage.costUsd).toBeGreaterThan(0);
 }, 30000);
 
-test("a paused Sources scenario terminates on the exhausted case or lot ledger only after local work and accounting settle", async () => {
+test("a blocked and paused Sources scenario stops only once nothing can still produce a result", async () => {
     const f = await liveQualificationFixture(12);
     const first = f.bindings[0];
     assert(first);
@@ -1240,6 +1242,29 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         definitionId: "sources_v1",
         scope: { kind: "sources_v1", preparationId },
         requestKey: `sources:${preparationId}`,
+    });
+    // The provider connection drops after dispatch, so no response is ever known.
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
+    vi.stubGlobal("fetch", async () => {
+        throw new TypeError("connection cut");
+    });
+    const scope = {
+        missionId,
+        expectedGeneration: startedRun.executionGeneration,
+    };
+    await f.t.mutation(internal.execution.missions.resume, {
+        ...scope,
+        simulation: false,
+    });
+    const woken = await f.t.run((ctx) => ctx.db.get(missionId));
+    assert(woken?.piWakeToken);
+    await f.t.action(internal.execution.piWorker.run, {
+        ...scope,
+        token: woken.piWakeToken,
+    });
+    await f.t.mutation(internal.sourcesMission.finish, {
+        ...scope,
+        preparationId,
     });
     const state = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(first.runId);
@@ -1277,54 +1302,33 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
                 sequence: 1,
                 settledSequence: 1,
             });
-        const rows = await ctx.db
+        const total = await ctx.db
             .query("qualificationUsage")
             .withIndex("by_context_and_run", (q) =>
-                q.eq("contextId", f.contextId),
+                q.eq("contextId", f.contextId).eq("runId", undefined),
             )
-            .collect();
-        const total = rows.find((r) => !r.runId),
-            local = rows.find((r) => r.runId === first.runId);
-        const lot = await ctx.db.get(f.lotId);
-        const context = await ctx.db.get(f.contextId);
-        assert(
-            run &&
-                mission &&
-                total &&
-                local &&
-                lot &&
-                lot.allocation.model !== undefined &&
-                context?.paidQualification &&
-                context.paidQualification.maximumRequests !== undefined,
-        );
-        const limit = Math.min(
-            lot.allocation.model,
-            context.paidQualification.maximumRequests,
-        );
-        await ctx.db.patch(run._id, {
-            sourcePreparationId: preparationId,
-            executionStatus: "paused",
-        });
-        await ctx.db.patch(mission._id, {
-            requestKey: `sources:${preparationId}`,
-            status: "blocked",
-            blockCode: "qualification_budget_exhausted",
-            piWakeId: undefined,
-            piActiveWriter: undefined,
-        });
-        await ctx.db.patch(total._id, {
-            usage: { ...total.usage, model: limit },
-        });
-        return { total, local, limit, mission };
+            .unique();
+        assert(run && mission?.lastInvocationId && total);
+        const invocation = await ctx.db.get(mission.lastInvocationId);
+        const conversationId = conversation._id;
+        return { run, total, mission, invocation, conversationId };
     });
-    const observe = async () =>
-        (
-            await f.t.query(
-                internal.execution.fixtures.qualificationContinuation,
-                { runId: first.runId, fixtureKey: first.fixtureKey },
-            )
-        ).terminalModelBudgetStop;
-    expect(await observe()).toBe(true);
+    const continuation = () =>
+        f.t.query(internal.execution.fixtures.qualificationContinuation, {
+            runId: first.runId,
+            fixtureKey: first.fixtureKey,
+        });
+    const observe = async () => (await continuation()).terminalSourcesStop;
+    expect([
+        state.mission.blockCode,
+        state.run.pauseReason,
+        state.invocation?.status,
+    ]).toEqual(["attempt_outcome_unknown", "execution_interrupted", "started"]);
+    // Only lot cleanup accounts the cut call's open receipt, so that receipt does not hold the stop.
+    expect(await continuation()).toMatchObject({
+        accountingSettled: false,
+        terminalSourcesStop: true,
+    });
     // A result wake on a blocked mission is never prepared, so it cannot settle the scenario.
     await f.t.run((ctx) =>
         ctx.db.patch(state.mission._id, { piResultWakePending: true }),
@@ -1333,22 +1337,63 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
     await f.t.run((ctx) =>
         ctx.db.patch(state.mission._id, { piResultWakePending: undefined }),
     );
+    // The recorded block is the reason to stop, whatever its code and however much allowance remains.
     await f.t.run((ctx) =>
-        ctx.db.patch(state.total._id, {
-            usage: { ...state.total.usage, model: state.limit - 1 },
-        }),
-    );
-    expect(await observe()).toBe(false);
-    await f.t.run((ctx) =>
-        ctx.db.patch(state.local._id, {
-            usage: { ...state.local.usage, model: 12 },
-        }),
+        ctx.db.patch(state.mission._id, { blockCode: "transport_unavailable" }),
     );
     expect(await observe()).toBe(true);
-    await f.t.run((ctx) => ctx.db.patch(state.total._id, { pending: 1 }));
+    await f.t.run((ctx) =>
+        ctx.db.patch(first.runId, { executionStatus: "running" }),
+    );
     expect(await observe()).toBe(false);
     await f.t.run(async (ctx) => {
-        await ctx.db.patch(state.total._id, { pending: 0 });
+        await ctx.db.patch(first.runId, { executionStatus: "paused" });
+        await ctx.db.patch(state.mission._id, { status: "waiting" });
+    });
+    expect(await observe()).toBe(false);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(state.mission._id, { status: "blocked" });
+        await ctx.db.patch(preparationId, {
+            settlementRequestedAt: Date.now(),
+        });
+        await ctx.db.patch(first.runId, { pauseReason: "analyst" });
+    });
+    // A requested settlement still hands off what the preparation retained.
+    expect(await observe()).toBe(false);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(preparationId, { settlementRequestedAt: undefined });
+        await ctx.db.patch(first.runId, {
+            pauseReason: "execution_interrupted",
+        });
+    });
+    expect(await observe()).toBe(true);
+    // Unresolved usage, an overrun or a second open receipt still holds the stop.
+    for (const held of [{ pending: 2 }, { overruns: 1 }, { unknown: 1 }]) {
+        await f.t.run((ctx) => ctx.db.patch(state.total._id, held));
+        expect(await observe()).toBe(false);
+        await f.t.run((ctx) => ctx.db.replace(state.total._id, state.total));
+    }
+    // So does a single open receipt that is not the one of the preparation's own cut call.
+    const cutCallId = state.invocation?.providerCallId;
+    const cutId = state.mission.lastInvocationId;
+    assert(cutCallId && cutId);
+    const holds = async (change: (ctx: MutationCtx) => Promise<void>) => {
+        await f.t.run(change);
+        expect(await observe()).toBe(false);
+        await f.t.run(async (ctx) => {
+            await ctx.db.patch(cutId, { status: "started" });
+            await ctx.db.patch(cutCallId, {
+                status: "started",
+                qualificationContextId: f.contextId,
+            });
+        });
+    };
+    await holds((ctx) => ctx.db.patch(cutId, { status: "returned" }));
+    await holds((ctx) => ctx.db.patch(cutCallId, { status: "failed" }));
+    await holds((ctx) =>
+        ctx.db.patch(cutCallId, { qualificationContextId: undefined }),
+    );
+    await f.t.run(async (ctx) => {
         await ctx.db.patch(state.mission._id, {
             piActiveWriter: "pending-writer",
         });
@@ -1388,55 +1433,110 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         });
     });
     expect(await observe()).toBe(false);
-    await f.t.run((ctx) => ctx.db.patch(effect, { status: "observed" }));
-    expect(await observe()).toBe(false);
-    await f.t.run((ctx) => ctx.db.patch(effect, { status: "completed" }));
+    // The state two interrupted preparations left: requests of an unsettled turn that only an explicit Resume can run.
     await f.t.run(async (ctx) => {
         const m = state.mission;
+        await ctx.db.patch(effect, {
+            status: "observed",
+            outcome: { kind: "unavailable", code: "stale_execution" },
+        });
+        const observed = await ctx.db.get(effect);
+        assert(observed);
+        const { _id, _creationTime, outcome: _outcome, ...request } = observed;
+        const pending = await ctx.db.insert("agentOperationRequests", {
+            ...request,
+            logicalKey: "qualification-stop-test-pending",
+            status: "pending",
+        });
         const id = await ctx.db.insert("agentInvocations", {
             missionId: m._id,
             runId: m.runId,
             status: "returned",
             definitionVersion: m.definitionVersion,
             generation: m.generation,
-            taskKey: "awaiting-settlement",
+            taskKey: "interrupted-turn",
             inputJson: "{}",
-            outputJson: "{}",
+            outputJson: stableStringify({ kind: "operations", requests: [] }),
+            requestIds: [effect, pending],
             provenance: "live",
             createdAt: Date.now(),
         });
-        await ctx.db.patch(m._id, {
-            piActiveWriter: undefined,
-            lastInvocationId: id,
-        });
+        await ctx.db.patch(m._id, { lastInvocationId: id });
     });
+    // The open receipt is no longer the last invocation's own.
     expect(await observe()).toBe(false);
     await f.t.run(async (ctx) => {
-        const m = await ctx.db.get(state.mission._id);
-        assert(m?.lastInvocationId);
-        await ctx.db.patch(m.lastInvocationId, {
-            blockCode: "qualification_budget_exhausted",
-            receivedOutputJson: stableStringify({
-                kind: "complete",
-                needs: [],
-            }),
-        });
-    });
-    expect(await observe()).toBe(false);
-    await f.t.run(async (ctx) => {
-        const m = await ctx.db.get(state.mission._id);
-        assert(m?.lastInvocationId);
-        const response = stableStringify({
-            kind: "blocked",
-            code: "qualification_budget_exhausted",
-        });
-        await ctx.db.patch(m.lastInvocationId, {
-            receivedOutputJson: response,
-            outputJson: response,
-        });
+        const call = await ctx.db.get(cutCallId);
+        assert(call);
+        await settleLostProviderAttempt(ctx, call, Date.now());
     });
     expect(await observe()).toBe(true);
-});
+    // A generation in flight has an active writer; the status of its call alone holds nothing.
+    await f.t.run(async (ctx) => {
+        const m = await ctx.db.get(state.mission._id);
+        assert(m?.lastInvocationId);
+        await ctx.db.patch(m.lastInvocationId, { status: "started" });
+        await ctx.db.patch(m._id, { piActiveWriter: "in-flight" });
+    });
+    expect(await observe()).toBe(false);
+    await f.t.run((ctx) =>
+        ctx.db.patch(state.mission._id, { piActiveWriter: undefined }),
+    );
+    expect(await observe()).toBe(true);
+    // With no allowance left, the workflow hands off what an interrupted preparation retained.
+    const setAllowanceExhausted = (exhausted: boolean) =>
+        f.t.run(async (ctx) => {
+            const preparation = await ctx.db.get(preparationId);
+            assert(preparation?.sourcesMission);
+            const { sourcesMission } = preparation;
+            const { envelope } = sourcesMission;
+            await ctx.db.patch(first.runId, {
+                pauseReason: "execution_interrupted",
+            });
+            await ctx.db.patch(preparationId, {
+                sourcesMission: {
+                    ...sourcesMission,
+                    searches: exhausted ? envelope.initialSearches : 0,
+                    acquisitions: exhausted ? envelope.acquisitions : 0,
+                    controls: exhausted ? envelope.controls : 0,
+                },
+            });
+        });
+    await setAllowanceExhausted(true);
+    expect(await observe()).toBe(false);
+    // An analyst pause waits for the analyst even with nothing left to spend.
+    await f.t.run((ctx) =>
+        ctx.db.patch(first.runId, { pauseReason: "analyst" }),
+    );
+    expect(await observe()).toBe(true);
+    await setAllowanceExhausted(false);
+    expect(await observe()).toBe(true);
+    // A rebinding preparation, a prepared run or a queued reply each hold the stop by itself.
+    await f.t.run((ctx) =>
+        ctx.db.patch(state.mission._id, { piRebinding: true }),
+    );
+    expect(await observe()).toBe(false);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(state.mission._id, { piRebinding: undefined });
+        await ctx.db.patch(first.runId, { lifecycleState: "sources_prepared" });
+    });
+    expect(await observe()).toBe(false);
+    await f.t.run(async (ctx) => {
+        const { lifecycleState } = state.run;
+        await ctx.db.patch(first.runId, { lifecycleState });
+        await ctx.db.patch(state.conversationId, { queuedCount: 1 });
+    });
+    expect(await observe()).toBe(false);
+    await f.t.run((ctx) =>
+        ctx.db.patch(state.conversationId, { queuedCount: 0 }),
+    );
+    expect(await observe()).toBe(true);
+    // An expired lot authorizes nothing, this stop included.
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.contextId, { expiresAt: Date.now() - 1 }),
+    );
+    expect(await observe()).toBe(false);
+}, 30000);
 
 test("qualificationContinuation treats a quiet local generation block as safe while refusing active, retrying or systemic blocks", async () => {
     const f = await liveQualificationFixture();
@@ -1810,7 +1910,7 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
     const baseTotal = {
         search: base.total.search,
         acquisition: base.total.acquisition,
-        costUsd: 4,
+        costUsd: 8,
     };
     const scenariosWithoutCap = base.scenarios.map((scenario) => ({
         ...scenario,
@@ -1874,8 +1974,10 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
             },
             total: {
                 ...baseTotal,
-                costUsd: costUsd * 2,
-                ...(modelCap !== undefined ? { model: modelCap * 2 } : {}),
+                costUsd: costUsd * base.maximumLots,
+                ...(modelCap !== undefined
+                    ? { model: modelCap * base.maximumLots }
+                    : {}),
             },
         });
         const campaignId = await f.t.mutation(

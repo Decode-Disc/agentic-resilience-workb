@@ -1,13 +1,12 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
-import { stableStringify } from "@convex/domain/sourcePassages";
+import { sourcesContinuationAvailable } from "@convex/domain/sources";
 import { generationInterruption } from "@convex/execution/missionData";
 import { resolveReasoningPreference } from "@convex/integrations/modelRouting";
 import { effectiveModelConfiguration } from "@convex/modelConfigurationSchema";
 import { campaignConfiguration } from "@convex/qualificationCampaignPolicy";
 import { requireCampaignLot } from "@convex/qualificationCampaigns";
 import {
-    qualificationAllowanceScopes,
     qualificationUsageResolved,
     readQualificationUsage,
 } from "@convex/qualificationUsage";
@@ -21,7 +20,6 @@ import {
 import { v } from "convex/values";
 import { retainedDeliveryBody } from "./conversationBodies";
 import { readLocalFixtureRun, requireLocalFixtureRun } from "./fixtureRunScope";
-import { hasReceivedResponse } from "./journal";
 import { visibleCompletionFeedback } from "./operationContracts";
 import {
     completeRetainedText,
@@ -111,7 +109,7 @@ export const qualificationContinuationReturns = v.object({
     authorized: v.boolean(),
     accountingSettled: v.boolean(),
     scenarioQuiet: v.boolean(),
-    terminalModelBudgetStop: v.boolean(),
+    terminalSourcesStop: v.boolean(),
     executionStatus: v.string(),
     sourcesStatus: v.union(v.string(), v.null()),
     conversation: continuationConversationValidator,
@@ -505,49 +503,59 @@ export async function qualificationSnapshotHandler(
     };
 }
 
-/** A retained response can outlive its writer and still need adoption. */
+/**
+ * Whether a blocked and paused preparation can still move without the analyst. Its worker refuses a
+ * blocked mission, so a response, a pending request, a pending result wake, an observed result or a
+ * call still marked `started` waits for an explicit Resume and does not count.
+ */
 async function sourcesCanStillSettle(
     ctx: QueryCtx,
+    run: Doc<"researchRuns">,
     sources: Doc<"agentMissions">,
 ) {
-    // A pending result wake is ignored: Pi preparation refuses a blocked mission, so it never runs.
-    if (sources.piActiveWriter || sources.piWakeId || sources.piRebinding)
-        return true;
+    const preparation = run.sourcePreparationId
+        ? await ctx.db.get(run.sourcePreparationId)
+        : null;
+    // The durable workflow hands off the retained material once settlement is requested or no work can continue.
     if (
-        sources.lastInvocationId &&
-        sources.lastInvocationId !== sources.lastSettledInvocationId
-    ) {
-        const last = await ctx.db.get(sources.lastInvocationId);
-        if (!last || last.status === "started") return true;
-        const exhausted = stableStringify({
-            kind: "blocked",
-            code: "qualification_budget_exhausted",
-        });
-        if (
-            hasReceivedResponse(last) &&
-            (last.receivedOutputTextId || last.receivedOutputJson !== exhausted)
-        )
-            return true;
-        if (
-            last.status === "returned" &&
-            (last.blockCode !== "qualification_budget_exhausted" ||
-                last.outputTextId ||
-                last.outputJson !== exhausted)
-        )
-            return true;
-    }
-    for (const status of ["pending", "observed"] as const) {
-        if (
-            await ctx.db
-                .query("agentOperationRequests")
-                .withIndex("by_run_and_status", (q) =>
-                    q.eq("runId", sources.runId).eq("status", status),
-                )
-                .first()
-        )
-            return true;
-    }
-    return false;
+        preparation?.settlementRequestedAt !== undefined ||
+        (preparation?.status === "started" &&
+            run.pauseReason === "execution_interrupted" &&
+            !sourcesContinuationAvailable(run, preparation))
+    )
+        return true;
+    // A generation in flight keeps its writer; a scheduled wake or a rebind can still start one.
+    return !!(
+        sources.piActiveWriter ||
+        sources.piWakeId ||
+        sources.piRebinding
+    );
+}
+
+/**
+ * Nothing can answer the preparation's own cut call any more: its receipt stays `started` until lot
+ * cleanup cancels the run and accounts it at its reservation. Any other open accounting still holds.
+ */
+async function onlyOwnCutCallIsPending(
+    ctx: QueryCtx,
+    contextId: Id<"browserTestContexts">,
+    accounting: Doc<"qualificationUsage"> | null,
+    sources: Doc<"agentMissions">,
+) {
+    if (
+        !qualificationUsageResolved(accounting) ||
+        accounting?.pending !== 1 ||
+        accounting.overruns !== 0 ||
+        !sources.lastInvocationId
+    )
+        return false;
+    const invocation = await ctx.db.get(sources.lastInvocationId);
+    if (invocation?.status !== "started" || !invocation.providerCallId)
+        return false;
+    const call = await ctx.db.get(invocation.providerCallId);
+    return (
+        call?.status === "started" && call.qualificationContextId === contextId
+    );
 }
 
 export async function qualificationContinuationHandler(
@@ -637,48 +645,28 @@ export async function qualificationContinuationHandler(
         accounting?.pending === 0 &&
         accounting.overruns === 0;
     const sources = execution.sourcesMission;
-    let terminalModelBudgetStop = false;
-    if (
+    // The application itself blocked and paused the preparation; slowness or elapsed time never counts.
+    const terminalSourcesStop =
         authorized &&
-        accountingSettled &&
         !hasEngagedEffects &&
         (!execution.conversation || quietConversation) &&
         run.executionStatus === "paused" &&
         run.lifecycleState !== "sources_prepared" &&
         sources?.status === "blocked" &&
-        sources.blockCode === "qualification_budget_exhausted"
-    ) {
-        const scopes = qualificationAllowanceScopes(
-            context,
-            lot,
-            campaign,
-            run._id,
-        );
-        if (scopes) {
-            const local = await readQualificationUsage(
+        (accountingSettled ||
+            (await onlyOwnCutCallIsPending(
                 ctx,
                 context._id,
-                run._id,
-            );
-            const [[, lotLimits], [, caseLimits]] = scopes;
-            if (
-                local &&
-                (accounting.usage.model >= (lotLimits.model ?? Infinity) ||
-                    local.usage.model >= (caseLimits.model ?? Infinity))
-            ) {
-                terminalModelBudgetStop = !(await sourcesCanStillSettle(
-                    ctx,
-                    sources,
-                ));
-            }
-        }
-    }
+                accounting,
+                sources,
+            ))) &&
+        !(await sourcesCanStillSettle(ctx, run, sources));
     return {
         accounting,
         hasEngagedEffects,
         authorized,
         accountingSettled,
-        terminalModelBudgetStop,
+        terminalSourcesStop,
         scenarioQuiet,
         executionStatus: run.executionStatus,
         sourcesStatus: execution.sourcesMission?.status ?? null,

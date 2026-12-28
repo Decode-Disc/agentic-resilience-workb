@@ -5,8 +5,11 @@ import {
     campaignManifestSchema,
     emptyCampaignLimits,
 } from "@convex/qualificationCampaignPolicy";
+import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
+import { sourcesQualificationEnvelope } from "@convex/sourcesSimulation";
 import { type FunctionArgs, makeFunctionReference } from "convex/server";
 import { afterEach, expect, test, vi } from "vitest";
+import { installModel } from "@/__tests__/setup/model-configuration";
 import { dispatchSourcesOperation } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -381,6 +384,113 @@ test("zero-passage search without a captured reading reference stays typed-block
     });
 });
 
+const severalDocuments = (
+    kind: string,
+    remainingAcquisitions = 3,
+    outcome: (index: number) => { kind: string; captureId?: string } = (
+        index,
+    ) => ({ kind: "success", captureId: `capture-${index}` }),
+) => ({
+    activeWork: {
+        needs: [{ id: "need-1" }],
+        allowance: {
+            acquisitions: { used: 2, limit: 2 + remainingAcquisitions },
+        },
+        searchResults: [1, 2, 3, 4].map((index) => ({
+            sourceId: `source-${index}`,
+            acquisitionReference: `acquisition-${index}`,
+        })),
+        captures: [1, 2, 3].map((index) => ({
+            captureId: `capture-${index}`,
+            sourceId: `source-${index}`,
+            readingReferences: [{ reference: `reading-${index}` }],
+        })),
+        readingReferences: [1, 2, 3].map((index) => ({
+            readRequestId: `request-${index}`,
+            passageOrders: [index],
+        })),
+    },
+    triggeringRequestsAndResults: (kind === "discover_sources_for_need"
+        ? [1]
+        : [1, 2, 3]
+    ).map((index) => ({
+        requestId: `request-${index}`,
+        input: { kind },
+        outcome: outcome(index),
+    })),
+});
+const simulatedRequests = (snapshot: Record<string, unknown>) => {
+    const result = sourcesDefinition.simulate?.(snapshot);
+    if (result?.kind !== "operations") throw new Error(JSON.stringify(result));
+    expect(new Set(result.requests.map((r) => r.callId)).size).toBe(
+        result.requests.length,
+    );
+    return result.requests.map((r) => ({
+        name: r.name,
+        input: JSON.parse(r.inputJson),
+    }));
+};
+
+test("the simulator submits three independent controls in one turn, each citing its own document", () => {
+    expect(
+        simulatedRequests(severalDocuments("discover_sources_for_need")),
+    ).toEqual(
+        [1, 2, 3].map((index) => ({
+            name: "acquire_document",
+            input: { reference: `acquisition-${index}` },
+        })),
+    );
+    expect(simulatedRequests(severalDocuments("acquire_document"))).toEqual(
+        [1, 2, 3].map((index) => ({
+            name: "search_available_material",
+            input: { reference: `reading-${index}`, query: "workflow" },
+        })),
+    );
+    expect(
+        simulatedRequests(severalDocuments("search_available_material")),
+    ).toMatchObject(
+        [1, 2, 3].map((index) => ({
+            name: "submit_documentary_qualification",
+            input: {
+                sourceId: `source-${index}`,
+                captureId: `capture-${index}`,
+                changes: [
+                    {
+                        contribution: {
+                            evidence: [
+                                {
+                                    readRequestId: `request-${index}`,
+                                    passageOrder: index,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        })),
+    );
+});
+
+test("the simulator acquires no more documents than the recorded allowance", () => {
+    expect(
+        simulatedRequests(severalDocuments("discover_sources_for_need", 2)),
+    ).toHaveLength(2);
+});
+
+test("one failed control of a simulated turn blocks the rehearsal even when the last one succeeded", () => {
+    expect(
+        sourcesDefinition.simulate?.(
+            severalDocuments(
+                "submit_documentary_qualification",
+                3,
+                (index) => ({
+                    kind: index === 1 ? "unavailable" : "success",
+                }),
+            ),
+        ),
+    ).toEqual({ kind: "blocked", code: "simulation_operation_failed" });
+});
+
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("simulated discovery, acquisition, reads and control use real operations without paid receipts", async () => {
@@ -478,6 +588,21 @@ test("simulated discovery, acquisition, reads and control use real operations wi
             .unique(),
     );
     if (!source) throw new Error("Discovery did not retain its candidate");
+    const rehearsed = (
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) => q.eq("runId", f.runId))
+                .collect(),
+        )
+    ).filter((entry) =>
+        entry.canonicalUrl.startsWith("https://example.com/simulation/"),
+    );
+    expect(rehearsed.map((entry) => entry.canonicalUrl)).toEqual([
+        `https://example.com/simulation/${f.runId}`,
+        `https://example.com/simulation/${f.runId}/2`,
+        `https://example.com/simulation/${f.runId}/3`,
+    ]);
     const definition = getAgentDefinition("sources_v1");
     const observed = await f.t.run(async (ctx) => {
         await ctx.db.patch(f.missionId, {
@@ -489,12 +614,35 @@ test("simulated discovery, acquisition, reads and control use real operations wi
         return definition.context(ctx, mission, run);
     });
     if (observed.kind !== "ready") throw new Error(JSON.stringify(observed));
-    const candidate = (
+    const candidates = (
         observed.context.activeWork as {
             searchResults: { sourceId: string; acquisitionReference: string }[];
         }
-    ).searchResults.find((entry) => entry.sourceId === source._id);
-    if (!candidate) throw new Error("Discovery candidate not exposed");
+    ).searchResults;
+    const referenceOf = (sourceId: Id<"sources">) => {
+        const entry = candidates.find((c) => c.sourceId === sourceId);
+        if (!entry) throw new Error("Discovery candidate not exposed");
+        return entry.acquisitionReference;
+    };
+    const built = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+    });
+    if (built.kind !== "ready") throw new Error(built.code);
+    const rehearsal = sourcesDefinition.simulate?.(JSON.parse(built.inputJson));
+    if (rehearsal?.kind !== "operations")
+        throw new Error(JSON.stringify(rehearsal));
+    expect(rehearsal.requests.map((r) => r.name)).toEqual([
+        "acquire_document",
+        "acquire_document",
+        "acquire_document",
+    ]);
+    const requested = rehearsal.requests.map(
+        (r) => (JSON.parse(r.inputJson) as { reference: string }).reference,
+    );
+    expect([...requested].sort()).toEqual(
+        rehearsed.map((entry) => referenceOf(entry._id)).sort(),
+    );
     const execute = async (
         input: FunctionArgs<
             typeof internal.execution.operations.enqueue
@@ -514,10 +662,32 @@ test("simulated discovery, acquisition, reads and control use real operations wi
             throw new Error(JSON.stringify(outcome));
         return { id, outcome };
     };
-    const acquisition = await execute({
-        kind: "acquire_document",
-        reference: candidate.acquisitionReference,
-    });
+    const acquisitions = new Map<string, Awaited<ReturnType<typeof execute>>>();
+    for (const reference of requested)
+        acquisitions.set(
+            reference,
+            await execute({ kind: "acquire_document", reference }),
+        );
+    const acquisition = acquisitions.get(referenceOf(source._id));
+    if (!acquisition) throw new Error("Simulated acquisition not requested");
+    expect(
+        (
+            await f.t.run((ctx) =>
+                Promise.all(
+                    rehearsed.map((entry) =>
+                        ctx.db
+                            .query("sourceCaptures")
+                            .withIndex("by_preparation_and_source", (q) =>
+                                q
+                                    .eq("preparationId", f.preparationId)
+                                    .eq("sourceId", entry._id),
+                            )
+                            .unique(),
+                    ),
+                ),
+            )
+        ).map((capture) => capture?.status),
+    ).toEqual(["committed", "committed", "committed"]);
     const capture = await f.t.run((ctx) =>
         ctx.db
             .query("sourceCaptures")
@@ -601,6 +771,47 @@ test("simulated discovery, acquisition, reads and control use real operations wi
                 .collect(),
         ),
     ).toEqual([]);
+
+    // The envelope this campaign records at Start. It declares no acquisition: a simulated one costs nothing, a paid one stays as declared.
+    const recordedAcquisitions = () =>
+        f.t.run(async (ctx) => {
+            const run = await ctx.db.get(f.runId);
+            if (!run) throw new Error("Missing run");
+            return (await sourcesQualificationEnvelope(ctx, run))?.acquisitions;
+        });
+    expect(await recordedAcquisitions()).toBe(3);
+    const { catalogId } = await installModel(
+        f.t,
+        { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
+        "sources",
+    );
+    await f.t.run(async (ctx) => {
+        const campaign = await ctx.db.get(campaignId);
+        const modelRevisionId = (await ctx.db.get(catalogId))
+            ?.currentRevisionId;
+        if (!campaign || !modelRevisionId)
+            throw new Error("Missing live campaign prerequisites");
+        await ctx.db.patch(campaignId, {
+            manifest: {
+                ...campaign.manifest,
+                mode: "live",
+                // Declared below the three documents a rehearsal reaches.
+                perLot: { ...campaign.manifest.perLot, acquisition: 2 },
+            },
+        });
+        await ctx.db.patch(contextId, {
+            paidQualification: {
+                resourcePolicy: RESOURCE_POLICY_VERSION,
+                runId: f.runId,
+                modelRevisionId,
+                maximumCostUsd: 1,
+                authorizedAt: Date.now(),
+                sourcesLot: [f.runId],
+                scenarios: [{ id: "sources", runId: f.runId }],
+            },
+        });
+    });
+    expect(await recordedAcquisitions()).toBe(2);
 });
 
 test("simulator completes through real operations when the fixed query misses the document", async () => {

@@ -20,7 +20,7 @@ import {
     type Registry,
 } from "@earendil-works/pi-durable";
 import { lookupPiOperation, recoverHistoricalCompletion } from "./piInvocation";
-import { piToolMetadata } from "./piModelAdapter";
+import { piExecutionMode, piToolMetadata } from "./piModelAdapter";
 import type { createPiRetainedOperations } from "./piRetainedOperations";
 import type { PiSlice } from "./piSlice";
 import type { openMissionPiStorage } from "./piStorage";
@@ -68,6 +68,11 @@ export async function createPiMissionTools({
                             name,
                             projected[name] ?? all[name] ?? operation,
                         )),
+                        // The model-facing projection carries no effect kind.
+                        executionMode: piExecutionMode(
+                            name,
+                            operation.effectKind,
+                        ),
                         async execute(_input, api, toolContext) {
                             try {
                                 const request = await lookupPiOperation(
@@ -103,6 +108,7 @@ export async function createPiMissionTools({
             throw executionError("definition_contract_invalid");
         const completionTool = defineTool({
             ...(await piToolMetadata(SUBMIT_COMPLETION_TOOL, completionSchema)),
+            executionMode: piExecutionMode(SUBMIT_COMPLETION_TOOL, undefined),
             async execute(_input, api) {
                 try {
                     if (!storage.lease)

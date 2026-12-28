@@ -106,8 +106,8 @@ test.each([
         requestId: firstId,
         expectedGeneration: 4,
     });
-    // The mission admits one engaged operation at a time, so the second
-    // control is refused at claim while the first remains unsettled.
+    // Independent controls run side by side, but a source carries only one
+    // unsettled control: the second is refused at claim until the first settles.
     expect(
         await startSourcesOperation(f.t, {
             requestId: secondId,
@@ -705,14 +705,20 @@ test("a control waits while only its sibling holds the last budget unit, and is 
     expect(examiner).not.toHaveBeenCalled();
 });
 
-test("a control waits while the campaign's dollars cover only its sibling, and starts once the sibling settles below its reservation", async () => {
+/** A configurable campaign grant on the fixture's run, under which a first control is engaged and has not reserved its model call yet. */
+async function engageSiblingUnderGrant(
+    grant: (reservationUsd: number) => {
+        maximumCostUsd: number;
+        maximumRequests?: number;
+    },
+) {
     const f = await seedCapturedSources();
     const { catalogId } = await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    const secondDoc = await addIndependentCapture(f, "dollars");
+    const secondDoc = await addIndependentCapture(f, "granted");
     const { contextId, reservationUsd } = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         const modelRevisionId = (await ctx.db.get(catalogId))
@@ -755,14 +761,14 @@ test("a control waits while the campaign's dollars cover only its sibling, and s
             campaignLotId,
             ownerVisitorId: visitor._id,
             authUserId: visitor.authUserId,
-            contextKey: "dollars",
+            contextKey: "granted",
             status: "active",
             createdAt: Date.now(),
             expiresAt: Date.now() + 3_600_000,
             paidQualification: {
                 runId: f.runId,
                 modelRevisionId,
-                maximumCostUsd: 1.5 * reservationUsd,
+                ...grant(reservationUsd),
                 authorizedAt: Date.now(),
                 scenarios: [{ id: scenario.id, runId: f.runId }],
             },
@@ -777,6 +783,43 @@ test("a control waits while the campaign's dollars cover only its sibling, and s
         requestId: firstId,
         expectedGeneration: 4,
     });
+    return { f, contextId, reservationUsd, firstId, secondId };
+}
+
+test.each([
+    {
+        maximumRequests: 1,
+        claim: { kind: "unavailable", code: "operation_in_progress" },
+        status: "pending",
+    },
+    { maximumRequests: 2, claim: { kind: "waiting" }, status: "waiting" },
+])("beside an engaged sibling, a campaign grant of $maximumRequests model calls leaves the next control $status", async ({
+    maximumRequests,
+    claim,
+    status,
+}) => {
+    // Dollars stay ample, so only the count of model calls can hold the control back.
+    const { f, secondId } = await engageSiblingUnderGrant((reservationUsd) => ({
+        maximumCostUsd: 3 * reservationUsd,
+        maximumRequests,
+    }));
+
+    expect(
+        await startSourcesOperation(f.t, {
+            requestId: secondId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "outcome", outcome: claim });
+    expect(await f.t.run((ctx) => ctx.db.get(secondId))).toMatchObject({
+        status,
+    });
+});
+
+test("a control waits while the campaign's dollars cover only its sibling, and starts once the sibling settles below its reservation", async () => {
+    const { f, contextId, reservationUsd, firstId, secondId } =
+        await engageSiblingUnderGrant((reservationUsd) => ({
+            maximumCostUsd: 1.5 * reservationUsd,
+        }));
     expect(
         await dispatchSourcesOperation(f.t, {
             requestId: secondId,
@@ -897,15 +940,14 @@ test("sibling documentary control failure does not block an independent control 
         "sources",
     );
     const secondDoc = await addIndependentCapture(f, "sibling-ok");
+    const thirdDoc = await addIndependentCapture(f, "sibling-qualified");
 
-    let calls = 0;
     examiner.mockImplementation(async (input, route, dependencies) => {
         await dependencies.beforeDispatch(
             JSON.stringify({ model: route.model, fixture: true }),
             { effectiveMaxOutputTokens: route.descriptor.maxTokens },
         );
-        const callIndex = ++calls;
-        if (callIndex === 1) {
+        if (input.contributions[0].statement === "Sibling A claim") {
             return {
                 status: "failed",
                 model: route.model,
@@ -926,7 +968,7 @@ test("sibling documentary control failure does not block an independent control 
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
-                    diagnostic: "Sibling B retained.",
+                    diagnostic: "Independent sibling retained.",
                 })),
             ),
         };
@@ -980,17 +1022,74 @@ test("sibling documentary control failure does not block an independent control 
         },
     });
 
-    const [outcomeA, outcomeB] = await Promise.all([
-        dispatchSourcesOperation(f.t, {
-            requestId: firstId,
-            expectedGeneration: 4,
-        }),
-        dispatchSourcesOperation(f.t, {
-            requestId: secondId,
-            expectedGeneration: 4,
-        }),
-    ]);
+    const thirdId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        cause: "sibling-succeed-c",
+        input: {
+            kind: "submit_documentary_qualification",
+            sourceId: thirdDoc.sourceId,
+            captureId: thirdDoc.captureId,
+            expectedTaskId: null,
+            producer: { state: "not_established" },
+            changes: [
+                {
+                    contribution: {
+                        needIds: ["common-context"],
+                        statement: "Sibling C claim",
+                        period: "2026",
+                        modality: "reported",
+                        attribution: "publisher",
+                        kind: "context",
+                        evidence: [
+                            {
+                                readRequestId: thirdDoc.readRequestId,
+                                passageOrder: f.passage.order,
+                            },
+                        ],
+                    },
+                },
+            ],
+        },
+    });
+
+    const [outcomeA, outcomeB, outcomeC] = await Promise.all(
+        [firstId, secondId, thirdId].map((requestId) =>
+            dispatchSourcesOperation(f.t, {
+                requestId,
+                expectedGeneration: 4,
+            }),
+        ),
+    );
+    assert(outcomeA && outcomeB && outcomeC);
     expect(outcomeA.kind).toBe("unavailable");
     expect(outcomeB).toMatchObject({ kind: "success" });
-    expect(examiner).toHaveBeenCalledTimes(2);
+    expect(outcomeC).toMatchObject({ kind: "success" });
+    expect(examiner).toHaveBeenCalledTimes(3);
+
+    const { mission, qualified, controlled } = await f.t.run(async (ctx) => {
+        const mission = (await ctx.db.get(f.preparationId))?.sourcesMission;
+        const results = await ctx.db
+            .query("aiTaskResults")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .collect();
+        return {
+            mission,
+            qualified: await Promise.all(
+                (mission?.qualifications ?? []).map(
+                    async (id) => (await ctx.db.get(id))?.sourceId,
+                ),
+            ),
+            controlled: results
+                .filter((task) => task.taskType === "documentary_control")
+                .map((task) => task.sourceId),
+        };
+    });
+    expect(qualified).toEqual([thirdDoc.sourceId]);
+    // The check keeps its control record; the failed sibling keeps none.
+    expect([...controlled].sort()).toEqual(
+        [secondDoc.sourceId, thirdDoc.sourceId].sort(),
+    );
+    // The failed control still spent its place in the recorded allowance.
+    expect(mission?.controls).toBe(3);
 });

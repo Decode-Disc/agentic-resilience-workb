@@ -112,6 +112,21 @@ export const MAX_SOURCES_QUALIFICATION_RECEIPTS = 128;
  * a direct dispatch past the ceiling receives `operation_in_progress`.
  */
 export const MAX_CONCURRENT_DOCUMENTARY_CONTROLS = 3;
+/**
+ * Additional runs of a mutation that lost every attempt Convex makes for a call from an action.
+ * Kind: anti-runaway bound, not a work or time cutoff.
+ * Purpose: operations of one mission that settle together must not interrupt it by changing the
+ * rows a sibling reads. A failed attempt committed nothing, so running it again repeats no effect.
+ * Unit: runs of one mutation call, each with Convex's own five executions; delays in milliseconds.
+ * Source: two interruptions observed on 2026-12-27 with three controls in flight, one in a paid run
+ * and one in a free rehearsal on the local backend.
+ * Exhaustion behavior: the conflict reaches the caller, which records an interruption.
+ */
+export const WRITE_CONFLICT_RETRY = {
+    additionalAttempts: 6,
+    initialDelayMs: 250,
+    maximumDelayMs: 4_000,
+} as const;
 export const SOURCE_PREPARATION_WORK_LIMIT = 120;
 export const SOURCE_PREPARATION_INCIDENT_LIMIT = 40;
 export const COMPANY_SEARCH_RESULT_LIMIT = 40;
@@ -642,9 +657,6 @@ export const QUALIFICATION_TOOLING_POLICY = {
     assessmentSubmitRetryDelayMs: 500,
     // Each failed provider dispatch remains charged. Only these two delays permit another attempt under the same mandate.
     reviewerRetryDelaysMs: [1_000, 3_000],
-    // Browser fixture OCC retries; exhaustion rethrows the last conflict.
-    fixtureConflictMaxAttempts: 6,
-    fixtureConflictRetryBaseMs: 100,
     worktreeLookupMaxBufferBytes: 256 * 1024,
     candidateValidationTimeoutMs: 300_000,
     localCommandTimeoutMs: 30_000,
@@ -657,7 +669,8 @@ export const QUALIFICATION_TOOLING_POLICY = {
     preflightChecksTimeoutMs: 40 * 60_000,
     browserInteractionTimeoutMs: 20_000,
     liveObservationTimeoutMs: 900_000,
-    deterministicObservationTimeoutMs: 120_000,
+    // A rehearsal controls three documents; a loaded host needed over 137 s on 2026-12-27. A preparation that blocked itself ends the wait earlier.
+    deterministicObservationTimeoutMs: 300_000,
     sourcePauseTimeoutMs: 120_000,
     legacyMissionSettleTimeoutMs: 240_000,
     legacyContextDurationMs: 35 * 60_000,

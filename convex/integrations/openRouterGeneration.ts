@@ -3,6 +3,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import { internalAction } from "@convex/_generated/server";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     GENERATION_BILLING_LOOKUP_TIMEOUT_MS,
     GENERATION_BILLING_MAX_RESPONSE_BYTES,
@@ -14,7 +15,8 @@ import { readBoundedBody } from "./boundedBody";
 export const reconcile = internalAction({
     args: { providerCallId: v.id("providerCalls"), attempt: v.number() },
     returns: v.null(),
-    handler: async (ctx, args) => {
+    handler: async (actionCtx, args) => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const claim = await ctx.runMutation(
             internal.providerCalls.claimBilling,
             args,

@@ -30,8 +30,8 @@ export const execute = internalAction({
         args,
     ): Promise<Infer<typeof operationOutcomeValidator> | null> => {
         const executionDeadlineAt = nodeActionGenerationDeadline(Date.now());
-        return executeScheduledOperation(ctx, args, () =>
-            executeSourcesOperation(ctx, args, executionDeadlineAt),
+        return executeScheduledOperation(ctx, args, (operationCtx) =>
+            executeSourcesOperation(operationCtx, args, executionDeadlineAt),
         );
     },
 });
