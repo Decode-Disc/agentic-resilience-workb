@@ -1,5 +1,5 @@
 import type { QueryCtx } from "@convex/_generated/server";
-import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import { consultedResearchStateValidator } from "@convex/domain/researchStateContracts";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     executionStatusValidator,
@@ -213,7 +213,7 @@ const runStateBaseValidator = v.object({
     executionGeneration: v.number(),
 });
 export const runStateResultValidator = runStateBaseValidator.extend({
-    research: researchStateValidator,
+    research: consultedResearchStateValidator,
 });
 type FeedbackSchema = Validator<unknown, "required" | "optional", string>;
 type FeedbackFailure = { path: string; expected: string; depth: number };

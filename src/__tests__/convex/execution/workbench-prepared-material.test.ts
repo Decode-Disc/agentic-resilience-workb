@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { readResearchState } from "@convex/domain/researchState";
+import { controlledSourcesContributions } from "@convex/domain/sources";
 import type { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
@@ -952,6 +953,49 @@ test("a consulted need names the use for that need apart from the overall use th
         notReturnable: 0,
         remaining: 0,
     });
+});
+
+test("a field shared by the agent state and a consulted need has the same value in both", async () => {
+    const f = await preparedContributions(
+        ["a", "b", "c", "d", "e"],
+        [],
+        [...narrowedUses, { overall: "documentary", forNeed: "documentary" }],
+        [4],
+    );
+    const [part] = await consultAll(f);
+    const consulted = part?.controlledDocuments[0];
+    const [stated] = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation);
+        return controlledSourcesContributions(ctx, preparation);
+    });
+    assert(consulted && stated);
+    // Rows are limited to the need, so these lists are the only shared names whose content may be shorter.
+    const shared = (
+        state: Record<string, unknown>,
+        need: Record<string, unknown>,
+        shortened: string,
+    ) =>
+        Object.keys(need).filter((name) => name in state && name !== shortened);
+    const names = shared(stated, consulted, "contributions");
+    expect(names).toContain("taskId");
+    for (const name of names)
+        expect({ [name]: Reflect.get(consulted, name) }).toEqual({
+            [name]: Reflect.get(stated, name),
+        });
+    expect(consulted.contributions).toHaveLength(4);
+    for (const contribution of consulted.contributions) {
+        const same = stated.contributions.find(
+            ({ id }) => id === contribution.id,
+        );
+        assert(same);
+        const fields = shared(same, contribution, "restrictions");
+        expect(fields).toContain("permittedUse");
+        for (const name of fields)
+            expect({ [name]: Reflect.get(contribution, name) }).toEqual({
+                [name]: Reflect.get(same, name),
+            });
+    }
 });
 
 test("every list of a consulted need states the total of that need and leaves out the document's other needs", async () => {

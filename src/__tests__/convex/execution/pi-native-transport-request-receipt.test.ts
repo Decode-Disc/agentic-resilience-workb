@@ -1,5 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { commonOperations } from "@convex/execution/commonOperations";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
@@ -1847,14 +1849,14 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
         (request) => request.input.kind === "consult_run_state",
     );
     expect(consultation).toMatchObject({
-        operationVersion: 3,
+        operationVersion: commonOperations.consult_run_state.version,
         status: "completed",
         outcome: { kind: "success" },
     });
     if (consultation?.outcome?.kind !== "success")
         throw new Error("Missing retained consultation");
     expect(JSON.parse(consultation.outcome.valueJson).research).toEqual(
-        after.research,
+        withContextListTotals(after.research),
     );
     const { sourcePreparationBudget: beforeBudget, ...beforeAuthority } =
         before.run ?? {};

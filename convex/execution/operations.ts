@@ -18,6 +18,7 @@ import {
     isDocumentaryControl,
 } from "@convex/domain/documentaryControls";
 import { readResearchState } from "@convex/domain/researchState";
+import { consultedResearchState } from "@convex/domain/researchStateContracts";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
@@ -846,7 +847,7 @@ export const readRunState = internalQuery({
             lifecycleState: run.lifecycleState,
             executionStatus: run.executionStatus,
             executionGeneration: run.executionGeneration,
-            research: await readResearchState(ctx, run),
+            research: consultedResearchState(await readResearchState(ctx, run)),
         };
     },
 });

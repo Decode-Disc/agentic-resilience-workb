@@ -16,6 +16,7 @@ import {
 } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { validateOperationExecutionResult } from "@convex/execution/executionProtocol";
+import { operationResultSchema } from "@convex/execution/operationResults";
 import { undecidedToolParameters } from "@convex/execution/toolParameterGuidance";
 import { readFramingCitationPolicy } from "@convex/framingCitationPolicy";
 import { convexToZod } from "convex-helpers/server/zod4";
@@ -305,6 +306,120 @@ test("every tool parameter offered to the model is described or explicitly evide
             ),
     );
     expect([...new Set(undecided)]).toEqual([]);
+});
+
+type ResultSchema = {
+    type?: string;
+    anyOf?: ResultSchema[];
+    items?: ResultSchema;
+    properties?: Record<string, ResultSchema>;
+    additionalProperties?: boolean | ResultSchema;
+};
+
+/** Paths of the lists a tool result can hold without a `<name>Total` beside them. */
+function listsWithoutTotal(root: ResultSchema, name: string): string[] {
+    const found = new Set<string>();
+    const visit = (schema: ResultSchema, path: string) => {
+        for (const member of schema.anyOf ?? []) visit(member, path);
+        if (schema.items) visit(schema.items, `${path}[]`);
+        if (typeof schema.additionalProperties === "object")
+            visit(schema.additionalProperties, `${path}{}`);
+        const properties = schema.properties ?? {};
+        for (const [field, child] of Object.entries(properties)) {
+            const isList = [child, ...(child.anyOf ?? [])].some(
+                ({ type }) => type === "array",
+            );
+            if (isList && !(`${field}Total` in properties))
+                found.add(`${path}.${field}`);
+            visit(child, `${path}.${field}`);
+        }
+    };
+    visit(root, name);
+    return [...found];
+}
+
+const dateEvidence = (document: string) =>
+    ["event", "filing", "publication"].map(
+        (date) => `${document}.dates.${date}.evidence`,
+    );
+
+/** Lists without a `<name>Total`, grouped by the reason an agent cannot be misled about their number. */
+const listsAllowedWithoutTotal: Record<string, string[]> = {
+    "One page of a longer list: its length would be a false total, and the result carries a cursor or says it is partial.":
+        [
+            "consult_conversation.entries",
+            "consult_mission_state.history.entries",
+            "read_in_context.indexedPassages",
+            "search_available_material.passages",
+        ],
+    "Links kept from one page up to a fixed limit: their number says nothing about the page.":
+        ["read_in_context.observedDestinations"],
+    "The true total is stated beside the list under another name.": [
+        "adjust_framing.undatedResultsNotOpened.results",
+        "consult_prepared_material.unreturnedContributions",
+        "discover_sources_for_need.documents",
+    ],
+    "Detail of a single row, which no reply counts.": [
+        ...dateEvidence("acquire_document.document"),
+        ...dateEvidence("discover_sources_for_need.documents[]"),
+        ...dateEvidence("read_in_context.document"),
+        ...dateEvidence("search_available_material.document"),
+        "consult_prepared_material.controlledDocuments[].contributions[].checkRestrictions",
+        "consult_prepared_material.controlledDocuments[].contributions[].evidence",
+        "consult_prepared_material.controlledDocuments[].contributions[].needIds",
+        "consult_prepared_material.controlledDocuments[].contributions[].restrictions",
+        "consult_prepared_material.controlledDocuments[].contributions[].restrictions[].needIds",
+        "consult_prepared_material.controlledDocuments[].examination.recordedUses",
+        "consult_prepared_material.controlledDocuments[].limitations",
+        "read_in_context.examination.qualification.contributions[].restrictions",
+        "read_in_context.examination.qualification.contributions[].restrictions[].needIndexes",
+        "read_in_context.indexedPassages[].headingPath",
+        "search_available_material.passages[].headingPath",
+    ],
+    "Column order or values aligned with it, not a collection.": [
+        "read_in_context.examination.qualification.contributions[].usesByNeed",
+        "read_in_context.examination.qualification.needOrder",
+        "read_in_context.examination.qualification.useOrder",
+        "request_documentary_check.effectiveContributions[].usesByNeed",
+        "request_documentary_check.needOrder",
+        "submit_documentary_qualification.effectiveContributions[].usesByNeed",
+        "submit_documentary_qualification.needOrder",
+    ],
+    "Contributions of one document returned to the Source researcher; its state counts them across documents.":
+        [
+            "read_in_context.examination.qualification.contributions",
+            "request_documentary_check.effectiveContributions",
+            "submit_documentary_qualification.effectiveContributions",
+        ],
+    "Receipt of the references the same call has just written.": [
+        "adjust_framing.publicCitations.candidates",
+        "adjust_framing.publicCitations.candidates[].references",
+        "adjust_framing.publicCitations.conditions",
+        "adjust_framing.publicCitations.conditions[].references",
+        "adjust_framing.publicCitations.event",
+        "adjust_framing.undatedResultsNotOpened.setAsideReferences",
+    ],
+    "Candidate web pages, not dossier material.": [
+        "search_public_context.searchResults",
+    ],
+};
+
+test("every list a tool returns to an agent states its total or is declared with a reason", () => {
+    const missing = registeredAgentDefinitions().flatMap((definition) =>
+        Object.entries(definition.operations)
+            .filter(([, operation]) => !operation.systemOnly)
+            .flatMap(([name, operation]) =>
+                listsWithoutTotal(
+                    operationResultSchema(operation.resultValidator),
+                    name,
+                ),
+            ),
+    );
+    // For a new list, return a `<name>Total` computed by code before any paging. Declare it above only
+    // when its number cannot mislead. A declaration whose list is gone or now has a total must be removed.
+    expect([...new Set(missing)].sort()).toEqual(
+        Object.values(listsAllowedWithoutTotal).flat().sort(),
+    );
 });
 
 test("registration rejects a definition overriding common operations", () => {

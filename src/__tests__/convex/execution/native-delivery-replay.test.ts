@@ -2,6 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { commonOperations } from "@convex/execution/commonOperations";
 import { executionError } from "@convex/execution/errors";
 import {
     readMissionHistoryEventFragment,
@@ -1894,7 +1895,10 @@ test("native Workbench consultation preserves captured and retained sets through
     );
     expect(
         operations.find((item) => item.input.kind === "consult_run_state"),
-    ).toMatchObject({ operationVersion: 3, status: "completed" });
+    ).toMatchObject({
+        operationVersion: commonOperations.consult_run_state.version,
+        status: "completed",
+    });
     const after = await f.t.run(async (ctx) => ({
         preparation: await ctx.db.get(f.preparationId),
         run: await ctx.db.get(f.runId),
