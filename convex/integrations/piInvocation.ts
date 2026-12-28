@@ -20,7 +20,10 @@ import {
 } from "@convex/execution/executionProtocol";
 import type * as InvocationLifecycle from "@convex/execution/invocationLifecycle";
 import { preparedReplyBasisHash } from "@convex/execution/journal";
-import { operationInputFeedback } from "@convex/execution/operationContracts";
+import {
+    operationInputFeedback,
+    placeMisplacedFields,
+} from "@convex/execution/operationContracts";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/operationNames";
 import type * as PiControl from "@convex/execution/piControl";
 import type * as PiControlReads from "@convex/execution/piControlReads";
@@ -200,6 +203,10 @@ export function preparePiSubmission(
                 }
                 if (!operation || name === SUBMIT_COMPLETION_TOOL)
                     return { callId, name };
+                decoded = placeMisplacedFields(
+                    operation.inputValidator,
+                    decoded,
+                );
                 try {
                     validate(operation.inputValidator, decoded, {
                         throw: true,

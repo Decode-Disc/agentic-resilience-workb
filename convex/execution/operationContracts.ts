@@ -1,5 +1,6 @@
 import type { QueryCtx } from "@convex/_generated/server";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     executionStatusValidator,
     researchRunLifecycleValidator,
@@ -272,20 +273,104 @@ type EnclosingObject = {
     fields: Record<string, FeedbackSchema>;
 };
 
+function objectFields(
+    validator: FeedbackSchema,
+): Record<string, FeedbackSchema> | undefined {
+    return validator.kind === "object" && "fields" in validator
+        ? (validator.fields as Record<string, FeedbackSchema>)
+        : undefined;
+}
+
+function declaresField(
+    fields: Record<string, FeedbackSchema> | undefined,
+    key: string,
+): boolean {
+    return (
+        fields !== undefined &&
+        Object.getOwnPropertyDescriptor(fields, key) !== undefined
+    );
+}
+
+/** Moves one field, or drops it when `to` already holds the same value; a contradiction stays where it is. */
+function moveField(
+    from: Record<string, unknown>,
+    to: Record<string, unknown>,
+    key: string,
+) {
+    if (
+        to[key] !== undefined &&
+        stableStringify(to[key]) !== stableStringify(from[key])
+    )
+        return;
+    to[key] = from[key];
+    delete from[key];
+}
+
+function withFieldsPlaced(validator: FeedbackSchema, value: unknown): unknown {
+    if (
+        validator.kind === "array" &&
+        "element" in validator &&
+        Array.isArray(value)
+    )
+        return value.map((item) =>
+            withFieldsPlaced(validator.element as FeedbackSchema, item),
+        );
+    const fields = objectFields(validator);
+    if (!fields || !isPlainObject(value)) return value;
+    const placed = { ...value };
+    const children: {
+        fields: Record<string, FeedbackSchema>;
+        value: Record<string, unknown>;
+    }[] = [];
+    for (const [name, field] of Object.entries(fields)) {
+        const nested = objectFields(field);
+        const submitted = placed[name];
+        if (!nested || !isPlainObject(submitted)) continue;
+        const child = { fields: nested, value: { ...submitted } };
+        placed[name] = child.value;
+        children.push(child);
+    }
+    for (const child of children)
+        for (const key of Object.keys(child.value))
+            if (!declaresField(child.fields, key) && declaresField(fields, key))
+                moveField(child.value, placed, key);
+    for (const key of Object.keys(placed)) {
+        if (declaresField(fields, key)) continue;
+        const owners = children.filter((child) =>
+            declaresField(child.fields, key),
+        );
+        if (owners.length === 1 && owners[0])
+            moveField(placed, owners[0].value, key);
+    }
+    for (const [name, field] of Object.entries(fields))
+        if (placed[name] !== undefined)
+            placed[name] = withFieldsPlaced(field, placed[name]);
+    return placed;
+}
+
+/**
+ * Places a field sent one object too low or too high at the level that declares it. Refusing it would cost the model a
+ * whole new generation to send the same values again. Applies only when the complete result is valid and loses no
+ * distinct value; otherwise the submission is returned as sent, so its refusal describes what the model wrote.
+ */
+export function placeMisplacedFields(
+    schema: FeedbackSchema,
+    value: unknown,
+): unknown {
+    if (validate(schema, value)) return value;
+    const placed = withFieldsPlaced(schema, value);
+    return validate(schema, placed) ? placed : value;
+}
+
 /** What to do with a field its object does not accept: the level that declares it, when one is near. */
 function misplacedField(key: string, levels: EnclosingObject[]): string {
-    const declares = (fields: Record<string, FeedbackSchema>) =>
-        Object.getOwnPropertyDescriptor(fields, key) !== undefined;
     const outer = levels
         .slice(0, -1)
         .reverse()
-        .find(({ fields }) => declares(fields));
+        .find(({ fields }) => declaresField(fields, key));
     const current = levels.at(-1);
-    const child = Object.entries(current?.fields ?? {}).find(
-        ([, field]) =>
-            field.kind === "object" &&
-            "fields" in field &&
-            declares(field.fields as Record<string, FeedbackSchema>),
+    const child = Object.entries(current?.fields ?? {}).find(([, field]) =>
+        declaresField(objectFields(field), key),
     );
     const owner =
         outer?.path ??

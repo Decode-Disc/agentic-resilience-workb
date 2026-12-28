@@ -12,6 +12,7 @@ import {
 import { executionError } from "@convex/execution/errors";
 import {
     operationInputFeedback,
+    placeMisplacedFields,
     repairDiagnostic,
 } from "@convex/execution/operationContracts";
 import {
@@ -91,7 +92,14 @@ export async function createPiMissionTools({
                     return defineTool({
                         ...(await piToolMetadata(name, schema)),
                         prepareArguments: (input) =>
-                            admittedArguments(schema.inputValidator, input),
+                            // The same placement as the retained request, so both judge one submission alike.
+                            admittedArguments(
+                                schema.inputValidator,
+                                placeMisplacedFields(
+                                    schema.inputValidator,
+                                    input,
+                                ),
+                            ),
                         // The model-facing projection carries no effect kind.
                         executionMode: piExecutionMode(
                             name,

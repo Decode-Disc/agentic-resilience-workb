@@ -153,3 +153,43 @@ test(
     },
     TIMEOUT_MS,
 );
+
+test(
+    "a submission that repeats a field one level too high is controlled at once, while a conflicting copy is refused",
+    async () => {
+        const f = await parallelControlsFixture(2);
+        const [first, second] = f.documents;
+        assert(first && second);
+        const withStrayStatement = (
+            call: ReturnType<typeof f.qualify>,
+            stray?: string,
+        ) => {
+            const input = JSON.parse(call.rawArgs);
+            const [change] = input.changes;
+            change.statement = stray ?? change.contribution.statement;
+            return { ...call, rawArgs: JSON.stringify(input) };
+        };
+        const turn = await driveControlTurn(
+            f,
+            [
+                withStrayStatement(f.qualify(first, 1)),
+                withStrayStatement(f.qualify(second, 2), "Another statement."),
+            ],
+            1_000,
+        );
+        expect(turn.controls).toHaveLength(1);
+        expect(
+            turn.requests
+                .filter((r) => r.input.kind !== "search_available_material")
+                .map((r) => [r.input.kind, r.outcome?.kind]),
+        ).toEqual([
+            ["submit_documentary_qualification", "success"],
+            ["invalid", "refused"],
+        ]);
+        expect(turn.returned[0]).toContain("success");
+        expect(turn.returned[1]).toContain(
+            "it belongs at changes[0].contribution.statement",
+        );
+    },
+    TIMEOUT_MS,
+);

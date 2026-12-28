@@ -1,6 +1,9 @@
 import { sourcesDefinition } from "@convex/domain/sourcesAgent";
-import { operationInputFeedback } from "@convex/execution/operationContracts";
-import { ValidationError } from "convex-helpers/validators";
+import {
+    operationInputFeedback,
+    placeMisplacedFields,
+} from "@convex/execution/operationContracts";
+import { ValidationError, validate } from "convex-helpers/validators";
 import { assert, expect, test } from "vitest";
 
 const operation = sourcesDefinition.operations.submit_documentary_qualification;
@@ -66,4 +69,90 @@ test("a field sent one level too low or too high names the level that declares i
         path: "changes[1].unknown",
         expected: "nothing",
     });
+});
+
+const complete = {
+    ...contribution,
+    period: "undated",
+    modality: "reported",
+    attribution: "Vendor",
+    evidence: [{ readRequestId: "read", passageOrder: 1 }],
+};
+const submission = (change: object) => ({
+    sourceId: "s",
+    captureId: "c",
+    expectedTaskId: null,
+    changes: [{ contribution: complete }, change],
+});
+
+test("a field sent one level too low or too high is placed where the schema declares it", () => {
+    expect(
+        placeMisplacedFields(
+            schema,
+            submission({
+                contribution: { ...complete, contributionId: "known" },
+            }),
+        ),
+    ).toEqual(submission({ contributionId: "known", contribution: complete }));
+    const { statement, ...withoutStatement } = complete;
+    expect(
+        placeMisplacedFields(
+            schema,
+            submission({ statement, contribution: withoutStatement }),
+        ),
+    ).toEqual(submission({ contribution: complete }));
+});
+
+test("an identical copy of a field is dropped and the submitted value is left untouched", () => {
+    const sent = submission({ ...complete, contribution: complete });
+    const before = structuredClone(sent);
+    // needIds and evidence are lists: copies are compared by content.
+    expect(placeMisplacedFields(schema, sent)).toEqual(
+        submission({ contribution: complete }),
+    );
+    expect(sent).toEqual(before);
+});
+
+test.each([
+    [
+        "a copy that contradicts the declared field",
+        { contribution: complete, statement: "Something else." },
+    ],
+    [
+        "an identity that contradicts the declared one",
+        {
+            contributionId: "one",
+            contribution: { ...complete, contributionId: "two" },
+        },
+    ],
+    [
+        "a field that no neighbouring level declares",
+        { contribution: { ...complete, contributionId: "known" }, extra: true },
+    ],
+    [
+        "a placed value of the wrong type",
+        { contribution: { ...complete, contributionId: 7 } },
+    ],
+    [
+        "a field sent inside a list item",
+        {
+            contribution: {
+                ...complete,
+                evidence: [
+                    {
+                        readRequestId: "read",
+                        passageOrder: 1,
+                        statement: complete.statement,
+                    },
+                ],
+            },
+        },
+    ],
+])("%s leaves the whole submission as sent", (_, change) => {
+    const sent = submission(change);
+    expect(placeMisplacedFields(schema, sent)).toBe(sent);
+});
+
+test("the submissions these placements start from are valid once every field is where it belongs", () => {
+    expect(validate(schema, submission({ contribution: complete }))).toBe(true);
 });
