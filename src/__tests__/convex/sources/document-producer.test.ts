@@ -117,35 +117,42 @@ test("a stated producer is saved with the exact passage and a normalized unverif
     });
 });
 
-async function expectRefusedBeforeControl(
+/** The contributions are controlled once and kept; only the producer statement is left out, with its reason. */
+async function expectContributionsKept(
     f: Fixture,
-    producer: Producer | undefined,
-    code: string,
+    producer: Producer,
     path: string,
+    saved: object = { state: "not_established" },
 ) {
+    const outcome = await submit(f, "unsupported-producer", producer);
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const receipt = JSON.parse(outcome.valueJson);
+    expect(receipt.producerIssue).toMatchObject({ path });
+    expect(receipt.effectiveContributions).toEqual([
+        expect.objectContaining({ permittedUse: "context_only" }),
+    ]);
+    expect(controlCalls()).toBe(1);
+    const [task, ...others] = await qualifications(f);
+    expect(others).toEqual([]);
+    expect(task?.output.contributions).toHaveLength(1);
+    expect(task?.output.producer).toMatchObject(saved);
+    return receipt.producerIssue.expected as string;
+}
+
+test("a first qualification without a producer statement is refused before any control", async () => {
+    const f = await producerFixture();
     const before = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    const outcome = await submit(f, "refused", producer);
-    expect(outcome).toMatchObject({
-        code,
-        issues: [expect.objectContaining({ path })],
+    expect(await submit(f, "refused")).toMatchObject({
+        code: "qualification_invalid",
+        issues: [expect.objectContaining({ path: "producer" })],
     });
     expect(controlCalls()).toBe(0);
     expect(await qualifications(f)).toEqual([]);
     const after = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(after?.sourcesMission).toEqual(before?.sourcesMission);
-}
-
-test("a first qualification without a producer statement is refused before any control", async () => {
-    const f = await producerFixture();
-    await expectRefusedBeforeControl(
-        f,
-        undefined,
-        "qualification_invalid",
-        "producer",
-    );
 });
 
-test("a producer passage from another capture is refused", async () => {
+test("a producer passage from another capture is left out without holding back the contributions", async () => {
     const f = await producerFixture();
     const readRequestId = await f.t.run(async (ctx) => {
         const other = await cloneFixtureCapture(ctx, f, "other-document");
@@ -164,22 +171,20 @@ test("a producer passage from another capture is refused", async () => {
             evidence: [{ passageOrder: 0, quotation: PASSAGE }],
         });
     });
-    await expectRefusedBeforeControl(
+    await expectContributionsKept(
         f,
         stated(f, { evidence: { readRequestId, passageOrder: 0 } }),
-        "qualification_invalid",
         "producer.evidence",
     );
 });
 
-test("a producer passage the selected read never returned is refused", async () => {
+test("a producer passage the selected read never returned is left out without holding back the contributions", async () => {
     const f = await producerFixture();
-    await expectRefusedBeforeControl(
+    await expectContributionsKept(
         f,
         stated(f, {
             evidence: { readRequestId: f.readRequestId, passageOrder: 99 },
         }),
-        "documentary_quote_invalid",
         "producer.evidence.passageOrder",
     );
 });
@@ -187,14 +192,9 @@ test("a producer passage the selected read never returned is refused", async () 
 test.each([
     "Another Agency",
     "   ",
-])("a producer name %j absent from the passage is refused", async (name) => {
+])("a producer name %j absent from the passage is left out without holding back the contributions", async (name) => {
     const f = await producerFixture();
-    await expectRefusedBeforeControl(
-        f,
-        stated(f, { name }),
-        "qualification_invalid",
-        "producer.name",
-    );
+    await expectContributionsKept(f, stated(f, { name }), "producer.name");
 });
 
 test.each([
@@ -220,26 +220,23 @@ test.each([
     // The seeded read searches for "workflow", so every passage carries it.
     const f = await producerFixture(`${passage} A workflow.`);
     const producer = stated(f, { name });
-    if (!accepted)
-        return expectRefusedBeforeControl(
-            f,
-            producer,
-            "qualification_invalid",
-            "producer.name",
-        );
+    if (!accepted) {
+        await expectContributionsKept(f, producer, "producer.name");
+        return;
+    }
     expect((await submit(f, "first", producer)).kind).toBe("success");
 });
 
 test.each([
     "ftp://example-wire.com",
     "example wire",
-])("the proposed website %j is refused", async (officialWebsite) => {
+])("the proposed website %j is dropped and the rest of the producer is saved", async (officialWebsite) => {
     const f = await producerFixture();
-    await expectRefusedBeforeControl(
+    await expectContributionsKept(
         f,
         stated(f, { officialWebsite }),
-        "qualification_invalid",
         "producer.officialWebsite",
+        { state: "stated", name: "example wire", officialWebsite: null },
     );
 });
 
@@ -286,6 +283,99 @@ test("a correction that omits the producer keeps the recorded statement", async 
     const [first, second] = await qualifications(f);
     expect(second?.output.version).toBe(2);
     expect(second?.output.producer).toEqual(first?.output.producer);
+});
+
+test("the reason names the passages of the same reading that write the producer, or says there is none", async () => {
+    const f = await producerFixture();
+    const readRequestId = await f.t.run((ctx) =>
+        recordDocumentaryRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            captureId: f.captureId,
+            evidence: [
+                { passageOrder: 3, quotation: "Teams use the software." },
+                { passageOrder: f.passage.order, quotation: PASSAGE },
+            ],
+        }),
+    );
+    const wrong = { readRequestId, passageOrder: 3 };
+    expect(
+        await expectContributionsKept(
+            f,
+            stated(f, { evidence: wrong }),
+            "producer.name",
+        ),
+    ).toContain(`write it: ${f.passage.order}.`);
+
+    const g = await producerFixture();
+    expect(
+        await expectContributionsKept(
+            g,
+            stated(g, { name: "Another Agency" }),
+            "producer.name",
+        ),
+    ).toContain("No passage of that reading writes it");
+});
+
+test("a receipt rebuilt after an interruption gives the same producer reason", async () => {
+    const f = await producerFixture();
+    const outcome = await submit(
+        f,
+        "first",
+        stated(f, { name: "Another Agency" }),
+    );
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const request = await f.t.run(async (ctx) =>
+        (await ctx.db.query("agentOperationRequests").collect()).find(
+            ({ input }) => input.kind === "submit_documentary_qualification",
+        ),
+    );
+    assert(request);
+    const rebuilt = await f.t.mutation(
+        internal.sourcesMission.recoverScheduledControl,
+        { requestId: request._id, expectedGeneration: 4 },
+    );
+    assert(rebuilt?.kind === "success", JSON.stringify(rebuilt));
+    expect(JSON.parse(rebuilt.valueJson)).toEqual(
+        JSON.parse(outcome.valueJson),
+    );
+    expect(JSON.parse(rebuilt.valueJson)).toHaveProperty("producerIssue");
+    expect(controlCalls()).toBe(1);
+});
+
+test("a correction with an unsupported producer keeps the recorded one", async () => {
+    const f = await producerFixture();
+    await submit(f, "first", stated(f));
+    const outcome = await submit(
+        f,
+        "unsupported-correction",
+        stated(f, { name: "Another Agency" }),
+        await unchangedCorrection(f),
+    );
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).producerIssue).toMatchObject({
+        path: "producer.name",
+    });
+    expect(controlCalls()).toBe(1);
+    const saved = await qualifications(f);
+    expect(saved.at(-1)?.output.producer).toMatchObject({
+        state: "stated",
+        name: "example wire",
+    });
+});
+
+test("a supported or unestablished producer returns no producer issue", async () => {
+    for (const statement of [
+        stated,
+        () => ({ state: "not_established" as const }),
+    ]) {
+        const f = await producerFixture();
+        const outcome = await submit(f, "first", statement(f));
+        assert(outcome.kind === "success");
+        expect(JSON.parse(outcome.valueJson)).not.toHaveProperty(
+            "producerIssue",
+        );
+    }
 });
 
 test("a producer-only correction saves a new version without a second control", async () => {

@@ -276,6 +276,12 @@ const documentProducerValidator = v.union(
     unestablishedProducerValidator,
 );
 export type DocumentProducer = Infer<typeof documentProducerValidator>;
+/** Why a submitted producer statement was left out while its contributions were kept. */
+const producerIssueValidator = v.object({
+    path: v.string(),
+    expected: v.string(),
+});
+export type ProducerIssue = Infer<typeof producerIssueValidator>;
 export const documentaryQualificationOutput = v.object({
     kind: v.literal("documentary_qualification"),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
@@ -831,6 +837,7 @@ export const documentarySubmissionValue = v.object({
     taskId: v.id("aiTaskResults"),
     controlVersion: v.literal(3),
     reference: v.id("agentExecutionEvents"),
+    producerIssue: v.optional(producerIssueValidator),
     restrictionCount: v.number(),
     needOrder: v.array(v.string()),
     effectiveContributions: v.array(

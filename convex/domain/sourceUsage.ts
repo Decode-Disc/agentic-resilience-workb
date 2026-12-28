@@ -3,7 +3,10 @@ import {
     readInContextResult,
     searchAvailableMaterialResult,
 } from "@convex/domain/savedMaterialOperationResults";
-import { executionError } from "@convex/execution/errors";
+import {
+    executionError,
+    executionFailureIssues,
+} from "@convex/execution/errors";
 import {
     MAX_CLAIM_STATEMENT_CHARS,
     SOURCES_MAX_EVIDENCE_REFERENCES,
@@ -27,6 +30,7 @@ import type {
     documentaryEvidenceSelectionValidator,
     documentaryQuoteValidator,
     documentProducerSelectionValidator,
+    ProducerIssue,
     SourcesPreparation,
 } from "./sourcesContracts";
 
@@ -342,10 +346,87 @@ export async function materializeDocumentaryEvidence(
     return evidence;
 }
 
+/** Names the passages of one reading that write a producer, so a wrong selection is not retried blindly. */
+const PRODUCER_PASSAGE_HINTS = 5;
+
 /**
- * The producer statement a qualification submission records: the supplied one,
- * verified against the primary capture's passage, or else the recorded one.
+ * Reads a submitted producer statement against the primary capture's passage.
+ * An unsupported statement is reported with its reason instead of refusing the
+ * submission: it says nothing about the contributions sent with it.
  */
+export async function readProducerStatement(
+    reads: SourceReviewReads,
+    request: Doc<"agentOperationRequests">,
+    data: SourcesPreparation,
+    captureId: Id<"sourceCaptures">,
+    selection: Infer<typeof documentProducerSelectionValidator>,
+): Promise<{ producer?: DocumentProducer; issue?: ProducerIssue }> {
+    if (selection.state === "not_established") return { producer: selection };
+    const unsaved = (path: string, reason: string) => ({
+        issue: {
+            path,
+            expected: `This producer statement was not saved; the contributions were examined without it. ${reason}`,
+        },
+    });
+    let evidence: Infer<typeof documentaryQuoteValidator>;
+    try {
+        evidence = await materializeDocumentarySelection(
+            reads,
+            request,
+            data,
+            selection.evidence,
+            "producer.evidence",
+        );
+    } catch (error) {
+        const [issue] = executionFailureIssues(error) ?? [];
+        if (!issue) throw error;
+        return unsaved(issue.path, `Expected: ${issue.expected}`);
+    }
+    if (evidence.captureId !== captureId)
+        return unsaved(
+            "producer.evidence",
+            "Expected: one passage read from the submission's primary captureId.",
+        );
+    if (!producerNameRanges(evidence.quotation, selection.name).length) {
+        const reading = admittedDocumentaryReading(
+            await reads.request(selection.evidence.readRequestId),
+            request,
+            data,
+        );
+        const naming = (reading?.passages ?? [])
+            .filter(
+                ({ exactQuote }) =>
+                    producerNameRanges(exactQuote, selection.name).length,
+            )
+            .slice(0, PRODUCER_PASSAGE_HINTS)
+            .map(({ passageOrder }) => passageOrder);
+        return unsaved(
+            "producer.name",
+            naming.length
+                ? `The selected passage does not write this name. Passages of that reading that write it: ${naming.join(", ")}. If one shows who produced the document, resubmit one observed contribution unchanged with it.`
+                : "No passage of that reading writes it. Resubmit one observed contribution unchanged only if another passage you read shows who produced the document; otherwise nothing more is needed.",
+        );
+    }
+    // The website stays an unverified proposal: only its form is checked.
+    const officialWebsite =
+        selection.officialWebsite === null
+            ? null
+            : (webAddress(selection.officialWebsite)?.href ?? null);
+    return {
+        producer: { ...selection, officialWebsite, evidence },
+        ...(selection.officialWebsite !== null && officialWebsite === null
+            ? {
+                  issue: {
+                      path: "producer.officialWebsite",
+                      expected:
+                          "The producer was saved without this website, which is not an http or https address. Nothing more is needed if you do not know it.",
+                  },
+              }
+            : {}),
+    };
+}
+
+/** The producer a qualification records: the supported statement, or else the recorded one. */
 export async function materializeDocumentProducer(
     reads: SourceReviewReads,
     request: Doc<"agentOperationRequests">,
@@ -353,45 +434,28 @@ export async function materializeDocumentProducer(
     captureId: Id<"sourceCaptures">,
     selection: Infer<typeof documentProducerSelectionValidator> | undefined,
     recorded: DocumentProducer | undefined,
-): Promise<DocumentProducer> {
-    const invalid = (path: string, expected: string) =>
-        executionError("qualification_invalid", [{ path, expected }]);
+): Promise<{ producer: DocumentProducer; issue?: ProducerIssue }> {
     if (!selection) {
-        if (recorded) return recorded;
-        throw invalid(
-            "producer",
-            'State who produced this document: {"state":"stated", name, nature, officialWebsite, evidence} with one passage of the primary capture that shows the name, or {"state":"not_established"} when no passage read shows it.',
-        );
+        if (recorded) return { producer: recorded };
+        throw executionError("qualification_invalid", [
+            {
+                path: "producer",
+                expected:
+                    'State who produced this document: {"state":"stated", name, nature, officialWebsite, evidence} with one passage of the primary capture that shows the name, or {"state":"not_established"} when no passage read shows it.',
+            },
+        ]);
     }
-    if (selection.state === "not_established") return selection;
-    const evidence = await materializeDocumentarySelection(
+    const { producer, issue } = await readProducerStatement(
         reads,
         request,
         data,
-        selection.evidence,
-        "producer.evidence",
+        captureId,
+        selection,
     );
-    if (evidence.captureId !== captureId)
-        throw invalid(
-            "producer.evidence",
-            "One passage read from the submission's primary captureId.",
-        );
-    if (!producerNameRanges(evidence.quotation, selection.name).length)
-        throw invalid(
-            "producer.name",
-            'The producer name exactly as the selected passage writes it; select the passage that shows it, or use {"state":"not_established"}.',
-        );
-    // The website stays an unverified proposal: only its form is checked.
-    const officialWebsite =
-        selection.officialWebsite === null
-            ? null
-            : (webAddress(selection.officialWebsite)?.href ?? null);
-    if (selection.officialWebsite !== null && officialWebsite === null)
-        throw invalid(
-            "producer.officialWebsite",
-            "An http or https web address, or null when unknown.",
-        );
-    return { ...selection, officialWebsite, evidence };
+    return {
+        producer: producer ?? recorded ?? { state: "not_established" },
+        ...(issue ? { issue } : {}),
+    };
 }
 
 /** Binds a nonempty contiguous excerpt to the exact indexed capture representation. */

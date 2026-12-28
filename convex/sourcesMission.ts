@@ -64,6 +64,7 @@ import {
     documentaryStatusValidator,
     documentarySubmissionValue,
     documentaryUseOrder,
+    type ProducerIssue,
     preparedMaterialInspectionValidator,
     preparedNeedInspectionValidator,
     type SourcesOperation,
@@ -77,6 +78,7 @@ import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
     materializeDocumentProducer,
+    readProducerStatement,
 } from "@convex/domain/sourceUsage";
 import {
     isResumableResearchPause,
@@ -458,7 +460,7 @@ export const reserve = internalMutation({
                 previous,
             );
             contributions = proposed.contributions;
-            producer = await materializeDocumentProducer(
+            const statement = await materializeDocumentProducer(
                 reads,
                 request,
                 data,
@@ -468,6 +470,7 @@ export const reserve = internalMutation({
                     ? previous.output.producer
                     : undefined,
             );
+            producer = statement.producer;
             const placeholderId = "x".repeat(64);
             const record = {
                 runId: run._id,
@@ -542,6 +545,7 @@ export const reserve = internalMutation({
                         ]),
                     ),
                 })),
+                statement.issue,
             );
             candidate = {
                 ...proposed,
@@ -746,6 +750,7 @@ function boundedControlReceipt(
             typeof controlledDocumentaryUses
         >
     >,
+    producerIssue?: ProducerIssue,
 ): import("convex/values").Infer<typeof documentarySubmissionValue> {
     const needOrder = [
         ...new Set(contributions.flatMap(({ needs }) => Object.keys(needs))),
@@ -754,6 +759,7 @@ function boundedControlReceipt(
         taskId,
         controlVersion: 3 as const,
         reference,
+        ...(producerIssue ? { producerIssue } : {}),
         restrictionCount,
         needOrder,
         effectiveContributions: contributions.map(
@@ -776,8 +782,15 @@ function boundedControlReceipt(
 async function documentaryControlReceipt(
     ctx: QueryCtx,
     preparationId: Id<"sourceSelectionProposalRebuilds">,
+    request: Doc<"agentOperationRequests">,
     input:
-        | { kind: "submit_documentary_qualification" }
+        | Pick<
+              Extract<
+                  SourcesOperation,
+                  { kind: "submit_documentary_qualification" }
+              >,
+              "kind" | "captureId" | "producer"
+          >
         | DocumentaryCheckSubject,
     taskId: Id<"aiTaskResults">,
     reference: Id<"agentExecutionEvents">,
@@ -826,11 +839,27 @@ async function documentaryControlReceipt(
             (qualification) => qualification.contributions,
         );
     }
+    // Read again from the submission, so a receipt rebuilt after an interruption states the same reason.
+    const { issue } =
+        input.kind === "submit_documentary_qualification" && input.producer
+            ? await readProducerStatement(
+                  new SourceReviewReads(
+                      ctx.db,
+                      current.runId,
+                      SOURCES_HANDOFF_READ_CAPACITY,
+                  ),
+                  request,
+                  current.sourcesMission,
+                  input.captureId,
+                  input.producer,
+              )
+            : {};
     return boundedControlReceipt(
         taskId,
         reference,
         control.restrictions.length,
         contributions,
+        issue,
     );
 }
 
@@ -929,6 +958,7 @@ export const retainControl = internalMutation({
             documentaryControlReceipt(
                 ctx,
                 preparation._id,
+                request,
                 input,
                 taskId,
                 reference,
@@ -1068,7 +1098,7 @@ export const retainControl = internalMutation({
             data,
             previous,
         );
-        const producer = await materializeDocumentProducer(
+        const { producer } = await materializeDocumentProducer(
             reads,
             request,
             data,
@@ -1256,6 +1286,7 @@ export const recoverScheduledControl = internalMutation({
                         await documentaryControlReceipt(
                             ctx,
                             preparationId,
+                            request,
                             request.input,
                             task._id,
                             event._id,
