@@ -418,6 +418,18 @@ const ENGINE_PRECEDENCE_CODES = new Set([
     "completion_must_be_sole_call",
 ]);
 
+/** The value a successful result shows the model: its owning operation may declare a model view of it. */
+function modelResultValue(definition: AgentDefinition, valueJson: string) {
+    const value: unknown = JSON.parse(valueJson);
+    const kind =
+        value && typeof value === "object" && "kind" in value
+            ? value.kind
+            : undefined;
+    const operation =
+        typeof kind === "string" ? definition.operations[kind] : undefined;
+    return operation?.modelValue ? operation.modelValue(value) : value;
+}
+
 /**
  * Keep the canonical outcome intact in Convex while giving the native model readable result data.
  * The request identity is the one the mission state uses, so the model can match each result to its state entry.
@@ -447,7 +459,7 @@ function serializeModelOperationOutcome(
             ? JSON.stringify({
                   kind: "success",
                   requestId,
-                  value: JSON.parse(outcome.valueJson),
+                  value: modelResultValue(definition, outcome.valueJson),
                   ...("advisories" in outcome && outcome.advisories?.length
                       ? {
                             advisories: outcome.advisories.map(

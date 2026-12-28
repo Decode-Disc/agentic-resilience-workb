@@ -808,10 +808,20 @@ test("a saved-material read exposes the SEC date and keeps fetch provenance on t
     expect(rendered.value.document.dates.filing.evidence).toEqual([evidence]);
     const value = JSON.parse(outcome.valueJson);
     expect(value.document.dates.filing.evidence).toEqual([evidence]);
+    // The indexed page reaches the model as passages plus the heading none of them covers, not as `text`.
+    const { text, ...page } = value;
     expect(rendered).toEqual({
         kind: "success",
         requestId,
-        value,
+        value: {
+            ...page,
+            textOutsidePassages: [
+                {
+                    range: { startOffset: 0, endOffset: 21 },
+                    text: text.slice(0, 21),
+                },
+            ],
+        },
     });
 });
 

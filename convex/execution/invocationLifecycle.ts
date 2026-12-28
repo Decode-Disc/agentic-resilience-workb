@@ -118,6 +118,8 @@ import {
     retainedTextFragment,
     retainedTextParts,
     stageRetainedText,
+    stageRetainedTextBatch,
+    textFragmentBatchValidator,
     textFragmentValidator,
 } from "./retainedText";
 import { invocationDocument, missionDocument } from "./tableValidators";
@@ -379,7 +381,7 @@ export const stageRequest = internalMutation({
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
         piLease: v.optional(piDispatchLeaseValidator),
-        fragment: textFragmentValidator,
+        batch: textFragmentBatchValidator,
     },
     returns: v.id("retainedTexts"),
     handler: async (ctx, args) => {
@@ -389,10 +391,10 @@ export const stageRequest = internalMutation({
             args.expectedGeneration,
             args.piLease,
         );
-        return stageRetainedText(
+        return stageRetainedTextBatch(
             ctx,
             `${invocation._id}:request`,
-            args.fragment,
+            args.batch,
         );
     },
 });

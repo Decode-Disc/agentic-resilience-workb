@@ -7,6 +7,7 @@ import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { contextObservationSequence } from "@convex/execution/journal";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import {
+    retainedTextBatches,
     retainedTextParts,
     stageRetainedText,
 } from "@convex/execution/retainedText";
@@ -1963,7 +1964,7 @@ test("local simulation inspection finds an exact quotation in a request above th
         expectedGeneration: 4,
         piLease: await claimFixturePiLease(t, missionId, 4),
     };
-    const { parts, manifest } = retainedTextParts(
+    const batches = retainedTextBatches(
         JSON.stringify({
             messages: [
                 { text: "x".repeat(175_000) },
@@ -1974,13 +1975,10 @@ test("local simulation inspection finds an exact quotation in a request above th
     let textId:
         | import("@convex/_generated/dataModel").Id<"retainedTexts">
         | undefined;
-    for (const [index, content] of parts.entries())
+    for (const batch of batches)
         textId = await t.mutation(
             internal.execution.invocationLifecycle.stageRequest,
-            {
-                ...receipt,
-                fragment: { ...manifest, index, content },
-            },
+            { ...receipt, batch },
         );
     await t.mutation(internal.execution.invocationLifecycle.retainRequest, {
         ...receipt,

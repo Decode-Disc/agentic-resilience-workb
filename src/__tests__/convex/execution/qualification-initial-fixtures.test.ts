@@ -879,7 +879,11 @@ test.each([
                     if (generation === 3) {
                         expect(result.value).toMatchObject({
                             reference: expect.any(String),
-                            text: expect.stringMatching(/\S/u),
+                            indexedPassages: expect.arrayContaining([
+                                expect.objectContaining({
+                                    exactQuote: expect.stringMatching(/\S/u),
+                                }),
+                            ]),
                         });
                         return nativeToolReply("adjust_framing", {
                             content: { scope, questions },

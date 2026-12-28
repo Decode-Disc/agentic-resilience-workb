@@ -23,7 +23,7 @@ export {
 
 import { internal } from "@convex/_generated/api";
 import { internalMutation, mutation } from "@convex/_generated/server";
-import { sourcesContinuationAvailable } from "@convex/domain/sources";
+import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
 import {
     isResumableResearchPause,
     isSourcesSettlementPause,
@@ -181,10 +181,7 @@ export const checkpoint = internalMutation({
                 preparation ?? (await ctx.db.get(run.sourcePreparationId));
             if (
                 currentPreparation &&
-                (currentPreparation.settlementRequestedAt !== undefined ||
-                    // An explicit analyst pause lasts until the analyst decides, even with nothing left to spend.
-                    (run.pauseReason !== "analyst" &&
-                        !sourcesContinuationAvailable(run, currentPreparation)))
+                isSourcesHandoffDue(run, currentPreparation)
             )
                 return { waiting: false, generation: run.executionGeneration };
         }

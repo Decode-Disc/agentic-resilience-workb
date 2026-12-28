@@ -10,9 +10,10 @@ import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_DOCUMENT_BYTES,
     TEXT_FRAGMENT_CHARACTERS,
+    TEXT_FRAGMENTS_PER_BATCH,
 } from "@convex/resourcePolicy";
 import type { PaginationOptions } from "convex/server";
-import { getDocumentSize, v } from "convex/values";
+import { getDocumentSize, type Infer, v } from "convex/values";
 import { executionError } from "./errors";
 export const textManifestValidator = v.object({
     contentHash: v.string(),
@@ -24,6 +25,13 @@ export const textFragmentValidator = v.object({
     ...textManifestValidator.fields,
     index: v.number(),
     content: v.string(),
+});
+
+/** Consecutive fragments of one text, from `index`. */
+export const textFragmentBatchValidator = v.object({
+    ...textManifestValidator.fields,
+    index: v.number(),
+    contents: v.array(v.string()),
 });
 
 function requireManifestCapacity(
@@ -209,6 +217,38 @@ export function retainedTextParts(content: string) {
             fragmentHashes: parts.map(sha256Hex),
         },
     };
+}
+
+/** The batches an action sends, in order, to stage a text: each one is a single server call. */
+export function retainedTextBatches(
+    content: string,
+): Infer<typeof textFragmentBatchValidator>[] {
+    const { manifest, parts } = retainedTextParts(content);
+    const batches = [];
+    for (let index = 0; index < parts.length; index += TEXT_FRAGMENTS_PER_BATCH)
+        batches.push({
+            ...manifest,
+            index,
+            contents: parts.slice(index, index + TEXT_FRAGMENTS_PER_BATCH),
+        });
+    return batches;
+}
+
+/** Stages a batch under the rules of `stageRetainedText`; repeating a batch changes nothing. */
+export async function stageRetainedTextBatch(
+    ctx: MutationCtx,
+    key: string,
+    { index, contents, ...manifest }: Infer<typeof textFragmentBatchValidator>,
+): Promise<Id<"retainedTexts">> {
+    let textId: Id<"retainedTexts"> | undefined;
+    for (const [offset, content] of contents.entries())
+        textId = await stageRetainedText(ctx, key, {
+            ...manifest,
+            index: index + offset,
+            content,
+        });
+    if (!textId) throw executionError("retained_text_invalid");
+    return textId;
 }
 
 /** Transfers a staged body to its final owner within the owning publication transaction. */

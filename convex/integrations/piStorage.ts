@@ -3,7 +3,7 @@ import type { Id as ConvexId, Doc } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
 import {
-    retainedTextParts,
+    retainedTextBatches,
     verifyRetainedText,
 } from "@convex/execution/retainedText";
 import {
@@ -112,15 +112,14 @@ export async function openMissionPiStorage(
                         ...lease,
                         ...commit,
                     });
-                const { manifest, parts } = retainedTextParts(commit.payload);
                 let textId: ConvexId<"retainedTexts"> | undefined;
-                for (const [index, content] of parts.entries())
+                for (const batch of retainedTextBatches(commit.payload))
                     textId = await ctx.runMutation(
                         internal.execution.piStore.stageCommit,
                         {
                             ...lease,
                             key: commit.key,
-                            fragment: { ...manifest, index, content },
+                            batch,
                         },
                     );
                 if (!textId) throw executionError("pi_commit_invalid");

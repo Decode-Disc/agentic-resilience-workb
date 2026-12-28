@@ -11,6 +11,10 @@ import {
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import {
+    operationInputFeedback,
+    repairDiagnostic,
+} from "@convex/execution/operationContracts";
+import {
     AgentDoc,
     type Conversation,
     defineExtension,
@@ -19,12 +23,32 @@ import {
     type Harness,
     type Registry,
 } from "@earendil-works/pi-durable";
+import type { GenericValidator } from "convex/values";
+import { ValidationError, validate } from "convex-helpers/validators";
 import { lookupPiOperation, recoverHistoricalCompletion } from "./piInvocation";
 import { piExecutionMode, piToolMetadata } from "./piModelAdapter";
 import type { createPiRetainedOperations } from "./piRetainedOperations";
 import type { PiSlice } from "./piSlice";
 import type { openMissionPiStorage } from "./piStorage";
 import type { PiTurnContext } from "./piTurnPreparation";
+
+/**
+ * Refuses arguments with the repairs the application records for them. Pi's own validation runs after this and would
+ * repeat the whole submission to the model without saying where its text stops being valid.
+ */
+function admittedArguments(validator: GenericValidator, input: unknown) {
+    try {
+        validate(validator, input, { throw: true });
+    } catch (error) {
+        if (!(error instanceof ValidationError)) throw error;
+        throw new Error(
+            operationInputFeedback(validator, error, input)
+                .map(repairDiagnostic)
+                .join("\n"),
+        );
+    }
+    return input;
+}
 
 /** The tools offered to Pi, installed with the mission extension that carries them. */
 export async function createPiMissionTools({
@@ -62,12 +86,12 @@ export async function createPiMissionTools({
         const all = agentToolSchemas(definition);
         const operationTools = await Promise.all(
             Object.entries(definition.operations).map(
-                async ([name, operation]) =>
-                    defineTool({
-                        ...(await piToolMetadata(
-                            name,
-                            projected[name] ?? all[name] ?? operation,
-                        )),
+                async ([name, operation]) => {
+                    const schema = projected[name] ?? all[name] ?? operation;
+                    return defineTool({
+                        ...(await piToolMetadata(name, schema)),
+                        prepareArguments: (input) =>
+                            admittedArguments(schema.inputValidator, input),
                         // The model-facing projection carries no effect kind.
                         executionMode: piExecutionMode(
                             name,
@@ -97,7 +121,8 @@ export async function createPiMissionTools({
                                 throw error;
                             }
                         },
-                    }),
+                    });
+                },
             ),
         );
         if (definition.completionTransport !== "native_tool")
@@ -108,6 +133,8 @@ export async function createPiMissionTools({
             throw executionError("definition_contract_invalid");
         const completionTool = defineTool({
             ...(await piToolMetadata(SUBMIT_COMPLETION_TOOL, completionSchema)),
+            prepareArguments: (input) =>
+                admittedArguments(completionSchema.inputValidator, input),
             executionMode: piExecutionMode(SUBMIT_COMPLETION_TOOL, undefined),
             async execute(_input, api) {
                 try {

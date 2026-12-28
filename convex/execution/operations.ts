@@ -21,6 +21,8 @@ import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
+import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
+import { isResumableResearchPause } from "@convex/domain/transitions";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
 import {
@@ -46,7 +48,7 @@ import {
     readOperationCause,
     recordMissionEvent,
     requireMissionAuthority,
-    requireRunAuthority,
+    requireSettlementAuthority,
 } from "./authority";
 import { commonRefusals } from "./commonRefusals";
 import {
@@ -191,7 +193,7 @@ export async function registerOperationWaitEvent(
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("operation_unavailable");
     const runId = request.runId;
-    const { run } = await requireRunAuthority(
+    const { run } = await requireSettlementAuthority(
         ctx,
         runId,
         args.expectedGeneration,
@@ -1143,6 +1145,31 @@ async function ownedStructuredAttempt(
         : null;
 }
 
+/** A paid answer refused only because its run was suspended stays waiting, for the resumed generation to adopt. */
+async function paidAnswerAwaitsResume(
+    ctx: QueryCtx,
+    request: Doc<"agentOperationRequests">,
+) {
+    const execution = request.scheduledExecution;
+    if (execution?.phase !== "running" || request.status !== "waiting")
+        return false;
+    const call = await ownedStructuredAttempt(ctx, request);
+    if (call?.status !== "succeeded" || !call.preparationId) return false;
+    const run = await ctx.db.get(request.runId);
+    // A later generation of a live or resumably paused run means a suspension took the authority away.
+    if (
+        !run ||
+        run.withdrawnAt !== undefined ||
+        run.executionGeneration <= execution.dispatchGeneration ||
+        (run.executionStatus !== "running" && !isResumableResearchPause(run))
+    )
+        return false;
+    const preparation = await ctx.db.get(call.preparationId);
+    return (
+        preparation?.kind === "preparation" && preparation.status === "started"
+    );
+}
+
 async function deferStructuredExecution(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
@@ -1192,11 +1219,14 @@ export const authorizeStructuredResume = internalMutation({
                 q.eq("runId", runId).eq("status", "waiting"),
             )
             .take(9);
-        for (const request of requests)
-            if (request.scheduledExecution?.phase === "waiting_provider")
+        for (const request of requests) {
+            const phase = request.scheduledExecution?.phase;
+            // A call still in flight at Resume is deferred later, and must then wake in this generation.
+            if (phase === "waiting_provider" || phase === "running")
                 await ctx.db.patch(request._id, {
                     structuredResumeGeneration: generation,
                 });
+        }
         return null;
     },
 });
@@ -1256,6 +1286,10 @@ export const wakeStructuredExecution = internalMutation({
                     .closeAbandonedStructuredAttempt,
                 args,
             );
+        if (run && isSourcesHandoffDue(run, preparation)) {
+            await closeParkedExecution(ctx, request);
+            return null;
+        }
         if (
             !run ||
             run.withdrawnAt ||
@@ -1580,6 +1614,14 @@ async function recordResultInTx(
     )
         throw executionError("operation_contract_invalid");
     let outcome = args.outcome;
+    if (
+        (outcome.kind === "refused" || outcome.kind === "unavailable") &&
+        operation.effectKind === "durable_effect" &&
+        operation.scheduledAction &&
+        operation.scheduledRecovery === "structured_model_v1" &&
+        (await paidAnswerAwaitsResume(ctx, request))
+    )
+        outcome = { kind: "waiting", reference: `operation:${request._id}` };
     const missingEffectReceipt =
         operation.effectKind === "atomic_effect" &&
         outcome.kind === "success" &&
@@ -1844,6 +1886,24 @@ async function recordResultInTx(
     );
     await pauseResearchAtBoundary(ctx, mission.runId, mission);
     return outcome;
+}
+
+/** A handoff leaves nothing to wake a call parked for a retry or a Resume: it ends with what the suspension reports. */
+export async function closeParkedExecution(
+    ctx: MutationCtx,
+    request: Doc<"agentOperationRequests">,
+) {
+    const execution = request.scheduledExecution;
+    if (execution?.phase !== "waiting_provider") return;
+    await recordResultInTx(ctx, {
+        requestId: request._id,
+        expectedGeneration: request.expectedGeneration,
+        epoch: execution.epoch,
+        recovery: "owned_wake",
+        outcome: commonRefusals.unavailable("execution_interrupted"),
+    });
+    // The pause refuses adoption, which leaves the result merely observed, and nothing will return to it.
+    await ctx.db.patch(request._id, { status: "completed" });
 }
 
 export const recordResult = internalMutation({

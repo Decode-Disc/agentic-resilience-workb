@@ -33,7 +33,7 @@ import {
 import { admittedInputHash } from "./journal";
 import { stageObservedBody } from "./observedReply";
 import type { PiDispatchLease } from "./piSession";
-import { retainedTextParts, verifyRetainedText } from "./retainedText";
+import { retainedTextBatches, verifyRetainedText } from "./retainedText";
 import { simulationFetch } from "./simulation";
 
 function decodeReceivedReply(
@@ -425,18 +425,13 @@ export async function invokeControlledGeneration(
                             new TextEncoder().encode(json).length >
                             512 * 1024
                         ) {
-                            const { manifest, parts } = retainedTextParts(json);
-                            for (const [index, content] of parts.entries())
+                            for (const batch of retainedTextBatches(json))
                                 textId = await ctx.runMutation(
                                     internal.execution.invocationLifecycle
                                         .stageRequest,
                                     {
                                         ...dispatchArgs,
-                                        fragment: {
-                                            ...manifest,
-                                            index,
-                                            content,
-                                        },
+                                        batch,
                                     },
                                 );
                         }

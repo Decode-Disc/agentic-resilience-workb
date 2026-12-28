@@ -397,7 +397,7 @@ test("purge reaches execution children beyond two empty parent batches", async (
         f.t.mutation(internal.execution.piStore.stageCommit, {
             ...lease,
             key: "late",
-            fragment: { ...retained.manifest, index: 0, content: "late" },
+            batch: { ...retained.manifest, index: 0, contents: ["late"] },
         }),
     ).rejects.toThrow(/pi_writer_fenced|not_authorized/);
     await expect(

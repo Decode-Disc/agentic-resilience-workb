@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import {
     formatResearchSummary,
     readResearchControlState,
@@ -15,7 +16,6 @@ import {
     supportsResearchControl,
 } from "@convex/domain/transitions";
 import { requireSupportedMissionBackend } from "@convex/execution/executionProtocol";
-import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import { researchResumed, workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
@@ -28,9 +28,9 @@ import {
     researchSlotBlock,
 } from "./authority";
 import { executionError } from "./errors";
-import type { ExecutionErrorCode } from "./refusalCodes";
 import { recordContextObservation } from "./journal";
 import { isRecoverableInterruption, isResumableStop } from "./missionData";
+import type { ExecutionErrorCode } from "./refusalCodes";
 
 async function recordControl(
     ctx: MutationCtx,
@@ -678,11 +678,10 @@ export async function resumeResearch(
             : {}),
         updatedAt: Date.now(),
     });
-    if (run.pauseReason === "analyst")
-        await ctx.runMutation(
-            internal.execution.operations.authorizeStructuredResume,
-            { runId: run._id, generation },
-        );
+    await ctx.runMutation(
+        internal.execution.operations.authorizeStructuredResume,
+        { runId: run._id, generation },
+    );
     if (run.startMode === "framed" && run.sourcePreparationId)
         await ctx.runMutation(internal.execution.researchControl.checkpoint, {
             runId: run._id,

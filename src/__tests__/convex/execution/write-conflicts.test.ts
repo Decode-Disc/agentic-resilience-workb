@@ -210,8 +210,8 @@ test("a claim that never gets past its conflicts interrupts the research, which 
             currentFramingRevisionId: frameId,
         });
     });
-    // Shortest jitter: a claim gives up after 5.9 s, while the worker still waits in its slice on the first control
-    // (PI_IN_SLICE_WAIT_MS). Left to chance it can take 11.8 s, past that wait, which is a different path.
+    // Shortest jitter: a claim gives up after 5.9 s instead of up to 11.8 s, while the worker still waits in its slice
+    // on the first control (PI_IN_SLICE_WAIT_MS).
     vi.spyOn(Math, "random").mockReturnValue(0);
     conflicts.claim = Array(100).fill(conflict);
     const clock = holdClockUntilAControlIsAdmitted(f);

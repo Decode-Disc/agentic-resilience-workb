@@ -291,7 +291,12 @@ export const PI_LEASE_RENEW_INTERVAL_MS = 25_000;
 export const PI_SESSION_LEASE_MS = 90_000;
 export const PI_REPLAY_PAGE_SIZE = 256;
 export const PI_REPLAY_PAGE_MAX_BYTES = 2 * 1024 * 1024;
-export const PI_WORKER_SLICE_MS = 80_000;
+/**
+ * Age after which a worker hands over instead of starting another model request. Kind: scheduling policy; exhaustion
+ * reopens the session in a new worker, which reloads the whole retained log. The Node action limit still leaves a
+ * request started at the end more than five minutes, and the longest measured one took 52 seconds.
+ */
+export const PI_WORKER_SLICE_MS = 240_000;
 /** Consecutive identical settled refusals in simulation before the worker stops. Scope: simulated Pi generations only; live corrections stay bounded by budget authority. Operations refusals are stateless for a given input, so two repeats prove the loop. Completion corrections may legitimately repeat while a stub advances a snapshot counter (evidenced legitimate streak: four, sources completion-correction fixture), so completions allow that maximum plus one. Exhaustion: mission blocked with repetition_stop. */
 export const SIMULATION_REPETITION_LIMITS = {
     operations: 2,
@@ -299,8 +304,11 @@ export const SIMULATION_REPETITION_LIMITS = {
 } as const;
 export const PI_RETAINED_OPERATION_BATCH = 20;
 export const PI_OPERATION_WAIT_POLL_MS = 30_000;
-// Briefly retain the worker for a background result, leaving time for a durable checkpoint.
-export const PI_IN_SLICE_WAIT_MS = 8_000;
+/**
+ * How long a worker stays for a background result before a new worker takes over. Source: 25 measured documentary
+ * controls took 10 to 97 seconds, 21 of them under 45; giving up earlier reloads the mission for each one.
+ */
+export const PI_IN_SLICE_WAIT_MS = 45_000;
 export const PI_IN_SLICE_POLL_INTERVAL_MS = 300;
 export const PI_SLICE_YIELD_SAFETY_MS = 1_000;
 
@@ -523,6 +531,8 @@ export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;
+/** Fragments staged by one mutation: at three UTF-8 bytes per code unit, under the 5 MiB a Node action may send. */
+export const TEXT_FRAGMENTS_PER_BATCH = 16;
 
 // Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
 export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;

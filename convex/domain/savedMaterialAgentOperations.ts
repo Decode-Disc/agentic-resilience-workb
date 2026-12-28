@@ -4,6 +4,7 @@ import type { QueryCtx } from "@convex/_generated/server";
 import { resumeInterruptedAcquisition } from "@convex/domain/interruptedAcquisition";
 import {
     acquireDocumentResult,
+    documentaryPageModelValue,
     readInContextResult,
     savedMaterialWireContract,
     searchAvailableMaterialResult,
@@ -238,6 +239,7 @@ const readInContextOperation: NamedAgentOperation<typeof READ_IN_CONTEXT> =
             .partial()
             .extend({ reference: v.optional(v.string()) }),
         resultValidator: readInContextResult,
+        modelValue: documentaryPageModelValue,
     });
 
 export const savedMaterialOperations = operationsRegistry([

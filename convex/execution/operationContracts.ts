@@ -266,12 +266,69 @@ function matchesDiscriminatorLiterals(
     return hasDiscriminator;
 }
 
+/** An object of the submitted value, outermost first, with the fields it accepts. */
+type EnclosingObject = {
+    path: string;
+    fields: Record<string, FeedbackSchema>;
+};
+
+/** What to do with a field its object does not accept: the level that declares it, when one is near. */
+function misplacedField(key: string, levels: EnclosingObject[]): string {
+    const declares = (fields: Record<string, FeedbackSchema>) =>
+        Object.getOwnPropertyDescriptor(fields, key) !== undefined;
+    const outer = levels
+        .slice(0, -1)
+        .reverse()
+        .find(({ fields }) => declares(fields));
+    const current = levels.at(-1);
+    const child = Object.entries(current?.fields ?? {}).find(
+        ([, field]) =>
+            field.kind === "object" &&
+            "fields" in field &&
+            declares(field.fields as Record<string, FeedbackSchema>),
+    );
+    const owner =
+        outer?.path ??
+        (current && child
+            ? joinFeedbackPath(current.path, child[0])
+            : undefined);
+    return owner === undefined
+        ? "nothing"
+        : `nothing here; it belongs at ${joinFeedbackPath(owner, key)}`;
+}
+
+function expectsStructure(validator: FeedbackSchema): boolean {
+    return validator.kind === "union" && "members" in validator
+        ? (validator.members as FeedbackSchema[]).some(expectsStructure)
+        : ["array", "object", "record"].includes(validator.kind);
+}
+
+/** Characters quoted on each side of the place where submitted JSON text breaks. */
+const JSON_BREAK_CONTEXT_CHARACTERS = 40;
+
+/** Why text arrived where a list or object is expected. A malformed value reaches us as its unparsed text. */
+function jsonTextProblem(text: string): string {
+    try {
+        JSON.parse(text);
+        return "; send the value itself, not JSON text";
+    } catch (error) {
+        const position = /position (\d+)/.exec(String(error))?.[1];
+        const at = position === undefined ? text.length : Number(position);
+        const near = text.slice(
+            Math.max(0, at - JSON_BREAK_CONTEXT_CHARACTERS),
+            at + JSON_BREAK_CONTEXT_CHARACTERS,
+        );
+        return ` that is not valid JSON; check brackets, braces and quotes at character ${at}, near: ${near}`;
+    }
+}
+
 function* feedbackFailures(
     validator: FeedbackSchema,
     value: unknown,
     path: string,
     depth: number,
     db?: QueryCtx["db"],
+    enclosing: EnclosingObject[] = [],
 ): Generator<FeedbackFailure> {
     const valid: boolean = validate(validator, value, { db });
     if (valid) return;
@@ -283,7 +340,14 @@ function* feedbackFailures(
               )
             : [];
         if (candidates.length === 1 && candidates[0]) {
-            yield* feedbackFailures(candidates[0], value, path, depth, db);
+            yield* feedbackFailures(
+                candidates[0],
+                value,
+                path,
+                depth,
+                db,
+                enclosing,
+            );
             return;
         }
         // Alternatives describe competing repairs. Only report the best matching branch.
@@ -295,6 +359,7 @@ function* feedbackFailures(
                     path,
                     depth,
                     db,
+                    enclosing,
                 ).next();
                 return first.done ? [] : [{ member, failure: first.value }];
             })
@@ -318,6 +383,7 @@ function* feedbackFailures(
                 path,
                 depth,
                 db,
+                enclosing,
             );
             branch.next();
             yield { ...best.failure, expected };
@@ -331,6 +397,7 @@ function* feedbackFailures(
         isPlainObject(value)
     ) {
         const fields = validator.fields as Record<string, FeedbackSchema>;
+        const levels = [...enclosing, { path, fields }];
         for (const [key, child] of Object.entries(fields))
             yield* feedbackFailures(
                 child,
@@ -338,6 +405,7 @@ function* feedbackFailures(
                 joinFeedbackPath(path, key),
                 depth + 1,
                 db,
+                levels,
             );
         for (const key of Object.keys(value))
             if (
@@ -346,7 +414,7 @@ function* feedbackFailures(
             )
                 yield {
                     path: joinFeedbackPath(path, key),
-                    expected: "nothing",
+                    expected: misplacedField(key, levels),
                     depth: depth + 1,
                 };
         return;
@@ -363,6 +431,7 @@ function* feedbackFailures(
                 `${path}[${index}]`,
                 depth + 1,
                 db,
+                enclosing,
             );
         return;
     }
@@ -392,7 +461,15 @@ function* feedbackFailures(
         }
         return;
     }
-    yield { path, expected: describeSchema(validator), depth };
+    const expected = describeSchema(validator);
+    yield {
+        path,
+        expected:
+            typeof value === "string" && expectsStructure(validator)
+                ? `${expected}, but received text${jsonTextProblem(value)}`
+                : expected,
+        depth,
+    };
 }
 
 /** Error paths locate the canonical type; received prototype names are not expected types. */

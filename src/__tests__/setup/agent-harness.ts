@@ -67,7 +67,7 @@ export async function seedConversation(
             {
                 slotKey: "analyst-4",
                 contextKey: "conversation",
-                durationMs: 60_000,
+                durationMs: 15 * 60_000,
             },
         );
         await f.t.run((ctx) =>

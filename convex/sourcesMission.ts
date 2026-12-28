@@ -72,6 +72,7 @@ import {
 } from "@convex/domain/sourcesContracts";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
+import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
 import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
@@ -107,7 +108,10 @@ import {
 } from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { operationSuccess } from "@convex/execution/operationResults";
-import { registerOperationWaitEvent } from "@convex/execution/operations";
+import {
+    closeParkedExecution,
+    registerOperationWaitEvent,
+} from "@convex/execution/operations";
 import { suspendInterruptedResearch } from "@convex/execution/researchControlCore";
 import {
     completeRetainedText,
@@ -1547,6 +1551,16 @@ export const finish = internalMutation({
             run._id,
             SOURCES_HANDOFF_READ_CAPACITY,
         );
+        if (isSourcesHandoffDue(run, preparation)) {
+            const waiting = await ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_status", (q) =>
+                    q.eq("missionId", mission._id).eq("status", "waiting"),
+                )
+                .take(9);
+            for (const request of waiting)
+                await closeParkedExecution(ctx, request);
+        }
         const [engaged] = await readEngagedSourcesWork(reads, preparation._id);
         if (engaged) {
             if (!run.workflowId) return { kind: "waiting" };

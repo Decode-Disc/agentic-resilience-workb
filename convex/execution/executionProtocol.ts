@@ -85,6 +85,11 @@ type AgentOperationContract = {
         | Infer<typeof operationOutcomeValidator>
         | Promise<Infer<typeof operationOutcomeValidator>>;
     resultValidator: z.ZodType;
+    /**
+     * Rewrites a successful value for the model only; the retained outcome keeps the full value. It is selected by the
+     * value's `kind`, so the results of a declaring operation carry its name there.
+     */
+    modelValue?(value: unknown): unknown;
     version: number;
     description: string;
     inputZodSchema?: z.ZodObject;

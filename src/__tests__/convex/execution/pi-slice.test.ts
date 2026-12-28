@@ -6,6 +6,7 @@ import { runPiMission } from "@convex/integrations/piMission";
 import {
     NATIVE_WORKER_POLICY,
     nodeActionGenerationDeadline,
+    PI_IN_SLICE_POLL_INTERVAL_MS,
     PI_IN_SLICE_WAIT_MS,
     PI_OPERATION_WAIT_POLL_MS,
     PI_SESSION_LEASE_MS,
@@ -14,6 +15,7 @@ import {
 import { getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
+import { advanceRunningWorker } from "@/__tests__/setup/worker-clock";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -25,13 +27,6 @@ afterEach(() => {
 async function slicedMission(operation: { name: string; inputJson: string }) {
     vi.useFakeTimers();
     const f = await seedConversation(true);
-    await f.t.run(async (ctx) => {
-        const run = await ctx.db.get(f.runId);
-        assert(run?.browserTestContextId);
-        await ctx.db.patch(run.browserTestContextId, {
-            expiresAt: Date.now() + PI_SESSION_LEASE_MS * 10,
-        });
-    });
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
         text: "Check the request",
@@ -69,13 +64,15 @@ async function slicedMission(operation: { name: string; inputJson: string }) {
     /** Runs one worker that already holds the session, observing its calls. */
     const runClaimedWorker = async (
         writer: string,
-        after: (name: string) => void = () => {},
+        after: (name: string) => void | Promise<void> = () => {},
         /** Stops the process after the matching mutation: nothing later is persisted. */
         stopAfter: (
             name: string,
             args: unknown,
             ctx: ActionCtx,
         ) => Promise<boolean> = async () => false,
+        /** Runs before each call, for changes made while the worker is at work. */
+        before: (name: string) => Promise<void> = async () => {},
     ) => {
         const calls: string[] = [];
         await f.t.action((ctx) => {
@@ -101,10 +98,11 @@ async function slicedMission(operation: { name: string; inputJson: string }) {
                 ) => {
                     const name = getFunctionName(reference);
                     calls.push(name);
+                    await before(name);
                     const result = await run(reference, ...(args as [never]));
                     if (name === executeLocal || name === dispatch)
                         operated = true;
-                    after(name);
+                    await after(name);
                     return result;
                 };
             return runPiMission(
@@ -164,9 +162,9 @@ test("an elapsed slice starts no further generation and the next worker complete
         inputJson: "{}",
     });
 
-    const first = await f.runWorker("first-slice", (name) => {
+    const first = await f.runWorker("first-slice", async (name) => {
         if (name === executeLocal)
-            vi.setSystemTime(Date.now() + PI_WORKER_SLICE_MS + 1);
+            await advanceRunningWorker(PI_WORKER_SLICE_MS + 1);
     });
 
     expect(first.filter((name) => name === executeLocal)).toHaveLength(1);
@@ -191,6 +189,42 @@ test("an elapsed slice starts no further generation and the next worker complete
     expect(completed.invocations).toHaveLength(2);
     expect(completed.requests.map((request) => request.input.kind)).toEqual([
         "consult_run_state",
+    ]);
+});
+
+test("an operation that settles after thirty seconds is adopted by the worker that waited for it", async () => {
+    const f = await slicedMission({
+        name: "wait_fixture_result",
+        inputJson: '{"value":7}',
+    });
+    let checks = 0;
+    const calls = await f.runWorker(
+        "waiting-worker",
+        (name) => {
+            if (name !== wakeStatus || checks !== 1) return;
+            // Measured documentary controls lasted ten seconds or more, most of them under thirty.
+            vi.setSystemTime(Date.now() + 30_000);
+            void vi.advanceTimersByTimeAsync(PI_IN_SLICE_POLL_INTERVAL_MS);
+        },
+        async () => false,
+        async (name) => {
+            if (name !== wakeStatus || ++checks !== 2) return;
+            const [waiting] = (await f.persisted()).requests;
+            assert(waiting);
+            await f.t.mutation(
+                internal.domain.conversationValidation.completeDeferred,
+                { requestId: waiting._id, expectedGeneration: 1 },
+            );
+        },
+    );
+
+    expect(calls.filter((name) => name === admission)).toHaveLength(2);
+    const completed = await f.persisted();
+    expect(completed.mission?.status).toBe("completed");
+    expect(completed.requests).toEqual([
+        expect.objectContaining({
+            outcome: { kind: "success", valueJson: '{"value":14}' },
+        }),
     ]);
 });
 
