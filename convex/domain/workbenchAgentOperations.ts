@@ -357,7 +357,7 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
     typeof CONSULT_PREPARED_MATERIAL
 > = defineOperation(CONSULT_PREPARED_MATERIAL, {
     effectKind: "read",
-    version: 2,
+    version: 3,
     description:
         "Read the outcome of an observed documentary need, including its gap, unperformed-work reasons, contributions and restrictions. A large need comes in parts: copy continuation until none is returned before concluding on the need. Context previews are incomplete; this operation does not retrieve source passages or start research.",
     inputValidator: consultPreparedMaterialInput,

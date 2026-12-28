@@ -300,7 +300,7 @@ test.each([
                 {
                     contributions: [
                         {
-                            permittedUse: "attributed_argument_only",
+                            useForThisNeed: "attributed_argument_only",
                             restrictions: [],
                         },
                     ],
@@ -315,7 +315,7 @@ test.each([
                 {
                     contributions: [
                         {
-                            permittedUse: "blocked",
+                            useForThisNeed: "blocked",
                             restrictions: reasons.map((diagnosticPreview) =>
                                 expect.objectContaining({
                                     diagnosticPreview,

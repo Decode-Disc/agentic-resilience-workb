@@ -22,7 +22,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 39;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 40;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(

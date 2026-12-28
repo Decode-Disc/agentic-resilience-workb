@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { readResearchState } from "@convex/domain/researchState";
 import type { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
@@ -17,6 +18,9 @@ import {
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
 type PreparedNeedInspection = Infer<typeof preparedNeedInspectionValidator>;
+type DocumentaryUse = NonNullable<
+    PreparedNeedInspection["unreturnedContributions"]
+>[number]["permittedUse"];
 
 afterEach(() => {
     vi.useRealTimers();
@@ -177,6 +181,12 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
     const value = JSON.parse(outcome.valueJson);
     expect(value.contributionCounts).toEqual({
         total: 0,
+        byUseForThisNeed: {
+            documentary: 0,
+            attributed_argument_only: 0,
+            context_only: 0,
+            blocked: 0,
+        },
         inThisResult: 0,
         notReturnable: 0,
         remaining: 0,
@@ -710,6 +720,7 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
 async function preparedContributions(
     details: string[],
     restricted: number[] = [],
+    uses: { overall: DocumentaryUse; forNeed: DocumentaryUse }[] = [],
 ) {
     const f = await preparedConversation();
     await f.t.run(async (ctx) => {
@@ -737,7 +748,20 @@ async function preparedContributions(
                 examination: {
                     state: "examined",
                     contractVersion: 3,
-                    control: { findings: {}, restrictions: [] },
+                    control: {
+                        findings: Object.fromEntries(
+                            uses.map(({ overall, forNeed }, index) => [
+                                `contribution-${index}`,
+                                {
+                                    conclusion: "supported" as const,
+                                    diagnostic: null,
+                                    permittedUse: overall,
+                                    needs: { "common-context": forNeed },
+                                },
+                            ]),
+                        ),
+                        restrictions: [],
+                    },
                 },
             },
         });
@@ -749,7 +773,9 @@ async function preparedContributions(
             period: "2026",
             modality: "description",
             attribution: detail,
-            kind: "context" as const,
+            kind: uses[index]
+                ? ("asserted_fact" as const)
+                : ("context" as const),
             evidence: [
                 {
                     captureId: f.captureId,
@@ -861,6 +887,98 @@ const shownIds = (part: PreparedNeedInspection) =>
         qualification.contributions.map(({ id }) => id),
     );
 
+/** Every contribution's overall use, followed by a narrower use for the consulted need. */
+const narrowedUses = [
+    { overall: "documentary", forNeed: "documentary" },
+    { overall: "documentary", forNeed: "context_only" },
+    { overall: "documentary", forNeed: "blocked" },
+    { overall: "context_only", forNeed: "context_only" },
+] satisfies { overall: DocumentaryUse; forNeed: DocumentaryUse }[];
+
+test("a consulted need names the use for that need apart from the overall use that the state counts", async () => {
+    const f = await preparedContributions(
+        narrowedUses.map(() => "Fixture"),
+        [],
+        narrowedUses,
+    );
+    const [part] = await consultAll(f);
+    const contributions = (part?.controlledContributions ?? []).flatMap(
+        (qualification) => qualification.contributions,
+    );
+    expect(
+        contributions.map((contribution) => [
+            contribution.permittedUse,
+            contribution.useForThisNeed,
+            contribution.useStatusForThisNeed,
+        ]),
+    ).toEqual([
+        ["documentary", "documentary", "support_with_restrictions"],
+        ["documentary", "context_only", "support_with_restrictions"],
+        ["documentary", "blocked", "inspection_only"],
+        ["context_only", "context_only", "support_with_restrictions"],
+    ]);
+    const state = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        return readResearchState(ctx, run);
+    });
+    // The two tallies differ only because they count different uses of the same four contributions.
+    expect(state.sources?.progress?.qualifications.effectiveUses).toEqual({
+        documentary: 3,
+        attributed_argument_only: 0,
+        context_only: 1,
+        blocked: 0,
+    });
+    expect(part?.contributionCounts).toEqual({
+        total: 4,
+        byUseForThisNeed: {
+            documentary: 1,
+            attributed_argument_only: 0,
+            context_only: 2,
+            blocked: 1,
+        },
+        inThisResult: 4,
+        notReturnable: 0,
+        remaining: 0,
+    });
+});
+
+test("every part of a long need states the uses of the whole need, including a contribution no result can hold", async () => {
+    const uses = Array.from({ length: 40 }, (_, index) => ({
+        overall: "documentary" as const,
+        forNeed:
+            index % 4 === 0
+                ? ("context_only" as const)
+                : ("documentary" as const),
+    }));
+    const f = await preparedContributions(
+        uses.map((_, index) => "x".repeat(index === 20 ? 70_000 : 4_000)),
+        [],
+        uses,
+    );
+    const parts = await consultAll(f);
+    expect(parts.length).toBeGreaterThan(2);
+    for (const part of parts)
+        expect(part.contributionCounts).toMatchObject({
+            total: 40,
+            byUseForThisNeed: {
+                documentary: 30,
+                attributed_argument_only: 0,
+                context_only: 10,
+                blocked: 0,
+            },
+        });
+    expect(parts.flatMap((part) => part.unreturnedContributions ?? [])).toEqual(
+        [
+            expect.objectContaining({
+                contributionId: "contribution-20",
+                permittedUse: "documentary",
+                useForThisNeed: "context_only",
+            }),
+        ],
+    );
+});
+
 test("a need above one result is read in bounded parts holding each contribution once with its restrictions", async () => {
     const f = await preparedContributions(
         Array.from({ length: 40 }, () => "x".repeat(4_000)),
@@ -876,6 +994,12 @@ test("a need above one result is read in bounded parts holding each contribution
         read += shown.length;
         expect(part.contributionCounts).toEqual({
             total: 40,
+            byUseForThisNeed: {
+                documentary: 0,
+                attributed_argument_only: 0,
+                context_only: 0,
+                blocked: 40,
+            },
             inThisResult: shown.length,
             notReturnable: 0,
             remaining: 40 - read,

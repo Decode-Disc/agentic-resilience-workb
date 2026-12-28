@@ -57,10 +57,19 @@ function paginate(
         })),
     );
     const total = units.length;
+    const byUseForThisNeed = {
+        documentary: 0,
+        attributed_argument_only: 0,
+        context_only: 0,
+        blocked: 0,
+    };
+    for (const { contribution } of units)
+        byUseForThisNeed[contribution.useForThisNeed]++;
     const whole: Inspection = {
         ...complete,
         contributionCounts: {
             total,
+            byUseForThisNeed,
             inThisResult: total,
             notReturnable: 0,
             remaining: 0,
@@ -139,6 +148,7 @@ function paginate(
                               contributionId: contribution.id,
                               version: contribution.version,
                               permittedUse: contribution.permittedUse,
+                              useForThisNeed: contribution.useForThisNeed,
                               reason: "operation_result_capacity" as const,
                           }),
                       ),
@@ -146,6 +156,7 @@ function paginate(
                 : {}),
             contributionCounts: {
                 total,
+                byUseForThisNeed,
                 inThisResult: slice.length - omitted.length,
                 notReturnable: omitted.length,
                 remaining: total - end,
@@ -172,6 +183,9 @@ function paginate(
 /**
  * Reads one need without hydrating captures or silently trimming its limitations. A need above one
  * result is read in parts; every continuation is bound to the version of the whole need.
+ *
+ * `permittedUse` keeps the overall use that the agent state counts. The use for the consulted need can
+ * be narrower and has its own name and tally, so the two are never added together.
  */
 export async function readPreparedNeed(
     ctx: QueryCtx,
@@ -235,21 +249,23 @@ export async function readPreparedNeed(
                     .filter((contribution) =>
                         contribution.needIds.includes(needId),
                     )
-                    .map((contribution) => ({
-                        ...contribution,
-                        permittedUse:
-                            contribution.needs[needId] ?? ("blocked" as const),
-                        restrictions: contribution.restrictions.filter(
-                            (restriction) =>
-                                restriction.needIds.includes(null) ||
-                                restriction.needIds.includes(needId),
-                        ),
-                        useStatus:
-                            contribution.needs[needId] &&
-                            contribution.needs[needId] !== "blocked"
-                                ? ("support_with_restrictions" as const)
-                                : ("inspection_only" as const),
-                    })),
+                    .map(({ useStatus: _overall, ...contribution }) => {
+                        const useForThisNeed =
+                            contribution.needs[needId] ?? ("blocked" as const);
+                        return {
+                            ...contribution,
+                            useForThisNeed,
+                            useStatusForThisNeed:
+                                useForThisNeed === "blocked"
+                                    ? ("inspection_only" as const)
+                                    : ("support_with_restrictions" as const),
+                            restrictions: contribution.restrictions.filter(
+                                (restriction) =>
+                                    restriction.needIds.includes(null) ||
+                                    restriction.needIds.includes(needId),
+                            ),
+                        };
+                    }),
             }))
             .filter((qualification) => qualification.contributions.length),
         documents: prepared.material.documents.filter((document) =>

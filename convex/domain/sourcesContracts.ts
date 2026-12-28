@@ -460,7 +460,8 @@ const controlledSourcesProjectionValidator = v.object({
                     documentaryFindingValidator.fields.permittedUse,
                 ),
             ),
-            useStatus: v.optional(documentaryUseStatusValidator),
+            useForThisNeed: documentaryFindingValidator.fields.permittedUse,
+            useStatusForThisNeed: documentaryUseStatusValidator,
             finding: v.union(
                 documentaryFindingValidator,
                 v.object({
@@ -543,6 +544,8 @@ export const preparedNeedInspectionValidator = v.object({
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
     contributionCounts: v.object({
         total: v.number(),
+        /** Covers the whole need in every part, so its values always add up to `total`. */
+        byUseForThisNeed: documentaryEffectiveUsesValidator,
         inThisResult: v.number(),
         notReturnable: v.number(),
         remaining: v.number(),
@@ -554,6 +557,7 @@ export const preparedNeedInspectionValidator = v.object({
                 contributionId: v.string(),
                 version: v.number(),
                 permittedUse: documentaryFindingValidator.fields.permittedUse,
+                useForThisNeed: documentaryFindingValidator.fields.permittedUse,
                 reason: v.literal("operation_result_capacity"),
             }),
         ),
