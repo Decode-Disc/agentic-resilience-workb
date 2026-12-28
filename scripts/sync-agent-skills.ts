@@ -556,7 +556,53 @@ export type AuthoredSets = {
     bound: ReadonlyMap<string, ReadonlySet<string>>;
     shared: ReadonlySet<string>;
     all: ReadonlySet<string>;
+    /** Names some skill marks as contract names; formatting one as code without its marker is refused. */
+    fieldNames: ReadonlySet<string>;
 };
+
+/** A name the agent meets in its state, in an operation's input or in an operation's result. */
+export type ContractMarker = {
+    text: string;
+    source: "state" | "input" | "result";
+    /** Absent for state, whose path starts at the domain observation. */
+    operation?: string;
+    path: string[];
+    value?: string;
+};
+
+const CONTRACT_MARKER =
+    /\{\{(state|input|result):([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)(?:=([A-Za-z0-9_]+))?\}\}/g;
+
+/** Reads the contract markers of a skill; `skill-contract-markers.test.ts` checks them against the real contracts. */
+export function contractMarkers(content: string): ContractMarker[] {
+    return [...content.matchAll(CONTRACT_MARKER)].map((match) => {
+        const source = match[1] as ContractMarker["source"];
+        const names = (match[2] ?? "").split(".");
+        return {
+            text: match[0],
+            source,
+            ...(source === "state" ? {} : { operation: names.shift() }),
+            path: names,
+            ...(match[3] ? { value: match[3] } : {}),
+        };
+    });
+}
+
+function renderedName({ path, value }: ContractMarker) {
+    return value ?? path.at(-1) ?? "";
+}
+
+function authoredFieldNames() {
+    return new Set(
+        readdirSync(root, { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+            .flatMap((entry) =>
+                contractMarkers(
+                    readFileSync(join(entry.parentPath, entry.name), "utf8"),
+                ).map(renderedName),
+            ),
+    );
+}
 
 let discoveredSets: Omit<AuthoredSets, "root"> | undefined;
 
@@ -573,13 +619,13 @@ function defaultAuthoredSets(): Omit<AuthoredSets, "root"> {
         for (const name of sets[0] ?? [])
             if (sets.every((operations) => operations.has(name)))
                 shared.add(name);
-    discoveredSets = { bound, shared, all };
+    discoveredSets = { bound, shared, all, fieldNames: authoredFieldNames() };
     return discoveredSets;
 }
 
 /**
  * Validates one authored skill resource and resolves its `{{tool:<name>}}`
- * markers to bare operation names. Pure when `sets` is supplied: it reads no
+ * and contract markers to the bare names the agent meets. Pure when `sets` is supplied: it reads no
  * files and mutates nothing, so tests can import it without running the CLI.
  */
 export function authoredContent(
@@ -588,12 +634,14 @@ export function authoredContent(
     sets?: AuthoredSets,
 ): string {
     const fallback =
-        sets?.bound && sets.shared && sets.all
+        sets?.bound && sets.shared && sets.all && sets.fieldNames
             ? undefined
             : defaultAuthoredSets();
     const bound = sets?.bound ?? fallback?.bound ?? new Map();
     const shared = sets?.shared ?? fallback?.shared ?? new Set();
     const all = sets?.all ?? fallback?.all ?? new Set();
+    const fieldNames =
+        sets?.fieldNames ?? fallback?.fieldNames ?? new Set<string>();
     const baseRoot = sets?.root ?? root;
     const relativePath = (
         isAbsolute(authoredPath)
@@ -620,7 +668,17 @@ export function authoredContent(
                 `${authoredPath}: {{tool:${name}}} is not a registered operation for every definition bound to this skill`,
             );
     }
-    const withoutMarkers = content.replace(/\{\{tool:[a-z0-9_]+\}\}/g, "");
+    const contracts = contractMarkers(content);
+    for (const { text, operation } of contracts)
+        if (operation && !allowed.has(operation))
+            throw new Error(
+                `${authoredPath}: ${text} names ${operation}, which is not a registered operation for every definition bound to this skill`,
+            );
+    const withoutMarkers = content
+        .replace(/\{\{tool:[a-z0-9_]+\}\}/g, "")
+        .replace(CONTRACT_MARKER, "");
+    if (/\{\{|\}\}/.test(withoutMarkers))
+        throw new Error(`Malformed marker in ${authoredPath}`);
     const readPatterns = [/`read`/, /\bread tool\b/];
     for (const name of all)
         if (
@@ -631,7 +689,19 @@ export function authoredContent(
             throw new Error(
                 `${authoredPath}: raw operation name ${name}; use {{tool:${name}}}`,
             );
-    return content.replace(/\{\{tool:([a-z0-9_]+)\}\}/g, "$1");
+    const rawName =
+        /\b[a-z][a-z0-9]*(?:[A-Z]|_[a-z0-9])\w*/.exec(withoutMarkers)?.[0] ??
+        [...withoutMarkers.matchAll(/`([^`\n]+)`/g)]
+            .map((match) => match[1] ?? "")
+            .find((name) => fieldNames.has(name));
+    if (rawName)
+        throw new Error(
+            `${authoredPath}: raw contract name ${rawName}; use a {{state:...}}, {{input:...}} or {{result:...}} marker with its full path`,
+        );
+    let rendered = content.replace(/\{\{tool:([a-z0-9_]+)\}\}/g, "$1");
+    for (const marker of contracts)
+        rendered = rendered.replaceAll(marker.text, renderedName(marker));
+    return rendered;
 }
 
 function collect(directory: string) {
