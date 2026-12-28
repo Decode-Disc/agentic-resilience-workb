@@ -12,7 +12,7 @@ import {
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
-export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v4";
+export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v5";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
 
 /**
@@ -184,7 +184,7 @@ export type NormalizedArtifact = {
     byteCount: number;
 };
 
-function replaceClosedHtml(
+export function replaceClosedHtml(
     text: string,
     open: RegExp,
     close: RegExp,

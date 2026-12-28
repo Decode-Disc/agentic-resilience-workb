@@ -313,7 +313,7 @@ describe("readWebPage text", () => {
 
         const result = readWebPage(html);
         expect(result.normalizerVersion).toBe(SEC_NORMALIZER_VERSION);
-        expect(result.text).toBe(normalizeSecHtml(html).normalizedText);
+        expect(result.text).toBe("Share");
     });
 
     test("falls back to the SEC normalizer for a document without text", () => {
@@ -321,7 +321,7 @@ describe("readWebPage text", () => {
 
         const result = readWebPage(html);
         expect(result.normalizerVersion).toBe(SEC_NORMALIZER_VERSION);
-        expect(result.text).toBe(normalizeSecHtml(html).normalizedText);
+        expect(result.text).toBe("");
     });
 
     test("reads a page exactly at the markup tag limit", () => {
@@ -354,8 +354,22 @@ describe("readWebPage text", () => {
         const html = withMarkupTags(base, MAX_WEB_PAGE_MARKUP_TAGS + 1);
         const result = readWebPage(html);
         expect(result.normalizerVersion).toBe(SEC_NORMALIZER_VERSION);
-        expect(result.text).toBe(normalizeSecHtml(html).normalizedText);
+        expect(result.text).toBe(
+            normalizeSecHtml(html.replace("<title>Example page</title>", ""))
+                .normalizedText,
+        );
         expect(result.declarations).toEqual([]);
+    });
+
+    test("a page kept whole leaves its title out of its text", () => {
+        const page = (title: string) =>
+            `<html><head>${title}</head><body>${"<div>".repeat(MAX_WEB_PAGE_ELEMENT_DEPTH + 1)}<p>${marketParagraph}</p>${"</div>".repeat(MAX_WEB_PAGE_ELEMENT_DEPTH + 1)}</body></html>`;
+
+        const result = readWebPage(page("<title>Markets | Example</title>"));
+
+        expect(result.normalizerVersion).toBe(SEC_NORMALIZER_VERSION);
+        expect(result.text).toBe(readWebPage(page("")).text);
+        expect(result.text).toContain(marketParagraph);
     });
 
     test("reads a page exactly at the element depth limit", () => {

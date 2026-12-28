@@ -526,6 +526,148 @@ async function committedText(f: Awaited<ReturnType<typeof arrival>>) {
     );
 }
 
+const headline = "Issuer widens its repair policy";
+const storyBody = `By Ada Example on November 17, 2026\n\n${articleParagraph}`;
+const titledPage = (title: string) => `<!doctype html><html><head>
+    <title>${title}</title>
+    <meta property="article:published_time" content="${publishedDate}">
+</head><body><article>
+    <h1>${headline}</h1>
+    <p>By Ada Example on November 17, 2026</p>
+    <p>${articleParagraph}</p>
+</article></body></html>`;
+
+/** The page as Exa returns it: its reported title, then its own text. */
+function exaPage(title: string, body: string) {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    {
+                        id: "page",
+                        url,
+                        title,
+                        text: `${title}\n\n${body}`,
+                        publishedDate,
+                    },
+                ],
+            }),
+        ),
+    );
+}
+
+test("a page holding only a title is read by the next reader", async () => {
+    const f = await sourcesArrival("analyst");
+    simulatePublisher(
+        () =>
+            new Response(
+                `<html><head><title>${headline}</title></head><body><div id="app"></div></body></html>`,
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+    exaPage(headline, `# ${headline}\n\n${storyBody}`);
+
+    expect((await f.execute())?.kind).toBe("success");
+
+    expect(await committedText(f)).toBe(`# ${headline}\n\n${storyBody}`);
+});
+
+async function titleByAddress(f: { t: SettingsWriter }) {
+    await f.t.run(async ({ db }) => {
+        const source = await db.query("sources").first();
+        if (source) await db.patch(source._id, { title: "example.org" });
+    });
+}
+
+const refusePublisher = () =>
+    simulatePublisher(() => new Response("Forbidden", { status: 403 }));
+
+test.each([
+    "framing",
+    "Sources",
+] as const)("%s gives the agent the same text and title whichever reader opens the page", async (workflow) => {
+    const title = `${headline} | Example`;
+    const supplied = async () => {
+        const f = await arrival(workflow, "analyst");
+        // Only its address is known of a supplied link.
+        await titleByAddress(f);
+        return f;
+    };
+    const direct = await supplied();
+    simulatePublisher(
+        () =>
+            new Response(titledPage(title), {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+    const directResult = await direct.execute();
+
+    const viaExa = await supplied();
+    refusePublisher();
+    exaPage(title, `# ${headline}\n\n${storyBody}`);
+    const exaResult = await viaExa.execute();
+
+    const text = await committedText(viaExa);
+    expect(text).toBe(await committedText(direct));
+    expect(text).toBe(`# ${headline}\n\n${storyBody}`);
+    // The title still reaches the agent, beside the text.
+    for (const result of [directResult, exaResult])
+        expect(published(result).document.title).toBe(title);
+});
+
+test.each([
+    [
+        "repeats it as an unmarked line",
+        `${headline} - Trade Press`,
+        `${headline}\n\n${storyBody}`,
+    ],
+    [
+        "has its own differently worded top heading",
+        "About the issuer - Leading repair platform",
+        `# Turning repairs around\n\n${storyBody}`,
+    ],
+    [
+        "signs it with the site's name",
+        "How the issuer modernizes repairs. | Example",
+        `Issuers modernize repairs\n\n${storyBody}`,
+    ],
+])("an Exa text drops the title the page declares when the page %s", async (_case, title, body) => {
+    const f = await sourcesArrival("analyst");
+    refusePublisher();
+    exaPage(title, body);
+
+    expect((await f.execute())?.kind).toBe("success");
+
+    expect(await committedText(f)).toBe(body);
+});
+
+test.each([
+    [
+        "a court document whose first line is its title",
+        "IN THE DISTRICT COURT FOR THE NORTHERN DISTRICT",
+        `Example Center, Inc., Plaintiff\n\n${articleParagraph}`,
+    ],
+    [
+        "a title that only a later paragraph repeats",
+        headline,
+        `${articleParagraph}\n\n${headline}`,
+    ],
+    [
+        "a title signed by another organization",
+        `${headline} | Other Organization`,
+        storyBody,
+    ],
+])("an Exa text keeps its first line for %s", async (_case, title, body) => {
+    const f = await sourcesArrival("analyst");
+    refusePublisher();
+    exaPage(title, body);
+
+    expect((await f.execute())?.kind).toBe("success");
+
+    expect(await committedText(f)).toBe(`${title}\n\n${body}`);
+});
+
 function published(result: { kind: string; valueJson?: string } | null) {
     assert(result?.kind === "success" && result.valueJson);
     return JSON.parse(result.valueJson);

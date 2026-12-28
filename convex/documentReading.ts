@@ -85,7 +85,10 @@ import {
     type SecFetchInit,
     waitForSecRetry,
 } from "@convex/integrations/sec";
-import { readWebPage } from "@convex/integrations/webPageContent";
+import {
+    readWebPage,
+    withoutPageTitle,
+} from "@convex/integrations/webPageContent";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
@@ -803,7 +806,9 @@ function exaDocumentReading(
     return {
         url,
         ...(title ? { title } : {}),
-        text: contents.text,
+        text: title
+            ? withoutPageTitle(contents.text, title, url)
+            : contents.text,
         channel: "exa",
         retrievalVersion: EXA_RETRIEVAL_VERSION,
         normalizerVersion: EXA_NORMALIZER_VERSION,
@@ -842,8 +847,12 @@ function htmlPageReading(
     },
 ): DocumentReading {
     const webPage = readWebPage(html);
-    // A page without its article is a failed read, so the next reader is tried.
-    if (webPage.articleText === "absent")
+    // A page without its article, or with a title and no text, is a failed
+    // read, so the next reader is tried.
+    if (
+        webPage.articleText === "absent" ||
+        (webPage.title && webPage.text === "")
+    )
         throw executionError("source_read_unavailable");
     return {
         url,
