@@ -166,8 +166,10 @@ export async function driveControlTurn(
 ) {
     const origin = Date.now();
     const controls: { startedAt: number; endedAt?: number }[] = [];
-    const agentRequests: { messages: { role: string; content: unknown }[] }[] =
-        [];
+    const agentRequests: {
+        messages: { role: string; content: unknown }[];
+        tools: { function: { name: string; description: string } }[];
+    }[] = [];
     vi.stubEnv("EXA_API_KEY", "offline-only");
     vi.stubGlobal(
         "fetch",
@@ -234,6 +236,8 @@ export async function driveControlTurn(
                 .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
                 .collect(),
         ),
+        /** What the agent is told before it chooses its calls. */
+        firstRequest: agentRequests[0],
         /** What the agent reads back, in the order it is delivered. */
         returned: (agentRequests[1]?.messages ?? [])
             .filter((message) => message.role === "tool")

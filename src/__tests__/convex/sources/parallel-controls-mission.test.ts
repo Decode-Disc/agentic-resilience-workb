@@ -1,3 +1,4 @@
+import { MAX_CONCURRENT_DOCUMENTARY_CONTROLS } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
 import {
     discoverSources,
@@ -31,6 +32,19 @@ test(
             "success",
             "success",
         ]);
+        // The agent decides how many controls share a turn, so it must be told what the executor allows.
+        const limit = `up to ${MAX_CONCURRENT_DOCUMENTARY_CONTROLS} `;
+        const told = turn.firstRequest;
+        assert(told);
+        for (const name of [
+            "submit_documentary_qualification",
+            "request_documentary_check",
+        ])
+            expect(
+                told.tools.find((tool) => tool.function.name === name)?.function
+                    .description,
+            ).toContain(limit);
+        expect(JSON.stringify(told.messages[0])).toContain(limit);
         expect(
             turn.returned.map((message) => /call-\d/.exec(message)?.[0]),
         ).toEqual(["call-1", "call-2", "call-3"]);
