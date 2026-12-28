@@ -5,7 +5,10 @@ import {
     type AgentDefinition,
     agentToolSchemas,
 } from "@convex/execution/agentDefinition";
-import { piToolMetadata } from "@convex/integrations/piModelAdapter";
+import {
+    piToolMetadata,
+    stateAfterConversation,
+} from "@convex/integrations/piModelAdapter";
 import type {
     modelDescriptor,
     nativeProfile,
@@ -236,14 +239,15 @@ export async function prepareNativeProfiles(
             operations,
             descriptor,
         );
+        const outgoing = stateAfterConversation(model, history);
         for (const { key, nativeRoute } of missing) {
             const generation = modelCallSettings(nativeRoute).generation;
             let profile: Infer<typeof nativeProfile> | undefined;
             let dispatchAttempted = false;
             const result = provider.streamSimple(
-                model,
+                outgoing.model,
                 normalizeContext({
-                    messages: history,
+                    messages: outgoing.messages,
                 }),
                 {
                     apiKey: "offline-profile-key",

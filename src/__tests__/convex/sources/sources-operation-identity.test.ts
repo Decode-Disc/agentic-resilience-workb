@@ -44,6 +44,15 @@ function renderedState(messages: RenderedMessage[]) {
     };
 }
 
+/** Where the messages of a request carry the required state. */
+function statePositions(messages: RenderedMessage[]) {
+    return messages.flatMap((message, index) =>
+        text(message).includes("Required current mission state:")
+            ? [index]
+            : [],
+    );
+}
+
 function renderedToolResults(
     messages: RenderedMessage[],
 ): Array<{ kind: string; requestId: string }> {
@@ -131,6 +140,20 @@ test("each Sources tool result carries the identity under which the next rendere
             MAX_CONVEX_DOCUMENT_ID_CHARS,
         );
     expect(stateText).toContain("top-level requestId");
+
+    // A provider reuses a request only up to its first change, so everything but the state must repeat unchanged.
+    for (const [index, body] of bodies.entries()) {
+        expect(statePositions(body.messages)).toEqual([
+            body.messages.length - 1,
+        ]);
+        const next = bodies[index + 1];
+        if (!next) continue;
+        const repeated = body.messages.slice(0, -1);
+        expect(repeated.length).toBeGreaterThan(0);
+        expect(next.messages.slice(0, repeated.length)).toEqual(repeated);
+        expect(next.tools).toEqual(body.tools);
+    }
+    expect(stateText).toContain("in the conversation above");
 }, 60_000);
 
 test("after threshold compaction summarizes a discovery result, the next request keeps the state's identities and served allowance", async () => {
@@ -153,6 +176,10 @@ test("after threshold compaction summarizes a discovery result, the next request
     const after = bodies[compactionIndex + 1];
     assert(after?.tools);
     const { state } = renderedState(after.messages);
+    expect(statePositions(after.messages)).toEqual([after.messages.length - 1]);
+    expect(compactions[0] && statePositions(compactions[0].messages)).toEqual(
+        [],
+    );
     const work: Array<{ requestId: string; discovery: { query: string } }> =
         state.activeWork.work;
     const [first, second] = work;

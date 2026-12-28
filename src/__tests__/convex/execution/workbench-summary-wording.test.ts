@@ -310,9 +310,11 @@ test("the real native compaction request receives Workbench provenance and appro
     const payload = JSON.parse(continuation) as {
         messages: { role: string; content: string }[];
     };
-    const required = payload.messages.find(
-        (message) => message.role === "system",
-    )?.content;
+    // Instructions open the request and the current state closes it.
+    const required = payload.messages
+        .filter((message) => message.role === "system")
+        .map((message) => message.content)
+        .join("\n");
     expect(required).toContain(
         "Only current framing describes what is saved in the research program",
     );

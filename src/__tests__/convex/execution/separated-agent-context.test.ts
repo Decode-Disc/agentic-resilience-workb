@@ -163,7 +163,7 @@ test("rendered mission state states its time order and carries the system-comput
     };
     const oneMillisecondLeft = renderAt(mission.deadlineAt - 1);
     expect(oneMillisecondLeft).toContain(
-        "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.",
+        "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation above; do not count them again.",
     );
     const parsedAtOneMs = JSON.parse(
         oneMillisecondLeft.split("Required current mission state:\n")[1] ?? "",

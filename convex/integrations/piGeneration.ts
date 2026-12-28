@@ -43,7 +43,7 @@ import {
     generationObservation,
     readReportedCost,
 } from "./modelTransport";
-import { visiblePiProgress } from "./piModelAdapter";
+import { stateAfterConversation, visiblePiProgress } from "./piModelAdapter";
 import type { PiSlice } from "./piSlice";
 import type { PiConvexStorage } from "./piStorage";
 import {
@@ -377,23 +377,27 @@ export function createPiGeneration({
                     await lifecycle.observe(result);
                     return result;
                 };
-                const expandedMessages = auxiliary
-                    ? definition.compactionInstructions
-                        ? [
-                              {
-                                  role: "system" as const,
-                                  content: definition.compactionInstructions,
-                                  timestamp: Date.now(),
-                              },
-                              ...transcript.messages,
-                          ]
-                        : transcript.messages
-                    : transcript.messages;
+                const outgoing = auxiliary
+                    ? {
+                          model,
+                          messages: definition.compactionInstructions
+                              ? [
+                                    {
+                                        role: "system" as const,
+                                        content:
+                                            definition.compactionInstructions,
+                                        timestamp: Date.now(),
+                                    },
+                                    ...transcript.messages,
+                                ]
+                              : transcript.messages,
+                      }
+                    : stateAfterConversation(model, transcript.messages);
                 const simulationRequest = simulation
-                    ? preparePiSimulationRequest(expandedMessages)
+                    ? preparePiSimulationRequest(outgoing.messages)
                     : undefined;
                 const messages =
-                    simulationRequest?.messages ?? expandedMessages;
+                    simulationRequest?.messages ?? outgoing.messages;
                 if (simulation && simulationRequest) {
                     await lifecycle.beforeDispatch(simulationRequest.json, {
                         effectiveMaxOutputTokens:
@@ -472,7 +476,7 @@ export function createPiGeneration({
                     AbortSignal.timeout(authority.timeoutMs),
                 ]);
                 const stream = base.streamSimple(
-                    model,
+                    outgoing.model,
                     { ...transcript, messages },
                     {
                         ...options,

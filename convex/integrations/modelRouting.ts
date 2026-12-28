@@ -25,7 +25,7 @@ export type ModelRoute = Readonly<{
     profileKey?: string;
 }>;
 /** Serializer identity is generated with the calibrated profile catalog. */
-export const NATIVE_MODEL_SERIALIZER = `pi-ai@${profileCatalogMetadata.versions["pi-ai"]}/pi-durable@${profileCatalogMetadata.versions["pi-durable"]}/chord@${profileCatalogMetadata.versions.chord}:3`;
+export const NATIVE_MODEL_SERIALIZER = `pi-ai@${profileCatalogMetadata.versions["pi-ai"]}/pi-durable@${profileCatalogMetadata.versions["pi-durable"]}/chord@${profileCatalogMetadata.versions.chord}:4`;
 /** Additions do not invalidate existing exact profiles; removals or changed profiles require refresh. */
 export function nativeProfileCatalogueRevision(
     previous: { profiles: Record<string, number>; profileCatalog?: string },
