@@ -32,7 +32,7 @@ const root = resolve(argument("--root", "agent-skills"));
 const output = resolve(
     argument("--output", "convex/integrations/agentSkillPackages.json"),
 );
-const id = argument("--package-id", "research-methods-v19");
+const id = argument("--package-id", "research-methods-v20");
 if (!/^[a-z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
 /** Only packages bound by an active definition survive a sync. */
 const retainedPackageIds = new Set([id]);

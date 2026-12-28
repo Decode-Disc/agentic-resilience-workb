@@ -802,9 +802,11 @@ const documentaryMaterialReadResult = v.union(
         kind: v.literal("context"),
         readKind: referencedContextResult.fields.readKind,
         range: documentaryRange,
+        requestedOffset: v.number(),
         captureCharacters: v.number(),
         text: v.string(),
         indexedPassage: referencedContextResult.fields.indexedPassage,
+        indexedPassages: referencedContextResult.fields.indexedPassages,
     }),
 );
 
@@ -827,8 +829,8 @@ export const readDocumentaryForOperation = internalAction({
         const stored = await readVerifiedCaptureText(ctx, allowed.capture);
         if (stored.status !== "available") return stored;
         const { text } = stored;
-        if (allowed.input.kind === "search_available_material") {
-            const index = await ensureApprovedIndex(
+        const ensureDocumentaryIndex = () =>
+            ensureApprovedIndex(
                 ctx,
                 { ...allowed, status: "available" },
                 (_identity, passages) =>
@@ -843,6 +845,8 @@ export const readDocumentaryForOperation = internalAction({
                     ),
                 text,
             );
+        if (allowed.input.kind === "search_available_material") {
+            const index = await ensureDocumentaryIndex();
             if (index.status !== "ready") return index;
             const matches = await ctx.runQuery(
                 internal.sourceRetrieval.searchDocumentaryCapture,
@@ -906,15 +910,76 @@ export const readDocumentaryForOperation = internalAction({
                 status: "unavailable",
                 reason: "material_continuation_invalid",
             };
-        const page = capturePage(text, offset, text.length);
-        if (
-            extent.kind === "focal" &&
-            page.range.endOffset < extent.range.endOffset
-        )
-            return {
-                status: "unavailable",
-                reason: "retrieval_passage_invalid",
-            };
+        let page = capturePage(text, offset, text.length);
+        let indexedPassages:
+            | NonNullable<
+                  Infer<typeof referencedContextResult>["indexedPassages"]
+              >
+            | undefined;
+        if (extent.kind === "focal") {
+            if (page.range.endOffset < extent.range.endOffset)
+                return {
+                    status: "unavailable",
+                    reason: "retrieval_passage_invalid",
+                };
+        } else {
+            const index = await ensureDocumentaryIndex();
+            if (index.status === "unavailable") {
+                if (index.reason !== "retrieval_candidate_limit") return index;
+                indexedPassages = [];
+            } else {
+                const contextPassages = await ctx.runQuery(
+                    internal.sourceRetrieval.readDocumentaryContextPassages,
+                    { ...authority, offset },
+                );
+                if (
+                    contextPassages.status === "ready" &&
+                    contextPassages.passages.length > 0
+                ) {
+                    if (
+                        contextPassages.captureId !== allowed.capture._id ||
+                        contextPassages.contentHash !==
+                            allowed.capture.contentHash ||
+                        contextPassages.passages.some(
+                            (p) => !quoteIsInCapture(text, p),
+                        )
+                    )
+                        return {
+                            status: "unavailable",
+                            reason: "capture_corrupt",
+                        };
+                    const startOffset = contextPassages.pageStart;
+                    const endOffset = contextPassages.hasMore
+                        ? contextPassages.maxEndOffset
+                        : completeCharacterBoundary(
+                              text,
+                              Math.min(
+                                  text.length,
+                                  Math.max(
+                                      contextPassages.maxEndOffset,
+                                      startOffset +
+                                          SOURCE_CONTEXT_PAGE_CHARACTERS,
+                                  ),
+                              ),
+                          );
+                    page = {
+                        range: { startOffset, endOffset },
+                        text: text.slice(startOffset, endOffset),
+                    };
+                    indexedPassages = contextPassages.passages.map((p) => ({
+                        passageOrder: p.order,
+                        exactQuote: p.quotation,
+                        range: {
+                            startOffset: p.startOffset,
+                            endOffset: p.endOffset,
+                        },
+                        headingPath: p.headingPath,
+                    }));
+                } else {
+                    indexedPassages = [];
+                }
+            }
+        }
         // Recheck after reading to avoid presenting content once the admitted scope has changed.
         await ctx.runQuery(
             internal.sourceRetrieval.documentaryCaptureForOperation,
@@ -925,6 +990,7 @@ export const readDocumentaryForOperation = internalAction({
             status: "ready",
             kind: "context",
             readKind,
+            requestedOffset: offset,
             captureCharacters: text.length,
             ...(extent.kind === "focal"
                 ? {
@@ -933,7 +999,7 @@ export const readDocumentaryForOperation = internalAction({
                           exactQuote: extent.quotation,
                       },
                   }
-                : {}),
+                : { indexedPassages }),
         };
     },
 });

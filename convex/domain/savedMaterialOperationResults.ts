@@ -81,6 +81,16 @@ const retainedReferencedContextResult = v.object({
             exactQuote: v.string(),
         }),
     ),
+    indexedPassages: v.optional(
+        v.array(
+            v.object({
+                passageOrder: v.number(),
+                exactQuote: v.string(),
+                range: documentaryRange,
+                headingPath: v.array(v.string()),
+            }),
+        ),
+    ),
 });
 
 export const referencedContextResult = v.object({
@@ -97,7 +107,7 @@ const referencedRead = {
 };
 const scopedContextWire = {
     description:
-        "Open saved document text at an issued reference. Returns exact text, capture provenance and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null restriction index applies to the whole contribution. Use its passage reference to cite the text, or nextReference to read further.",
+        "Open saved document text at an issued reference. Returns exact text, capture provenance, citable indexedPassages (or focal indexedPassage) with passageOrder values when indexed, and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null restriction index applies to the whole contribution. Use its passage reference or returned passageOrder to cite the text, or nextReference to read further.",
     ...referencedRead,
     resultValidator: operationResultValidator(referencedContextResult),
 };
@@ -123,7 +133,7 @@ const searchWire = {
 };
 const contextWire = {
     description:
-        "Open saved document text at an issued reference. Returns the exact displayed text, character range, capture identity, recorded dates and representation completeness. Use the returned passage reference when citing displayed text, or nextReference to read further. When an indexed passage is returned, its order identifies the exact quote for documentary qualification.",
+        "Open saved document text at an issued reference. Returns the exact displayed text, character range, capture identity, recorded dates, representation completeness, and any citable indexedPassages (or focal indexedPassage) with passageOrder values when indexed. Use the returned passage reference or passageOrder when citing displayed text, or nextReference to read further.",
     ...referencedRead,
     resultValidator: operationResultValidator(retainedReferencedContextResult),
 };

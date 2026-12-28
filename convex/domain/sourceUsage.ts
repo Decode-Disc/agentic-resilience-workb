@@ -260,9 +260,11 @@ export function admittedDocumentaryReading(
         passages:
             parsed.data.kind === "search_available_material"
                 ? parsed.data.passages
-                : parsed.data.indexedPassage
-                  ? [parsed.data.indexedPassage]
-                  : [],
+                : parsed.data.indexedPassages?.length
+                  ? parsed.data.indexedPassages
+                  : parsed.data.indexedPassage
+                    ? [parsed.data.indexedPassage]
+                    : [],
     };
 }
 
