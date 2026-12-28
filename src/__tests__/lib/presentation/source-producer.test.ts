@@ -93,22 +93,26 @@ describe("row label", () => {
         ],
         [
             stated(confirmed),
-            "Harbor Ledger · origin confirmed",
-            "News report · Harbor Ledger · origin confirmed",
+            "Producer: Harbor Ledger · origin confirmed",
+            "News report · Producer: Harbor Ledger · origin confirmed",
         ],
         [
             stated({ state: "not_confirmed", reason: "ambiguous_name" }),
-            "Harbor Ledger · origin not confirmed",
-            "News report · Harbor Ledger · origin not confirmed",
+            "Producer: Harbor Ledger · origin not confirmed",
+            "News report · Producer: Harbor Ledger · origin not confirmed",
         ],
         [
             stated({ state: "pending" }),
-            "Harbor Ledger · origin not checked yet",
-            "News report · Harbor Ledger · origin not checked yet",
+            "Producer: Harbor Ledger · origin not checked yet",
+            "News report · Producer: Harbor Ledger · origin not checked yet",
         ],
-        // The table says nothing of an unknown producer; the open document does.
-        [{ state: "not_established" }, "Producer not established", undefined],
-        [{ state: "not_stated" }, "Producer not stated", undefined],
+        [
+            { state: "not_established" },
+            "Producer not established",
+            "Producer not established",
+        ],
+        [{ state: "not_stated" }, "Producer not stated", "Producer not stated"],
+        // The table says nothing of a document nobody examined; the open document does.
         [{ state: "not_examined" }, "Producer not known yet", undefined],
     ] satisfies [
         Producer,
@@ -127,14 +131,60 @@ describe("row label", () => {
         });
         const matrix = matrixRow(added);
         expect(matrix.origin).toBe(
-            "News report · Harbor Ledger · origin confirmed",
+            "News report · Producer: Harbor Ledger · origin confirmed",
         );
         expect(matrix.meta).toContain("Added by analyst");
         const open = sourcesReaderDocument(readingOf(added), overview);
         expect(open.contributionLabel).toContain(
-            "Harbor Ledger · origin confirmed",
+            "Producer: Harbor Ledger · origin confirmed",
         );
         expect(open.contributionLabel).toContain("Added by analyst");
+    });
+});
+
+describe("publishing site", () => {
+    test.each([
+        [
+            "a site that republishes another producer's story",
+            { siteName: "Story Aggregator", producer: stated(confirmed) },
+            "Published on Story Aggregator (aggregator.example)",
+        ],
+        [
+            "a site whose producer is not established",
+            {
+                siteName: "Story Aggregator",
+                producer: { state: "not_established" },
+            },
+            "Published on Story Aggregator (aggregator.example)",
+        ],
+        [
+            "a producer publishing on its own site",
+            { siteName: "HARBOR LEDGER", producer: stated(confirmed) },
+            "Published on aggregator.example",
+        ],
+        ["a site that gives no name", {}, "Published on aggregator.example"],
+    ] satisfies [
+        string,
+        Partial<Omit<SourcesRow, "sourceId">>,
+        string,
+    ][])("names %s with its address, in the table and the reader", (_, patch, expected) => {
+        const source = row(patch);
+        expect(matrixRow(source).meta).toBe(expected);
+        expect(
+            sourcesReaderDocument(readingOf(source), overview).publication,
+        ).toBe(expected);
+    });
+
+    test("is found by the document search", () => {
+        const rows = [
+            row({ sourceId: "one", siteName: "Story Portal" }),
+            row({ sourceId: "two" }),
+        ];
+        expect(
+            filterKind(rows, undefined, "story portal").map(
+                ({ sourceId }) => sourceId,
+            ),
+        ).toEqual(["one"]);
     });
 });
 
@@ -241,7 +291,7 @@ describe("reader", () => {
         });
         const article = named("the Harbor Department");
         expect(matrixRow(row({ producer: article })).origin).toBe(
-            "Public body · The Harbor Department · origin not confirmed",
+            "Public body · Producer: The Harbor Department · origin not confirmed",
         );
         const open = reader(article, "Said the Harbor Department.").producer;
         expect(open?.line).toBe(
@@ -259,7 +309,7 @@ describe("reader", () => {
             }).producer?.line,
         ).toBe("The Harbor Department's site was not searched.");
         expect(matrixRow(row({ producer: named("eHarbor") })).origin).toContain(
-            "· eHarbor ·",
+            "Producer: eHarbor ·",
         );
     });
 

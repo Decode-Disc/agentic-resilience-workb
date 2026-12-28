@@ -121,6 +121,8 @@ export interface SourceReaderProps {
     meta: string;
     /** What kind of document this is, such as "Company-authored · annual report". */
     contributionLabel?: string;
+    /** Where the document is published; it opens a second line, apart from its producer. */
+    publication?: string;
     /** What the producer label does not say: the check's limit, its page and the naming passage. */
     producer?: ReaderProducer;
     pages: readonly ReaderPage[];
@@ -231,6 +233,7 @@ function ReaderDocument({
     title,
     meta,
     contributionLabel,
+    publication,
     producer,
     pages,
     contributions,
@@ -510,7 +513,12 @@ function ReaderDocument({
                     </div>
                     <div className={styles.toolbar}>
                         <span className={cn("wb-meta", styles.meta)}>
-                            {[contributionLabel, meta]
+                            {publication && (
+                                <span className="block">
+                                    {contributionLabel}
+                                </span>
+                            )}
+                            {[publication ?? contributionLabel, meta]
                                 .filter(Boolean)
                                 .join(" · ")}
                             {historyNotice && (

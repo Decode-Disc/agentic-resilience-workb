@@ -41,6 +41,7 @@ import {
     producerLabel,
     producerName,
     producerTag,
+    publishedOn,
     readerProducer,
     sourceChoices,
     sourceKinds,
@@ -442,7 +443,7 @@ function matrixMeta(row: SourcesRow) {
             : undefined;
     // The origin line names the kind of document; only a filing's own kind adds to it.
     return [
-        row.host,
+        publishedOn(row),
         row.filingKind ? sourceTypeLabel(row) : undefined,
         dateLabel(row.publishedAt),
         row.analystSupplied ? addedByAnalystLabel : undefined,
@@ -706,7 +707,7 @@ export function filterSourcesRows(
     return rows.filter(
         (row) =>
             (!text ||
-                `${row.title} ${row.url} ${sourceTypeLabel(row) ?? ""} ${producerName(row)} ${displayedStatement(row) ?? ""}`
+                `${row.title} ${row.url} ${sourceTypeLabel(row) ?? ""} ${producerName(row)} ${row.siteName ?? ""} ${displayedStatement(row) ?? ""}`
                     .toLocaleLowerCase("en")
                     .includes(text)) &&
             applied.every((choice) => choice.matches(row)),
@@ -1469,8 +1470,8 @@ export function sourcesReaderDocument(
     const row = reading.source;
     return {
         title: row.title,
+        publication: publishedOn(row),
         meta: [
-            row.host,
             readingLabels[row.reading].toLowerCase(),
             reading.excerpts === "cited"
                 ? "cited excerpts"

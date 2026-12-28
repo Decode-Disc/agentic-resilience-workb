@@ -7,8 +7,13 @@ import type {
     SourceReaderListItem,
 } from "@/components/workbench-ui";
 import { ClaimGlyph, controlLabels } from "@/components/workbench-ui/glyphs";
+import type { ReaderProducer } from "@/components/workbench-ui/source-reader";
 import type { SourcesPreparationView } from "@/components/workspace/sources/sources-screens";
-import { documentaryKinds, sourcesMatrixRow } from "@/lib/presentation/sources";
+import {
+    documentaryKinds,
+    sourcesMatrixRow,
+    sourcesReaderDocument,
+} from "@/lib/presentation/sources";
 import { readerContributions, readerPages } from "./fixture-data";
 import { dossierOverview, dossierRows } from "./sources-dossier-fixture";
 
@@ -245,6 +250,8 @@ export interface IllustrativeSource {
         meta: string;
         pages: readonly ReaderPage[];
         contributionLabel: string;
+        publication?: string;
+        producer?: ReaderProducer;
         contributions: readonly ReaderContribution[];
         observedLinks?: readonly ReaderObservedLink[];
         originalHref?: string;
@@ -436,25 +443,47 @@ const readerSources: readonly IllustrativeSource[] = [
             contributionLabel: "Company-authored · index page",
         },
     }),
-    source({
-        id: "trade-press",
-        docType: "PRESS",
-        title: "Trade press · repair networks",
-        meta: "industry publication · article",
-        document: {
-            contributionLabel: "Third-party · article",
-        },
-    }),
 ];
 
-/** The document a table row opens; one outside the reader list has no illustrative excerpt. */
+const republishedPassage =
+    "[Illustrative excerpt] This article was first published by Claims Journal Daily and appears here with permission. Two insurers are testing agents that read photos and draft the repair estimate.";
+
+/** The document a table row opens; one outside the reader list follows the app's own rules for its header. */
 export function illustrativeSource(id: string): IllustrativeSource {
     const listed = readerSources.find((item) => item.id === id);
     if (listed) return listed;
     const row = dossierRows.find((item) => item.sourceId === id);
     if (!row) return annualReport;
-    const { docType, title, meta } = sourcesMatrixRow(row, dossierOverview);
-    return source({ id, docType, title, meta });
+    const republished = id === "ai-claims";
+    const { title, ...document } = sourcesReaderDocument(
+        {
+            source: row,
+            ...(republished ? { producerPassage: republishedPassage } : {}),
+            capture: null,
+            excerpts: republished ? "opening" : "none",
+            sections: republished
+                ? [
+                      {
+                          id: "opening",
+                          passages: [
+                              { order: 1, quotation: republishedPassage },
+                          ],
+                      },
+                  ]
+                : [],
+            contributions: [],
+            observedLinks: [],
+            historyStatus: "available",
+        },
+        undefined,
+    );
+    return {
+        id,
+        docType: sourcesMatrixRow(row, dossierOverview).docType,
+        title,
+        reading: "full",
+        document,
+    };
 }
 
 const listItem = (

@@ -88,7 +88,7 @@ export function producerLabel({ producer }: Pick<Row, "producer">) {
                 ? "Regulatory filing"
                 : "Company-authored";
         case "stated":
-            return `${openingName(producer.name)} · ${checkStates[producer.check.state]}`;
+            return `Producer: ${openingName(producer.name)} · ${checkStates[producer.check.state]}`;
         case "not_established":
             return "Producer not established";
         case "not_stated":
@@ -98,13 +98,35 @@ export function producerLabel({ producer }: Pick<Row, "producer">) {
     }
 }
 
-/** The kind of document, who produced it, and whether its origin was confirmed; nothing while unknown. */
+/**
+ * The kind of document, who produced it, and whether its origin was confirmed.
+ * An examined document without a producer says so, because the publishing site
+ * shown beside it could pass for one; a document nobody examined says nothing.
+ */
 export function documentOrigin(row: Grouped) {
     const type = producerGroups[producerGroup(row)].type;
-    if (!type) return undefined;
-    return row.producer.state === "stated"
-        ? `${type} · ${producerLabel(row)}`
-        : type;
+    if (type && row.producer.state !== "stated") return type;
+    return row.producer.state === "not_examined"
+        ? undefined
+        : [type, producerLabel(row)].filter(Boolean).join(" · ");
+}
+
+/**
+ * Where the document is published: the site's name, always with its address.
+ * It never says who produced the document; a name the producer already carries
+ * is not repeated.
+ */
+export function publishedOn({
+    host,
+    siteName,
+    producer,
+}: Pick<Row, "host" | "siteName" | "producer">) {
+    const repeated =
+        producer.state === "stated" &&
+        siteName?.toLowerCase() === producer.name.toLowerCase();
+    return siteName && !repeated
+        ? `Published on ${siteName} (${host})`
+        : `Published on ${host}`;
 }
 
 export function producerName({ producer }: Pick<Row, "producer">) {

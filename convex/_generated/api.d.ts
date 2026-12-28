@@ -79,6 +79,7 @@ import type * as domain_producerName from "../domain/producerName.js";
 import type * as domain_providerAvailability from "../domain/providerAvailability.js";
 import type * as domain_publicReaderIdentity from "../domain/publicReaderIdentity.js";
 import type * as domain_publicSourceUrl from "../domain/publicSourceUrl.js";
+import type * as domain_publishingSite from "../domain/publishingSite.js";
 import type * as domain_researchContext from "../domain/researchContext.js";
 import type * as domain_researchPlan from "../domain/researchPlan.js";
 import type * as domain_researchState from "../domain/researchState.js";
@@ -417,6 +418,7 @@ declare const fullApi: ApiFromModules<{
   "domain/providerAvailability": typeof domain_providerAvailability;
   "domain/publicReaderIdentity": typeof domain_publicReaderIdentity;
   "domain/publicSourceUrl": typeof domain_publicSourceUrl;
+  "domain/publishingSite": typeof domain_publishingSite;
   "domain/researchContext": typeof domain_researchContext;
   "domain/researchPlan": typeof domain_researchPlan;
   "domain/researchState": typeof domain_researchState;

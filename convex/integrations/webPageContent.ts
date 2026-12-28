@@ -3,6 +3,7 @@
 "use node";
 
 import { endsSentence } from "@convex/domain/documentTextCompleteness";
+import { TITLE_SEPARATOR, titleSignature } from "@convex/domain/publishingSite";
 import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import {
     normalizeSecHtml,
@@ -11,7 +12,6 @@ import {
     SEC_NORMALIZER_VERSION,
     WEB_PAGE_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
-import { registrableIdentity } from "@convex/integrations/websiteResolver";
 import {
     MAX_WEB_PAGE_ELEMENT_DEPTH,
     MAX_WEB_PAGE_MARKUP_TAGS,
@@ -352,8 +352,6 @@ function words(text: string): string {
     );
 }
 
-const TITLE_SEPARATOR = /\s[|\-–—:»›/]\s|\s?\|\s?/g;
-
 /** The title, and the title without each trailing site or section name. */
 function titleForms(title: string): Set<string> {
     const forms = new Set([words(title)]);
@@ -362,17 +360,6 @@ function titleForms(title: string): Set<string> {
     }
     forms.delete("");
     return forms;
-}
-
-function isSignedBySite(title: string, url: string): boolean {
-    const parts = title.split(TITLE_SEPARATOR);
-    const signature = words(parts.at(-1) ?? "").replaceAll(" ", "");
-    const brand = registrableIdentity(new URL(url).hostname)?.brand;
-    return (
-        parts.length > 1 &&
-        brand !== undefined &&
-        signature === words(brand).replaceAll(" ", "")
-    );
 }
 
 /**
@@ -393,7 +380,7 @@ export function withoutPageTitle(
     if (/^#+\s/.test(first)) return text;
     const body = rest.join("\n").trim();
     if (body === "") return text;
-    if (isSignedBySite(title, url)) return body;
+    if (titleSignature(title, url)) return body;
 
     const forms = titleForms(title);
     for (const line of body.split("\n").map((entry) => entry.trim())) {

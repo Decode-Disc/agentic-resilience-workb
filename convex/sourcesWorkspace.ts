@@ -1,6 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { type QueryCtx, query } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { publishingSiteName } from "@convex/domain/publishingSite";
 import {
     formatResearchSummary,
     readResearchState,
@@ -184,6 +185,8 @@ const sourceRowValidator = v.object({
     title: v.string(),
     url: v.string(),
     host: v.string(),
+    /** The name the publishing site gives itself; it never establishes who produced the document. */
+    siteName: v.optional(v.string()),
     origin: v.union(
         v.literal("sec"),
         v.literal("exa"),
@@ -401,10 +404,25 @@ async function sourceRows(
                 controlled,
                 qualifications,
             );
+            const { committed } = await reads.captureState(source._id);
+            const siteName = publishingSiteName({
+                url: source.canonicalUrl,
+                title: source.title,
+                ...(committed
+                    ? {
+                          capture: {
+                              resolvedUrl: committed.resolvedUrl,
+                              declarations:
+                                  committed.pageDeclarations?.items ?? [],
+                          },
+                      }
+                    : {}),
+            });
             return {
                 ...projected,
                 ...leadStatement(controlled, projected.qualification),
                 host: hostOf(source.canonicalUrl),
+                ...(siteName ? { siteName } : {}),
                 origin: source.origin,
                 ...(source.secForm
                     ? {
