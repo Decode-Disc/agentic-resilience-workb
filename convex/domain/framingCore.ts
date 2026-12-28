@@ -14,6 +14,7 @@ import {
     requireFramingEditAuthority,
     researchQuestionCapacity,
 } from "@convex/domain/framingEditAuthority";
+import { holdProgramForReply } from "@convex/domain/framingPresentation";
 import {
     framingBasisAfterEdit,
     framingDocumentaryFieldIssues,
@@ -363,8 +364,13 @@ export async function prepareWorkbenchFraming(
                 candidateIds?.length ? { ...question, candidateIds } : question,
         ),
     };
-    const inputBasis = request.input.eventBasis;
     const savedBasis = currentRevision.eventBasis;
+    const inputBasis =
+        request.input.eventBasis ??
+        (savedBasis?.kind === "none" &&
+        currentRevision.content.scope === content.scope
+            ? savedBasis
+            : undefined);
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
     if (savedBasis?.kind === "analyst" && savedBasis.clarifiedRevisionId) {
         const message = await ctx.db.get(savedBasis.messageId);
@@ -617,6 +623,11 @@ export async function persistWorkbenchFraming(
         type: "agent",
         missionId,
     });
+    await holdProgramForReply(
+        ctx,
+        missionId,
+        prepared.run.currentFramingRevisionId,
+    );
     const { advisory, diagnostic } = state;
     const advisories =
         advisory &&

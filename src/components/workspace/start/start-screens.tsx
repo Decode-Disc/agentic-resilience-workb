@@ -84,6 +84,7 @@ import type {
     SourcesStateTone,
 } from "@/lib/presentation/sources";
 import {
+    PROGRAM_UPDATE_HELD_COPY,
     QUESTION_EDIT_OPEN_COPY,
     QUESTION_SAVE_PENDING_COPY,
 } from "@/lib/presentation/workbench";
@@ -123,6 +124,7 @@ export function StartFramingScreen({
     context,
     runtime,
     conversation,
+    arrivingReplyId,
     action,
     actionLabel = "Pending action",
     dockWidth,
@@ -133,6 +135,8 @@ export function StartFramingScreen({
     context?: ReactNode;
     runtime: AssistantRuntime;
     conversation: ReactNode;
+    /** The reply that brought the program, read from its start. */
+    arrivingReplyId?: string;
     action?: ReactNode;
     actionLabel?: string;
     /** A wide dock gives the pending action more horizontal room on desktop. */
@@ -179,7 +183,9 @@ export function StartFramingScreen({
                     )
                 }
                 aria-label="Framing conversation">
-                <ConversationThreadLog respondingAgent={WORKBENCH_AGENT.name}>
+                <ConversationThreadLog
+                    respondingAgent={WORKBENCH_AGENT.name}
+                    arrivingReplyId={arrivingReplyId}>
                     {conversation}
                 </ConversationThreadLog>
                 <ConversationThreadDock
@@ -755,6 +761,8 @@ function ProgramCount({ count, limit }: { count: number; limit?: number }) {
 /** Separates the proposed research program from optional analyst context and corrections. */
 export function FramingProposal({
     questionTitles = false,
+    preparation,
+    updateHeld = false,
     collapsible = false,
     title,
     introduction,
@@ -788,6 +796,10 @@ export function FramingProposal({
     error,
 }: {
     questionTitles?: boolean;
+    /** The first program is still to come: its place shows this work instead. */
+    preparation?: ReactNode;
+    /** A newer version waits for its reply; this one stays readable but can no longer be changed or started. */
+    updateHeld?: boolean;
     collapsible?: boolean;
     startDisabled?: boolean;
     /** Most questions the program can hold; shown beside the count. */
@@ -844,6 +856,13 @@ export function FramingProposal({
     useEffect(() => {
         if (needsInput) setReviewing(true);
     }, [needsInput]);
+    // Folding the steps says nothing about the questions, so the first program always arrives open.
+    const preparing = Boolean(preparation);
+    const wasPreparing = useRef(preparing);
+    useEffect(() => {
+        if (wasPreparing.current && !preparing) setReviewing(true);
+        wasPreparing.current = preparing;
+    }, [preparing]);
     const limitNoteId = useId();
     const addButtonId = useId();
     const questionListId = useId();
@@ -957,7 +976,8 @@ export function FramingProposal({
         !clarification &&
         !actionActive &&
         !editing &&
-        !error;
+        !error &&
+        !preparation;
     const body = (
         <div className={styles.framingProposal}>
             {introduction && <p>{introduction}</p>}
@@ -1153,7 +1173,10 @@ export function FramingProposal({
                                                                 editingQuestion?.id ===
                                                                 q.id
                                                             }
-                                                            disabled={busy}
+                                                            disabled={
+                                                                busy ||
+                                                                updateHeld
+                                                            }
                                                             onClick={(
                                                                 event,
                                                             ) => {
@@ -1214,7 +1237,7 @@ export function FramingProposal({
                                 uncertainty={group}
                                 count={program.slots.length}
                                 chosen={chosenEvent}
-                                disabled={busy}
+                                disabled={busy || updateHeld}
                                 onTell={onTellWorkbench}
                                 onChoose={
                                     onChooseEvent &&
@@ -1257,6 +1280,7 @@ export function FramingProposal({
     );
     // Adding and suggesting share one reason; the command stays reachable so the reason can be read.
     const addBlockedReason =
+        (updateHeld ? PROGRAM_UPDATE_HELD_COPY : undefined) ??
         addUnavailableReason ??
         (editing
             ? QUESTION_EDIT_OPEN_COPY
@@ -1276,6 +1300,7 @@ export function FramingProposal({
             </ProgramCommand>
         );
     const footer = !emptyProgram &&
+        !preparation &&
         !clarification &&
         (onStart || onAddRequest) && (
             <div
@@ -1319,20 +1344,26 @@ export function FramingProposal({
                         {startUnavailableReason}
                     </p>
                 ) : (
-                    <p className="sr-only">
-                        Research starts only when you choose.
+                    // The header already says the program is updating; only a screen reader needs it again here.
+                    <p id={limitNoteId} className="sr-only">
+                        {updateHeld
+                            ? PROGRAM_UPDATE_HELD_COPY
+                            : "Research starts only when you choose."}
                     </p>
                 )}
                 {onStart && (
                     <Button
                         variant="launch"
                         aria-describedby={
-                            startUnavailableReason ? limitNoteId : undefined
+                            startUnavailableReason || updateHeld
+                                ? limitNoteId
+                                : undefined
                         }
                         disabled={
                             busy ||
                             startDisabled ||
                             Boolean(editing) ||
+                            updateHeld ||
                             Boolean(startUnavailableReason)
                         }
                         onClick={onStart}>
@@ -1370,27 +1401,44 @@ export function FramingProposal({
                     title={
                         clarification
                             ? "Clarify the scope"
-                            : (title ?? "Proposed research program")
+                            : preparation
+                              ? "Research program"
+                              : (title ?? "Proposed research program")
                     }
                     summary={
                         clarification ? (
                             "Research boundary"
+                        ) : preparation ? (
+                            // Open, the steps say it themselves.
+                            reviewing ? null : (
+                                "In preparation"
+                            )
                         ) : emptyProgram ? (
                             "No questions yet"
                         ) : (
-                            <ProgramCount
-                                count={logicalCount}
-                                limit={questionLimit}
-                            />
+                            <>
+                                <ProgramCount
+                                    count={logicalCount}
+                                    limit={questionLimit}
+                                />
+                                {updateHeld && (
+                                    <span className={styles.programUpdating}>
+                                        <span> · </span>
+                                        Updating
+                                    </span>
+                                )}
+                            </>
                         )
                     }
                     toggleLabels={
                         clarification
                             ? undefined
-                            : {
-                                  open: "Hide questions",
-                                  closed: "Show questions",
-                              }
+                            : preparation
+                              ? { open: "Hide steps", closed: "Show steps" }
+                              : {
+                                    open: "Hide questions",
+                                    closed: "Show questions",
+                                }
                     }
                     headerAction={
                         emptyProgram && onAddRequest ? (
@@ -1417,7 +1465,11 @@ export function FramingProposal({
                     footer={footer}
                     composer={composer}
                     composerInset={Boolean(clarification)}>
-                    {emptyProgram ? null : body}
+                    {preparation && !clarification
+                        ? preparation
+                        : emptyProgram
+                          ? null
+                          : body}
                 </ConversationPendingPanel>
             ) : (
                 <>

@@ -12,6 +12,7 @@ export {
 
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { stableStringify } from "./hashing";
 import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
 
 const savedMaterialDefinitionId = v.literal(SAVED_MATERIAL_DEFINITION_ID);
@@ -120,10 +121,16 @@ export function parseDocumentaryReference(token: string) {
         : undefined;
 }
 
-/** Finds tokens in the exact JSON form emitted by documentaryReference, even inside a sentence. */
+/** Identifies what a reference designates, so a copy that only changes JSON spacing or key order stays the same reference. */
+export function documentaryReferenceIdentity(token: string): string {
+    const reference = parseDocumentaryReference(token);
+    return reference ? stableStringify(reference) : token;
+}
+
+/** Finds tokens in the JSON form emitted by documentaryReference, with any spacing, even inside a sentence. */
 export function containsDocumentaryReference(text: string): boolean {
     const matches = text.matchAll(
-        /\{"issuer":(?:[^{}"]|"(?:[^"\\]|\\.)*"|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\})*\}/gu,
+        /\{\s*"issuer"\s*:(?:[^{}"]|"(?:[^"\\]|\\.)*"|\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\})*\}/gu,
     );
     for (const [token] of matches)
         if (parseDocumentaryReference(token)) return true;

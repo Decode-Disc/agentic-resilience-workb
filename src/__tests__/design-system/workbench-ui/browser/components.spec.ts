@@ -7,6 +7,7 @@ import {
     addResearchQuestion,
     changeResearchScope,
     editFirstQuestion,
+    framedQuestion,
     inspectResearchProgram,
     openFirstQuestion,
     reviewResearchProgram,
@@ -258,28 +259,19 @@ test("START optional corrections update the proposed research program", async ({
         .getByRole("button", { name: "Save question", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", {
-            name: "Who can change the routing rules?",
-            exact: true,
-        }),
+        framedQuestion(page, "Who can change the routing rules?"),
     ).toBeVisible();
     await addResearchQuestion(page, "Who owns the repairer relationship?");
     await expect(
-        page.getByRole("heading", {
-            name: "Who owns the repairer relationship?",
-            exact: true,
-        }),
+        framedQuestion(page, "Who owns the repairer relationship?"),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+    await expect(page.getByRole("button", { name: /^Q5 / })).toHaveAttribute(
         "aria-expanded",
         "true",
     );
-    await page.getByRole("button", { name: /^1 / }).click();
+    await page.getByRole("button", { name: /^Q1 / }).click();
     await expect(
-        page.getByRole("heading", {
-            name: "Who can change the routing rules?",
-            exact: true,
-        }),
+        framedQuestion(page, "Who can change the routing rules?"),
     ).toBeVisible();
 });
 
@@ -607,7 +599,7 @@ test("START conversation keeps a guided correction through launch and reload", a
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Send refinement" }).click();
     await reviewResearchProgram(page);
-    const fifthQuestion = page.getByRole("button", { name: /^5 / });
+    const fifthQuestion = page.getByRole("button", { name: /^Q5 / });
     await fifthQuestion.click();
     await expect(
         page.getByRole("region", { name: "Proposed framing", exact: true }),
@@ -804,8 +796,8 @@ test("START pending actions stay above the composer and company-only clarificati
     ).toHaveCount(0);
     await openFirstQuestion(page);
     await expect(
-        page.getByRole("region", { name: "Framing summary", exact: true }),
-    ).toContainText("Who controls access to the repair network?");
+        framedQuestion(page, "Who controls access to the repair network?"),
+    ).toBeVisible();
 });
 
 test("START conversation scroll uses the pane width and offers a return to latest without moving its composer", async ({

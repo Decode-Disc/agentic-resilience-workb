@@ -1264,6 +1264,7 @@ export function ConversationContext({
     onChangeScope,
     questions,
     programState,
+    programPending = false,
     onSelectQuestion,
     outputs,
     sources,
@@ -1286,6 +1287,8 @@ export function ConversationContext({
     questions: readonly { id?: string; label: string }[];
     /** The program's state as the analyst reads it, such as proposed before launch or accepted after. */
     programState?: string;
+    /** No program exists yet, which a count of zero questions would misstate. */
+    programPending?: boolean;
     /** Opens the question where the analyst can read and edit it. */
     onSelectQuestion?: (id: string) => void;
     outputs?: ReactNode;
@@ -1459,21 +1462,26 @@ export function ConversationContext({
                             className="chat-context-questions">
                             <header className="chat-context-section-heading">
                                 <h2>Framed questions</h2>
-                                <CollapsibleTrigger
-                                    render={
-                                        <Button variant="ghost" size="xs" />
-                                    }
-                                    aria-label="Show framed questions">
-                                    {questions.length}{" "}
-                                    {questions.length === 1
-                                        ? "question"
-                                        : "questions"}
-                                    <Icon
-                                        iconNode={ArrowDown01Icon}
-                                        size={12}
-                                    />
-                                </CollapsibleTrigger>
+                                {!programPending && (
+                                    <CollapsibleTrigger
+                                        render={
+                                            <Button variant="ghost" size="xs" />
+                                        }
+                                        aria-label="Show framed questions">
+                                        {questions.length}{" "}
+                                        {questions.length === 1
+                                            ? "question"
+                                            : "questions"}
+                                        <Icon
+                                            iconNode={ArrowDown01Icon}
+                                            size={12}
+                                        />
+                                    </CollapsibleTrigger>
+                                )}
                             </header>
+                            {programPending && (
+                                <ContextScope>In preparation</ContextScope>
+                            )}
                             <CollapsibleContent className="chat-context-question-panel">
                                 {programState && (
                                     <p className="chat-context-program-state">

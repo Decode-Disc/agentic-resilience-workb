@@ -391,7 +391,7 @@ export const claimTurn = internalMutation({
 
 export const analystConversationTurn = schema
     .doc("agentConversationTurns")
-    .omit("responseControl", "framingCitationPolicy");
+    .omit("responseControl", "framingCitationPolicy", "heldFramingBaseId");
 /** Public conversation views omit raw drafts, review requests and protected diagnostic observations. */
 export function conversationTurnForAnalyst(
     turn: Doc<"agentConversationTurns">,
@@ -399,6 +399,7 @@ export function conversationTurnForAnalyst(
     const {
         responseControl: _audit,
         framingCitationPolicy: _citationPolicy,
+        heldFramingBaseId: _heldProgram,
         ...visible
     } = turn;
     return {

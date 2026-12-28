@@ -276,6 +276,8 @@ export const executionTables = {
         generation: v.number(),
         messageCount: v.number(),
         hasOperations: v.optional(v.boolean()),
+        /** The program version still shown while a newer one waits for this reply; absent once the reply appears. */
+        heldFramingBaseId: v.optional(v.id("framingRevisions")),
         nativeInitialMessageIds: v.optional(
             v.array(v.id("agentMessageDeliveries")),
         ),

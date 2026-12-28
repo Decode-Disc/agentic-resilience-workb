@@ -6,6 +6,7 @@ import {
 import {
     changeResearchScope,
     editFirstQuestion,
+    framedQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -150,8 +151,8 @@ test("a short mobile viewport keeps the question editor inside the conversation 
         .getByRole("button", { name: "Save question", exact: true })
         .click();
     await expect(
-        page.getByRole("region", { name: "Framing summary", exact: true }),
-    ).toContainText("Who can change the claims routing rules?");
+        framedQuestion(page, "Who can change the claims routing rules?"),
+    ).toBeVisible();
     await expect(
         page.getByRole("textbox", {
             name: "Refine the framing in your own words",
@@ -173,7 +174,7 @@ test("mobile question rows reveal only the requested question without a horizont
     await page.setViewportSize({ width: 320, height: 740 });
     await page.goto("/?layout=start&screen=framing&theme=light");
     await reviewResearchProgram(page);
-    const bypass = page.getByRole("button", { name: "4 Bypass", exact: true });
+    const bypass = page.getByRole("button", { name: /^Q4 / });
     await bypass.click();
     await expect(bypass).toHaveAttribute("aria-expanded", "true");
     await expect(

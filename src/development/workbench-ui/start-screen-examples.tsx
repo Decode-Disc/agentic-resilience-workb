@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/popover";
 import { PreviewApproval } from "./approval-examples";
 import { usePreviewModelSelector } from "./preview-model-selector";
+import { ProgramArrivalExample } from "./program-arrival-example";
 import "./preview-controls.css";
 import {
     ConversationApprovalProvider,
@@ -157,6 +158,7 @@ export const startScreenNames = [
     "framing",
     "framing-citations",
     "framing-shared-citations",
+    "program-arrival",
     "launched",
     "handoff",
 ] as const;
@@ -750,6 +752,7 @@ function FramingExample({
                 action={
                     state.launched ? (
                         <FramingProposal
+                            questionTitles
                             collapsible
                             title="Accepted research program"
                             composer={composer}
@@ -760,6 +763,7 @@ function FramingExample({
                         <FramingProposal
                             collapsible
                             composer={composer}
+                            questionTitles
                             chosenEvent={chosen}
                             onChooseEvent={setChosen}
                             onTellWorkbench={() =>
@@ -1289,7 +1293,11 @@ export function StartScreenPreview({
         requestedName === "framing-citations" ||
         requestedName === "framing-shared-citations";
     const name = comparing ? "framing" : requestedName;
-    const controller = useStartConversationPreview(name, onStatus);
+    const controller = useStartConversationPreview(
+        // This screen carries its own conversation; the shared one stays idle.
+        name === "program-arrival" ? "framing" : name,
+        onStatus,
+    );
     const { state, reply, activeTurn } = controller;
     const modelControls = usePreviewModelSelector();
     const preparationState = sourcePreparation(state).state;
@@ -1374,11 +1382,13 @@ export function StartScreenPreview({
             <WorkbenchShellSurface
                 plain={
                     name === "framing" ||
+                    name === "program-arrival" ||
                     name === "launched" ||
                     name === "handoff"
                 }
                 className={
                     name === "framing" ||
+                    name === "program-arrival" ||
                     name === "launched" ||
                     name === "handoff"
                         ? "start-conversation-shell"
@@ -1386,6 +1396,7 @@ export function StartScreenPreview({
                 }
                 contentClassName={
                     name === "framing" ||
+                    name === "program-arrival" ||
                     name === "launched" ||
                     name === "handoff"
                         ? "start-conversation-surface"
@@ -1440,6 +1451,8 @@ export function StartScreenPreview({
                         history={history}
                         onInspectFraming={() => onNavigate("framing")}
                     />
+                ) : name === "program-arrival" ? (
+                    <ProgramArrivalExample />
                 ) : name === "confirm" ? (
                     <div className="start-confirmation-frame">
                         <StartDossierHeading />

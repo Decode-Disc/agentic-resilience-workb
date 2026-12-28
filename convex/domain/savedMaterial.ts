@@ -19,6 +19,7 @@ import {
     type documentaryPin,
     documentaryRange,
     documentaryReference,
+    documentaryReferenceIdentity,
     parseDocumentaryReference,
     type ReferencedSavedMaterialOperation,
 } from "@convex/domain/savedMaterialOperations";
@@ -350,9 +351,13 @@ async function observedDocumentaryReference(ctx: QueryCtx, token: string) {
     )
         return null;
     const value: unknown = JSON.parse(issuer.outcome.valueJson);
+    const identity = documentaryReferenceIdentity(token);
+    const designates = (issued: string | undefined) =>
+        issued !== undefined &&
+        documentaryReferenceIdentity(issued) === identity;
     if (ref.item === "document" && issuer.input.kind === "acquire_document") {
         const acquired = acquireDocumentResult.safeParse(value);
-        return acquired.success && acquired.data.readingReference === token
+        return acquired.success && designates(acquired.data.readingReference)
             ? { item: "document" as const, issuer, value: acquired.data }
             : null;
     }
@@ -365,7 +370,7 @@ async function observedDocumentaryReference(ctx: QueryCtx, token: string) {
             Number.isSafeInteger(ref.index) && ref.index >= 0
                 ? value.passages[ref.index]
                 : undefined;
-        return displayed?.reference === token
+        return displayed && designates(displayed.reference)
             ? {
                   item: "passage" as const,
                   issuer,
@@ -382,9 +387,13 @@ async function observedDocumentaryReference(ctx: QueryCtx, token: string) {
         !validate(referencedContextResult, value, { db: ctx.db })
     )
         return null;
-    if (ref.item === "next" && value.nextReference === token)
+    if (ref.item === "next" && designates(value.nextReference))
         return { item: "next" as const, issuer, value };
-    if (ref.item === "passage" && ref.index === 0 && value.reference === token)
+    if (
+        ref.item === "passage" &&
+        ref.index === 0 &&
+        designates(value.reference)
+    )
         return {
             item: "passage" as const,
             issuer,

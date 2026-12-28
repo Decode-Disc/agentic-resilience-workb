@@ -781,6 +781,12 @@
     .programCountShort {
         @apply inline;
     }
+    /* While an update is announced the title needs the room: the meter repeats the count, and the open list shows it. */
+    .programMeter:has(~ .programUpdating),
+    details[open] .programCountShort:has(~ .programUpdating),
+    details[open] .programUpdating > span {
+        @apply hidden;
+    }
 }
 .framingLaunch {
     @apply flex flex-row flex-wrap items-center justify-between gap-[10px] py-[8px] px-[12px] bg-transparent bg-none;

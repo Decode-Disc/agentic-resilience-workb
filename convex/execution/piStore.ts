@@ -365,6 +365,9 @@ export const publishPreview = internalMutation({
                 text: previewText,
             },
         });
+        // The reply now appears, so the program it presents appears in the same update.
+        if (turn.heldFramingBaseId)
+            await ctx.db.patch(turn._id, { heldFramingBaseId: undefined });
         return true;
     },
 });

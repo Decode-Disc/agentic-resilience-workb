@@ -334,6 +334,43 @@ test("authoredContent validates markers against bound and shared operations", ()
     );
 });
 
+test("authoredContent resolves contract field markers and rejects raw technical names", () => {
+    const sets = {
+        root: "/authored",
+        bound: new Map([["workbench-framing", new Set(["adjust_framing"])]]),
+        shared: new Set(),
+        all: new Set(["adjust_framing", "read_in_context"]),
+        fieldNames: new Set(["public"]),
+    };
+    const render = (content) =>
+        authoredContent(content, "/authored/workbench-framing/SKILL.md", sets);
+    assert.equal(
+        render(
+            "`{{state:framing.questionCapacity}}`, `{{input:adjust_framing.content.questions.candidateIds}}`, `{{input:adjust_framing.eventBasis.kind=unresolved_event}}`",
+        ),
+        "`questionCapacity`, `candidateIds`, `unresolved_event`",
+    );
+    for (const malformed of [
+        "{{state:framing.questionCapacity}",
+        "{{state:questionCapacity.}}",
+        "{{field:questionCapacity}}",
+        "{{input:adjust_framing}}",
+    ])
+        assert.throws(() => render(malformed), /Malformed/, malformed);
+    assert.throws(
+        () => render("{{result:read_in_context.nextReference}}"),
+        /not a registered operation/,
+    );
+    for (const raw of [
+        "within questionCapacity",
+        "under unresolved_event",
+        "a `public` basis",
+    ])
+        assert.throws(() => render(raw), /raw contract name/, raw);
+    for (const prose of ["a public basis", "Question `ordering`"])
+        assert.equal(render(prose), prose);
+});
+
 test("authoredContent rejects raw common and completion operations while allowing English prose 'read'", () => {
     const skillPath = "workbench-framing/SKILL.md";
     assert.throws(

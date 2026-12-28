@@ -1,10 +1,11 @@
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
     addResearchQuestion,
     changeResearchScope,
     editFirstQuestion,
+    framedQuestion,
     openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
@@ -108,10 +109,7 @@ test("changing scope keeps an analyst-added question and the ordinary draft", as
         .getByRole("button", { name: "Continue", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", {
-            name: "Who can redirect the work?",
-            exact: true,
-        }),
+        framedQuestion(page, "Who can redirect the work?"),
     ).toBeVisible();
     await expect(page.getByRole("textbox")).toHaveValue(
         "Keep my ordinary draft.",

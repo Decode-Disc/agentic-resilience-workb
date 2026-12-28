@@ -57,7 +57,7 @@ const initial = z.strictObject({
                 text: z
                     .string()
                     .describe(
-                        "Open investigative question whose wording permits contrary documentary findings without presupposing displacement, mitigation, or an unresolved outcome.",
+                        "Open investigative question. In a question you propose, name the company, ask for the fact and, in the same text, ask what it changes for control, dependencies difficult to reproduce, substitution or value capture; research receives this text without the rationale. A question that a figure or a comparison of disclosures would fully answer is incomplete. Permit contrary documentary findings without presupposing displacement, mitigation, or an unresolved outcome.",
                     ),
                 shortLabel: z.string(),
                 rationale: z.string(),
@@ -87,7 +87,7 @@ guideToolParameters(initial, {
     "content.questions[].shortLabel":
         "Brief label naming the question in the analyst's program view.",
     "content.questions[].rationale":
-        "What the answer would distinguish for this framed question. Keep company and event claims out of it.",
+        "What each possible answer would change for control, dependencies difficult to reproduce, substitution or value capture in the studied activity. Keep company and event claims out of it.",
     "eventBasis|2.label":
         "Short name of the event the cited references identify.",
     "eventBasis|3.candidates[].id":

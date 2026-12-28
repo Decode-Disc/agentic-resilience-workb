@@ -45,6 +45,13 @@ export async function addResearchQuestion(page: Page, question: string) {
         .click();
 }
 
+/** The row of a framed question, which shows its complete wording. */
+export function framedQuestion(scope: Page | Locator, wording: string) {
+    return scope
+        .getByRole("list", { name: "Framed questions", exact: true })
+        .getByRole("button", { name: wording });
+}
+
 /** Opens the first framed question, which starts folded like every other question. */
 export async function openFirstQuestion(scope: Page | Locator) {
     const row = scope

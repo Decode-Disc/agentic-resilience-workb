@@ -19,6 +19,7 @@ import {
     SOURCE_CONTEXT_PAGE_CHARACTERS,
 } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { respaced } from "@/__tests__/setup/documentary-references";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
@@ -746,6 +747,73 @@ test("multi-page read_in_context aligns pages to whole passages, cites page 2, a
             quotation: page2Passage.exactQuote,
         },
     ]);
+});
+
+test("a search match and a next page open from respaced references, while altered ones stay refused", async () => {
+    const text = Array.from(
+        { length: 12 },
+        (_, index) =>
+            `Section ${index + 1}: ${`Acme telemetry block ${index + 1} records workflow routing decisions. `.repeat(12).trim()}`,
+    ).join("\n\n");
+    const f = await seedCapturedSources({ text });
+    const first = await readContext(
+        f,
+        documentaryReference({ issuer: "capture", captureId: f.captureId }),
+        "read-first-page",
+    );
+    assert(first.outcome.kind === "success");
+    const { nextReference } = JSON.parse(first.outcome.valueJson);
+    const search = await dispatchFixtureOperation(f.t, {
+        requestId: await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "search-telemetry",
+            input: {
+                kind: "search_available_material",
+                query: "telemetry routing",
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
+            },
+        }),
+        expectedGeneration: 4,
+    });
+    assert(search.kind === "success", JSON.stringify(search));
+    const match = JSON.parse(search.valueJson).passages[0];
+
+    const next = await readContext(f, respaced(nextReference), "open-next");
+    assert(next.outcome.kind === "success", JSON.stringify(next.outcome));
+    expect(JSON.parse(next.outcome.valueJson).range.startOffset).toBe(
+        JSON.parse(first.outcome.valueJson).range.endOffset,
+    );
+    const focal = await readContext(f, respaced(match.reference), "open-match");
+    assert(focal.outcome.kind === "success", JSON.stringify(focal.outcome));
+    expect(JSON.parse(focal.outcome.valueJson).text).toContain(
+        match.exactQuote,
+    );
+
+    for (const [cause, change] of Object.entries({
+        "match-never-shown": { index: 999 },
+        "another-kind-of-item": { item: "document", index: undefined },
+        "unknown-extra-key": { note: "added" },
+    }))
+        expect(
+            (
+                await readContext(
+                    f,
+                    JSON.stringify({
+                        ...JSON.parse(match.reference),
+                        ...change,
+                    }),
+                    cause,
+                )
+            ).outcome,
+            cause,
+        ).toMatchObject({
+            kind: "refused",
+            code: "source_reference_not_observed",
+        });
 });
 
 test("overlapping markdown tables across a page boundary are neither truncated nor skipped", async () => {

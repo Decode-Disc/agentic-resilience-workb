@@ -110,7 +110,7 @@ test("the analyst drags the question panel taller without covering the latest co
     page,
 }) => {
     await openProgramBesideConversation(page, { width: 1280, height: 760 });
-    await page.getByRole("button", { name: "1 Coordination" }).click();
+    await openFirstQuestion(page);
     const body = page.locator('[data-slot="conversation-pending-body"]');
     const grip = page.getByRole("separator", {
         name: "Resize proposed research program",
@@ -143,7 +143,8 @@ test("the analyst drags the question panel taller without covering the latest co
         .locator('[data-slot="conversation-thread-body"]')
         .boundingBox();
     if (!dock || !thread) throw new Error("Missing conversation geometry");
-    expect(dock.y - thread.y).toBeGreaterThanOrEqual(100);
+    // The dock always leaves a readable strip: a fifth of the height, less its own bottom margin.
+    expect(dock.y - thread.y).toBeGreaterThanOrEqual(90);
     await expect(grip).toHaveAttribute(
         "aria-valuenow",
         String(Math.round(await height())),
