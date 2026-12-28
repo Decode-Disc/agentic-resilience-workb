@@ -6,6 +6,11 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "@/components/ui/tooltip";
 import styles from "./documentary-needs.module.css";
 import { ReadingGlyph, type ReadingState, WorkbenchIcon } from "./glyphs";
 import { HelpTip } from "./help-tip";
@@ -311,15 +316,15 @@ export function DocumentaryNeeds({
     const [lens, setLens] = useState<string>();
     const [preview, setPreview] = useState<string>();
     const focus = preview ?? lens;
-    const focused = questions.find((question) => question.id === focus);
+    // Only a selection changes the line above the table: a preview there would move the button from under the pointer.
+    const selected = questions.find((question) => question.id === lens);
     const serves = (need: DocumentaryNeed, id = focus) =>
         id !== undefined && need.questions.includes(id);
-    const relied = focused
-        ? needs.filter((need) => serves(need, focused.id))
-        : [];
+    const reliedOn = (id: string) => needs.filter((need) => serves(need, id));
+    const relied = selected ? reliedOn(selected.id) : [];
     const repeatsNeed =
-        focused !== undefined &&
-        relied.some((need) => need.label.trim() === focused.question.trim());
+        selected !== undefined &&
+        relied.some((need) => need.label.trim() === selected.question.trim());
     // A pinned question brings its needs forward; a hover or focus preview only highlights.
     const ordered = lens
         ? [
@@ -362,7 +367,7 @@ export function DocumentaryNeeds({
                     role="status"
                     className={styles.lens}
                     hidden={questions.length === 0}>
-                    {!focused ? (
+                    {!selected ? (
                         <span className={styles.lensLine} data-active>
                             <span className={styles.hint}>
                                 Select a question to see the needs it relies on.
@@ -370,8 +375,8 @@ export function DocumentaryNeeds({
                         </span>
                     ) : (
                         <span className={styles.lensLine} data-active>
-                            <b>{focused.label}</b>
-                            {!repeatsNeed && <span>{focused.question}</span>}
+                            <b>{selected.label}</b>
+                            {!repeatsNeed && <span>{selected.question}</span>}
                             <span className="wb-meta">{needCount(relied)}</span>
                         </span>
                     )}
@@ -411,39 +416,50 @@ export function DocumentaryNeeds({
                                     onPointerLeave={() =>
                                         setPreview(undefined)
                                     }>
-                                    <button
-                                        type="button"
-                                        className={styles.question}
-                                        aria-label={`${question.label}: ${question.question}`}
-                                        aria-pressed={lens === question.id}
-                                        // Pointer focus must not move the button before its click completes.
-                                        onFocus={(event) => {
-                                            if (
-                                                event.currentTarget.matches(
-                                                    ":focus-visible",
+                                    <Tooltip disabled={lens === question.id}>
+                                        <TooltipTrigger
+                                            delay={150}
+                                            className={styles.question}
+                                            aria-label={`${question.label}: ${question.question}`}
+                                            aria-pressed={lens === question.id}
+                                            onFocus={(event) => {
+                                                if (
+                                                    event.currentTarget.matches(
+                                                        ":focus-visible",
+                                                    )
                                                 )
-                                            )
-                                                setPreview(question.id);
-                                        }}
-                                        onBlur={() => setPreview(undefined)}
-                                        onClick={() =>
-                                            setLens((current) =>
-                                                current === question.id
-                                                    ? undefined
-                                                    : question.id,
-                                            )
-                                        }>
-                                        {lens === question.id && (
-                                            <motion.span
-                                                layoutId={markerId}
-                                                className={
-                                                    styles.questionMarker
-                                                }
-                                                transition={markerTransition}
-                                            />
-                                        )}
-                                        {question.label}
-                                    </button>
+                                                    setPreview(question.id);
+                                            }}
+                                            onBlur={() => setPreview(undefined)}
+                                            onClick={() =>
+                                                setLens((current) =>
+                                                    current === question.id
+                                                        ? undefined
+                                                        : question.id,
+                                                )
+                                            }>
+                                            {lens === question.id && (
+                                                <motion.span
+                                                    layoutId={markerId}
+                                                    className={
+                                                        styles.questionMarker
+                                                    }
+                                                    transition={
+                                                        markerTransition
+                                                    }
+                                                />
+                                            )}
+                                            {question.label}
+                                        </TooltipTrigger>
+                                        <TooltipContent className="flex-col items-start gap-0.5">
+                                            <span>{question.question}</span>
+                                            <span className="opacity-70">
+                                                {needCount(
+                                                    reliedOn(question.id),
+                                                )}
+                                            </span>
+                                        </TooltipContent>
+                                    </Tooltip>
                                 </th>
                             ))}
                             <th scope="col" className={styles.outcomeHead}>
