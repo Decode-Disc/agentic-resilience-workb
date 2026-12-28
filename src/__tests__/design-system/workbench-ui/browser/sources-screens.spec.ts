@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -58,6 +58,10 @@ test("the document matrix leads to a selected source in the reader and back", as
     expect(errors).toEqual([]);
 });
 
+/** The full question shown while pointing at or focusing a question button. */
+const questionTip = (page: Page) =>
+    page.locator('[data-slot="tooltip-content"]');
+
 test("the handed-off Sources result in Progress maps documentary needs to the questions they serve", async ({
     page,
 }) => {
@@ -97,7 +101,11 @@ test("the handed-off Sources result in Progress maps documentary needs to the qu
     await page.keyboard.press("Shift+Tab");
     await expect(q3).toBeFocused();
     await expect(q3).toHaveAttribute("aria-pressed", "false");
-    await expect(lens).toContainText("Could core platforms replace it?");
+    // The tip of the question just left closes, so one remains.
+    await expect(questionTip(page)).toHaveCount(1);
+    await expect(questionTip(page)).toContainText(
+        "Could core platforms replace it?",
+    );
 
     await page.getByRole("button", { name: /How preparation ran/ }).click();
     await expect(
@@ -121,6 +129,30 @@ test("the Sources result's needs stay readable on a phone", async ({
             .filter({ hasText: "Could an agent bypass it?" }),
     ).toBeVisible();
     expect(await page.evaluate(documentFitsViewport)).toBe(true);
+});
+
+test("pointing at a question leaves its button under the pointer on a narrow screen", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/?layout=start&screen=handoff&theme=dark");
+    const question = page
+        .getByRole("table", { name: "Documentary needs" })
+        .getByRole("button", { name: /^Q4/ });
+    await question.scrollIntoViewIfNeeded();
+    await question.hover();
+    const positions = await question.evaluate(async (button) => {
+        const tops = new Set<number>();
+        for (let frame = 0; frame < 30; frame += 1) {
+            await new Promise(requestAnimationFrame);
+            tops.add(Math.round(button.getBoundingClientRect().top));
+        }
+        return [...tops];
+    });
+    expect(positions).toHaveLength(1);
+    // The full question stays readable without selecting it.
+    await expect(questionTip(page)).toContainText("Could an agent bypass it?");
+    await expect(question).toHaveAttribute("aria-pressed", "false");
 });
 
 test("matrix filters combine, show their choice and clear together", async ({
