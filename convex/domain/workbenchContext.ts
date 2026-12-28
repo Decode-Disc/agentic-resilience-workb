@@ -9,6 +9,7 @@ import { isUnresolvedEvent } from "./framingCondition";
 import { researchQuestionCapacity } from "./framingEditAuthority";
 import {
     framingCandidateReferences,
+    framingEventBasisNotice,
     framingPublicReferences,
     savedFramingReceipt,
 } from "./framingProvenance";
@@ -104,6 +105,10 @@ export async function readWorkbenchFacts(
             ? await projectUnopenedSuppliedDocuments(reads, preparation)
             : [];
     const eventBasis = framing?.eventBasis;
+    const eventBasisNotice =
+        framing && !run.fixedFramingRevisionId
+            ? await framingEventBasisNotice(ctx, framing)
+            : undefined;
     const eventReferences =
         eventBasis?.kind === "public"
             ? await framingPublicReferences(ctx, eventBasis)
@@ -154,6 +159,7 @@ export async function readWorkbenchFacts(
                   ...framing.content,
                   publicCitations: savedFramingReceipt(framing).publicCitations,
                   ...(eventBasis ? { eventBasis } : {}),
+                  ...(eventBasisNotice ? { eventBasisNotice } : {}),
                   ...(framing?.eventChoice
                       ? { identifiedEvent: framing.eventChoice.label }
                       : {}),

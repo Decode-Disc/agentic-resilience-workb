@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { respaced } from "@/__tests__/setup/documentary-references";
 import {
     anotherPublicationDate,
     seedFramingDateCapture,
@@ -250,6 +251,13 @@ test.each([
         steer: false,
     },
     {
+        citation: "a reference repeated with other spacing",
+        code: "framing_event_basis_invalid",
+        basis: "public",
+        cited: (reference: string) => [reference, respaced(reference)],
+        steer: false,
+    },
+    {
         citation: "a passage read before the analyst steered",
         code: "framing_observation_stale",
         basis: "public",
@@ -418,8 +426,51 @@ async function setupCompetingEvents() {
             content: { scope: REVIEW_SCOPE, questions },
         });
     };
-    return { ...f, program, save };
+    return { ...f, program, reference, run, save };
 }
+
+test("a document opened and cited with respaced references is saved", async () => {
+    const f = await setupCompetingEvents();
+    const read = await f.run("read-respaced-document", {
+        kind: "read_in_context",
+        reference: respaced(f.acquisition.readingReference),
+    });
+    assert(read.kind === "success", JSON.stringify(read));
+    const before = await f.program();
+    assert(before);
+    expect(
+        await f.run("cite-respaced-passage", {
+            kind: "adjust_framing",
+            messageId: f.message._id,
+            expectedRevision: before.revision,
+            eventBasis: {
+                kind: "public",
+                label: "Review rights",
+                references: [respaced(JSON.parse(read.valueJson).reference)],
+            },
+            content: { scope: REVIEW_SCOPE, questions: [commonQuestion] },
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect((await f.program())?.revision).toBe(before.revision + 1);
+});
+
+test("a question that contains a respaced reference is refused", async () => {
+    const f = await setupCompetingEvents();
+    expect(
+        await f.save(
+            [
+                {
+                    ...commonQuestion,
+                    rationale: `Rests on ${respaced(f.reference)}.`,
+                },
+            ],
+            [],
+        ),
+    ).toMatchObject({
+        kind: "refused",
+        issues: [{ path: "content.questions[0].rationale" }],
+    });
+});
 
 test("a save names each competing event that no question investigates", async () => {
     const { program, save } = await setupCompetingEvents();

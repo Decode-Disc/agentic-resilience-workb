@@ -27,7 +27,10 @@ import {
     displayedDocumentaryPassage,
     resolveDocumentaryPinCapture,
 } from "./savedMaterial";
-import { containsDocumentaryReference } from "./savedMaterialOperations";
+import {
+    containsDocumentaryReference,
+    documentaryReferenceIdentity,
+} from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
 import { hasSourcesLibrary } from "./sourcePreparationAuthority";
 import { findCaptureIndex, shownDatesValid } from "./sourceRetrievalPolicy";
@@ -138,7 +141,8 @@ async function requireFreshDocumentaryReferences(
     if (
         !args.citationPolicy ||
         !references.length ||
-        references.length !== new Set(references).size
+        references.length !==
+            new Set(references.map(documentaryReferenceIdentity)).size
     )
         throw executionError("framing_event_basis_invalid", [
             {
@@ -768,7 +772,45 @@ export function framingBasisAfterEdit(
     previous: Doc<"framingRevisions">,
     content: Infer<typeof framingContentValidator>,
 ): Doc<"framingRevisions">["eventBasis"] {
-    return previous.content.scope === content.scope
+    // Whether a recorded event still matters to a new scope is a judgment; its absence is not.
+    return previous.content.scope === content.scope ||
+        previous.eventBasis?.kind === "none"
         ? previous.eventBasis
         : undefined;
+}
+
+function recordedEventName(
+    basis: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
+): string | undefined {
+    if (basis.kind === "none") return undefined;
+    if (basis.kind === "public") return JSON.stringify(basis.label);
+    if (basis.kind === "analyst") return JSON.stringify(basis.excerpt);
+    const phrase = JSON.stringify(basis.eventPhrase);
+    if (!basis.candidates.length) return phrase;
+    const labels = new Intl.ListFormat("en", { type: "disjunction" }).format(
+        basis.candidates.map(({ label }) => label),
+    );
+    return `${phrase}, which could refer to ${labels}`;
+}
+
+/** Names the event an analyst scope change left undecided, until a save declares a basis again. */
+export async function framingEventBasisNotice(
+    ctx: QueryCtx,
+    current: Doc<"framingRevisions">,
+): Promise<string | undefined> {
+    if (current.eventBasis || current.origin !== "analyst") return undefined;
+    const earlier = ctx.db
+        .query("framingRevisions")
+        .withIndex("by_run_and_revision", (q) =>
+            q.eq("runId", current.runId).lt("revision", current.revision),
+        )
+        .order("desc");
+    for await (const { eventBasis } of earlier) {
+        if (!eventBasis) continue;
+        const event = recordedEventName(eventBasis);
+        return event
+            ? `The analyst changed the scope after this event was recorded: ${event}. Decide whether the new scope still depends on it, and declare the event basis when you next save. Keep the analyst's scope.`
+            : undefined;
+    }
+    return undefined;
 }

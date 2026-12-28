@@ -45,7 +45,7 @@ For the questions you propose, leaving questions the analyst wrote or edited int
 - Include governance, investigations or market reaction only through their effect on the studied activity.
 - Before saving, check each question you propose against these rules, then confirm that together they examine the four themes. Combine themes when `questionCapacity` is short.
 
-When several candidates materially change the program, write one question for each candidate about what that event could change, and list its ID in `candidateIds`. Keep at least one question about the requested activity that holds under every candidate. When `questionCapacity` is short, combine themes in the common question rather than combining candidates in one question.
+When several candidates materially change the program, write one question for each candidate about what that event could change, and list its ID in `candidateIds`. Keep at least one question about the requested activity that holds under every candidate. When `questionCapacity` is short, first combine themes in the common question. If there is still no room for one question per candidate, keep the common question and every candidate, and group the candidates whose possible effects on the activity are closest: ask one question about that effect and list each of their IDs in `candidateIds`.
 
 If the analyst requests suggestions before identifying an event, propose common questions. Once they identify it, rebuild the program around it within `questionCapacity`, preserving their edits.
 
