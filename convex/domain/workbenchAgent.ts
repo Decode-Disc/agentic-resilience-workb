@@ -669,7 +669,7 @@ export const workbenchDefinition: AgentDefinition & {
     resultValidator: schemas.result,
     completionValidator: schemas.completion,
     skills: {
-        packageId: "research-methods-v22",
+        packageId: "research-methods-v23",
         skillName: "workbench-framing",
         catalogue: false,
     },

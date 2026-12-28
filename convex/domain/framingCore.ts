@@ -364,8 +364,13 @@ export async function prepareWorkbenchFraming(
                 candidateIds?.length ? { ...question, candidateIds } : question,
         ),
     };
-    const inputBasis = request.input.eventBasis;
     const savedBasis = currentRevision.eventBasis;
+    const inputBasis =
+        request.input.eventBasis ??
+        (savedBasis?.kind === "none" &&
+        currentRevision.content.scope === content.scope
+            ? savedBasis
+            : undefined);
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
     if (savedBasis?.kind === "analyst" && savedBasis.clarifiedRevisionId) {
         const message = await ctx.db.get(savedBasis.messageId);
