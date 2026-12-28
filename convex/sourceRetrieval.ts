@@ -36,11 +36,13 @@ import {
     requireMissionObservationAuthority,
 } from "./execution/authority";
 import {
+    MAX_QUOTATION_CHARS,
     MAX_SOURCE_EMBEDDING_BATCH_TEXTS,
     MAX_SOURCE_EMBEDDING_TEXT_BYTES,
     MAX_SOURCE_SEARCH_RESULTS,
-    SOURCE_EMBEDDING_DIMENSIONS,
     SOURCE_CONTEXT_MAX_PASSAGES,
+    SOURCE_CONTEXT_PAGE_CHARACTERS,
+    SOURCE_EMBEDDING_DIMENSIONS,
 } from "./resourcePolicy";
 import schema from "./schema";
 import { authorizeReviewRead } from "./sources";
@@ -1244,6 +1246,102 @@ export const searchDocumentaryCapture = internalQuery({
                 key: state?.scopeKey ?? sourceCaptureScopeKey(capture.runId),
             },
         );
+    },
+});
+
+export const readDocumentaryContextPassages = internalQuery({
+    args: { ...documentaryReadArgs, offset: v.number() },
+    async handler(ctx, args) {
+        if (!Number.isSafeInteger(args.offset) || args.offset < 0)
+            throw sourcePreparationError("material_continuation_invalid");
+        const { capture, corpusRevisionId, input } =
+            await requireDocumentaryMaterialRequest(ctx, args);
+        if (input.kind !== "read_in_context")
+            throw sourcePreparationError("retrieval_query_invalid");
+        const state = await readCaptureIndexState(
+            ctx.db,
+            { runId: capture.runId, corpusRevisionId },
+            capture._id,
+        );
+        if (!state) return { status: "not_indexed" as const };
+        if (state.contentHash !== capture.contentHash)
+            throw sourcePreparationError("capture_identity_conflict");
+        const passages: Array<{
+            order: number;
+            startOffset: number;
+            endOffset: number;
+            quotation: string;
+            headingPath: string[];
+        }> = [];
+        let hasMore = false;
+        let pageStart = args.offset;
+        let maxEndOffset = args.offset;
+        // A passage overlapping args.offset (e.g. a financial table crossing a page edge) starts at most MAX_QUOTATION_CHARS earlier.
+        const scanStart = Math.max(0, args.offset - MAX_QUOTATION_CHARS);
+        for await (const row of ctx.db
+            .query("sourceSearchPassages")
+            .withIndex("by_scope_capture_offset", (q) =>
+                q
+                    .eq("scopeKey", state.scopeKey)
+                    .eq("captureId", capture._id)
+                    .gte("startOffset", scanStart),
+            )) {
+            if (
+                row.contentHash !== capture.contentHash ||
+                row.sourceId !== capture.sourceId ||
+                row.quotationHash !== sha256Hex(row.quotation) ||
+                !Number.isSafeInteger(row.startOffset) ||
+                !Number.isSafeInteger(row.endOffset) ||
+                row.startOffset < 0 ||
+                row.endOffset - row.startOffset !== row.quotation.length
+            )
+                throw sourcePreparationError("capture_identity_conflict");
+            if (row.endOffset <= args.offset) continue;
+            if (passages.length === 0) {
+                if (
+                    row.startOffset - args.offset >=
+                    SOURCE_CONTEXT_PAGE_CHARACTERS
+                ) {
+                    hasMore = true;
+                    break;
+                }
+                pageStart = Math.min(args.offset, row.startOffset);
+                maxEndOffset = row.endOffset;
+            } else if (
+                row.startOffset >= pageStart &&
+                row.endOffset <= maxEndOffset
+            ) {
+                // Contained nested passages (e.g. a table inside a prose group) add no characters to the span.
+            } else {
+                const candidateStart = Math.min(pageStart, row.startOffset);
+                const candidateEnd = Math.max(maxEndOffset, row.endOffset);
+                if (
+                    candidateEnd - candidateStart >
+                    SOURCE_CONTEXT_PAGE_CHARACTERS
+                ) {
+                    hasMore = true;
+                    break;
+                }
+                pageStart = candidateStart;
+                maxEndOffset = candidateEnd;
+            }
+            passages.push({
+                order: row.order,
+                startOffset: row.startOffset,
+                endOffset: row.endOffset,
+                quotation: row.quotation,
+                headingPath: row.headingPath,
+            });
+        }
+        return {
+            status: "ready" as const,
+            captureId: capture._id,
+            contentHash: capture.contentHash,
+            passages,
+            pageStart,
+            maxEndOffset,
+            hasMore,
+        };
     },
 });
 

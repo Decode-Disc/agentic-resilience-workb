@@ -1663,23 +1663,30 @@ export async function prepareSourcesMaterial(
                     );
                     continue;
                 }
-                const passage = read?.passages[0];
-                if (read && passage) {
+                if (read && read.passages.length > 0) {
                     examinedNeed = true;
-                    if (
-                        data.coveragePolicy &&
-                        readings.length < SOURCES_MAX_EVIDENCE_REFERENCES &&
-                        !readings.some(
-                            (entry) =>
-                                entry.captureId === read.captureId &&
-                                entry.passageOrder === passage.passageOrder,
-                        )
-                    )
-                        readings.push({
-                            sourceId: read.sourceId,
-                            captureId: read.captureId,
-                            passageOrder: passage.passageOrder,
-                        });
+                    if (data.coveragePolicy) {
+                        for (const passage of read.passages) {
+                            if (
+                                readings.length >=
+                                SOURCES_MAX_EVIDENCE_REFERENCES
+                            )
+                                break;
+                            if (
+                                !readings.some(
+                                    (entry) =>
+                                        entry.captureId === read.captureId &&
+                                        entry.passageOrder ===
+                                            passage.passageOrder,
+                                )
+                            )
+                                readings.push({
+                                    sourceId: read.sourceId,
+                                    captureId: read.captureId,
+                                    passageOrder: passage.passageOrder,
+                                });
+                        }
+                    }
                 }
             }
             if (!request || request.runId !== run._id)
