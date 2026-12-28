@@ -12,7 +12,9 @@ import { documentaryRefusals } from "./documentaryRefusals";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
+    contributionsForNeed,
     controlledSourcesContributions,
+    countNeedContributions,
     projectPreparedMaterial,
 } from "./sources";
 import type { preparedNeedInspectionValidator } from "./sourcesContracts";
@@ -33,17 +35,14 @@ type CompleteNeed = Omit<
     "contributionCounts" | "unreturnedContributions" | "continuation"
 >;
 
-const identityKey = (taskId: string, contributionId: string, version: number) =>
-    JSON.stringify([taskId, contributionId, version]);
-
 const fits = (value: Inspection) =>
     new TextEncoder().encode(JSON.stringify(value)).length <=
     MAX_OPERATION_RESULT_BYTES;
 
 /**
  * Cuts a need into results within the operation capacity. Contributions keep their stored order and
- * each part carries the need's own gap and unperformed work, plus only the references, documents and
- * restrictions of its contributions. A contribution that no result can hold is named instead.
+ * each part carries the need's own gap and unperformed work, plus only the documents and restrictions
+ * of its contributions. A contribution that no result can hold is named instead.
  */
 function paginate(
     complete: CompleteNeed,
@@ -55,20 +54,14 @@ function paginate(
             contribution,
         })),
     );
-    const total = units.length;
-    const byUseForThisNeed = {
-        documentary: 0,
-        attributed_argument_only: 0,
-        context_only: 0,
-        blocked: 0,
-    };
-    for (const { contribution } of units)
-        byUseForThisNeed[contribution.useForThisNeed]++;
+    const needCounts = countNeedContributions(
+        units.map(({ contribution }) => contribution),
+    );
+    const { total } = needCounts;
     const whole: Inspection = {
         ...complete,
         contributionCounts: {
-            total,
-            byUseForThisNeed,
+            ...needCounts,
             inThisResult: total,
             notReturnable: 0,
             remaining: 0,
@@ -79,20 +72,6 @@ function paginate(
     const unreturnable = new Set<number>();
     const assemble = (start: number, end: number): Inspection => {
         const slice = units.slice(start, end);
-        const inPart = new Set(
-            slice.map(({ taskId, contribution }) =>
-                identityKey(taskId, contribution.id, contribution.version),
-            ),
-        );
-        const contributions = complete.outcome.contributions.filter((entry) =>
-            inPart.has(
-                identityKey(
-                    entry.qualificationTaskId,
-                    entry.contributionId,
-                    entry.version,
-                ),
-            ),
-        );
         const restricted = new Set(
             slice.map(({ contribution }) =>
                 JSON.stringify([contribution.id, contribution.version]),
@@ -103,7 +82,6 @@ function paginate(
         );
         return {
             ...complete,
-            outcome: { ...complete.outcome, contributions },
             controlledDocuments: complete.controlledDocuments.flatMap(
                 (qualification) => {
                     const kept = slice.flatMap((unit, index) =>
@@ -117,20 +95,6 @@ function paginate(
                         : [];
                 },
             ),
-            documents: complete.documents.flatMap((document) => {
-                const listed = document.contributions.filter((entry) =>
-                    inPart.has(
-                        identityKey(
-                            document.qualificationTaskId,
-                            entry.id,
-                            entry.version,
-                        ),
-                    ),
-                );
-                return listed.length
-                    ? [{ ...document, contributions: listed }]
-                    : [];
-            }),
             restrictions: complete.restrictions.filter((restriction) =>
                 restricted.has(
                     JSON.stringify([
@@ -154,8 +118,7 @@ function paginate(
                   }
                 : {}),
             contributionCounts: {
-                total,
-                byUseForThisNeed,
+                ...needCounts,
                 inThisResult: slice.length - omitted.length,
                 notReturnable: omitted.length,
                 remaining: total - end,
@@ -206,9 +169,6 @@ export async function readPreparedNeed(
     );
     if (!need || !outcome)
         return documentaryRefusals.unavailable("documentary_need_unavailable");
-    const qualifications = new Set(
-        outcome.contributions.map((entry) => entry.qualificationTaskId),
-    );
     const restrictedVersions = new Set<string>();
     const reads = new SourceReviewReads(
         ctx.db,
@@ -231,37 +191,31 @@ export async function readPreparedNeed(
                     );
         }
     }
-    const ofNeed = new Set(
-        outcome.contributions.map((entry) =>
-            identityKey(
-                entry.qualificationTaskId,
-                entry.contributionId,
-                entry.version,
-            ),
-        ),
+    const controlled = await controlledSourcesContributions(
+        ctx,
+        preparation,
+        reads,
     );
+    const ofNeed = contributionsForNeed(controlled, needId, prepared.material);
     // The document's own counts cover its other needs too, so they are left out beside this need's rows.
-    const controlledDocuments = (
-        await controlledSourcesContributions(ctx, preparation, reads)
-    ).flatMap(
+    const controlledDocuments = controlled.flatMap(
         ({
             contributionCount: _documentTotal,
             restrictionCount: _documentRestrictions,
             ...qualification
         }) => {
-            const contributions = qualification.contributions
-                .filter((contribution) => contribution.needIds.includes(needId))
-                .map(({ useStatus: _overall, ...contribution }) => {
-                    const useForThisNeed =
-                        contribution.needs[needId] ?? ("blocked" as const);
+            const contributions = ofNeed
+                .filter(({ taskId }) => taskId === qualification.taskId)
+                .map(({ contribution, useForThisNeed }) => {
+                    const { useStatus: _overall, ...fields } = contribution;
                     return {
-                        ...contribution,
+                        ...fields,
                         useForThisNeed,
                         useStatusForThisNeed:
                             useForThisNeed === "blocked"
                                 ? ("inspection_only" as const)
                                 : ("support_with_restrictions" as const),
-                        restrictions: contribution.restrictions.filter(
+                        restrictions: fields.restrictions.filter(
                             (restriction) =>
                                 restriction.needIds.includes(null) ||
                                 restriction.needIds.includes(needId),
@@ -279,24 +233,6 @@ export async function readPreparedNeed(
                 : [];
         },
     );
-    const documents = prepared.material.documents
-        .filter((document) => qualifications.has(document.qualificationTaskId))
-        .map((document) => {
-            const contributions = document.contributions.filter((entry) =>
-                ofNeed.has(
-                    identityKey(
-                        document.qualificationTaskId,
-                        entry.id,
-                        entry.version,
-                    ),
-                ),
-            );
-            return {
-                ...document,
-                contributions,
-                contributionsTotal: contributions.length,
-            };
-        });
     const restrictions = prepared.restrictions.filter(
         (restriction) =>
             (restriction.needId === undefined ||
@@ -308,6 +244,8 @@ export async function readPreparedNeed(
                 ]),
             ),
     );
+    // Listed once, with their use for this need, in the controlled documents.
+    const { contributions: _handedOff, ...needOutcome } = outcome;
     const complete: CompleteNeed = {
         preparationId: prepared.preparationId,
         needListRevision: prepared.material.needListRevision,
@@ -316,8 +254,7 @@ export async function readPreparedNeed(
             : {}),
         need: { ...need, questionIdsTotal: need.questionIds.length },
         outcome: {
-            ...outcome,
-            contributionsTotal: outcome.contributions.length,
+            ...needOutcome,
             unperformedTotal: outcome.unperformed.length,
             workRequestIdsTotal: outcome.workRequestIds.length,
             ...(outcome.coverageReadings
@@ -326,8 +263,6 @@ export async function readPreparedNeed(
         },
         controlledDocuments,
         controlledDocumentsTotal: controlledDocuments.length,
-        documents,
-        documentsTotal: documents.length,
         restrictions,
         restrictionsTotal: restrictions.length,
         nextCapability: prepared.nextCapability,

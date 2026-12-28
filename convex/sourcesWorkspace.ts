@@ -36,6 +36,7 @@ import {
     secFilingKindValidator,
 } from "@convex/domain/sourceSelectionPolicy";
 import {
+    contributionsForNeed,
     controlledSourcesContributions,
     latestSourceQualifications,
     projectDossierSource,
@@ -126,8 +127,8 @@ const overviewValidator = v.object({
             outcome: needOutcomeValidator,
             gap: v.optional(v.string()),
             unperformed: v.array(v.string()),
+            /** Documents and contributions usable for this need, counted the same way before and after the handoff. */
             documents: v.number(),
-            /** The documents serving this need: the handed-off result, or served contributions before handoff. */
             sourceIds: v.array(v.id("sources")),
             contributions: v.number(),
             conflicts: v.number(),
@@ -524,25 +525,15 @@ export const overview = query({
             })
             .filter((state) => state.membership === "retained");
         const needs = data.needs.map((need) => {
-            const served = contributions.filter((contribution) =>
-                contribution.needIds.includes(need.id),
+            const served = contributionsForNeed(controlled, need.id, result);
+            const usable = served.filter(
+                ({ useForThisNeed }) => useForThisNeed !== "blocked",
             );
-            const sources = new Set(
-                controlled
-                    .filter((qualification) =>
-                        qualification.contributions.some((contribution) =>
-                            contribution.needIds.includes(need.id),
-                        ),
-                    )
-                    .map((qualification) => qualification.sourceId),
-            );
+            const sourceIds = [
+                ...new Set(usable.map(({ sourceId }) => sourceId)),
+            ];
             const outcome = result?.needs.find(
                 (entry) => entry.needId === need.id,
-            );
-            const outcomeTasks = new Set(
-                outcome?.contributions.map(
-                    (entry) => entry.qualificationTaskId,
-                ),
             );
             return {
                 id: need.id,
@@ -559,25 +550,11 @@ export const overview = query({
                     ? { gap: outcome.gap.statement }
                     : {}),
                 unperformed: outcome?.unperformed ?? [],
-                documents: outcome
-                    ? new Set(
-                          outcome.contributions.map(
-                              (entry) => entry.qualificationTaskId,
-                          ),
-                      ).size
-                    : sources.size,
-                sourceIds: outcome
-                    ? (result?.documents ?? [])
-                          .filter((document) =>
-                              outcomeTasks.has(document.qualificationTaskId),
-                          )
-                          .map((document) => document.sourceId)
-                    : [...sources],
-                contributions: outcome
-                    ? outcome.contributions.length
-                    : served.length,
+                documents: sourceIds.length,
+                sourceIds,
+                contributions: usable.length,
                 conflicts: served.filter(
-                    (contribution) =>
+                    ({ contribution }) =>
                         contribution.finding?.conclusion ===
                         "documentary_conflict",
                 ).length,

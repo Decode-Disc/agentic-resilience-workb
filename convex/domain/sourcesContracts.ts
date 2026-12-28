@@ -537,7 +537,8 @@ export const captureExaminationValidator = v.union(
 export const retainedCaptureExaminationValidator = captureExaminationValidator;
 /**
  * What an agent reads about one need. Every list covers that need only and has a `<name>Total` for the
- * whole need, which stays the same in every part of a long result.
+ * whole need, which stays the same in every part of a long result. Its contributions are listed once,
+ * in `controlledDocuments`; `contributionCounts` is their only count for the need.
  */
 export const preparedNeedInspectionValidator = v.object({
     preparationId: preparedMaterialInspectionValidator.fields.preparationId,
@@ -547,8 +548,7 @@ export const preparedNeedInspectionValidator = v.object({
         questionIdsTotal: v.number(),
     }),
     outcome: v.object({
-        ...preparedNeedOutcomeValidator.fields,
-        contributionsTotal: v.number(),
+        ...preparedNeedOutcomeValidator.omit("contributions").fields,
         unperformedTotal: v.number(),
         workRequestIdsTotal: v.number(),
         coverageReadingsTotal: v.optional(v.number()),
@@ -556,18 +556,13 @@ export const preparedNeedInspectionValidator = v.object({
     documentaryAssessment: v.optional(documentaryAssessmentValidator),
     controlledDocuments: v.array(controlledSourcesProjectionValidator),
     controlledDocumentsTotal: v.number(),
-    documents: v.array(
-        v.object({
-            ...preparedDocumentValidator.fields,
-            contributionsTotal: v.number(),
-        }),
-    ),
-    documentsTotal: v.number(),
     restrictions: v.array(restrictedContributionValidator),
     restrictionsTotal: v.number(),
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
     contributionCounts: v.object({
         total: v.number(),
+        /** `total` without the contributions blocked for this need. */
+        usable: v.number(),
         /** Covers the whole need in every part, so its values always add up to `total`. */
         byUseForThisNeed: documentaryEffectiveUsesValidator,
         inThisResult: v.number(),

@@ -171,19 +171,22 @@ test("the conversational summary bounds need previews while retaining their tota
     const f = await seedCapturedSources();
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     assert(preparation?.sourcesMission);
-    const summary = summarizeSourcesPreparation({
-        ...preparation,
-        sourcesMission: {
-            ...preparation.sourcesMission,
-            needs: Array.from({ length: 160 }, (_, i) => ({
-                id: `instruction-${i}`,
-                version: 1,
-                information: "研究".repeat(1000),
-                questionIds: [],
-                commonContext: false,
-            })),
+    const summary = summarizeSourcesPreparation(
+        {
+            ...preparation,
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                needs: Array.from({ length: 160 }, (_, i) => ({
+                    id: `instruction-${i}`,
+                    version: 1,
+                    information: "研究".repeat(1000),
+                    questionIds: [],
+                    commonContext: false,
+                })),
+            },
         },
-    });
+        [],
+    );
     expect(
         new TextEncoder().encode(JSON.stringify(summary)).length,
     ).toBeLessThan(32 * 1024);
@@ -207,37 +210,40 @@ test("the conversational summary previews only a stated gap, never a none_identi
         { ...first, id: "second", information: "Second need" },
     ];
     const statement = "Only the issuer describes these steps.";
-    const summary = summarizeSourcesPreparation({
-        ...preparation,
-        sourcesMission: {
-            ...data,
-            needs,
-            result: {
-                version: 1,
-                needListRevision: data.needListRevision,
-                outcome: "complete",
-                documents: [],
-                needs: [
-                    {
-                        needId: first.id,
-                        gap: gapDeclaration(statement),
-                        unperformed: [],
-                        contributions: [],
-                        workRequestIds: [],
-                    },
-                    {
-                        needId: "second",
-                        gap: gapDeclaration(),
-                        unperformed: [],
-                        contributions: [],
-                        workRequestIds: [],
-                    },
-                ],
-                retentionAuthority: "system_mandate",
-                policyVersion: "sources_mission_v1",
+    const summary = summarizeSourcesPreparation(
+        {
+            ...preparation,
+            sourcesMission: {
+                ...data,
+                needs,
+                result: {
+                    version: 1,
+                    needListRevision: data.needListRevision,
+                    outcome: "complete",
+                    documents: [],
+                    needs: [
+                        {
+                            needId: first.id,
+                            gap: gapDeclaration(statement),
+                            unperformed: [],
+                            contributions: [],
+                            workRequestIds: [],
+                        },
+                        {
+                            needId: "second",
+                            gap: gapDeclaration(),
+                            unperformed: [],
+                            contributions: [],
+                            workRequestIds: [],
+                        },
+                    ],
+                    retentionAuthority: "system_mandate",
+                    policyVersion: "sources_mission_v1",
+                },
             },
         },
-    });
+        [],
+    );
     assert(summary);
     const byId = new Map(summary.needs.map((need) => [need.id, need]));
     expect(byId.get(first.id)).toMatchObject({

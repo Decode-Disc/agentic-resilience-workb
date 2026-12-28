@@ -642,6 +642,7 @@ export function preparedMaterialTotals(
 /** Required conversational state stays bounded; exact source material remains available through saved-material reads. */
 export function summarizeSourcesPreparation(
     preparation: Doc<"sourceSelectionProposalRebuilds">,
+    controlled: readonly ControlledSourceQualification[],
     observation?: ResearchState["sources"],
 ) {
     const data = preparation.sourcesMission;
@@ -677,7 +678,9 @@ export function summarizeSourcesPreparation(
                 id: need.id,
                 version: need.version,
                 informationPreview: preview(need.information, 128),
-                contributionCount: result?.contributions.length ?? 0,
+                contributionCounts: countNeedContributions(
+                    contributionsForNeed(controlled, need.id, data.result),
+                ),
                 unperformedCount: result?.unperformed.length ?? 0,
                 gapPreview: preview(statedGap, 160),
                 gapPreviewComplete:
@@ -1677,6 +1680,69 @@ export function latestSourceQualifications(
             bySource.set(qualification.sourceId, qualification);
     }
     return bySource;
+}
+
+/**
+ * The one decision on what a contribution counts for in a need, read by the agent state, the consulted
+ * need and the Sources screen. After the handoff, a contribution it left out no longer supports the need.
+ */
+export function contributionsForNeed(
+    controlled: readonly ControlledSourceQualification[],
+    needId: string,
+    result: SourcesPreparation["result"] | undefined,
+) {
+    const identity = (taskId: string, id: string, version: number) =>
+        JSON.stringify([taskId, id, version]);
+    const outcome = result?.needs.find((entry) => entry.needId === needId);
+    const handedOff =
+        outcome &&
+        new Set(
+            outcome.contributions.map((entry) =>
+                identity(
+                    entry.qualificationTaskId,
+                    entry.contributionId,
+                    entry.version,
+                ),
+            ),
+        );
+    return controlled.flatMap(({ taskId, sourceId, contributions }) =>
+        contributions
+            .filter((contribution) => contribution.needIds.includes(needId))
+            .map((contribution) => ({
+                taskId,
+                sourceId,
+                contribution,
+                useForThisNeed:
+                    handedOff &&
+                    !handedOff.has(
+                        identity(taskId, contribution.id, contribution.version),
+                    )
+                        ? ("blocked" as const)
+                        : (contribution.needs[needId] ?? ("blocked" as const)),
+            })),
+    );
+}
+
+/** `total` is every contribution of the need; `usable` leaves out the blocked ones. */
+export function countNeedContributions(
+    contributions: readonly Pick<
+        ReturnType<typeof contributionsForNeed>[number],
+        "useForThisNeed"
+    >[],
+) {
+    const byUseForThisNeed = {
+        documentary: 0,
+        attributed_argument_only: 0,
+        context_only: 0,
+        blocked: 0,
+    };
+    for (const { useForThisNeed } of contributions)
+        byUseForThisNeed[useForThisNeed]++;
+    return {
+        total: contributions.length,
+        usable: contributions.length - byUseForThisNeed.blocked,
+        byUseForThisNeed,
+    };
 }
 
 /** Counts effective permissions independently from the control's evidentiary conclusions. */

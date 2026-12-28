@@ -204,9 +204,10 @@ test("the Sources workspace keeps reading, contribution, control and membership 
     const need = running.needs.find((entry) => entry.id === "common-context");
     expect(need).toMatchObject({
         outcome: "in_progress",
-        documents: 1,
-        sourceIds: [f.sourceId],
-        contributions: 1,
+        // The contradicted contribution supports nothing, as after the handoff; its conflict stays visible.
+        documents: 0,
+        sourceIds: [],
+        contributions: 0,
         conflicts: 1,
     });
     expect(running.contributions).toMatchObject({

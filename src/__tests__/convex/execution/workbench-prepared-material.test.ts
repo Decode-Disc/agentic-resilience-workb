@@ -183,6 +183,7 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
     const value = JSON.parse(outcome.valueJson);
     expect(value.contributionCounts).toEqual({
         total: 0,
+        usable: 0,
         byUseForThisNeed: {
             documentary: 0,
             attributed_argument_only: 0,
@@ -943,6 +944,7 @@ test("a consulted need names the use for that need apart from the overall use th
     });
     expect(part?.contributionCounts).toEqual({
         total: 4,
+        usable: 3,
         byUseForThisNeed: {
             documentary: 1,
             attributed_argument_only: 0,
@@ -1011,19 +1013,15 @@ test("every list of a consulted need states the total of that need and leaves ou
     expect(withContextListTotals(part)).toEqual(part);
     expect(part).toMatchObject({
         controlledDocumentsTotal: 1,
-        documentsTotal: 1,
         restrictionsTotal: 1,
-        outcome: { contributionsTotal: 2, unperformedTotal: 1 },
+        outcome: { unperformedTotal: 1 },
         contributionCounts: { total: 2 },
     });
     expect(part.controlledDocuments?.[0]?.contributionsTotal).toBe(2);
     expect(part.controlledDocuments?.[0]).not.toHaveProperty(
         "contributionCount",
     );
-    expect(part.documents[0]).toMatchObject({
-        contributions: [{ id: "contribution-0" }, { id: "contribution-2" }],
-        contributionsTotal: 2,
-    });
+    expect(shownIds(part)).toEqual(["contribution-0", "contribution-2"]);
 });
 
 test("every part of a long need states the uses of the whole need, including a contribution no result can hold", async () => {
@@ -1077,6 +1075,7 @@ test("a need above one result is read in bounded parts holding each contribution
         read += shown.length;
         expect(part.contributionCounts).toEqual({
             total: 40,
+            usable: 0,
             byUseForThisNeed: {
                 documentary: 0,
                 attributed_argument_only: 0,
@@ -1089,20 +1088,10 @@ test("a need above one result is read in bounded parts holding each contribution
         });
         expect(part).toMatchObject({
             restrictionsTotal: 2,
-            outcome: { contributionsTotal: 40 },
             controlledDocuments: [{ contributionsTotal: 40 }],
-            documents: [{ contributionsTotal: 40 }],
         });
         expect(part.outcome.gap).toEqual(gapDeclaration(fullGap));
         expect(part.outcome.unperformed).toEqual([unperformed]);
-        expect(
-            part.outcome.contributions.map((entry) => entry.contributionId),
-        ).toEqual(shown);
-        expect(
-            part.documents.flatMap((document) =>
-                document.contributions.map(({ id }) => id),
-            ),
-        ).toEqual(shown);
         expect(part.restrictions.map((entry) => entry.contributionId)).toEqual(
             shown.filter((id) =>
                 ["contribution-0", "contribution-39"].includes(id),
