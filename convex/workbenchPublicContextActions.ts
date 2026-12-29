@@ -71,13 +71,15 @@ function publicSearchOutcome(
             })),
             ...(replayCorpusHash ? { replayCorpusHash } : {}),
         }),
-        progressKeys: searchResults.map((searchResult) =>
-            sha256Hex(
-                stableStringify({
-                    kind: "public_search_result",
-                    ...searchResult,
-                }),
-            ),
+        // Excerpts vary with the query, so a changed one is not a new result.
+        progressKeys: searchResults.map(
+            ({ searchExcerpt: _searchExcerpt, ...searchResult }) =>
+                sha256Hex(
+                    stableStringify({
+                        kind: "public_search_result",
+                        ...searchResult,
+                    }),
+                ),
         ),
     };
 }
@@ -138,13 +140,11 @@ export const execute = internalAction({
                 EXA_DISCOVERY_TIMEOUT_MS,
                 async (signal, observeDispatch, telemetry) => {
                     try {
-                        const result = await search(
-                            authority.query,
-                            limit,
-                            undefined,
+                        const result = await search(authority.query, limit, {
+                            excerpts: true,
                             signal,
                             observeDispatch,
-                        );
+                        });
                         return {
                             value: result.searchResults,
                             cost: result.costDollars,
@@ -183,6 +183,9 @@ export const execute = internalAction({
                     url: searchResult.canonicalUrl,
                     title: searchResult.title,
                     publisher: new URL(searchResult.canonicalUrl).hostname,
+                    ...(searchResult.searchExcerpt && {
+                        searchExcerpt: searchResult.searchExcerpt,
+                    }),
                     ...(searchResult.publishedDate && {
                         publishedDate: searchResult.publishedDate,
                     }),

@@ -167,6 +167,95 @@ async function requestSearch(
     });
 }
 
+/** What the Sources agent is told about its current work on its next turn. */
+async function readActiveWork(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
+    return f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        const run = await ctx.db.get(f.runId);
+        assert(mission && run);
+        const context = await getAgentDefinition("sources_v1").context(
+            ctx,
+            mission,
+            run,
+        );
+        assert(context.kind === "ready");
+        return context.context.activeWork as {
+            searchResults: {
+                sourceId: string;
+                canonicalUrl: string;
+                foundForNeedIds: string[];
+                capture: string;
+            }[];
+        };
+    });
+}
+
+test("a need search shows each result's excerpt without storing it on the source", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    {
+                        id: "agreement",
+                        url: "https://example.com/agreement",
+                        title: "Agreement",
+                        highlights: ["The agreement covers claims software."],
+                    },
+                    {
+                        id: "notice",
+                        url: "https://example.com/notice",
+                        title: "Notice",
+                    },
+                ],
+            }),
+        ),
+    );
+    const f = await seedCapturedSources();
+    const requestId = await requestSearch(f, "Claims agreement");
+
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+
+    const request = await f.t.run((ctx) => ctx.db.get(requestId));
+    assert(request?.outcome?.kind === "success");
+    const { documents } = JSON.parse(request.outcome.valueJson) as {
+        documents: {
+            sourceId: Id<"sources">;
+            url: string;
+            searchExcerpt?: string;
+        }[];
+    };
+    expect(
+        documents.map(({ url, searchExcerpt }) => [url, searchExcerpt]),
+    ).toEqual([
+        [
+            "https://example.com/agreement",
+            "The agreement covers claims software.",
+        ],
+        ["https://example.com/notice", undefined],
+    ]);
+    const [agreement] = documents;
+    assert(agreement);
+    const source = await f.t.run((ctx) => ctx.db.get(agreement.sourceId));
+    expect(source).toMatchObject({
+        canonicalUrl: "https://example.com/agreement",
+    });
+    expect(source).not.toHaveProperty("searchExcerpt");
+    const { searchResults } = await readActiveWork(f);
+    expect(searchResults).toContainEqual(
+        expect.objectContaining({ sourceId: agreement.sourceId }),
+    );
+    expect(JSON.stringify(searchResults)).not.toContain("claims software");
+});
+
 /** The agent's next search, answered by Exa, must run whatever became of the previous one. */
 async function expectNextSearchToSucceed(
     f: Awaited<ReturnType<typeof seedCapturedSources>>,
@@ -571,27 +660,7 @@ test("two searches for different needs keep each document's first need and state
         ],
     });
 
-    const readContext = () =>
-        f.t.run(async (ctx) => {
-            const mission = await ctx.db.get(f.missionId);
-            const run = await ctx.db.get(f.runId);
-            assert(mission && run);
-            const context = await getAgentDefinition("sources_v1").context(
-                ctx,
-                mission,
-                run,
-            );
-            assert(context.kind === "ready");
-            return context.context.activeWork as {
-                searchResults: {
-                    sourceId: string;
-                    canonicalUrl: string;
-                    foundForNeedIds: string[];
-                    capture: string;
-                }[];
-            };
-        });
-    const before = await readContext();
+    const before = await readActiveWork(f);
     expect(
         before.searchResults.find(
             (result) => result.canonicalUrl === "https://example.com/first",
@@ -639,7 +708,7 @@ test("two searches for different needs keep each document's first need and state
             updatedAt: Date.now(),
         });
     });
-    const after = await readContext();
+    const after = await readActiveWork(f);
     expect(
         after.searchResults.find(
             (result) => result.canonicalUrl === "https://example.com/first",

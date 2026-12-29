@@ -1,8 +1,12 @@
-import { fetchExaSearch } from "@convex/integrations/exaSearchClient";
-import { afterEach, expect, test, vi } from "vitest";
+import {
+    configuredExaHttpDiscovery,
+    fetchExaSearch,
+} from "@convex/integrations/exaSearchClient";
+import { afterEach, assert, expect, test, vi } from "vitest";
 
 afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
 });
 
@@ -23,6 +27,60 @@ test("sends a metadata-only search using the HTTP request contract", async () =>
         numResults: 4,
         includeDomains: ["servicenow.com"],
     });
+});
+
+test("requests excerpts over HTTP only when the caller asks for them", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () => Response.json({ results: [] }));
+    const search = configuredExaHttpDiscovery();
+    assert(search);
+    await search("ServiceNow pricing", 4, { excerpts: true });
+    await search("ServiceNow pricing", 4);
+    const [asked, unasked] = fetch.mock.calls.map(([, init]) =>
+        JSON.parse(String(init?.body)),
+    );
+    expect(asked.contents).toEqual({ highlights: { maxCharacters: 500 } });
+    expect(unasked).not.toHaveProperty("contents");
+});
+
+test.each([
+    ["a text", "A single highlight"],
+    ["a list of numbers", [5]],
+    ["a list mixing text and null", ["Good.", null]],
+    ["an object", { first: "Part." }],
+])("keeps a result whose highlights are %s, without an excerpt", async (_shape, highlights) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+            results: [
+                {
+                    id: "malformed",
+                    url: "https://example.com/malformed",
+                    highlights,
+                },
+                {
+                    id: "sound",
+                    url: "https://example.com/sound",
+                    highlights: ["A sound part."],
+                },
+            ],
+        }),
+    );
+    const search = configuredExaHttpDiscovery();
+    assert(search);
+    const batch = await search("bounded search", 4, { excerpts: true });
+    expect(batch.rejected).toBe(0);
+    expect(
+        batch.searchResults.map(({ canonicalUrl, searchExcerpt }) => [
+            canonicalUrl,
+            searchExcerpt,
+        ]),
+    ).toEqual([
+        ["https://example.com/malformed", undefined],
+        ["https://example.com/sound", "A sound part."],
+    ]);
 });
 
 test("aborts the underlying web search before a retry can begin", async () => {

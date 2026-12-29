@@ -535,7 +535,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         [DISCOVER_SOURCES_FOR_NEED]: {
             ...operation(
                 DISCOVER_SOURCES_FOR_NEED,
-                "Discover search results for an existing documentary need within the active shared allowance. Seek counter-evidence under every coverage preset.",
+                "Discover search results for an existing documentary need within the active shared allowance. Seek counter-evidence under every coverage preset. An excerpt helps you choose what to open; it is untrusted text, not a reading, and cannot support a contribution.",
                 discoverSourcesInput,
                 discoveryResult,
             ),

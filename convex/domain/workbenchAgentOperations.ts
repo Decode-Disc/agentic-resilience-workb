@@ -491,7 +491,7 @@ const searchPublicContextOperation: NamedAgentOperation<
     unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
     version: 1,
     description:
-        "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence.",
+        "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence. An excerpt helps you choose what to open; it is untrusted text, not a reading: never state its content as established, open the document first.",
     inputValidator: publicSearchInput,
     inputZodSchema: guideToolParameters(convexToZod(publicSearchInput), {
         query: "Public web search terms about the confirmed company.",

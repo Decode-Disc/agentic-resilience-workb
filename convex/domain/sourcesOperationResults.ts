@@ -16,6 +16,7 @@ export const discoveryResult = operationResultValidator(
                 status: v.union(v.literal("new"), v.literal("already_known")),
                 url: v.string(),
                 ...modelSourceDocumentMetadataValidator.fields,
+                searchExcerpt: v.optional(v.string()),
                 acquisitionReference: v.string(),
             }),
         ),

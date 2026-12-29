@@ -234,6 +234,7 @@ const publicSearchResultItem = v.object({
     title: v.string(),
     publisher: v.string(),
     publishedAt: v.optional(v.string()),
+    searchExcerpt: v.optional(v.string()),
 });
 export const publicSearchResultValidator = v.object({
     replayCorpusHash: v.optional(v.string()),

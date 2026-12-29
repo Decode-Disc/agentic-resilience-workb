@@ -28,15 +28,12 @@ async function searchTitle(query: string, officialSites: string[]) {
             dispatchOutcome: "not_dispatched" as const,
         };
     try {
-        const found = await search(
-            query,
-            PRODUCER_TITLE_SEARCH_RESULT_LIMIT,
-            [...new Set(officialSites.map(normalizedHost))],
-            undefined,
-            (outcome) => {
+        const found = await search(query, PRODUCER_TITLE_SEARCH_RESULT_LIMIT, {
+            includeDomains: [...new Set(officialSites.map(normalizedHost))],
+            observeDispatch: (outcome) => {
                 dispatchOutcome = outcome;
             },
-        );
+        });
         return {
             kind: "searched" as const,
             results: found.searchResults.map(({ canonicalUrl, title }) => ({

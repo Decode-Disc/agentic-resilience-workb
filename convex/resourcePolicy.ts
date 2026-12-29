@@ -519,6 +519,14 @@ export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
 /** Maximum authored documentary search length before provider dispatch. */
 export const DOCUMENTARY_SEARCH_QUERY_MAX_CHARS = 512;
 
+/**
+ * Length, in Unicode code points, of the excerpt of one search result that an agent reads to choose what to open.
+ * A domain bound that keeps one search answer readable beside its titles and addresses.
+ * Exhaustion: the number is requested from Exa and applied again by the application, which cuts the excerpt there;
+ * the result is kept and the rest of its excerpt is not seen.
+ */
+export const SEARCH_EXCERPT_MAX_CHARACTERS = 500;
+
 export const MAX_EXA_DISCOVERY_ATTEMPTS = 2;
 
 export const EXA_DISCOVERY_TIMEOUT_MS = 10_000;

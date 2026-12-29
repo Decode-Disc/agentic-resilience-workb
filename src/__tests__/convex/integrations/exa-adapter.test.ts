@@ -54,13 +54,70 @@ test("preserves contents: false when domain filters are supplied", async () => {
         results: [],
     }));
     const adapter = createExaDiscoveryAdapter({ search });
-    await adapter.search("CCC query", 5, ["example.com", "sec.gov"]);
+    await adapter.search("CCC query", 5, {
+        includeDomains: ["example.com", "sec.gov"],
+    });
     expect(search).toHaveBeenCalledWith("CCC query", {
         type: "auto",
         numResults: 5,
         contents: false,
         includeDomains: ["example.com", "sec.gov"],
     });
+});
+
+test.each([
+    {
+        case: "several parts",
+        highlights: ["First  part.\n", " \t ", "Second part."],
+        searchExcerpt: "First part. … Second part.",
+    },
+    {
+        // Two UTF-16 units each: a cut by unit would keep 250 of them.
+        case: "600 characters outside the basic plane",
+        highlights: ["🦉".repeat(600)],
+        searchExcerpt: "🦉".repeat(500),
+    },
+    { case: "an empty list", highlights: [], searchExcerpt: undefined },
+    { case: "only blanks", highlights: [" ", "\n"], searchExcerpt: undefined },
+    { case: "no highlights", highlights: undefined, searchExcerpt: undefined },
+])("keeps a result with a bounded excerpt or without one: $case", async ({
+    highlights,
+    searchExcerpt,
+}) => {
+    const adapter = createExaDiscoveryAdapter({
+        search: async () => ({
+            results: [
+                {
+                    id: "lead",
+                    url: "https://example.com/article",
+                    title: "Article",
+                    highlights,
+                },
+            ],
+        }),
+    });
+    const { searchResults } = await adapter.search("Article", 1, {
+        excerpts: true,
+    });
+    expect(searchResults).toHaveLength(1);
+    expect(searchResults[0]?.searchExcerpt).toBe(searchExcerpt);
+});
+
+test("attaches no excerpt that the caller did not ask for", async () => {
+    const adapter = createExaDiscoveryAdapter({
+        search: async () => ({
+            results: [
+                {
+                    id: "lead",
+                    url: "https://example.com/article",
+                    title: "Article",
+                    highlights: ["Unasked text."],
+                },
+            ],
+        }),
+    });
+    const { searchResults } = await adapter.search("Article", 1);
+    expect(searchResults[0]).not.toHaveProperty("searchExcerpt");
 });
 
 test("keeps valid results when another Exa URL is invalid", async () => {
