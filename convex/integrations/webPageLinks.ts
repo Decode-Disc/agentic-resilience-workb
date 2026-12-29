@@ -144,7 +144,7 @@ function readHtmlLinks(
                 return appendToLabel(
                     decoded ?? html.slice(startOffset, endOffset),
                 );
-            // A gap between two pieces of text is a comment, which ends the run.
+            // Something other than text, such as a comment, sits in a gap and ends the run.
             if (run && startOffset > run.endOffset) flushRun();
             run ??= { startOffset, endOffset };
             run.endOffset = endOffset;

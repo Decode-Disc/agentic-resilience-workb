@@ -91,12 +91,31 @@ class PieceJoiner {
     }
 }
 
+/**
+ * The page with each `--!>` replaced by `--->`: browsers end a comment at both, the
+ * tokenizer only at the second. The length is the same, so every offset still holds.
+ */
+function withStandardCommentEnds(html: string): string {
+    const page = new PieceJoiner();
+    let start = 0;
+    for (
+        let end = html.indexOf("--!>");
+        end !== -1;
+        end = html.indexOf("--!>", start)
+    ) {
+        page.add(html.slice(start, end));
+        page.add("--->");
+        start = end + 4;
+    }
+    if (start === 0) return html;
+    page.add(html.slice(start));
+    return page.toString();
+}
+
 /** Reads a page once, in order, without a tree, reporting only the tags and text the consumers need. */
 export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
-    // Browsers accept `--!>` as a comment end; replacing it keeps every offset aligned.
-    const source = html.includes("--!>") ? html.replace(/--!>/g, "--->") : html;
+    const source = withStandardCommentEnds(html);
     let base = 0;
-    let nextBase: number | undefined;
     let svgDepth = 0;
     let heldBy: string | undefined;
     let heldSvgDepth = 0;
@@ -108,7 +127,8 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
 
     while (base < source.length) {
         const offset = base;
-        nextBase = undefined;
+        /** Where a new tokenizer goes on, once this one is paused. */
+        let nextBase: number | undefined;
         let name = "";
         let attrs = new Map<string, { value: string; start: number }>();
         /** The attribute being read, when a consumer needs it. */

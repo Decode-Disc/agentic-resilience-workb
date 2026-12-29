@@ -346,6 +346,51 @@ test.each([
         `<meta property="article:published_time" content="2026&#x2D;11&#x2D;17">`,
         ["2026-11-17"],
     ],
+    [
+        "a plain li ending a listed li whose end tag is omitted",
+        `<ul><li ${listedItem}>A<li>${published("2026-10-01")}</ul>${published("2026-10-02")}`,
+        ["2026-10-01", "2026-10-02"],
+    ],
+    [
+        "a new row ending a listed tr whose end tag is omitted",
+        `<table><tr ${listedItem}><td>x<tr><td>${published("2026-10-01")}</table>${published("2026-10-02")}`,
+        ["2026-10-01", "2026-10-02"],
+    ],
+    [
+        "a dd ending a listed dt whose end tag is omitted",
+        `<dl><dt ${listedItem}>A<dd>${published("2026-10-01")}</dl>${published("2026-10-02")}`,
+        ["2026-10-01", "2026-10-02"],
+    ],
+    [
+        "a plain p ending a listed p whose end tag is omitted",
+        `<p itemscope itemprop="comment">A<p>${published("2026-10-01")}`,
+        ["2026-10-01"],
+    ],
+    [
+        "a heading ending a listed p whose end tag is omitted",
+        `<p itemscope itemprop="comment">A<h2>${published("2026-10-01")}</h2>`,
+        ["2026-10-01"],
+    ],
+    [
+        "a nested ul inside a listed li not ending the outer item",
+        `<ul><li ${listedItem}>A<ul><li>${published("2026-10-01")}</li></ul>${published("2026-10-02")}</li>${published("2026-10-03")}</ul>`,
+        ["2026-10-03"],
+    ],
+    [
+        "a date in a head noscript ignored and the date after it kept",
+        `<head><noscript><meta property="article:published_time" content="2026-11-17">${published("2026-10-01")}</noscript></head>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "a date in a body noscript ignored and the date after it kept",
+        `<body><noscript><meta property="article:published_time" content="2026-11-17">${published("2026-10-01")}</noscript>${published("2026-10-02")}</body>`,
+        ["2026-10-02"],
+    ],
+    [
+        "a template left open inside noscript not swallowing the date after it",
+        `<noscript><template></noscript><meta property="article:published_time" content="2026-11-17">`,
+        ["2026-11-17"],
+    ],
 ])("reads publication dates in %s", (_case, html, expected) => {
     expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual(
         expected,

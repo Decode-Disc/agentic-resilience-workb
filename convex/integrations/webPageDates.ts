@@ -128,6 +128,41 @@ const voidElements = new Set([
     "wbr",
 ]);
 
+/** Opening tags that implicitly close an open `p`, alongside the containers that do. */
+const pEndingTags = new Set([
+    ...containerNames.keys(),
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "pre",
+    "form",
+]);
+
+/**
+ * The opening tags that end an element whose optional closing tag is left out. Only the last
+ * open element is checked, so that the cost of a tag does not grow with the nesting.
+ */
+const implicitlyEndedBy = new Map<string, Set<string>>([
+    ["li", new Set(["li"])],
+    ["dt", new Set(["dt", "dd"])],
+    ["dd", new Set(["dt", "dd"])],
+    ["td", new Set(["td", "th", "tr", "tbody", "thead", "tfoot"])],
+    ["th", new Set(["td", "th", "tr", "tbody", "thead", "tfoot"])],
+    ["tr", new Set(["tr", "tbody", "thead", "tfoot"])],
+    ["tbody", new Set(["tbody", "thead", "tfoot"])],
+    ["thead", new Set(["tbody", "thead", "tfoot"])],
+    ["tfoot", new Set(["tbody", "thead", "tfoot"])],
+    ["p", pEndingTags],
+]);
+
+/** Their content is not part of the page a reader sees with scripts running. */
+const inertContentElements = new Set(["template", "noscript"]);
+
 /** Whether the page itself, a list or an item of one is being read: an item's date is not the page's. */
 type MicrodataScope = "page" | "list" | "listed_item";
 
@@ -170,14 +205,39 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
     const openByName = new Map<string, number>();
     /** Each scope with the number of elements open around the one that starts it. */
     const scopes: Array<{ depth: number; scope: MicrodataScope }> = [];
-    let templateDepth = 0;
+    let inertElement: string | undefined;
+    let inertDepth = 0;
     let inJsonLd = false;
+
+    /** Closes `name` and everything opened after it, then drops the scopes that ended. */
+    const closeOpenElement = (name: string) => {
+        if (!openByName.get(name)) return;
+        for (let last = openElements.pop(); last; last = openElements.pop()) {
+            openByName.set(last, (openByName.get(last) ?? 0) - 1);
+            if (last === name) break;
+        }
+        while ((scopes.at(-1)?.depth ?? -1) >= openElements.length)
+            scopes.pop();
+    };
 
     readHtmlTokens(html, {
         openTag(tag) {
             const { name } = tag;
-            if (name === "template") templateDepth++;
-            if (templateDepth > 0) return;
+            if (inertElement !== undefined) {
+                if (name === inertElement) inertDepth++;
+                return;
+            }
+            if (inertContentElements.has(name)) {
+                inertElement = name;
+                inertDepth = 1;
+                return;
+            }
+            for (
+                let last = openElements.at(-1);
+                last && implicitlyEndedBy.get(last)?.has(name);
+                last = openElements.at(-1)
+            )
+                closeOpenElement(last);
 
             const outer = scopes.at(-1)?.scope ?? "page";
             const scope = microdataScope(tag, outer);
@@ -216,24 +276,16 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
                 );
         },
         closeTag(name) {
-            if (templateDepth > 0) {
-                if (name === "template") templateDepth--;
+            if (inertElement !== undefined) {
+                if (name === inertElement && --inertDepth === 0)
+                    inertElement = undefined;
                 return;
             }
-            if (!openByName.get(name)) return;
-            for (
-                let last = openElements.pop();
-                last;
-                last = openElements.pop()
-            ) {
-                openByName.set(last, (openByName.get(last) ?? 0) - 1);
-                if (last === name) break;
-            }
-            while ((scopes.at(-1)?.depth ?? -1) >= openElements.length)
-                scopes.pop();
+            closeOpenElement(name);
         },
         text({ startOffset, endOffset, heldBy }) {
-            if (!inJsonLd || heldBy !== "script" || templateDepth > 0) return;
+            if (inertElement !== undefined || !inJsonLd || heldBy !== "script")
+                return;
             for (const raw of jsonLdPublicationDates(
                 html.slice(startOffset, endOffset),
             ))
