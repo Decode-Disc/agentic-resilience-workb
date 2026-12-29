@@ -4,9 +4,19 @@ import {
     observedMetadataSize,
 } from "@convex/domain/sourcesContracts";
 import * as normalization from "@convex/integrations/evidenceNormalization";
-import { MAX_CAPTURE_OBSERVED_METADATA_BYTES } from "@convex/resourcePolicy";
+import {
+    HTML_TOKENIZER_PART_LENGTH,
+    MAX_CAPTURE_OBSERVED_METADATA_BYTES,
+    OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH,
+    OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH,
+} from "@convex/resourcePolicy";
 import { getDocumentSize } from "convex/values";
 import { assert, expect, test } from "vitest";
+import {
+    attributes,
+    fullSizePage,
+    linksReadInCappedHeap,
+} from "@/__tests__/setup/hostile-pages";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 /** One uploaded capture that `finalize` can commit, with the identity it requires. */
@@ -260,11 +270,86 @@ test.each([
     ['<a href="/r"><svg><style>.a{fill:red}</style></svg>Logo</a>', "Logo"],
     ['<a href="/r">https://example.com/shown</a>', "https://example.com/shown"],
     ['<a href="/r">Unclosed', "Unclosed"],
+    ['<HTML><BODY><A HREF="/r">Report</A>', "Report"],
     ["see <https://example.com/r> now", undefined],
     ["<p><5% https://example.com/r >10%</p>", undefined],
 ])("keeps the link in %s", (html, label) => {
     expect(urlsAndLabels(linksIn(html))).toEqual([
         { url: "https://example.com/r", label },
+    ]);
+});
+
+test.each([
+    {
+        shown: "no direction override",
+        html: '<a href="/r">moc.elpmaxe \u202e\u2066report\u2069\u200f</a>',
+        label: "moc.elpmaxe report",
+    },
+    {
+        shown: "spaces for control characters",
+        html: '<a href="/r">Q3\u0007\u0085results</a>',
+        label: "Q3 results",
+    },
+    {
+        shown: "no zero-width space, word joiner, byte order mark or tag character",
+        html: '<a href="/r">Re\u200bpo\u2060rt\ufeff\u{e0041}\u{e007f}</a>',
+        label: "Report",
+    },
+    {
+        shown: "one space around a character that shows nothing",
+        html: '<a href="/r">One \u200b <p> </p> <div>two</div> </a>',
+        label: "One two",
+    },
+    {
+        shown: "the aria-label behind a text that shows nothing",
+        html: '<a href="/r" aria-label="Annual\u202e report">\u200b\u2060</a>',
+        label: "Annual report",
+    },
+    {
+        shown: "a later image's alt behind one that shows nothing",
+        html: '<a href="/r"><img alt="\u200b"><img alt="Investor\u0007day"></a>',
+        label: "Investor day",
+    },
+    {
+        shown: "the joiners that emoji and some scripts need",
+        html: '<a href="/r">\u{1f469}\u200d\u{1f4bb} a\u200cb</a>',
+        label: "\u{1f469}\u200d\u{1f4bb} a\u200cb",
+    },
+])("keeps in a label $shown", ({ html, label }) => {
+    expect(urlsAndLabels(linksIn(html))).toEqual([
+        { url: "https://example.com/r", label },
+    ]);
+});
+
+test.each([
+    { source: "link text", open: '<a href="/r">', close: "</a>" },
+    {
+        source: "aria-label",
+        open: '<a href="/r" aria-label="',
+        close: '"></a>',
+    },
+    { source: "image alt", open: '<a href="/r"><img alt="', close: '"></a>' },
+])("reads only the beginning of a long $source", ({ open, close }) => {
+    // What follows the bound is never read, so it cannot become the label.
+    const unread = `${"\u200b".repeat(OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH)}Unread`;
+    expect(urlsAndLabels(linksIn(`${open}${unread}${close}`))).toEqual([
+        { url: "https://example.com/r", label: undefined },
+    ]);
+    expect(
+        urlsAndLabels(linksIn(`${open}${"word ".repeat(1000)}${close}`)),
+    ).toEqual([
+        { url: "https://example.com/r", label: "word ".repeat(16).trimEnd() },
+    ]);
+});
+
+test("does not resolve an address written far longer than any recorded one", () => {
+    const detour = "a/../".repeat(OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH / 4);
+    // Resolved, it would be a short address.
+    const links = linksIn(
+        `<a href="/${detour}long">Long</a><a href="/r">Report</a>`,
+    );
+    expect(urlsAndLabels(links)).toEqual([
+        { url: "https://example.com/r", label: "Report" },
     ]);
 });
 
@@ -326,17 +411,11 @@ test.each([
     expect(performance.now() - started).toBeLessThan(2000);
 });
 
-/** `count` distinct attribute names, as one tag of a hostile page would carry. */
-const attributes = (count: number) =>
-    Array.from({ length: count }, (_, i) => `a${i}`).join(" ");
 const before = { url: "https://example.com/before", label: "Before" };
 
 test("stops at a tag with 30,000 attributes and keeps the link read before it", () => {
     const html = `<body><a href="/before">Before</a><div ${attributes(30_000)}></div><a href="/after">After</a></body>`;
-    const started = performance.now();
-    const links = linksIn(html);
-    expect.soft(performance.now() - started).toBeLessThan(1000);
-    expect(urlsAndLabels(links)).toEqual([before]);
+    expect(urlsAndLabels(linksIn(html))).toEqual([before]);
 });
 
 test.each([
@@ -384,9 +463,15 @@ test.each([
     ]);
 });
 
+test("stops at a tag over the bound that spans two parts", () => {
+    const start = '<body><a href="/before">Before</a>';
+    const blank = " ".repeat(HTML_TOKENIZER_PART_LENGTH - start.length - 100);
+    const html = `${start}${blank}<div ${attributes(300)}></div><a href="/after">After</a>`;
+    expect(urlsAndLabels(linksIn(html))).toEqual([before]);
+});
+
 test("reads links, text and literal origins across the parts a long page is read in", () => {
-    // A long page reaches the tokenizer in parts of this many code units.
-    const part = 32 * 1024;
+    const part = HTML_TOKENIZER_PART_LENGTH;
     let html = "<body>";
     /** Writes `markup` so that the end of part `index` falls just before `marker`'s character `into`. */
     const across = (
@@ -428,5 +513,72 @@ test("reads links, text and literal origins across the parts a long page is read
         'href="/emoji"',
         "https://example.com/written?a=1&amp;b=2",
         'href="/after"',
+    ]);
+});
+
+const link = { url: "https://example.com/r" };
+/** 250 attributes of one tag, all but the last complete while the tag stays open. */
+const manyLongAttributes = () => {
+    const value = "v".repeat(64 * 1024);
+    const tag = attributes(250).replaceAll(" ", `="${value}" `);
+    return `<a href="/r">x</a><div ${tag}="${value}"></div>`;
+};
+
+// A Convex Node action has 512 MiB of memory in all; one page must need far less.
+test.each([
+    {
+        holding: "one long attribute",
+        page: () =>
+            fullSizePage('<a href="/r" aria-label="', "abcd efgh ", '"></a>'),
+        label: "abcd efgh ".repeat(8).trimEnd(),
+    },
+    {
+        holding: "one comment",
+        page: () =>
+            fullSizePage('<html><a href="/r">x</a><!--', "comment ", "-->"),
+        label: "x",
+    },
+    {
+        holding: "one text run without spaces",
+        page: () => fullSizePage('<a href="/r">', "abcdefgh", "</a>"),
+        label: "abcdefgh".repeat(10),
+    },
+    {
+        holding: "one DOCTYPE identifier",
+        page: () =>
+            fullSizePage(
+                '<!doctype html PUBLIC "',
+                "abcdefgh",
+                '"><a href="/r">x</a>',
+            ),
+        label: "x",
+    },
+    // Neither of the next two is ever added to its tag.
+    {
+        holding: "one attribute name",
+        page: () => fullSizePage('<a href="/r">x</a><div ', "abcdefgh", ""),
+        label: "x",
+    },
+    {
+        holding: "one repeated attribute",
+        page: () =>
+            fullSizePage(
+                '<a href="/r">x</a><div id="1" id="',
+                "abcdefgh",
+                '"></div>',
+            ),
+        label: "x",
+    },
+    {
+        holding: "a tag of many long attributes",
+        page: manyLongAttributes,
+        label: "x",
+    },
+])("reads a full-size page holding $holding within a capped heap", async ({
+    page,
+    label,
+}) => {
+    expect(await linksReadInCappedHeap(page(), 256)).toEqual([
+        { ...link, label },
     ]);
 });

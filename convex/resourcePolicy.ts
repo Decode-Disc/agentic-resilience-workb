@@ -227,6 +227,17 @@ export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
  * links read before it are kept and `htmlPublicationEvidence` gives no evidence.
  */
 export const MAX_HTML_TAG_ATTRIBUTES = 256;
+/**
+ * Memory constraint: length of the parts in which a page reaches the `parse5` tokenizer.
+ * Kind: processing step, not a limit on the page. Unit: UTF-16 code units. Purpose: `parse5`
+ * builds the text of a token one character at a time, and each character stays a separate
+ * object until the string is flattened, which is done for the open token after each part.
+ * Source: links read from 16 MiB pages holding one long attribute, comment or text run, in a
+ * standalone Node 26 process (2026-12-29): with the open text flattened after each 256 KiB, a
+ * read added about 200 MiB under a 390 MiB heap and took about 2.5 s; before, up to 1.6 GiB. Effect: none on the result; a longer part holds more memory and a
+ * shorter one copies a long token more often.
+ */
+export const HTML_TOKENIZER_PART_LENGTH = 256 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 /**
  * Detection threshold for a cut web page text.
@@ -253,12 +264,38 @@ export const MIN_DECLARED_ARTICLE_WORD_SHARE = 0.75;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 /**
  * Representation bound: maximum length of the label recorded beside one link seen in a page.
- * Unit: Unicode code points. Source: enough for an ordinary title while the 64 links of one
- * capture, at their longest address, literal origin and label, stay within
- * `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Effect: a longer label is cut at a code point; the
+ * Unit: Unicode code points. Source: enough for an ordinary title while the
+ * `MAX_OBSERVED_LINKS_PER_CAPTURE` links of one capture, at their longest address, literal
+ * origin and label, stay within `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Effect: a longer label is cut at a code point; the
  * address is kept whole and nothing is refused.
  */
 export const OBSERVED_LINK_LABEL_MAX_CHARACTERS = 80;
+/**
+ * Memory constraint: how much of one link text, `aria-label` or image `alt` is read to make a
+ * label. Unit: UTF-16 code units of each run of text or attribute value as written.
+ * Purpose: a value can be as long as the page, and cleaning it whole multiplies it in memory.
+ * Source: several times what `OBSERVED_LINK_LABEL_MAX_CHARACTERS` can keep, so that leading
+ * blanks are passed over. Effect: the rest of the value is not read, so a value that starts
+ * with this many blank or invisible characters gives no label.
+ */
+export const OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH = 1024;
+/**
+ * Memory constraint: longest address, as a page writes it, that is resolved into a link.
+ * Unit: UTF-16 code units. Purpose: resolving an address as long as the page encodes it into
+ * several times its size. Source: links read from a 16 MiB page holding one Cyrillic address
+ * peaked at 556 MiB of process memory (2026-12-29, Node 26), against Convex's 512 MiB Node
+ * action limit; a recorded address is at most 2048 characters once resolved. Effect: a longer
+ * one is not recorded; the other links of the page are.
+ */
+export const OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH = 64 * 1024;
+/**
+ * Domain bound: maximum links recorded for one capture. Unit: distinct addresses of one page.
+ * Purpose: keeps the recorded links of one capture readable and, with each label and literal
+ * origin, within `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Source: `extractObservedDestinations`
+ * and the finalization of a capture. Effect: the first addresses kept after filtering stay and
+ * later ones are not recorded; a capture that submits more is refused as `capture_invalid`.
+ */
+export const MAX_OBSERVED_LINKS_PER_CAPTURE = 64;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
 /**
@@ -540,6 +577,9 @@ export const DOCUMENTARY_SEARCH_QUERY_MAX_CHARS = 512;
 /**
  * Length, in Unicode code points, of the excerpt of one search result that an agent reads to choose what to open.
  * A domain bound that keeps one search answer readable beside its titles and addresses.
+ * Source: Exa's own claim, a vendor benchmark not verified here, that 500 characters of
+ * highlights answer as accurately as 8,000 characters of page text
+ * (https://exa.ai/docs/search/highlights, read 2026-12-29).
  * Exhaustion: the number is requested from Exa and applied again by the application, which cuts the excerpt there;
  * the result is kept and the rest of its excerpt is not seen.
  */

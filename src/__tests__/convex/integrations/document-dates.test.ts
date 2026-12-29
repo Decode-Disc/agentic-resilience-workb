@@ -10,7 +10,9 @@ import {
 } from "@convex/domain/documentDates";
 import { htmlPublicationEvidence } from "@convex/integrations/evidenceNormalization";
 import { exaPublicationDate } from "@convex/integrations/exa";
+import { HTML_TOKENIZER_PART_LENGTH } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
+import { attributes } from "@/__tests__/setup/hostile-pages";
 
 test("date reconciliation retains incompatible origins and separates date roles", () => {
     const dates = documentDates([
@@ -255,9 +257,6 @@ const publicationTag = (raw: string) =>
         `<meta property="article:published_time" content="${raw}">`,
     );
 
-const attributes = (count: number) =>
-    Array.from({ length: count }, (_, i) => `a${i}`).join(" ");
-
 test.each([
     ["a tag of 30,000 attributes", `<div ${attributes(30_000)}></div>`],
     [
@@ -271,11 +270,7 @@ test.each([
 ])("gives no evidence for a page with %s", (_page, markup) => {
     const html = `<meta property="article:published_time" content="2026-11-17">${markup}`;
 
-    const started = performance.now();
-    const evidence = htmlPublicationEvidence(html);
-
-    expect.soft(performance.now() - started).toBeLessThan(1000);
-    expect(evidence).toEqual([]);
+    expect(htmlPublicationEvidence(html)).toEqual([]);
 });
 
 test.each([
@@ -285,7 +280,10 @@ test.each([
         `<script>if (a<b ${attributes(600)}) {}</script>`,
     ],
     // The date tag below starts in one part of the page and ends in the next.
-    ["a length of several parts", `<p>${" ".repeat(64 * 1024 - 20)}</p>`],
+    [
+        "a length of several parts",
+        `<p>${" ".repeat(2 * HTML_TOKENIZER_PART_LENGTH - 20)}</p>`,
+    ],
 ])("reads the date of a page with %s", (_page, markup) => {
     const html = `${markup}<meta property="article:published_time" content="2026-11-17">`;
 

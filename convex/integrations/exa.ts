@@ -3,6 +3,7 @@ import {
     providerDateEvidence,
 } from "@convex/domain/documentDates";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
+import { visibleText } from "@convex/domain/visibleText";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
@@ -509,7 +510,7 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
 
 function boundedSearchExcerpt(highlights: ReadonlyArray<string> = []) {
     const joined = highlights
-        .map((highlight) => highlight.replace(/\s+/g, " ").trim())
+        .map((highlight) => visibleText(highlight).trim())
         .filter(Boolean)
         .join(" … ");
     // By code point, so that the cut cannot split a character in two.

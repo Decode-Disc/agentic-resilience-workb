@@ -129,6 +129,7 @@ import type * as domain_suppliedLinks from "../domain/suppliedLinks.js";
 import type * as domain_transitions from "../domain/transitions.js";
 import type * as domain_validationRefusals from "../domain/validationRefusals.js";
 import type * as domain_validators from "../domain/validators.js";
+import type * as domain_visibleText from "../domain/visibleText.js";
 import type * as domain_visitorAdmission from "../domain/visitorAdmission.js";
 import type * as domain_workbenchAgent from "../domain/workbenchAgent.js";
 import type * as domain_workbenchAgentOperations from "../domain/workbenchAgentOperations.js";
@@ -470,6 +471,7 @@ declare const fullApi: ApiFromModules<{
   "domain/transitions": typeof domain_transitions;
   "domain/validationRefusals": typeof domain_validationRefusals;
   "domain/validators": typeof domain_validators;
+  "domain/visibleText": typeof domain_visibleText;
   "domain/visitorAdmission": typeof domain_visitorAdmission;
   "domain/workbenchAgent": typeof domain_workbenchAgent;
   "domain/workbenchAgentOperations": typeof domain_workbenchAgentOperations;

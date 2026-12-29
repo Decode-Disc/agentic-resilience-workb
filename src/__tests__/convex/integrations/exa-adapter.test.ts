@@ -77,6 +77,11 @@ test.each([
         highlights: ["🦉".repeat(600)],
         searchExcerpt: "🦉".repeat(500),
     },
+    {
+        case: "characters that show nothing or reorder the text",
+        highlights: ["Rev\u0007enue \u200b\u202eup\ufeff", "\u200b\u2060"],
+        searchExcerpt: "Rev enue up",
+    },
     { case: "an empty list", highlights: [], searchExcerpt: undefined },
     { case: "only blanks", highlights: [" ", "\n"], searchExcerpt: undefined },
     { case: "no highlights", highlights: undefined, searchExcerpt: undefined },

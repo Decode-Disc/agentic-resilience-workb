@@ -3,13 +3,13 @@ import {
     requireSourcesAcquisitionRequest,
 } from "@convex/domain/documentaryAccess";
 import {
-    retainedSecReadingUrl,
-    storedReadingTarget,
-} from "@convex/domain/documentReadingPlan";
-import {
     dateEvidenceValidator,
     unionDateEvidence,
 } from "@convex/domain/documentDates";
+import {
+    retainedSecReadingUrl,
+    storedReadingTarget,
+} from "@convex/domain/documentReadingPlan";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
@@ -60,6 +60,7 @@ import {
     MAX_CAPTURE_OBSERVED_METADATA_BYTES,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_NORMALIZED_ARTIFACT_BYTES,
+    MAX_OBSERVED_LINKS_PER_CAPTURE,
     MAX_OPERATION_RESULT_BYTES,
 } from "./resourcePolicy";
 import schema from "./schema";
@@ -852,7 +853,8 @@ export const finalize = internalMutation({
         )
             throw sourcePreparationError("capture_invalid");
         if (
-            (args.observedDestinations?.length ?? 0) > 64 ||
+            (args.observedDestinations?.length ?? 0) >
+                MAX_OBSERVED_LINKS_PER_CAPTURE ||
             observedMetadataSize(
                 args.observedDestinations ?? [],
                 args.pageDeclarations,
