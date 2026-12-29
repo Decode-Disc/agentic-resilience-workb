@@ -501,6 +501,67 @@ it("preserves an explicit local execution deadline", async () => {
     expect(await processExit(child)).toBe(0);
 });
 
+it("removes what the native backend left in its temporary folder when it stops", async () => {
+    const { first } = await createWorktreePair();
+    const leftover = join(first, "leftover-path");
+    const child = spawnLocalDev(first, "convex:dev", {
+        LOCAL_RUNTIME_FIXTURE_TEMP_FILE: leftover,
+    });
+    await waitForRuntimeManifest(first);
+    const index = readFileSync(leftover, "utf8");
+    expect(existsSync(index)).toBe(true);
+
+    child.kill("SIGINT");
+    expect(await processExit(child)).toBe(0);
+    expect(existsSync(index)).toBe(false);
+});
+
+it("clears a killed start's leftovers on the next start without touching another worktree's", async () => {
+    const { first, second } = await createWorktreePair();
+    const start = async (root: string, name: string) => {
+        const leftover = join(root, name);
+        const backendPid = join(root, `${name}-pid`);
+        const child = spawnLocalDev(root, "convex:dev", {
+            LOCAL_RUNTIME_FIXTURE_TEMP_FILE: leftover,
+            LOCAL_RUNTIME_FIXTURE_PID_FILE: backendPid,
+        });
+        await waitForRuntimeManifest(root);
+        return {
+            child,
+            index: readFileSync(leftover, "utf8"),
+            backendPid: Number(readFileSync(backendPid, "utf8")),
+        };
+    };
+    const other = await start(second, "other");
+    const killed = await start(first, "killed");
+    // Kill the launcher first so its own cleanup cannot run.
+    killed.child.kill("SIGKILL");
+    await new Promise((done) => killed.child.once("close", done));
+    process.kill(killed.backendPid, "SIGKILL");
+    await expect
+        .poll(() => {
+            try {
+                process.kill(killed.backendPid, 0);
+                return "alive";
+            } catch {
+                return "gone";
+            }
+        })
+        .toBe("gone");
+    // The killed start's manifest would satisfy the readiness wait below.
+    rmSync(join(first, ".local-runtime/manifest.json"), { force: true });
+    expect(existsSync(killed.index)).toBe(true);
+
+    const next = await start(first, "next");
+    expect(existsSync(killed.index)).toBe(false);
+    expect(existsSync(next.index)).toBe(true);
+    expect(existsSync(other.index)).toBe(true);
+    for (const { child } of [next, other]) {
+        child.kill("SIGINT");
+        expect(await processExit(child)).toBe(0);
+    }
+});
+
 it("forwards Convex CLI arguments through the startup lock", async () => {
     const { first } = await createWorktreePair();
     const argsPath = join(first, "convex-args.json");

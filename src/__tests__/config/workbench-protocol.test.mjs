@@ -740,6 +740,12 @@ test("preflight runs and lints every split campaign suite and extracted support 
             (args) => args[0] === "exec" && args[1] === "biome",
         );
         assert.ok(nodeTests, "protocol-tests command is missing");
+        assert.ok(
+            nodeTests.includes(
+                "--test-global-setup=src/__tests__/setup/test-temp-root.node.ts",
+            ),
+            "preflight tests must run in the removable temporary root",
+        );
         assert.ok(lint, "lint command is missing");
         for (const path of suites) {
             assert.ok(nodeTests.includes(path), `preflight omits ${path}`);

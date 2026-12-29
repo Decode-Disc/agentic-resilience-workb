@@ -205,7 +205,8 @@ export function initializeRuntimeFixture(root: string, selector: string) {
         `import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, unlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 
@@ -216,6 +217,14 @@ if (process.env.LOCAL_RUNTIME_CONVEX_ARGS_FILE) {
 }
 if (process.env.LOCAL_RUNTIME_CONVEX_ENV_FILE) {
     writeFileSync(process.env.LOCAL_RUNTIME_CONVEX_ENV_FILE, JSON.stringify({ activeThreads: process.env.FUNRUN_ISOLATE_ACTIVE_THREADS ?? null, queueIdleMs: process.env.ISOLATE_QUEUE_IDLE_TIMEOUT_MS ?? null, queueCongestedMs: process.env.ISOLATE_QUEUE_CONGESTED_TIMEOUT_MS ?? null, userTimeout: process.env.DATABASE_UDF_USER_TIMEOUT_SECONDS ?? null }));
+}
+if (process.env.LOCAL_RUNTIME_FIXTURE_TEMP_FILE) {
+    // The real backend leaves its search indexes behind in read-only directories.
+    const index = join(mkdtempSync(join(tmpdir(), ".tmp")), "index");
+    mkdirSync(index);
+    writeFileSync(join(index, "segment"), "index");
+    chmodSync(index, 0o555);
+    writeFileSync(process.env.LOCAL_RUNTIME_FIXTURE_TEMP_FILE, index);
 }
 const root = process.cwd();
 const deploymentName = parseEnv(readFileSync(".env.local", "utf8")).CONVEX_DEPLOYMENT.split(":")[1];

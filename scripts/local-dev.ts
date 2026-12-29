@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -338,6 +345,7 @@ async function runNativeWatcher(
     }
 
     const runId = randomUUID();
+    const temporaryDirectory = createNativeTemporaryDirectory(root);
     const queueWaitMs = process.env.ISOLATE_QUEUE_IDLE_TIMEOUT_MS ?? "10000";
     const child = spawn(
         process.execPath,
@@ -358,7 +366,7 @@ async function runNativeWatcher(
         {
             cwd: root,
             env: {
-                ...nativeEnvironment(root, runId),
+                ...nativeEnvironment(root, runId, temporaryDirectory),
                 DATABASE_UDF_USER_TIMEOUT_SECONDS:
                     process.env.DATABASE_UDF_USER_TIMEOUT_SECONDS ?? "10",
                 ISOLATE_QUEUE_IDLE_TIMEOUT_MS: queueWaitMs,
@@ -404,6 +412,7 @@ async function runNativeWatcher(
         if (runE2e) await stopChild(child, "SIGINT");
         await exit;
         await stopLocalRuntimeInvocation(root, runId);
+        removeNativeTemporaryDirectory(temporaryDirectory);
     }
 }
 
@@ -987,10 +996,43 @@ function selectedLocalDeployment(root: string): string {
     return selector.slice(selector.indexOf(":") + 1);
 }
 
-function nativeEnvironment(root: string, runId: string): NodeJS.ProcessEnv {
+/**
+ * The local backend never deletes the search indexes and executors it writes to
+ * its temporary directory, so each worktree gives it one directory to own.
+ * Call only once startup has established that this worktree has no running
+ * backend: leftovers of a killed start are removed here. The name stays short
+ * because the backend opens a Unix socket below it, whose path is limited to
+ * about 100 bytes.
+ */
+function createNativeTemporaryDirectory(root: string): string {
+    const { worktreeId } = getLocalRuntimeIdentity(root);
+    const directory = join(tmpdir(), `convex-${worktreeId.slice(0, 12)}`);
+    removeNativeTemporaryDirectory(directory);
+    mkdirSync(directory, { mode: 0o700 });
+    return directory;
+}
+
+function removeNativeTemporaryDirectory(directory: string): void {
+    if (!existsSync(directory)) return;
+    // Index directories are read-only, which blocks deleting their files.
+    for (const entry of readdirSync(directory, {
+        recursive: true,
+        withFileTypes: true,
+    }))
+        if (entry.isDirectory())
+            chmodSync(join(entry.parentPath, entry.name), 0o700);
+    rmSync(directory, { recursive: true, force: true });
+}
+
+function nativeEnvironment(
+    root: string,
+    runId: string,
+    temporaryDirectory: string,
+): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {
         ...process.env,
-        CONVEX_TMPDIR: process.env.CONVEX_TMPDIR ?? tmpdir(),
+        TMPDIR: temporaryDirectory,
+        CONVEX_TMPDIR: process.env.CONVEX_TMPDIR ?? temporaryDirectory,
         CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS:
             process.env.CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS ??
             String(Math.ceil(STARTUP_TIMEOUT_MS / 1000)),

@@ -303,6 +303,7 @@ const checks = [
             "node",
             "--experimental-strip-types",
             "--test",
+            "--test-global-setup=src/__tests__/setup/test-temp-root.node.ts",
             "src/__tests__/config/workbench-protocol.test.mjs",
             "src/__tests__/config/workbench-qualification.test.mjs",
             "src/__tests__/config/workbench-relay.test.mjs",
