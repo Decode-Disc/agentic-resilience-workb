@@ -17,6 +17,7 @@ import {
 import {
     dispatchSourcesOperation,
     gapDeclaration,
+    longestLinkLabel,
     prepareSourcesResult,
     recordDocumentaryRead,
     seedCapturedSources,
@@ -161,10 +162,13 @@ test.each([
                 Array.from(
                     { length: 64 },
                     (_, i) =>
-                        `<a href="https://example.com/${i}/${"🦉".repeat(150)}${"a".repeat(200)}">Guide</a>`,
+                        `<a href="https://example.com/${i}/${"🦉".repeat(150)}${"a".repeat(200)}">${longestLinkLabel}</a>`,
                 ).join("\n"),
                 "https://example.com",
             );
+            expect(
+                capture.observedDestinations.map((link) => link.label),
+            ).toEqual(Array(64).fill(longestLinkLabel));
             await ctx.db.patch(f.captureId, {
                 observedDestinations: capture.observedDestinations,
             });

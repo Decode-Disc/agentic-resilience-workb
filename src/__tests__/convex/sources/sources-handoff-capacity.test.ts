@@ -12,6 +12,7 @@ import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
     gapDeclaration,
+    longestLinkLabel,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -23,14 +24,18 @@ afterEach(() => {
 
 /** The large observed-link payload shared by the capacity scenarios. */
 function largeObservedDestinations() {
-    return extractObservedDestinations(
+    const links = extractObservedDestinations(
         Array.from(
             { length: 64 },
             (_, i) =>
-                `<a href="https://example.com/${i}/${"a".repeat(1990)}">Guide</a>`,
+                `<a href="https://example.com/${i}/${"a".repeat(1990)}">${longestLinkLabel}</a>`,
         ).join("\n"),
         "https://example.com",
     );
+    expect(links.map((link) => link.label)).toEqual(
+        Array(64).fill(longestLinkLabel),
+    );
+    return links;
 }
 
 test.each([

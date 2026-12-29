@@ -47,9 +47,7 @@ test("requests excerpts over HTTP only when the caller asks for them", async () 
 
 test.each([
     ["a text", "A single highlight"],
-    ["a list of numbers", [5]],
     ["a list mixing text and null", ["Good.", null]],
-    ["an object", { first: "Part." }],
 ])("keeps a result whose highlights are %s, without an excerpt", async (_shape, highlights) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(

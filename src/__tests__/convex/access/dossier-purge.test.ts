@@ -9,7 +9,10 @@ import {
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { DOSSIER_PURGE_BATCH } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    longestLinkLabel,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -841,10 +844,14 @@ test("dossier purge drains capture batches with large observed destination metad
             `https://example.com/${String(index).padStart(2, "0")}/${"x".repeat(2025)}`,
     );
     const observedDestinations = extractObservedDestinations(
-        urls.join("\n"),
+        urls
+            .map((url) => `<a href="${url}">${longestLinkLabel}</a>`)
+            .join("\n"),
         "https://example.com/",
     );
-    expect(observedDestinations).toHaveLength(urls.length);
+    expect(observedDestinations.map(({ url, label }) => [url, label])).toEqual(
+        urls.map((url) => [url, longestLinkLabel]),
+    );
     const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
     assert(capture);
     const { _id, _creationTime, ...fields } = capture;

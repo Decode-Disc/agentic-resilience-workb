@@ -8,6 +8,7 @@ import {
     sourcesReadingInputHash,
 } from "@convex/domain/documentReadingPlan";
 import { manualSourceIntakeError } from "@convex/domain/manualSourceIntake";
+import { sha256Hex } from "@convex/domain/sourcePassages";
 import { readPreparationReadingPlan } from "@convex/domain/sourcePreparationAuthority";
 import {
     createFirecrawlScrapeClient,
@@ -37,7 +38,10 @@ import {
 } from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { killNextRun } from "@/__tests__/setup/process-death";
-import { seedSourcesAcquisition } from "@/__tests__/setup/sources-mission";
+import {
+    seedSecFilingAcquisition,
+    seedSourcesAcquisition,
+} from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const url = "https://example.org/issuer-page";
@@ -205,14 +209,22 @@ test.each([
     expect(stored).not.toContain("Navigation only text");
     expect(stored).not.toContain("Footer only text");
     expect(result.valueJson).not.toContain("pageDeclarations");
+    // Only a Sources reading records links, and their labels need the page's own markup.
+    const literalOrigin = `href="${declaredLink}"`;
+    expect(capture.observedDestinations).toEqual(
+        workflow === "Sources"
+            ? [
+                  {
+                      url: declaredLink,
+                      label: "the policy detail",
+                      originText: literalOrigin,
+                      startOffset: declaredPage.indexOf(literalOrigin),
+                      representationHash: sha256Hex(declaredPage),
+                  },
+              ]
+            : undefined,
+    );
     expect(capture).toMatchObject({
-        ...(workflow === "Sources"
-            ? {
-                  observedDestinations: expect.arrayContaining([
-                      expect.objectContaining({ url: declaredLink }),
-                  ]),
-              }
-            : {}),
         pageDeclarations: {
             pageExamined: true,
             items: expect.arrayContaining([
@@ -234,6 +246,35 @@ test.each([
             evidence: [{ value: "2026-11-17" }],
         });
     }
+});
+
+test("a SEC filing reading records its links with their labels, and no stylesheet", async () => {
+    const filing = `<!doctype html><html><head><link rel="stylesheet" href="/include/report.css"></head><body><p>${text}</p><p><a href="ex991.htm">Press release</a></p></body></html>`;
+    simulatePublisher(
+        () =>
+            new Response(filing, {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+    const f = await seedSecFilingAcquisition();
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    expect(
+        capture?.observedDestinations?.map(({ url, label }) => ({
+            url,
+            label,
+        })),
+    ).toEqual([
+        {
+            url: new URL("ex991.htm", f.canonicalUrl).href,
+            label: "Press release",
+        },
+    ]);
 });
 
 const continueFailures = [

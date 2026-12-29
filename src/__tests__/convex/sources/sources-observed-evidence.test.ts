@@ -19,13 +19,14 @@ import {
     seedCapturedSources,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
     examineDocumentaryContributions: examiner,
 }));
+restoreTestGlobalsAfterEach();
 afterEach(() => {
-    vi.unstubAllEnvs();
     examiner.mockReset();
 });
 

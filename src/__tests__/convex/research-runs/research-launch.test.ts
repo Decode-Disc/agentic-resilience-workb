@@ -635,13 +635,14 @@ test.each([
     assert(fetch);
     expect(fetch).toMatchObject({ cik: "1818201", rowCount: 2 });
     const expectedFilings = [
-        ["0000950170-25-000001", "2025-04-15"],
-        ["0000950170-25-000002", "2025-05-01"],
+        ["0000950170-25-000001", "2025-04-15", "1.01,7.01,9.01"],
+        ["0000950170-25-000002", "2025-05-01", "2.02,9.01"],
     ] as const;
     expect(rows).toMatchObject(
-        expectedFilings.map(([accessionNumber, filingDate]) => ({
+        expectedFilings.map(([accessionNumber, filingDate, items]) => ({
             accessionNumber,
             filingDate,
+            items,
             fetchId: fetch._id,
             primaryDocument: "filing.htm",
         })),

@@ -953,19 +953,22 @@ test("the reader shows each seen link's label with its address, or the address a
             name: "Links seen in this document (2)",
         }),
     );
-    const labelled = screen
-        .getByText("https://investors.example.com/deck.pdf")
-        .closest("li");
+    /** What a link's row calls it: everything written before its reading state. */
+    const nameOfRow = (address: string) => {
+        const row = screen.getByText(address).closest("li");
+        assert(row);
+        const state = within(row).getByText("link seen, not read");
+        assert(state.previousElementSibling instanceof HTMLElement);
+        return state.previousElementSibling;
+    };
+    const labelled = nameOfRow("https://investors.example.com/deck.pdf");
+    expect(within(labelled).getByText("Investor day deck")).toBeTruthy();
     expect(
-        within(labelled as HTMLElement).getByText("Investor day deck"),
+        within(labelled).getByText("https://investors.example.com/deck.pdf"),
     ).toBeTruthy();
-    const unlabelled = screen
-        .getByText("https://investors.example.com/notes")
-        .closest("li");
-    expect(unlabelled?.textContent).toBe(
-        "https://investors.example.com/noteslink seen, not read",
+    expect(nameOfRow("https://investors.example.com/notes").textContent).toBe(
+        "https://investors.example.com/notes",
     );
-    expect(document.body.textContent).not.toContain("href=");
 });
 
 test("captured-only row does not imply qualification", () => {

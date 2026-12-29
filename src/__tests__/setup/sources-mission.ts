@@ -13,6 +13,7 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import { preparePiResult } from "@convex/integrations/piInvocation";
+import { OBSERVED_LINK_LABEL_MAX_CHARACTERS } from "@convex/resourcePolicy";
 
 import type { Infer } from "convex/values";
 import { vi } from "vitest";
@@ -28,6 +29,9 @@ import {
     seedInspectedEvidence,
     seedSourcePreparation,
 } from "./source-preparation";
+
+/** The longest label a recorded link keeps, in the characters that take the most bytes. */
+export const longestLinkLabel = "🦉".repeat(OBSERVED_LINK_LABEL_MAX_CHARACTERS);
 
 /**
  * The declaration a Sources completion carries for one need: a stated limitation, or an explicit

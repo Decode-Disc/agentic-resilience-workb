@@ -192,28 +192,47 @@ async function readActiveWork(
     });
 }
 
-test("a need search shows each result's excerpt without storing it on the source", async () => {
-    vi.stubEnv("EXA_API_KEY", "fixture-only");
+/** Makes Exa answer the next searches with these results. */
+function answerSearchWith(results: Record<string, unknown>[]) {
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () =>
-            Response.json({
-                results: [
-                    {
-                        id: "agreement",
-                        url: "https://example.com/agreement",
-                        title: "Agreement",
-                        highlights: ["The agreement covers claims software."],
-                    },
-                    {
-                        id: "notice",
-                        url: "https://example.com/notice",
-                        title: "Notice",
-                    },
-                ],
-            }),
-        ),
+        vi.fn(async () => Response.json({ results })),
     );
+}
+
+/** The documents a completed search told the agent about. */
+async function searchedDocuments(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+    requestId: Id<"agentOperationRequests">,
+) {
+    const request = await f.t.run((ctx) => ctx.db.get(requestId));
+    assert(request?.outcome?.kind === "success");
+    const { documents } = JSON.parse(request.outcome.valueJson) as {
+        documents: {
+            sourceId: Id<"sources">;
+            status: string;
+            url: string;
+            searchExcerpt?: string;
+        }[];
+    };
+    return documents;
+}
+
+test("a need search shows each result's excerpt without storing it on the source", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    answerSearchWith([
+        {
+            id: "agreement",
+            url: "https://example.com/agreement",
+            title: "Agreement",
+            highlights: ["The agreement covers claims software."],
+        },
+        {
+            id: "notice",
+            url: "https://example.com/notice",
+            title: "Notice",
+        },
+    ]);
     const f = await seedCapturedSources();
     const requestId = await requestSearch(f, "Claims agreement");
 
@@ -224,15 +243,7 @@ test("a need search shows each result's excerpt without storing it on the source
         }),
     ).toMatchObject({ kind: "success" });
 
-    const request = await f.t.run((ctx) => ctx.db.get(requestId));
-    assert(request?.outcome?.kind === "success");
-    const { documents } = JSON.parse(request.outcome.valueJson) as {
-        documents: {
-            sourceId: Id<"sources">;
-            url: string;
-            searchExcerpt?: string;
-        }[];
-    };
+    const documents = await searchedDocuments(f, requestId);
     expect(
         documents.map(({ url, searchExcerpt }) => [url, searchExcerpt]),
     ).toEqual([
@@ -254,6 +265,71 @@ test("a need search shows each result's excerpt without storing it on the source
         expect.objectContaining({ sourceId: agreement.sourceId }),
     );
     expect(JSON.stringify(searchResults)).not.toContain("claims software");
+});
+
+test("an excerpt goes to the document found at its address, not to the one at its position", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await seedCapturedSources();
+    const knownPage = await f.t.run((ctx) => ctx.db.get(f.sourceId));
+    assert(knownPage);
+    const folder = "000137371526000001";
+    const filing = `https://www.sec.gov/Archives/edgar/data/1373715/${folder}/annual.htm`;
+    await f.t.run(({ db }) =>
+        db.insert("sources", {
+            dateEvidence: [],
+            runId: f.runId,
+            canonicalUrl: filing,
+            title: "Annual report",
+            origin: "sec",
+            category: "regulatory",
+            secAccessionNumber: "0001373715-26-000001",
+            secPrimaryDocument: "annual.htm",
+            createdAt: 2,
+        }),
+    );
+    // The first result is a copy of the known filing, which the search lists at the filing's own address.
+    answerSearchWith([
+        {
+            id: "copy",
+            url: `https://mirror.example.com/filings/1373715/${folder}/document/annual.htm`,
+            title: "Annual report copy",
+            highlights: ["Text of the copy."],
+        },
+        {
+            id: "known",
+            url: knownPage.canonicalUrl,
+            title: "Known page",
+            highlights: ["Text found again on the known page."],
+        },
+        {
+            id: "new",
+            url: "https://example.com/new",
+            title: "New page",
+            highlights: ["Text of the new page."],
+        },
+    ]);
+    const requestId = await requestSearch(f, "Annual report");
+
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+
+    expect(
+        (await searchedDocuments(f, requestId)).map(
+            ({ url, status, searchExcerpt }) => [url, status, searchExcerpt],
+        ),
+    ).toEqual([
+        [filing, "already_known", undefined],
+        [
+            knownPage.canonicalUrl,
+            "already_known",
+            "Text found again on the known page.",
+        ],
+        ["https://example.com/new", "new", "Text of the new page."],
+    ]);
 });
 
 /** The agent's next search, answered by Exa, must run whatever became of the previous one. */
