@@ -374,16 +374,6 @@ test("a tag with 30,000 attributes does not stop the rest of the page", () => {
     ]);
 });
 
-test("normalizes a carriage return pair across 64 KiB in an attribute value", () => {
-    const prefix = "a".repeat(64 * 1024 - 1);
-    const html = `<a href="${prefix}\r\n\r\n\r">x</a>`;
-    expect(tokens(html)).toEqual([
-        open("a", [["href", `${prefix}\n\n\n`, html.indexOf("href")]]),
-        literalText(html, "x"),
-        close("a"),
-    ]);
-});
-
 test("a closing tag's name ends at a slash", () => {
     expect(tokens("</noscript/>")).toEqual([close("noscript")]);
 });

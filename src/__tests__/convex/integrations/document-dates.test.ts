@@ -14,6 +14,7 @@ import { MAX_JSON_LD_SOURCE_LENGTH } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
 import {
     attributes,
+    CAPPED_READING_TEST_TIMEOUT_MS,
     datesReadInCappedHeap,
     fullSizePage,
 } from "@/__tests__/setup/hostile-pages";
@@ -374,22 +375,30 @@ test("a JSON-LD block of exactly the memory limit is still read", () => {
     ).toEqual(["2026-01-01"]);
 });
 
-test("a full-size page of one JSON-LD block of empty objects reads within a capped heap", async () => {
-    const page = fullSizePage(
-        '<script type="application/ld+json">[',
-        "{},",
-        "]</script>",
-    );
-    expect(await datesReadInCappedHeap(page, 96)).toEqual([]);
-}, 30_000);
+test(
+    "a full-size page of one JSON-LD block of empty objects reads within a capped heap",
+    async () => {
+        const page = fullSizePage(
+            '<script type="application/ld+json">[',
+            "{},",
+            "]</script>",
+        );
+        expect(await datesReadInCappedHeap(page, 96)).toEqual([]);
+    },
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
-test("400,000 unmatched closing tags do not slow the date reader", async () => {
-    const page =
-        "<div>".repeat(400_000) +
-        "</span>".repeat(400_000) +
-        '<meta property="article:published_time" content="2026-11-17">';
-    expect(await datesReadInCappedHeap(page, 96)).toEqual(["2026-11-17"]);
-}, 45_000);
+test(
+    "400,000 unmatched closing tags do not slow the date reader",
+    async () => {
+        const page =
+            "<div>".repeat(400_000) +
+            "</span>".repeat(400_000) +
+            '<meta property="article:published_time" content="2026-11-17">';
+        expect(await datesReadInCappedHeap(page, 96)).toEqual(["2026-11-17"]);
+    },
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
 test.each([
     [

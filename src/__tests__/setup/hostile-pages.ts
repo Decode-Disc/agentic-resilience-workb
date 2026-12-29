@@ -47,6 +47,10 @@ const dates = htmlPublicationEvidence(readFileSync(page, "utf8"));
 process.stdout.write(JSON.stringify(dates.map(({ value }) => value)));
 `;
 
+const CAPPED_READING_TIMEOUT_MS = 30_000;
+/** Longer than the reading's own timeout, so that a failed reading never outlives its test. */
+export const CAPPED_READING_TEST_TIMEOUT_MS = 45_000;
+
 /** Reads one page in a Node process whose JavaScript heap is capped at `heapMebibytes`. */
 async function readInCappedHeap<T>(
     page: string,
@@ -67,7 +71,7 @@ async function readInCappedHeap<T>(
                 new URL("../../../", import.meta.url).href,
                 file,
             ],
-            { timeout: 30_000 },
+            { timeout: CAPPED_READING_TIMEOUT_MS },
         );
         return JSON.parse(stdout) as T;
     } finally {

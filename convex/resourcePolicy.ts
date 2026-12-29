@@ -212,10 +212,12 @@ export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
  * Unit: UTF-16 code units (JavaScript string length) of one `application/ld+json` script's text.
  * Purpose: parsed objects take many times the size of their text, so one large block can exhaust
  * the action's heap while the surrounding page is ordinary.
- * Source: measured 2026-12-29 on Node 26 outside Convex: one 2 MiB block of empty objects added
- * 154 MiB and a 16 MiB page of such blocks 266 MiB, against 401 MiB with 4 MiB blocks, for a
- * 512 MiB Node action of which about 121 MiB is used before reading.
+ * Source: measured 2026-12-29 on Node 26 outside Convex, for the date reader alone: one 2 MiB
+ * block of empty objects added 154 MiB and a 16 MiB page of such blocks 266 MiB, against 401 MiB
+ * with 4 MiB blocks, for a 512 MiB Node action of which about 121 MiB is used before reading.
  * Effect: a longer block gives no date and no declaration; the rest of the page is read.
+ * Not covered: article extraction, where Readability parses every block itself and the nodes of
+ * all blocks are held together; several blocks of empty objects can still exceed the memory.
  */
 export const MAX_JSON_LD_SOURCE_LENGTH = 2 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;

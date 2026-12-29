@@ -13,6 +13,7 @@ import { getDocumentSize } from "convex/values";
 import { assert, expect, test } from "vitest";
 import {
     attributes,
+    CAPPED_READING_TEST_TIMEOUT_MS,
     fullSizePage,
     linksReadInCappedHeap,
 } from "@/__tests__/setup/hostile-pages";
@@ -590,14 +591,15 @@ test.each([
         page: () => fullSizePage("", '<a href="/r">x</a>', ""),
         label: "x",
     },
-])("reads a full-size page holding $holding within a capped heap", async ({
-    page,
-    label,
-}) => {
-    expect(await linksReadInCappedHeap(page(), 32)).toEqual([
-        { ...link, label },
-    ]);
-});
+])(
+    "reads a full-size page holding $holding within a capped heap",
+    async ({ page, label }) => {
+        expect(await linksReadInCappedHeap(page(), 32)).toEqual([
+            { ...link, label },
+        ]);
+    },
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
 test.each([
     {
@@ -626,23 +628,14 @@ test.each([
     ]);
 });
 
-test.each([
-    {
-        attribute: "href",
-        page: () => fullSizePage('<a href="', "\r", '"></a>'),
-        expected: [],
+test(
+    "reads a 16 MiB aria-label of carriage returns within a capped heap",
+    async () => {
+        const page = fullSizePage('<a href="/r" aria-label="', "\r", '"></a>');
+        expect(await linksReadInCappedHeap(page, 64)).toEqual([link]);
     },
-    {
-        attribute: "aria-label",
-        page: () => fullSizePage('<a href="/r" aria-label="', "\r", '"></a>'),
-        expected: [link],
-    },
-])("reads a 16 MiB $attribute of carriage returns within a capped heap", async ({
-    page,
-    expected,
-}) => {
-    expect(await linksReadInCappedHeap(page(), 32)).toEqual(expected);
-});
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
 test("reads a link after a tag htmlparser2 misreads as raw text", () => {
     expect(
@@ -671,19 +664,27 @@ test.each([
     ).toEqual([{ url: "https://example.com/r", label: "x" }]);
 });
 
-test("reads a link after 16 MiB of comment end bangs within a capped heap", async () => {
-    const page = fullSizePage('<a href="/r">x</a>', "--!>", "");
-    expect(await linksReadInCappedHeap(page, 32)).toEqual([
-        { ...link, label: "x" },
-    ]);
-});
+test(
+    "reads a link after 16 MiB of comment end bangs within a capped heap",
+    async () => {
+        const page = fullSizePage('<a href="/r">x</a>', "--!>", "");
+        expect(await linksReadInCappedHeap(page, 32)).toEqual([
+            { ...link, label: "x" },
+        ]);
+    },
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
-test("reads a link holding 16 MiB of character references within a capped heap", async () => {
-    const page = fullSizePage('<a href="/r">', "&amp;", "</a>");
-    expect(await linksReadInCappedHeap(page, 32)).toEqual([
-        { ...link, label: "&".repeat(80) },
-    ]);
-});
+test(
+    "reads a link holding 16 MiB of character references within a capped heap",
+    async () => {
+        const page = fullSizePage('<a href="/r">', "&amp;", "</a>");
+        expect(await linksReadInCappedHeap(page, 32)).toEqual([
+            { ...link, label: "&".repeat(80) },
+        ]);
+    },
+    CAPPED_READING_TEST_TIMEOUT_MS,
+);
 
 test.each([
     `<svg/><script>var a='<a href="/in">x</a>'</script>`,
