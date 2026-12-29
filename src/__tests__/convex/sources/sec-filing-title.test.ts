@@ -2,6 +2,7 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { filingTitle } from "@convex/domain/sourceTitle";
 import { secFilingSearchResult } from "@convex/sourceDiscoveryActions";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { enqueueLookup } from "@/__tests__/setup/framing-lookup";
@@ -47,7 +48,12 @@ function serveFiling() {
 }
 
 /** The title the company's filing list gives the same filing. */
-function listedTitle(form: string, filingDate: string, accession: string) {
+function listedTitle(
+    form: string,
+    filingDate: string,
+    accession: string,
+    items?: string,
+) {
     return secFilingSearchResult(
         "1373715",
         {
@@ -55,6 +61,7 @@ function listedTitle(form: string, filingDate: string, accession: string) {
             form,
             filingDate,
             primaryDocument: "filing.htm",
+            items,
         },
         0,
         "fetch" as Id<"secFilingIndexFetches">,
@@ -74,6 +81,56 @@ async function readSuppliedFiling(
 }
 
 const supplied = { title: "www.sec.gov", secForm: undefined };
+
+test.each([
+    [
+        "8-K",
+        "1.01,7.01,9.01",
+        "8-K · 2026-10-15 · Material agreement, Regulation FD disclosure",
+    ],
+    ["8-K/A", "2.02", "8-K/A · 2026-10-15 · Results of operations"],
+    ["8-K", "9.01", "8-K · 2026-10-15"],
+    ["8-K", "99.99", "8-K · 2026-10-15"],
+    ["8-K", undefined, "8-K · 2026-10-15"],
+    ["10-Q", "1.01", "10-Q · 2026-10-15"],
+])("names the reported events of %s %s", (form, items, title) => {
+    expect(
+        filingTitle({
+            form,
+            day: "2026-10-15",
+            accessionNumber: "0001373715-26-000001",
+            items,
+        }),
+    ).toBe(title);
+});
+
+test("a filing listed or read at its address has the same title with its events", async () => {
+    const { source } = await readSuppliedFiling({
+        form: "8-K",
+        items: "1.01,9.01",
+        source: supplied,
+    });
+    const title = listedTitle(
+        "8-K",
+        "2026-02-01",
+        "0001373715-26-000001",
+        "1.01,9.01",
+    );
+    expect(title).toBe("8-K · 2026-02-01 · Material agreement");
+    expect(source?.title).toBe(title);
+});
+
+test("an exhibit names the events, then its file", async () => {
+    const { source } = await readSuppliedFiling({
+        file: "ex99.htm",
+        form: "8-K",
+        items: "1.01,9.01",
+        source: supplied,
+    });
+    expect(source?.title).toBe(
+        "8-K · 2026-02-01 · Material agreement · ex99.htm",
+    );
+});
 
 test("a supplied primary document takes the listed filing title and its form", async () => {
     const { source, capture } = await readSuppliedFiling({ source: supplied });
@@ -118,9 +175,16 @@ test("a filing the index does not know keeps the address title", async () => {
 });
 
 test.each([
-    ["primary document", "filing.htm", "8-K · 2025-04-15", "8-K"],
-    ["exhibit", "other.htm", "8-K · 2025-04-15 · filing.htm", null],
-])("framing titles a supplied filing address read as the %s", async (_case, primaryDocument, title, form) => {
+    ["primary document", "filing.htm", undefined, "8-K · 2025-04-15", "8-K"],
+    ["exhibit", "other.htm", undefined, "8-K · 2025-04-15 · filing.htm", null],
+    [
+        "primary document of a reported event",
+        "filing.htm",
+        ["1.01,9.01"],
+        "8-K · 2025-04-15 · Material agreement",
+        "8-K",
+    ],
+])("framing titles a supplied filing address read as the %s", async (_case, primaryDocument, items, title, form) => {
     simulatePublisher((target) =>
         target === secSubmissions
             ? Response.json({
@@ -134,6 +198,7 @@ test.each([
                           form: ["8-K"],
                           filingDate: ["2025-04-15"],
                           primaryDocument: [primaryDocument],
+                          items,
                       },
                   },
               })

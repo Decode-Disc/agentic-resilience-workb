@@ -100,6 +100,61 @@ describe("parseSubmissionsFile", () => {
         });
     });
 
+    test("keeps the events SEC reports for a filing when it gives a nonempty string", () => {
+        const parsed = parseSubmissionsFile(
+            {
+                ...issuerSubmission,
+                filings: {
+                    recent: {
+                        accessionNumber: [
+                            "0001818201-24-000012",
+                            "0001818201-24-000011",
+                            "0001818201-24-000010",
+                        ],
+                        form: ["8-K", "10-K", "8-K"],
+                        filingDate: ["2024-03-02", "2024-03-01", "2024-02-29"],
+                        primaryDocument: ["a.htm", "b.htm", "c.htm"],
+                        items: ["1.01,9.01", "", 2.02],
+                    },
+                },
+            },
+            expected,
+        );
+        expect(parsed.rows.map((row) => row.items)).toEqual([
+            "1.01,9.01",
+            undefined,
+            undefined,
+        ]);
+    });
+
+    test.each([
+        { column: "absent", recent: recentFilingColumns },
+        {
+            column: "shorter",
+            recent: { ...recentFilingColumns, items: ["1.01"] },
+        },
+    ])("an $column events column leaves every filing listed", ({ recent }) => {
+        const parsed = parseSubmissionsFile(
+            { ...issuerSubmission, filings: { recent } },
+            expected,
+        );
+        expect(parsed.rows).toEqual([
+            {
+                accessionNumber: "0001818201-24-000011",
+                form: "8-K",
+                filingDate: "2024-03-01",
+                primaryDocument: "report.htm",
+            },
+            {
+                accessionNumber: "0001818201-24-000010",
+                form: "10-K",
+                filingDate: "2024-02-29",
+                primaryDocument: "annual.htm",
+            },
+        ]);
+        expect(parsed.filingsError).toBeUndefined();
+    });
+
     test("excludes a conflicting accession while keeping unrelated filings", () => {
         const parsed = parseSubmissionsFile(
             {

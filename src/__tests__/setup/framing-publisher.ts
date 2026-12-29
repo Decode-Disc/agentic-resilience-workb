@@ -78,6 +78,7 @@ export function simulateSec(filingStatus = 200) {
                         form: ["8-K", "8-K"],
                         filingDate: ["2025-05-01", "2025-04-15"],
                         primaryDocument: ["filing.htm", "filing.htm"],
+                        items: ["2.02,9.01", "1.01,7.01,9.01"],
                     },
                 },
             });

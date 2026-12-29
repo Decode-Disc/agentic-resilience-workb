@@ -419,6 +419,8 @@ export type SecFilingRow = {
     form: string;
     filingDate: string;
     primaryDocument: string;
+    /** SEC's codes of the events the filing reports, such as "1.01,9.01". */
+    items?: string;
 };
 
 type SecFilingList = {
@@ -452,7 +454,7 @@ function isSecFilingDay(value: unknown): value is string {
 }
 
 function parseFilingColumns(value: unknown): SecFilingList {
-    const { accessionNumber, form, filingDate, primaryDocument } =
+    const { accessionNumber, form, filingDate, primaryDocument, items } =
         secObject(value) ?? {};
     const malformed = {
         rows: [],
@@ -470,6 +472,11 @@ function parseFilingColumns(value: unknown): SecFilingList {
     ) {
         return malformed;
     }
+    // Events only enrich a title: an unaligned column is ignored, not the list.
+    const events =
+        Array.isArray(items) && items.length === accessionNumber.length
+            ? items
+            : [];
 
     const rows = new Map<string, SecFilingRow>();
     const dates = new Map<string, string>();
@@ -486,6 +493,7 @@ function parseFilingColumns(value: unknown): SecFilingList {
 
         const filingForm: unknown = form[index];
         const document: unknown = primaryDocument[index];
+        const event: unknown = events[index];
         if (
             !rows.has(accession) &&
             isSecFilingDay(date) &&
@@ -499,6 +507,7 @@ function parseFilingColumns(value: unknown): SecFilingList {
                 form: filingForm,
                 filingDate: date,
                 primaryDocument: document,
+                ...(typeof event === "string" && event ? { items: event } : {}),
             });
         }
     }

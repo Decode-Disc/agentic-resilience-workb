@@ -1005,6 +1005,7 @@ function filingIdentity(
         form: string;
         accessionNumber: string;
         primaryDocument?: string;
+        items?: string;
     },
     filingDate: DateEvidence | undefined,
     url: string,
@@ -1016,6 +1017,7 @@ function filingIdentity(
             form: filing.form,
             day: filingDate?.precision === "day" ? filingDate.value : undefined,
             accessionNumber: filing.accessionNumber,
+            items: filing.items,
             ...(primary ? {} : { otherFile: file }),
         }),
         ...(primary ? { secForm: filing.form } : {}),

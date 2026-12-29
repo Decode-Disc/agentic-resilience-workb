@@ -534,6 +534,7 @@ export const revalidateRun = internalAction({
                 form: v.optional(v.string()),
                 filingDate: v.optional(v.string()),
                 primaryDocument: v.optional(v.string()),
+                items: v.optional(v.string()),
             }),
         ),
     }),
@@ -550,6 +551,7 @@ export const revalidateRun = internalAction({
             form?: string;
             filingDate?: string;
             primaryDocument?: string;
+            items?: string;
         }>;
     }> => {
         const current = await ctx.runQuery(

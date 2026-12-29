@@ -344,6 +344,10 @@ export async function seedSecFilingAcquisition(
     options: {
         /** The file at the acquired address; the filing's primary document by default. */
         file?: string;
+        /** The filing's form, a 10-K by default. */
+        form?: string;
+        /** The events SEC reports for the filing, as its submissions feed gives them. */
+        items?: string;
         source?: Parameters<typeof seedSourcesAcquisition>[0];
     } = {},
 ) {
@@ -351,6 +355,7 @@ export async function seedSecFilingAcquisition(
     const accessionNumber = "0001373715-26-000001";
     const primaryDocument = "filing.htm";
     const file = options.file ?? primaryDocument;
+    const form = options.form ?? "10-K";
     const canonicalUrl = `https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/${file}`;
     const f = await seedSourcesAcquisition({
         canonicalUrl,
@@ -358,7 +363,7 @@ export async function seedSecFilingAcquisition(
         category: "regulatory",
         secAccessionNumber: accessionNumber,
         secPrimaryDocument: file,
-        secForm: "10-K",
+        secForm: form,
         ...options.source,
     });
     rateLimiterTest.register(f.t);
@@ -378,7 +383,8 @@ export async function seedSecFilingAcquisition(
                 accessionNumber,
                 filingDate: "2026-02-01",
                 primaryDocument,
-                form: "10-K",
+                form,
+                items: options.items,
             },
         ],
     });

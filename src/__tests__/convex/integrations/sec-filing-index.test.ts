@@ -598,6 +598,27 @@ test("a fill replaces every older row and keeps ordering under reverse job execu
     });
 });
 
+test("an indexed filing gains its events when nothing else changed", async () => {
+    const { t, recordFetch } = await indexedPreflight();
+    const older = await recordFetch(1);
+    await t.mutation(internal.secFilingIndex.fill, {
+        fetchId: older,
+        rows: [row],
+    });
+    vi.setSystemTime(Date.now() + 1);
+    const newer = await recordFetch(2);
+    await t.mutation(internal.secFilingIndex.fill, {
+        fetchId: newer,
+        rows: [{ ...row, items: "1.01,9.01" }],
+    });
+    expect(
+        await t.query(internal.secFilingIndex.filingFacts, {
+            cik: indexCik,
+            accessionNumber,
+        }),
+    ).toMatchObject({ ...row, items: "1.01,9.01", fetchId: newer });
+});
+
 test("a later settlement wins even when the fetch id sorts first", async () => {
     const { t, recordFetch } = await indexedPreflight();
     const laterTime = Date.now();
