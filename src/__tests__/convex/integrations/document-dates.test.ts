@@ -10,7 +10,6 @@ import {
 } from "@convex/domain/documentDates";
 import { exaPublicationDate } from "@convex/integrations/exa";
 import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
-import { HTML_TOKENIZER_PART_LENGTH } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
 import { attributes } from "@/__tests__/setup/hostile-pages";
 
@@ -258,38 +257,99 @@ const publicationTag = (raw: string) =>
     );
 
 test.each([
-    ["a tag of 30,000 attributes", `<div ${attributes(30_000)}></div>`],
     [
-        "a tag over the bound inside MathML style",
-        `<math><style><div ${attributes(257)}></div></style></math>`,
+        "40,000 nested divs before the date tag",
+        `${"<div>".repeat(40_000)}<meta property="article:published_time" content="2026-11-17">`,
     ],
     [
-        "a tag over the bound after an SVG CDATA section",
-        `<svg><![CDATA[><!--]]></svg><div ${attributes(257)}></div>`,
+        "a tag of 30,000 attributes before the date tag",
+        `<div ${attributes(30_000)}></div><meta property="article:published_time" content="2026-11-17">`,
     ],
-])("gives no evidence for a page with %s", (_page, markup) => {
-    const html = `<meta property="article:published_time" content="2026-11-17">${markup}`;
-
-    expect(htmlPublicationEvidence(html)).toEqual([]);
-});
-
-test.each([
-    ["a tag of exactly 256 attributes", `<div ${attributes(256)}></div>`],
-    [
-        "hundreds of words after a < inside a script",
-        `<script>if (a<b ${attributes(600)}) {}</script>`,
-    ],
-    // The date tag below starts in one part of the page and ends in the next.
-    [
-        "a length of several parts",
-        `<p>${" ".repeat(2 * HTML_TOKENIZER_PART_LENGTH - 20)}</p>`,
-    ],
-])("reads the date of a page with %s", (_page, markup) => {
-    const html = `${markup}<meta property="article:published_time" content="2026-11-17">`;
-
+])("reads the date of a page with %s", (_page, html) => {
     expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
         "2026-11-17",
     ]);
+});
+
+const listedItem = 'itemscope itemprop="itemListElement"';
+const published = (day: string) =>
+    `<time itemprop="datePublished" datetime="${day}">d</time>`;
+
+test.each([
+    [
+        "a listed item's date is ignored and the article's own date is kept",
+        `<article><div ${listedItem}>${published("2026-10-01")}</div>${published("2026-10-02")}</article>`,
+        ["2026-10-02"],
+    ],
+    [
+        "an element of the same name nested inside the item",
+        `<div ${listedItem}><div>x</div>${published("2026-10-01")}</div>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "a span item with a span inside it",
+        `<span ${listedItem}><span>x</span>${published("2026-10-01")}</span>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "a span item left unclosed inside a div",
+        `<div><span ${listedItem}><span>x</span></div>${published("2026-10-01")}`,
+        ["2026-10-01"],
+    ],
+    [
+        "a breadcrumb list whose li items have no closing tag",
+        `<ol itemscope itemtype="https://schema.org/BreadcrumbList"><li ${listedItem}>A<li ${listedItem}>B${published("2026-10-01")}</ol><article>${published("2026-10-02")}</article>`,
+        ["2026-10-02"],
+    ],
+    [
+        "table rows without closing tags",
+        `<table><tr ${listedItem}><td>x${published("2026-10-01")}<tr><td>y</table>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "an article item left unclosed inside a div",
+        `<div><article ${listedItem}>x${published("2026-10-01")}</div>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "stray closing tags inside an item do not end it",
+        `<article ${listedItem}></p></section></li>${published("2026-10-01")}</article>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "an ItemList container keeps its own date and drops its items' dates",
+        `<div itemscope itemtype="https://schema.org/ItemList">${published("2026-10-01")}<li ${listedItem}>${published("2026-10-03")}</li></div>${published("2026-10-02")}`,
+        ["2026-10-01", "2026-10-02"],
+    ],
+    [
+        "a scope on a void element concerns only itself",
+        `<div><meta ${listedItem}><img ${listedItem}>${published("2026-10-01")}</div>`,
+        ["2026-10-01"],
+    ],
+    [
+        "template content is ignored and the date after it is kept",
+        `<template><div ${listedItem}><meta property="article:published_time" content="2026-11-17">${published("2026-10-01")}</template>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
+        "JSON-LD with an ampersand and a comment opener in a string",
+        `<script type="application/ld+json">{"datePublished":"2026-10-01","name":"a &amp; b <!-- c"}</script>`,
+        ["2026-10-01"],
+    ],
+    [
+        "an unclosed JSON-LD script at the end of the page",
+        `<script type="application/ld+json">{"datePublished":"2026-10-01"}`,
+        ["2026-10-01"],
+    ],
+    [
+        "a content attribute with character references for the hyphens",
+        `<meta property="article:published_time" content="2026&#x2D;11&#x2D;17">`,
+        ["2026-11-17"],
+    ],
+])("reads publication dates in %s", (_case, html, expected) => {
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual(
+        expected,
+    );
 });
 
 test.each([

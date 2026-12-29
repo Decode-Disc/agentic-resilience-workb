@@ -2,13 +2,7 @@ import {
     type DateEvidence,
     pageDateEvidence,
 } from "@convex/domain/documentDates";
-import { BoundedTokenizer } from "@convex/integrations/boundedHtmlTokenizer";
-import {
-    type DefaultTreeAdapterMap,
-    type DefaultTreeAdapterTypes,
-    defaultTreeAdapter,
-    Parser,
-} from "parse5";
+import { type HtmlTag, readHtmlTokens } from "@convex/integrations/htmlTokens";
 
 const publicationMetaLabels = new Map([
     ["article:published_time", "article:published_time"],
@@ -82,14 +76,79 @@ function* jsonLdPublicationDates(text: string): Generator<string> {
 }
 
 /**
- * The `parse5` DOM parse, run on the bounded tokenizer so that exactly the tags it
- * reads are checked. Undefined: a tag is over the attribute bound.
+ * Elements whose closing tag also closes what was left open inside them, such as list items
+ * without `</li>`. A map, so that millions of open elements share one string per name.
  */
-function parseWithinBound(html: string) {
-    const parser = new Parser<DefaultTreeAdapterMap>();
-    const tokenizer = new BoundedTokenizer(parser.options, parser);
-    parser.tokenizer = tokenizer;
-    return tokenizer.readWithinBound(html) ? parser.document : undefined;
+const containerNames = new Map(
+    [
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "header",
+        "li",
+        "main",
+        "menu",
+        "nav",
+        "ol",
+        "section",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    ].map((name) => [name, name] as const),
+);
+
+const voidElements = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "source",
+    "track",
+    "wbr",
+]);
+
+/** Whether the page itself, a list or an item of one is being read: an item's date is not the page's. */
+type MicrodataScope = "page" | "list" | "listed_item";
+
+/** The scope of an element and its descendants, given the scope around it. */
+function microdataScope(tag: HtmlTag, outer: MicrodataScope): MicrodataScope {
+    if (tag.attribute("itemscope") === undefined) return outer;
+    if (
+        outer === "list" ||
+        (tag.attribute("itemprop") ?? "")
+            .split(/\s+/)
+            .some((property) => containedDocumentProperties.has(property))
+    )
+        return "listed_item";
+    if (
+        outer === "page" &&
+        /(?:^|\s)https?:\/\/schema\.org\/ItemList(?:\s|$)/.test(
+            tag.attribute("itemtype") ?? "",
+        )
+    )
+        return "list";
+    return outer;
 }
 
 /** Reads explicit publication tags from the fetched HTML, including body metadata. */
@@ -105,73 +164,81 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
         if (date) evidence.push(date);
     };
 
-    const page = parseWithinBound(html);
-    if (!page) return evidence;
+    /** Open containers and, for a scope on any other element, that element and those of its name inside it. */
+    const openElements: string[] = [];
+    /** How many of them have each name, so that a closing tag without a match needs no search. */
+    const openByName = new Map<string, number>();
+    /** Each scope with the number of elements open around the one that starts it. */
+    const scopes: Array<{ depth: number; scope: MicrodataScope }> = [];
+    let templateDepth = 0;
+    let inJsonLd = false;
 
-    type MicrodataScope = "page" | "list" | "listed_item";
-    const pending: Array<[DefaultTreeAdapterTypes.ChildNode, MicrodataScope]> =
-        page.childNodes.map((node) => [node, "page"]);
-    pending.reverse();
-    for (let next = pending.pop(); next; next = pending.pop()) {
-        const [node, inheritedScope] = next;
-        if (!defaultTreeAdapter.isElementNode(node)) continue;
+    readHtmlTokens(html, {
+        openTag(tag) {
+            const { name } = tag;
+            if (name === "template") templateDepth++;
+            if (templateDepth > 0) return;
 
-        const attribute = (name: string) =>
-            node.attrs.find((attr) => attr.name === name)?.value;
-        let scope = inheritedScope;
-        if (attribute("itemscope") !== undefined) {
+            const outer = scopes.at(-1)?.scope ?? "page";
+            const scope = microdataScope(tag, outer);
+            const openCount = openByName.get(name) ?? 0;
+            const tracked =
+                containerNames.get(name) ??
+                (scope !== outer || openCount > 0 ? name : undefined);
+            if (tracked && !voidElements.has(name)) {
+                if (scope !== outer)
+                    scopes.push({ depth: openElements.length, scope });
+                openElements.push(tracked);
+                openByName.set(tracked, openCount + 1);
+            }
+
+            if (name === "meta") {
+                const label =
+                    publicationMetaLabels.get(
+                        tag.attribute("property")?.toLowerCase() ?? "",
+                    ) ??
+                    publicationMetaLabels.get(
+                        tag.attribute("name")?.toLowerCase() ?? "",
+                    );
+                if (label) record(label, tag.attribute("content"));
+            }
+            inJsonLd =
+                name === "script" &&
+                tag.attribute("type")?.trim().toLowerCase() ===
+                    "application/ld+json";
             if (
-                scope === "list" ||
-                (attribute("itemprop") ?? "")
-                    .split(/\s+/)
-                    .some((name) => containedDocumentProperties.has(name))
+                scope !== "listed_item" &&
+                tag.attribute("itemprop") === "datePublished"
             )
-                scope = "listed_item";
-            if (
-                scope === "page" &&
-                /(?:^|\s)https?:\/\/schema\.org\/ItemList(?:\s|$)/.test(
-                    attribute("itemtype") ?? "",
-                )
-            ) {
-                scope = "list";
-            }
-        }
-        // Template contents live in a separate, inert fragment.
-        for (let index = node.childNodes.length - 1; index >= 0; index--) {
-            const child = node.childNodes[index];
-            if (child) pending.push([child, scope]);
-        }
-        if (node.tagName === "meta") {
-            const label =
-                publicationMetaLabels.get(
-                    attribute("property")?.toLowerCase() ?? "",
-                ) ??
-                publicationMetaLabels.get(
-                    attribute("name")?.toLowerCase() ?? "",
+                record(
+                    "itemprop=datePublished",
+                    tag.attribute("content") ?? tag.attribute("datetime"),
                 );
-            if (label) record(label, attribute("content"));
-        }
-        if (
-            node.tagName === "script" &&
-            attribute("type")?.trim().toLowerCase() === "application/ld+json"
-        ) {
-            const text = node.childNodes
-                .filter(defaultTreeAdapter.isTextNode)
-                .map((child) => child.value)
-                .join("");
-            for (const raw of jsonLdPublicationDates(text)) {
-                record("JSON-LD datePublished", raw);
+        },
+        closeTag(name) {
+            if (templateDepth > 0) {
+                if (name === "template") templateDepth--;
+                return;
             }
-        }
-        if (
-            scope !== "listed_item" &&
-            attribute("itemprop") === "datePublished"
-        ) {
-            record(
-                "itemprop=datePublished",
-                attribute("content") ?? attribute("datetime"),
-            );
-        }
-    }
+            if (!openByName.get(name)) return;
+            for (
+                let last = openElements.pop();
+                last;
+                last = openElements.pop()
+            ) {
+                openByName.set(last, (openByName.get(last) ?? 0) - 1);
+                if (last === name) break;
+            }
+            while ((scopes.at(-1)?.depth ?? -1) >= openElements.length)
+                scopes.pop();
+        },
+        text({ startOffset, endOffset, heldBy }) {
+            if (!inJsonLd || heldBy !== "script" || templateDepth > 0) return;
+            for (const raw of jsonLdPublicationDates(
+                html.slice(startOffset, endOffset),
+            ))
+                record("JSON-LD datePublished", raw);
+        },
+    });
     return evidence;
 }
