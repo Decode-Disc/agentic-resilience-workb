@@ -268,7 +268,7 @@ export const readerValidator = v.object({
         v.object({
             index: v.number(),
             url: v.string(),
-            originText: v.string(),
+            label: v.optional(v.string()),
             captured: v.boolean(),
         }),
     ),
@@ -765,7 +765,7 @@ async function sourceReader(
             return {
                 index,
                 url: link.url,
-                originText: link.originText,
+                ...(link.label ? { label: link.label } : {}),
                 captured,
             };
         }),

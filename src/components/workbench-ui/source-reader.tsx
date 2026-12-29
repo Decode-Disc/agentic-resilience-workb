@@ -98,10 +98,13 @@ export interface ReaderFollowUp {
     label: string;
     onSelect: () => void;
 }
-/** A link destination seen in the document; `captured` distinguishes a read capture from a label only. */
+/** A link destination seen in the document; `captured` says whether it has been read. */
 export interface ReaderObservedLink {
     id: string;
-    label: ReactNode;
+    /** The document's own words for the link, when it shows any. Untrusted display text. */
+    label?: string;
+    /** Where the link leads; always shown, so a vague label cannot hide it. */
+    url: string;
     captured: boolean;
     meta: ReactNode;
 }
@@ -952,7 +955,19 @@ function ReaderDocument({
                                                 }
                                             />
                                             <span className={styles.linkLabel}>
-                                                {link.label}
+                                                {link.label ? (
+                                                    <>
+                                                        {link.label}
+                                                        <span
+                                                            className={
+                                                                styles.linkAddress
+                                                            }>
+                                                            {link.url}
+                                                        </span>
+                                                    </>
+                                                ) : (
+                                                    link.url
+                                                )}
                                             </span>
                                             <span className="wb-meta">
                                                 {link.meta}

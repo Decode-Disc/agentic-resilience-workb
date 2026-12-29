@@ -72,6 +72,8 @@ const retainedReferencedContextResult = v.object({
     observedDestinations: v.optional(
         v.array(
             v.object({
+                /** Untrusted words the page shows for the link; never evidence. */
+                label: v.optional(v.string()),
                 urlPreview: v.string(),
                 acquisitionReference: v.string(),
             }),

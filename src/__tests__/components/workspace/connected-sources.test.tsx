@@ -114,7 +114,12 @@ const reading: Reading = {
         {
             index: 0,
             url: "https://investors.example.com/deck.pdf",
-            originText: "Investor day deck",
+            label: "Investor day deck",
+            captured: false,
+        },
+        {
+            index: 1,
+            url: "https://investors.example.com/notes",
             captured: false,
         },
     ],
@@ -939,6 +944,28 @@ test("without a Workbench conversation the reader offers no follow-up it cannot 
         onFollowUp: undefined,
     });
     expect(screen.queryByRole("button", { name: "Follow up" })).toBeNull();
+});
+
+test("the reader shows each seen link's label with its address, or the address alone", () => {
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getByRole("button", {
+            name: "Links seen in this document (2)",
+        }),
+    );
+    const labelled = screen
+        .getByText("https://investors.example.com/deck.pdf")
+        .closest("li");
+    expect(
+        within(labelled as HTMLElement).getByText("Investor day deck"),
+    ).toBeTruthy();
+    const unlabelled = screen
+        .getByText("https://investors.example.com/notes")
+        .closest("li");
+    expect(unlabelled?.textContent).toBe(
+        "https://investors.example.com/noteslink seen, not read",
+    );
+    expect(document.body.textContent).not.toContain("href=");
 });
 
 test("captured-only row does not imply qualification", () => {

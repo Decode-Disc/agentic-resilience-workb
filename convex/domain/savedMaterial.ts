@@ -649,6 +649,9 @@ export async function executeReferencedMaterialOperation(
                 capture.observedDestinations?.length
                     ? capture.observedDestinations.map(
                           (destination, index) => ({
+                              ...(destination.label
+                                  ? { label: destination.label }
+                                  : {}),
                               urlPreview: Array.from(destination.url)
                                   .slice(0, 80)
                                   .join(""),

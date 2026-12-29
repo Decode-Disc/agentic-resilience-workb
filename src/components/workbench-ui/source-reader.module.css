@@ -409,6 +409,10 @@
 }
 .linkLabel {
     @apply flex-[1] min-w-[0];
+    overflow-wrap: anywhere;
+}
+.linkAddress {
+    @apply block text-[12px] text-muted-foreground;
 }
 
 /* A newly selected source settles into place in reading order. */

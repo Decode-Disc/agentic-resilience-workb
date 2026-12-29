@@ -241,6 +241,14 @@ export const MIN_CUT_TEXT_LAST_LINE_CHARACTERS = 60;
  */
 export const MIN_DECLARED_ARTICLE_WORD_SHARE = 0.75;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
+/**
+ * Representation bound: maximum length of the label recorded beside one link seen in a page.
+ * Unit: Unicode code points. Source: enough for an ordinary title while the 64 links of one
+ * capture, at their longest address, literal origin and label, stay within
+ * `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Effect: a longer label is cut at a code point; the
+ * address is kept whole and nothing is refused.
+ */
+export const OBSERVED_LINK_LABEL_MAX_CHARACTERS = 80;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
 /**

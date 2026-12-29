@@ -26,6 +26,8 @@ export { sourcesEnvelopeValidator };
 
 export const observedDestinationValidator = v.object({
     url: v.string(),
+    /** Untrusted words the page shows for the link; never evidence. */
+    label: v.optional(v.string()),
     originText: v.string(),
     startOffset: v.number(),
     representationHash: v.string(),

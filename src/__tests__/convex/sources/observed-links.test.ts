@@ -1,4 +1,4 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import {
     boundedPageDeclarations,
     observedMetadataSize,
@@ -77,6 +77,33 @@ test("capture finalization refuses oversized destination metadata and preserves 
     );
 });
 
+test("the analyst reader receives each link's address and label, without its literal source", async () => {
+    const { f, args } = await uploadedCapture();
+    await f.t.mutation(internal.sourceCaptures.finalize, {
+        dateEvidence: [],
+        ...args,
+        observedDestinations: normalization.extractObservedDestinations(
+            '<a href="/deck">Investor deck</a><a href="/notes"></a>',
+            "https://example.com",
+        ),
+    });
+    const reading = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.getSource, {
+            runId: f.runId,
+            sourceId: f.sourceId,
+        });
+    expect(reading?.observedLinks).toEqual([
+        {
+            index: 0,
+            url: "https://example.com/deck",
+            label: "Investor deck",
+            captured: false,
+        },
+        { index: 1, url: "https://example.com/notes", captured: false },
+    ]);
+});
+
 test("bounded page declarations account exactly within the finalize metadata bound", async () => {
     const { f, args } = await uploadedCapture();
     const total = 4000;
@@ -119,13 +146,19 @@ test.each([
     );
     const urls = rawUrls.map((url) => new URL(url).href);
     const raw = rawUrls
-        .map((url) => `<a href="${" ".repeat(padding)}${url}">Guide</a>`)
+        .map(
+            (url) =>
+                `<a href="${" ".repeat(padding)}${url}">${"🦉".repeat(90)}</a>`,
+        )
         .join("\n");
     const links = normalization.extractObservedDestinations(
         raw,
         "https://example.com",
     );
     expect(links.map((link) => link.url)).toEqual(urls);
+    expect(links.map((link) => link.label)).toEqual(
+        Array.from({ length: 64 }, () => "🦉".repeat(80)),
+    );
     expect(
         getDocumentSize({ observedDestinations: links }),
     ).toBeLessThanOrEqual(192 * 1024);
@@ -161,4 +194,134 @@ test("observed destinations preserve their actual origin and never invent the UR
             "https://example.com/index",
         ),
     ).toEqual([]);
+});
+
+/** Extracts from one page and checks that every recorded origin is literal source text. */
+function linksIn(representation: string, baseUrl = "https://example.com") {
+    const links = normalization.extractObservedDestinations(
+        representation,
+        baseUrl,
+    );
+    for (const link of links)
+        expect(
+            representation.slice(
+                link.startOffset,
+                link.startOffset + link.originText.length,
+            ),
+        ).toBe(link.originText);
+    return links;
+}
+
+const urlsAndLabels = (links: ReturnType<typeof linksIn>) =>
+    links.map(({ url, label }) => ({ url, label }));
+
+test("records the pages a document links to, with their labels", () => {
+    const links = linksIn(
+        [
+            "<!doctype html><html><head>",
+            '<link rel="stylesheet" href="/site.css">',
+            '<link rel="preload" href="https://cdn.example.com/font.woff2">',
+            '<script src="https://cdn.example.com/app.js"></script>',
+            "</head><body>",
+            '<img src="https://cdn.example.com/logo.png">',
+            '<!-- <a href="/retired">Retired</a> -->',
+            '<a href="#item1">Item 1</a>',
+            '<a href="/report#risk">Risk factors</a>',
+            '<a href="/deck#p2"><img src="https://cdn.example.com/i.png"></a>',
+            '<a href="/deck">\n  Q3 <b>earn</b>ings &amp;\n\t notes </a>',
+            "<p>https://example.com/plain</p>",
+            "</body></html>",
+        ].join("\n"),
+        "https://example.com/report",
+    );
+    expect(urlsAndLabels(links)).toEqual([
+        { url: "https://example.com/deck", label: "Q3 earnings & notes" },
+        { url: "https://example.com/plain", label: undefined },
+    ]);
+    expect(links.map((link) => link.originText)).toEqual([
+        'href="/deck#p2"',
+        "https://example.com/plain",
+    ]);
+});
+
+test.each([
+    ['<a class="btn [&>svg]:size-4" href="/r">Report</a>', "Report"],
+    ['<a title="Revenue > $1B" href="/r">Q3</a>', "Q3"],
+    ['<a href="/r" data-label="<b>Deck</b>">Deck</a>', "Deck"],
+    ["<a href=https://example.com/r>PDF</a>", "PDF"],
+    ['<!--><a href="/r">After</a>', "After"],
+    ['<svg><style/></svg><a href="/r">After</a>', "After"],
+    ['<a href="/r"><img src="/i.png" alt="Investor day"></a>', "Investor day"],
+    [
+        '<a href="/r" aria-label="Annual report"><svg></svg></a>',
+        "Annual report",
+    ],
+    ['<a href="/r"><h3>Title</h3><p>Summary</p></a>', "Title Summary"],
+    ['<a href="/r"><svg><style>.a{fill:red}</style></svg>Logo</a>', "Logo"],
+    ['<a href="/r">https://example.com/shown</a>', "https://example.com/shown"],
+    ['<a href="/r">Unclosed', "Unclosed"],
+    ["see <https://example.com/r> now", undefined],
+    ["<p><5% https://example.com/r >10%</p>", undefined],
+])("keeps the link in %s", (html, label) => {
+    expect(urlsAndLabels(linksIn(html))).toEqual([
+        { url: "https://example.com/r", label },
+    ]);
+});
+
+test("records the literal href attribute when the next attribute touches it", () => {
+    const [link] = linksIn('<a href="/r"data-track="1">Next</a>');
+    expect(link?.originText).toBe('href="/r"');
+});
+
+test("ignores data-href and links inside comments, scripts and styles", () => {
+    expect(
+        linksIn(
+            [
+                '<body><div data-href="/data">Card</div>',
+                '<!-- <a href="/comment">c</a> https://example.com/comment -->',
+                "<script>var a = '<a href=\"/script\">s</a> https://example.com/script';</script>",
+                "<style>a { background: url(https://example.com/style) }</style>",
+                "<title>https://example.com/title</title></body>",
+            ].join("\n"),
+        ),
+    ).toEqual([]);
+});
+
+test("drops the fragment and the current document from a text representation", () => {
+    expect(
+        urlsAndLabels(
+            linksIn(
+                "Read https://example.com/r#part and https://example.com/index#top",
+                "https://example.com/index",
+            ),
+        ),
+    ).toEqual([{ url: "https://example.com/r", label: undefined }]);
+});
+
+test("counts the link limit after filtering and completes a kept label found past it", () => {
+    const skipped =
+        '<a href="#top">Top</a><a href="http://example.com/insecure">x</a>';
+    const pages = Array.from(
+        { length: 65 },
+        (_, i) => `<a href="/p/${i}"></a>`,
+    ).join("");
+    const links = linksIn(
+        `<body>${skipped.repeat(2)}${pages}<a href="/p/0">First page</a></body>`,
+    );
+    expect(links.map((link) => link.url)).toEqual(
+        Array.from({ length: 64 }, (_, i) => `https://example.com/p/${i}`),
+    );
+    expect(links[0]?.label).toBe("First page");
+});
+
+test.each([
+    "<!--",
+    "<script>",
+    '<a href="/x',
+    "<a ",
+])("reads 2 MiB of unclosed %s without quadratic work", (unit) => {
+    const html = `<body>${unit.repeat(Math.ceil((2 * 1024 * 1024) / unit.length))}`;
+    const started = performance.now();
+    linksIn(html);
+    expect(performance.now() - started).toBeLessThan(2000);
 });

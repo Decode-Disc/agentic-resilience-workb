@@ -3,11 +3,17 @@ import {
     pageDateEvidence,
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
+import {
+    MAX_NORMALIZED_ARTIFACT_BYTES,
+    OBSERVED_LINK_LABEL_MAX_CHARACTERS,
+} from "@convex/resourcePolicy";
 import {
     type DefaultTreeAdapterTypes,
     defaultTreeAdapter,
     parse,
+    type Token,
+    Tokenizer,
+    TokenizerMode,
 } from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
@@ -381,47 +387,254 @@ export function normalizeQualificationText(
     });
 }
 
-/** Retains only literal destinations in the acquired representation; resolution grants no retrieval authority. */
+/** A representation without one of these is plain text, such as Exa Contents or a frozen document. */
+const htmlMarker = /<(?:!doctype\s+html|html|head|body|a)[\s/>]/i;
+const bareAddress = /https:\/\/[^\s<>"'\])]+/gi;
+/** The literal attribute from its name on; parse5 ends its location early when the next attribute touches it. */
+const literalHrefAttribute = /href(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/iy;
+/** Elements whose content is text. The tokenizer alone does not know it: the tree builder normally tells it. */
+const textContentStates = new Map([
+    ["script", TokenizerMode.SCRIPT_DATA],
+    ["style", TokenizerMode.RAWTEXT],
+    ["iframe", TokenizerMode.RAWTEXT],
+    ["noembed", TokenizerMode.RAWTEXT],
+    ["noframes", TokenizerMode.RAWTEXT],
+    ["xmp", TokenizerMode.RAWTEXT],
+    ["textarea", TokenizerMode.RCDATA],
+    ["title", TokenizerMode.RCDATA],
+]);
+/** Tags that do not separate the words of a link label. */
+const inlineElements = new Set([
+    "abbr",
+    "b",
+    "code",
+    "em",
+    "font",
+    "i",
+    "mark",
+    "nobr",
+    "small",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "time",
+    "u",
+    "wbr",
+]);
+
+/** One link as written: its address, the label the page shows for it and where its literal source sits. */
+type LinkOccurrence = {
+    address: string;
+    label: string;
+    startOffset: number;
+    endOffset: number;
+};
+
+/**
+ * Reads the `a` links of an HTML page and hands every run of text outside them to
+ * `readText` by its offsets. Tokens only: no tree is built, so no DOM size bound applies.
+ */
+function readHtmlLinks(
+    html: string,
+    record: (link: LinkOccurrence) => void,
+    readText: (startOffset: number, endOffset: number) => void,
+): void {
+    let open:
+        | {
+              address: string;
+              text: string;
+              ariaLabel: string;
+              imageAlt: string;
+              startOffset: number;
+              endOffset: number;
+          }
+        | undefined;
+    let hiddenElement: string | undefined;
+    let svgDepth = 0;
+    let run: { startOffset: number; endOffset: number } | undefined;
+
+    const flushRun = () => {
+        if (run) readText(run.startOffset, run.endOffset);
+        run = undefined;
+    };
+    const closeLink = () => {
+        if (!open) return;
+        record({
+            address: open.address,
+            label:
+                [open.text, open.ariaLabel, open.imageAlt]
+                    .map((label) => label.replace(/\s+/g, " ").trim())
+                    .find(Boolean) ?? "",
+            startOffset: open.startOffset,
+            endOffset: open.endOffset,
+        });
+        open = undefined;
+    };
+    const appendToLabel = (chars: string) => {
+        // A code point is at most two code units: beyond this the label is already full.
+        if (!open || open.text.length > 2 * OBSERVED_LINK_LABEL_MAX_CHARACTERS)
+            return;
+        open.text = (open.text + chars).replace(/\s+/g, " ").trimStart();
+    };
+    const readCharacters = (token: Token.CharacterToken) => {
+        if (hiddenElement || !token.location) return;
+        if (open) return appendToLabel(token.chars);
+        run ??= { ...token.location };
+        run.endOffset = token.location.endOffset;
+    };
+
+    const tokenizer = new Tokenizer(
+        { sourceCodeLocationInfo: true },
+        {
+            onStartTag(token) {
+                flushRun();
+                const name = token.tagName;
+                const attribute = (wanted: string) =>
+                    token.attrs.find((attr) => attr.name === wanted)?.value;
+                if (name === "svg" && !token.selfClosing) svgDepth += 1;
+                const state = textContentStates.get(name);
+                if (state !== undefined && svgDepth === 0) {
+                    tokenizer.state = state;
+                    tokenizer.lastStartTagName = name;
+                    hiddenElement = name;
+                } else if (
+                    // Inside SVG these hold markup, but their text is still not a label.
+                    (name === "style" || name === "script") &&
+                    !token.selfClosing
+                ) {
+                    hiddenElement = name;
+                }
+                if (name === "a") {
+                    closeLink();
+                    const address = attribute("href");
+                    const location = token.location?.attrs?.href;
+                    if (address === undefined || !location) return;
+                    literalHrefAttribute.lastIndex = location.startOffset;
+                    if (!literalHrefAttribute.test(html)) return;
+                    open = {
+                        address,
+                        text: "",
+                        ariaLabel: attribute("aria-label") ?? "",
+                        imageAlt: "",
+                        startOffset: location.startOffset,
+                        endOffset: literalHrefAttribute.lastIndex,
+                    };
+                    return;
+                }
+                if (open && name === "img")
+                    open.imageAlt ||= attribute("alt") ?? "";
+                if (!inlineElements.has(name)) appendToLabel(" ");
+            },
+            onEndTag(token) {
+                flushRun();
+                const name = token.tagName;
+                if (name === "svg" && svgDepth > 0) svgDepth -= 1;
+                if (name === hiddenElement || name === "svg")
+                    hiddenElement = undefined;
+                if (name === "a") closeLink();
+                else if (!inlineElements.has(name)) appendToLabel(" ");
+            },
+            onCharacter: readCharacters,
+            onWhitespaceCharacter: readCharacters,
+            onNullCharacter: () => {},
+            onComment: flushRun,
+            onDoctype: flushRun,
+            onEof() {
+                flushRun();
+                closeLink();
+            },
+        },
+    );
+    tokenizer.write(html, true);
+}
+
+/**
+ * Retains the page links of the acquired representation; resolution grants no retrieval authority.
+ * HTML yields its `a` links and the addresses written in its text, never its assets; plain text
+ * yields the addresses written in it. Addresses carry no fragment and never name the current page.
+ */
 export function extractObservedDestinations(
     representation: string,
     baseUrl: string,
 ) {
-    const result: Array<{
-        url: string;
-        originText: string;
-        startOffset: number;
-        representationHash: string;
-    }> = [];
     const representationHash = sha256Hex(representation);
-    const seen = new Set<string>();
-    const pattern = /href\s*=\s*(["'])(.*?)\1|https:\/\/[^\s<>"'\])]+/gi;
-    for (const match of representation.matchAll(pattern)) {
-        const raw = match[2] ?? match[0];
+    let currentDocument: URL;
+    try {
+        currentDocument = new URL(baseUrl);
+    } catch {
+        return [];
+    }
+    currentDocument.hash = "";
+    const kept = new Map<
+        string,
+        {
+            url: string;
+            label?: string;
+            originText: string;
+            startOffset: number;
+            representationHash: string;
+        }
+    >();
+
+    const record = (link: LinkOccurrence) => {
         let url: URL;
         try {
-            url = new URL(raw.replaceAll("&amp;", "&"), baseUrl);
+            url = new URL(link.address, baseUrl);
         } catch {
-            continue;
+            return;
         }
+        url.hash = "";
         if (
             url.protocol !== "https:" ||
             url.username ||
             url.password ||
             (url.port && url.port !== "443") ||
             url.href.length > 2048 ||
-            seen.has(url.href)
+            url.href === currentDocument.href
         )
-            continue;
-        seen.add(url.href);
-        result.push({
+            return;
+        const label = Array.from(link.label)
+            .slice(0, OBSERVED_LINK_LABEL_MAX_CHARACTERS)
+            .join("")
+            .trimEnd();
+        const known = kept.get(url.href);
+        if (known) {
+            if (!known.label && label) known.label = label;
+            return;
+        }
+        if (kept.size === 64) return;
+        kept.set(url.href, {
             url: url.href,
-            originText: Array.from(match[0].slice(0, 256))
+            ...(label ? { label } : {}),
+            originText: Array.from(
+                representation.slice(
+                    link.startOffset,
+                    Math.min(link.endOffset, link.startOffset + 256),
+                ),
+            )
                 .slice(0, 128)
                 .join(""),
-            startOffset: match.index,
+            startOffset: link.startOffset,
             representationHash,
         });
-        if (result.length === 64) break;
-    }
-    return result;
+    };
+    const readText = (startOffset: number, endOffset: number) => {
+        for (const match of representation
+            .slice(startOffset, endOffset)
+            .matchAll(bareAddress)) {
+            const start = startOffset + match.index;
+            record({
+                address: match[0].replaceAll("&amp;", "&"),
+                label: "",
+                startOffset: start,
+                endOffset: start + match[0].length,
+            });
+        }
+    };
+
+    if (htmlMarker.test(representation))
+        readHtmlLinks(representation, record, readText);
+    else readText(0, representation.length);
+    return [...kept.values()];
 }

@@ -1462,7 +1462,8 @@ export function sourcesReaderDocument(
     const observedLinks: ReaderObservedLink[] = reading.observedLinks.map(
         (link) => ({
             id: `link-${link.index}`,
-            label: link.originText.trim() || link.url,
+            ...(link.label ? { label: link.label } : {}),
+            url: link.url,
             captured: link.captured,
             meta: link.captured ? "captured" : "link seen, not read",
         }),
