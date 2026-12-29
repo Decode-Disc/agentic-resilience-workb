@@ -143,7 +143,7 @@ An actual consultation of a **Capture**, preserving the representation consulted
 _Avoid_: fetch, scrape
 
 **Passage**:
-A reproducible excerpt of a **Capture** cited as support.
+A reproducible excerpt of a **Capture** cited as support. An excerpt shown in a search answer is not a passage.
 _Avoid_: quote, chunk
 
 **Documentary need**:

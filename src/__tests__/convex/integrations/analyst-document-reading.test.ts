@@ -10,7 +10,6 @@ import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_DOCUMENT_BYTES,
     MAX_EXA_TEXT_CHARACTERS,
-    MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
     RATE_LIMITS,
 } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
@@ -240,25 +239,12 @@ test("framing acquire_document reads and dates the direct publisher representati
 });
 
 test.each([
-    { workflow: "framing", bytesFromLimit: -1, suffix: "aa" },
-    { workflow: "framing", bytesFromLimit: 0, suffix: "aé" },
-    { workflow: "framing", bytesFromLimit: 1, suffix: "éé" },
-    { workflow: "Sources", bytesFromLimit: 1, suffix: "éé" },
-] as const)("$workflow preserves the capture at publication-scan byte offset $bytesFromLimit", async ({
+    { workflow: "framing" },
+    { workflow: "Sources" },
+] as const)("$workflow reads the publication date from a page over 2 MiB", async ({
     workflow,
-    bytesFromLimit,
-    suffix,
 }) => {
-    const extractionLimit = MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
-    const overLimit = bytesFromLimit > 0;
-    // The accent changes the UTF-8 byte count without changing the string length.
-    const emptyCommentBytes = Buffer.byteLength("<!--aa-->");
-    const padding = " ".repeat(
-        extractionLimit - 1 - Buffer.byteLength(html) - emptyCommentBytes,
-    );
-    const comment = `<!--${padding}${suffix}-->`;
-    const page = `${comment}${html}`;
-    expect(Buffer.byteLength(page)).toBe(extractionLimit + bytesFromLimit);
+    const page = `<!--${" ".repeat(2 * 1024 * 1024)}-->${html}`;
     simulatePublisher(
         () => new Response(page, { headers: { "content-type": "text/html" } }),
     );
@@ -273,7 +259,7 @@ test.each([
     expect(JSON.parse(result.valueJson)).toMatchObject({
         contentHash,
         representationCompleteness: "complete",
-        document: { publishedAt: overLimit ? null : Date.UTC(2026, 10, 17) },
+        document: { publishedAt: Date.UTC(2026, 10, 17) },
     });
     const capture = await f.t.run(({ db }) =>
         db.query("sourceCaptures").unique(),
@@ -289,15 +275,7 @@ test.each([
         ({ stepKey }) => stepKey === "reading_direct",
     );
     expect(receipt?.status).toBe("succeeded");
-    expect(receipt?.diagnostic).toEqual(
-        overLimit
-            ? {
-                  reason: "html_publication_tags_not_examined_size_limit",
-                  originalBytes: extractionLimit + bytesFromLimit,
-                  truncated: false,
-              }
-            : undefined,
-    );
+    expect(receipt?.diagnostic).toBeUndefined();
 });
 
 test("Sources retains the Exa representation for a supplied PDF", async () => {
@@ -1111,9 +1089,6 @@ test.each([
               ).join("")
             : tag(`2026-11-17${" ".repeat(CONVEX_MAX_DOCUMENT_BYTES)}`);
     const page = `${tags}<p>${text}</p>`;
-    expect(Buffer.byteLength(page)).toBeLessThan(
-        MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
-    );
     simulatePublisher(
         () => new Response(page, { headers: { "content-type": "text/html" } }),
     );

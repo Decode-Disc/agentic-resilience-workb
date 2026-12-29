@@ -48,8 +48,8 @@ import {
 import {
     completeRetainedText,
     retainedTextFragment,
-    stageRetainedText,
-    textFragmentValidator,
+    stageRetainedTextBatch,
+    textFragmentBatchValidator,
     textManifestValidator,
 } from "./retainedText";
 
@@ -441,7 +441,7 @@ export const stageCommit = internalMutation({
     args: {
         ...leaseValidator.fields,
         key: v.string(),
-        fragment: textFragmentValidator,
+        batch: textFragmentBatchValidator,
     },
     returns: v.id("retainedTexts"),
     handler: async (ctx, args) => {
@@ -451,17 +451,21 @@ export const stageCommit = internalMutation({
             .query("retainedTexts")
             .withIndex("by_key", (q) => q.eq("key", key))
             .unique();
-        const addedBytes =
-            args.fragment.index < (previous?.received ?? 0)
-                ? 0
-                : new TextEncoder().encode(args.fragment.content).length;
+        const added = args.batch.contents.slice(
+            Math.max(0, (previous?.received ?? 0) - args.batch.index),
+        );
+        const encoder = new TextEncoder();
+        const addedBytes = added.reduce(
+            (total, content) => total + encoder.encode(content).length,
+            0,
+        );
         const retainedBytes = (session.retainedBytes ?? 0) + addedBytes;
         if (
-            args.fragment.sizeBytes > PI_SESSION_MAX_BYTES ||
+            args.batch.sizeBytes > PI_SESSION_MAX_BYTES ||
             retainedBytes > PI_SESSION_MAX_BYTES
         )
             throw executionError("pi_storage_capacity");
-        const textId = await stageRetainedText(ctx, key, args.fragment);
+        const textId = await stageRetainedTextBatch(ctx, key, args.batch);
         if (addedBytes) await ctx.db.patch(session._id, { retainedBytes });
         return textId;
     },

@@ -8,6 +8,7 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { operationReuseIdentity } from "@convex/execution/missionData";
 import { runStateResultValidator } from "@convex/execution/operationContracts";
 import type { FunctionReturnType } from "convex/server";
@@ -329,7 +330,8 @@ test("registered consultation agrees with automatic research facts", async () =>
     const read = await dispatchState(f);
     const automatic = (await facts(f)).research;
     assert(automatic && typeof automatic === "object");
-    expect(automatic).toEqual({
+    // The supplied state receives its list totals when it is assembled; the consultation states the same ones.
+    expect(withContextListTotals({ ...automatic })).toEqual({
         ...read.value.research,
         summary: expect.any(String),
     });
@@ -1253,7 +1255,7 @@ test("Sources, Workbench and standalone projections stay within their measured l
     }
 });
 
-test("running preparation exposes compact progress across Sources, Workbench and consult_run_state v3 without conflating handoff or human pauses", async () => {
+test("running preparation exposes compact progress across Sources, Workbench and consult_run_state without conflating handoff or human pauses", async () => {
     const f = await seedResearchStateScenario({
         outcome: "partial",
         retainedDocumentCount: 1,
@@ -1713,12 +1715,14 @@ test("running preparation exposes compact progress across Sources, Workbench and
         },
     };
 
-    // 1. Standalone consult_run_state v3
+    // 1. Standalone consult_run_state
     const consulted = await dispatchState(f, "running-progress");
     const consultedRequest = await f.t.run((ctx) =>
         ctx.db.get(consulted.requestId),
     );
-    expect(consultedRequest?.operationVersion).toBe(3);
+    expect(consultedRequest?.operationVersion).toBe(
+        commonOperations.consult_run_state.version,
+    );
     expect(consulted.value.research).toMatchObject({
         status: "running",
         actions: {
@@ -1959,11 +1963,11 @@ test("completed version-two consultation replays byte-identically, pending versi
         (await f.t.run((ctx) => ctx.db.get(pendingV2Id)))?.operationVersion,
     ).toBe(2);
 
-    // Fresh v3 admission succeeds with settled handoff progress
-    const fresh = await dispatchState(f, "fresh-v3");
+    // Fresh current admission succeeds with settled handoff progress
+    const fresh = await dispatchState(f, "fresh-current");
     expect(
         (await f.t.run((ctx) => ctx.db.get(fresh.requestId)))?.operationVersion,
-    ).toBe(3);
+    ).toBe(commonOperations.consult_run_state.version);
     expect(fresh.value.research.sources.progress).toMatchObject({
         version: 1,
         handoff: "settled",

@@ -537,19 +537,8 @@ test("explicit research start atomically admits one workflow per visitor and per
     ).toMatchObject({ analysesReserved: 2 });
 });
 
-test.each([
-    "valid",
-    "malformed",
-] as const)("research start carries SEC filing provenance through the durable workflow with %s filings", async (filings) => {
-    vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
-    if (filings === "valid") {
-        simulateSec();
-    } else {
-        simulatePublisher((url) => {
-            expect(url).toBe(secSubmissions);
-            return Response.json(malformedSecSubmission);
-        });
-    }
+/** Starts research on the confirmed company and runs its durable workflow to the end. */
+async function startResearchWithSec() {
     const t = convexTest(schema, modules);
     await activateSourcesMission(t);
     rateLimiterTest.register(t);
@@ -573,6 +562,39 @@ test.each([
         requestKey: "start-sec-discovery",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(100), 100);
+    return { t, runId };
+}
+
+test("a research start names the events on each SEC source", async () => {
+    vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
+    simulateSec();
+    const { t, runId } = await startResearchWithSec();
+    const sources = await t.run(({ db }) =>
+        db
+            .query("sources")
+            .withIndex("by_run_and_url", (q) => q.eq("runId", runId))
+            .collect(),
+    );
+    expect(sources.map(({ title }) => title)).toEqual([
+        "8-K · 2025-04-15 · Material agreement, Regulation FD disclosure",
+        "8-K · 2025-05-01 · Results of operations",
+    ]);
+});
+
+test.each([
+    "valid",
+    "malformed",
+] as const)("research start carries SEC filing provenance through the durable workflow with %s filings", async (filings) => {
+    vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
+    if (filings === "valid") {
+        simulateSec();
+    } else {
+        simulatePublisher((url) => {
+            expect(url).toBe(secSubmissions);
+            return Response.json(malformedSecSubmission);
+        });
+    }
+    const { t, runId } = await startResearchWithSec();
     const { sources, receipt, fetches, rows, run } = await t.run(
         async ({ db }) => ({
             sources: await db
@@ -613,13 +635,14 @@ test.each([
     assert(fetch);
     expect(fetch).toMatchObject({ cik: "1818201", rowCount: 2 });
     const expectedFilings = [
-        ["0000950170-25-000001", "2025-04-15"],
-        ["0000950170-25-000002", "2025-05-01"],
+        ["0000950170-25-000001", "2025-04-15", "1.01,7.01,9.01"],
+        ["0000950170-25-000002", "2025-05-01", "2.02,9.01"],
     ] as const;
     expect(rows).toMatchObject(
-        expectedFilings.map(([accessionNumber, filingDate]) => ({
+        expectedFilings.map(([accessionNumber, filingDate, items]) => ({
             accessionNumber,
             filingDate,
+            items,
             fetchId: fetch._id,
             primaryDocument: "filing.htm",
         })),

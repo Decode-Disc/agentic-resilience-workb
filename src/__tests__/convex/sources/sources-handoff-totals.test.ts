@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { readPreparedNeed } from "@convex/domain/preparedNeed";
 import {
     completeSources,
     reconstructQualification,
@@ -172,16 +173,19 @@ test("the Research partner context carries the same unread search results as the
     });
 });
 
-test("the Sources handoff and the served state state the distinct document and contribution totals of the prepared material", async () => {
+const needIds = ["need-a", "need-b", "need-c"];
+
+/** Controls both documents; the first contribution of the first document can be blocked for one of its needs. */
+async function controlledDocuments(blockedFor?: string) {
     const f = await seedCapturedSources();
-    await f.t.run(async (ctx) => {
+    const captureIds = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         const contentHash = (await ctx.db.get(f.captureId))?.contentHash;
         assert(preparation?.sourcesMission && contentHash);
         const { _id: _p, _creationTime: _pt, ...passageValue } = f.passage;
         const data = {
             ...preparation.sourcesMission,
-            needs: ["need-a", "need-b", "need-c"].map((id, i) => ({
+            needs: needIds.map((id, i) => ({
                 id,
                 version: 1,
                 information: `Documentary need ${id}`,
@@ -252,7 +256,7 @@ test("the Sources handoff and the served state state the distinct document and c
                         contractVersion: 3,
                         control: {
                             findings: Object.fromEntries(
-                                contributions.map((c) => [
+                                contributions.map((c, position) => [
                                     c.id,
                                     {
                                         conclusion: "supported" as const,
@@ -262,7 +266,11 @@ test("the Sources handoff and the served state state the distinct document and c
                                         needs: Object.fromEntries(
                                             c.needIds.map((needId) => [
                                                 needId,
-                                                "context_only" as const,
+                                                index === 0 &&
+                                                position === 0 &&
+                                                needId === blockedFor
+                                                    ? ("blocked" as const)
+                                                    : ("context_only" as const),
                                             ]),
                                         ),
                                     },
@@ -291,7 +299,12 @@ test("the Sources handoff and the served state state the distinct document and c
             );
         }
         await ctx.db.patch(f.preparationId, { sourcesMission: data });
+        return data.captureIds;
     });
+    return { ...f, captureIds };
+}
+
+async function handOff(f: Awaited<ReturnType<typeof controlledDocuments>>) {
     const invocation = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -305,7 +318,7 @@ test("the Sources handoff and the served state state the distinct document and c
             expectedGeneration: 4,
             response: {
                 kind: "complete",
-                needs: ["need-a", "need-b", "need-c"].map((needId) => ({
+                needs: needIds.map((needId) => ({
                     needId,
                     gap: gapDeclaration(),
                     unperformed: [],
@@ -319,6 +332,141 @@ test("the Sources handoff and the served state state the distinct document and c
         missionId: f.missionId,
         expectedGeneration: 4,
     });
+}
+
+/** What each reader of one need states about its contributions. */
+async function statedByReader(
+    f: Awaited<ReturnType<typeof controlledDocuments>>,
+) {
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    const { state, consulted } = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const facts = await readWorkbenchFacts(ctx, run);
+        assert(facts.kind === "ready");
+        const needs = [];
+        for (const needId of needIds)
+            needs.push(await readPreparedNeed(ctx, run, needId));
+        return {
+            // The served context is untyped; only the per-need counts are read here.
+            state: facts.context.documentaryPreparation as
+                | { needs?: { id: string; contributionCounts?: unknown }[] }
+                | undefined,
+            consulted: needs,
+        };
+    });
+    return needIds.map((needId, index) => {
+        const need = consulted[index];
+        return {
+            state: state?.needs?.find(({ id }) => id === needId)
+                ?.contributionCounts,
+            consulted: need?.kind === "available" ? need.value : undefined,
+            screen: overview?.needs.find(({ id }) => id === needId)
+                ?.contributions,
+        };
+    });
+}
+
+const contextCounts = (usable: number, blocked: number) => ({
+    total: usable + blocked,
+    usable,
+    byUseForThisNeed: {
+        documentary: 0,
+        attributed_argument_only: 0,
+        context_only: usable,
+        blocked,
+    },
+});
+
+test.each([
+    {
+        name: "refused for one of its needs",
+        loseSecondDocument: false,
+        expected: [
+            { usable: 2, blocked: 0 },
+            { usable: 3, blocked: 1 },
+            { usable: 2, blocked: 0 },
+        ],
+    },
+    {
+        name: "left out of the handoff because its passage is gone",
+        loseSecondDocument: true,
+        expected: [
+            { usable: 1, blocked: 1 },
+            { usable: 1, blocked: 3 },
+            { usable: 1, blocked: 1 },
+        ],
+    },
+])("the agent state, the consulted need and the Sources screen count a contribution $name the same way", async ({
+    loseSecondDocument,
+    expected,
+}) => {
+    const f = await controlledDocuments("need-b");
+    if (loseSecondDocument)
+        await f.t.run(async (ctx) => {
+            const passages = await ctx.db
+                .query("sourceSearchPassages")
+                .collect();
+            for (const passage of passages)
+                if (passage.captureId === f.captureIds.at(-1))
+                    await ctx.db.delete(passage._id);
+        });
+    await handOff(f);
+    const handoff = await readSourcesHandoff(f.t, f.runId);
+    expect(
+        handoff.material.needs.map(
+            (need: { contributions: unknown[] }) => need.contributions.length,
+        ),
+    ).toEqual(expected.map(({ usable }) => usable));
+    for (const [index, reader] of (await statedByReader(f)).entries()) {
+        const need = expected[index];
+        assert(need && reader.consulted);
+        const counts = contextCounts(need.usable, need.blocked);
+        expect(reader.state).toEqual(counts);
+        expect(reader.consulted.contributionCounts).toMatchObject(counts);
+        expect(reader.screen).toBe(need.usable);
+        // The rows the agent reads are the ones counted, and no second list restates a part of them.
+        const rows = reader.consulted.controlledDocuments.flatMap(
+            (document) => document.contributions,
+        );
+        expect(rows).toHaveLength(counts.total);
+        expect(
+            rows.filter(
+                ({ useStatusForThisNeed }) =>
+                    useStatusForThisNeed === "support_with_restrictions",
+            ),
+        ).toHaveLength(need.usable);
+        expect(reader.consulted).not.toHaveProperty("documents");
+        expect(reader.consulted.outcome).not.toHaveProperty("contributions");
+    }
+});
+
+test("a need counts the same usable contributions before and after the Sources handoff", async () => {
+    const f = await controlledDocuments("need-b");
+    const screen = async () =>
+        (
+            await f.t
+                .withIdentity({ subject: f.userId })
+                .query(api.sourcesWorkspace.overview, { runId: f.runId })
+        )?.needs.map(({ documents, contributions }) => ({
+            documents,
+            contributions,
+        }));
+    const before = await screen();
+    expect(before).toEqual([
+        { documents: 2, contributions: 2 },
+        { documents: 2, contributions: 3 },
+        { documents: 2, contributions: 2 },
+    ]);
+    await handOff(f);
+    expect(await screen()).toEqual(before);
+});
+
+test("the Sources handoff and the served state state the distinct document and contribution totals of the prepared material", async () => {
+    const f = await controlledDocuments();
+    await handOff(f);
     const handoff = await readSourcesHandoff(f.t, f.runId);
     expect(
         handoff.material.needs.map(

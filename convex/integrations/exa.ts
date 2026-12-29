@@ -3,11 +3,13 @@ import {
     providerDateEvidence,
 } from "@convex/domain/documentDates";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
+import { visibleText } from "@convex/domain/visibleText";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
     MAX_EXA_CONTENTS_ATTEMPTS,
     MAX_EXA_TEXT_CHARACTERS,
+    SEARCH_EXCERPT_MAX_CHARACTERS,
 } from "@convex/resourcePolicy";
 import { readBoundedBody } from "./boundedBody";
 import {
@@ -40,6 +42,7 @@ export type ExaSearchResult = {
     title: string | null;
     publishedDate?: string;
     text?: string;
+    highlights?: string[];
 };
 
 export type ExaContentsClient = {
@@ -385,7 +388,7 @@ export type ExaSearchClient = {
         options: {
             type: "auto";
             numResults: number;
-            contents: false;
+            contents: false | { highlights: { maxCharacters: number } };
             includeDomains?: Array<string>;
         },
     ): Promise<{
@@ -403,6 +406,8 @@ export type DiscoveredSearchResult = {
     publishedDate?: DateEvidence;
     providerReference: string;
     providerResultPosition: number;
+    /** Untrusted text that helps choose what to open: neither a reading nor a passage. */
+    searchExcerpt?: string;
 };
 
 export type ExaSearchResultBatch<SearchResult> = {
@@ -503,6 +508,15 @@ export function createExaWebsiteAdapter(client: ExaCompanySearchClient): {
     };
 }
 
+function boundedSearchExcerpt(highlights: ReadonlyArray<string> = []) {
+    const joined = highlights
+        .map((highlight) => visibleText(highlight).trim())
+        .filter(Boolean)
+        .join(" … ");
+    // By code point, so that the cut cannot split a character in two.
+    return Array.from(joined).slice(0, SEARCH_EXCERPT_MAX_CHARACTERS).join("");
+}
+
 /** Classifies validated discovery independently of search-result adoption or provider transport success. */
 export function exaDiscoveryDisposition(accepted: number, rejected: number) {
     if (!accepted && rejected > 0) return "failed" as const;
@@ -513,15 +527,24 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
     search(
         query: string,
         limit: number,
-        includeDomains?: ReadonlyArray<string>,
+        options?: {
+            includeDomains?: ReadonlyArray<string>;
+            excerpts?: true;
+        },
     ): Promise<ExaSearchResultBatch<DiscoveredSearchResult>>;
 } {
     return {
-        async search(query, limit, includeDomains) {
+        async search(query, limit, { includeDomains, excerpts } = {}) {
             const response = await client.search(query, {
                 type: "auto",
                 numResults: Math.max(1, Math.min(10, Math.floor(limit))),
-                contents: false,
+                contents: excerpts
+                    ? {
+                          highlights: {
+                              maxCharacters: SEARCH_EXCERPT_MAX_CHARACTERS,
+                          },
+                      }
+                    : false,
                 ...(includeDomains && includeDomains.length > 0
                     ? { includeDomains: [...includeDomains] }
                     : {}),
@@ -548,6 +571,8 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                         result.publishedDate,
                         "search",
                     );
+                    const searchExcerpt =
+                        excerpts && boundedSearchExcerpt(result.highlights);
                     searchResults.push({
                         canonicalUrl: url.toString(),
                         title: result.title?.trim() || url.hostname,
@@ -556,6 +581,7 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                         ...(publishedDate && { publishedDate }),
                         providerReference: result.id,
                         providerResultPosition,
+                        ...(searchExcerpt && { searchExcerpt }),
                     });
                 } catch {
                     rejected += 1;

@@ -5,13 +5,14 @@ import {
     reconstructQualification,
 } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
     gapDeclaration,
+    longestLinkLabel,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -23,14 +24,18 @@ afterEach(() => {
 
 /** The large observed-link payload shared by the capacity scenarios. */
 function largeObservedDestinations() {
-    return extractObservedDestinations(
+    const links = extractObservedDestinations(
         Array.from(
             { length: 64 },
             (_, i) =>
-                `<a href="https://example.com/${i}/${"a".repeat(1990)}">Guide</a>`,
+                `<a href="https://example.com/${i}/${"a".repeat(1990)}">${longestLinkLabel}</a>`,
         ).join("\n"),
         "https://example.com",
     );
+    expect(links.map((link) => link.label)).toEqual(
+        Array(64).fill(longestLinkLabel),
+    );
+    return links;
 }
 
 test.each([
@@ -403,7 +408,7 @@ test.each([
         expect(
             new TextEncoder().encode(JSON.stringify(status)).length,
         ).toBeGreaterThan(32 * 1024);
-        expect(status.controlledContributions.length).toBeGreaterThan(0);
+        expect(status.controlledDocuments.length).toBeGreaterThan(0);
         const material = domain.availableMaterials.find(
             (item: { sourceId: string }) => item.sourceId === f.sourceId,
         );

@@ -134,6 +134,29 @@ async function observe(options: {
     let messageAttempted = false;
     let stopAttempted = false;
     let snapshotReads = 0;
+    const preparationState = () => {
+        const elapsed = Date.now() - start;
+        const complete = elapsed >= options.completeAt;
+        const blocked = elapsed >= (options.blockedAt ?? Infinity);
+        return {
+            complete,
+            executionStatus: complete ? "idle" : blocked ? "paused" : "running",
+            sourcesMission:
+                options.start && (!complete || options.start === "refused")
+                    ? null
+                    : {
+                          status: complete || blocked ? "blocked" : "running",
+                          blockCode: blocked
+                              ? "operation_outcome_unknown"
+                              : undefined,
+                          piActiveWriter:
+                              !complete && blocked && options.blockedWriter,
+                          deadlineAt:
+                              start +
+                              (options.sourcesDeadlineAt ?? options.completeAt),
+                      },
+        };
+    };
     const transport: typeof fetch = async (_url, init) => {
         const request = JSON.parse(String(init?.body));
         let value: unknown = null;
@@ -184,9 +207,8 @@ async function observe(options: {
         ) {
             if (++snapshotReads === 3 && options.stallFirstWaitRead)
                 return new Promise<Response>(() => {});
-            const elapsed = Date.now() - start;
-            const complete = elapsed >= options.completeAt;
-            const blocked = elapsed >= (options.blockedAt ?? Infinity);
+            const { complete, executionStatus, sourcesMission } =
+                preparationState();
             const activeTurnId =
                 refusedStep === "stop_response" &&
                 messageAttempted &&
@@ -225,11 +247,7 @@ async function observe(options: {
                       : {}),
                 run: {
                     executionGeneration: 7,
-                    executionStatus: complete
-                        ? "idle"
-                        : blocked
-                          ? "paused"
-                          : "running",
+                    executionStatus,
                     lifecycleState:
                         options.start &&
                         (!startAttempts || options.start === "refused")
@@ -255,22 +273,7 @@ async function observe(options: {
                     messageAttempted && refusedStep !== "send_message"
                         ? { _id: "analyst-message", turnId: "turn" }
                         : null,
-                sourcesMission:
-                    options.start && (!complete || options.start === "refused")
-                        ? null
-                        : {
-                              status:
-                                  complete || blocked ? "blocked" : "running",
-                              blockCode: blocked
-                                  ? "operation_outcome_unknown"
-                                  : undefined,
-                              piActiveWriter:
-                                  !complete && blocked && options.blockedWriter,
-                              deadlineAt:
-                                  start +
-                                  (options.sourcesDeadlineAt ??
-                                      options.completeAt),
-                          },
+                sourcesMission,
                 preparation:
                     options.start && !complete
                         ? null
@@ -301,18 +304,24 @@ async function observe(options: {
             value = { held: false, hasActiveWorkers: false };
         else if (
             request.path === "execution/fixtures:qualificationContinuation"
-        )
+        ) {
+            const { executionStatus, sourcesMission } = preparationState();
             value = {
                 scenarioQuiet: true,
                 accountingSettled: true,
                 authorized: true,
                 hasEngagedEffects: false,
-                executionStatus: "idle",
-                sourcesStatus: "blocked",
+                executionStatus,
+                sourcesStatus: sourcesMission?.status ?? null,
+                // The application's answer: blocked, paused and no writer left.
+                terminalSourcesStop:
+                    executionStatus === "paused" &&
+                    sourcesMission?.status === "blocked" &&
+                    !sourcesMission.piActiveWriter,
                 conversation: {},
                 accounting: { usage: { model: 0, costUsd: 0 } },
             };
-        else throw new Error(`Unexpected external request: ${request.path}`);
+        } else throw new Error(`Unexpected external request: ${request.path}`);
         return Response.json({ status: "success", value });
     };
     const client = new ConvexHttpClient("http://127.0.0.1:3210", {
@@ -470,7 +479,6 @@ test("live observation preserves stopped Sources as the failure instead of waiti
         completeAt: 950_000,
         expiresAt: 2_000,
         blockedAt: 500,
-        sourcesDeadlineAt: 1_000,
     });
     await vi.advanceTimersByTimeAsync(3_000);
     expect(await f.outcome).toBeInstanceOf(Error);

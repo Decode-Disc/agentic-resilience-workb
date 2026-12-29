@@ -220,7 +220,12 @@ async function withRelay(providerFetch, check, maximumRequests, configure) {
         relay.listen(0, "127.0.0.1");
         await once(relay, "listening");
     };
-    const request = async (scenario, overrides = {}, control = {}) => {
+    const request = async (
+        scenario,
+        overrides = {},
+        control = {},
+        headers = {},
+    ) => {
         writeFileSync(
             join(root, "control.json"),
             JSON.stringify({
@@ -252,6 +257,7 @@ async function withRelay(providerFetch, check, maximumRequests, configure) {
                 method: "POST",
                 headers: {
                     ...relayHeaders,
+                    ...headers,
                     "x-workbench-relay-dispatch": JSON.stringify({
                         invocationId: "fixture-invocation",
                         generation: 1,
@@ -389,6 +395,41 @@ const complete = (usage = { cost: 0.000001 }) =>
         `data: ${JSON.stringify({ id: "gen-unpaid", provider: "Unpaid fixture", choices: [{ delta: { content: "Complete" }, finish_reason: "stop" }], usage })}\n\ndata: [DONE]\n\n`,
         { headers: { "content-type": "text/event-stream" } },
     );
+
+test("relay forwards the conversation's session identity and none of its private headers", async () => {
+    const seen = [];
+    await withRelay(
+        async (_target, options) => {
+            seen.push(new Headers(options.headers));
+            return new Response(
+                'data: {"choices":[{"finish_reason":"stop"}],"usage":{"cost":0.000001}}\n\ndata: [DONE]\n\n',
+                { headers: { "content-type": "text/event-stream" } },
+            );
+        },
+        async ({ request }) => {
+            const named = await request(
+                "with-session",
+                {},
+                {},
+                {
+                    "x-session-id": "conversation-1",
+                },
+            );
+            await named.text();
+            await (await request("without-session")).text();
+        },
+    );
+    assert.deepEqual(
+        seen.map((headers) => headers.get("x-session-id")),
+        ["conversation-1", null],
+    );
+    assert.equal(
+        seen.some((headers) =>
+            [...headers.keys()].some((name) => name.startsWith("x-workbench")),
+        ),
+        false,
+    );
+});
 
 test("relay forwards the Workbench price ceiling even when the catalogue price is lower", async () => {
     let dispatches = 0;

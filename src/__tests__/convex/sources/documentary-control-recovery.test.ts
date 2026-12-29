@@ -1747,7 +1747,7 @@ test("contributions of one long document accumulate past one submission's bound 
     });
     assert(consulted.kind === "available", JSON.stringify(consulted));
     expect(
-        (consulted.value.controlledContributions ?? []).flatMap(
+        (consulted.value.controlledDocuments ?? []).flatMap(
             (qualification) => qualification.contributions,
         ),
     ).toHaveLength(40);

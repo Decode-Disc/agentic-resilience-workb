@@ -11,6 +11,7 @@ import {
     SourcesReaderScreen,
     type SourcesScreenFrame,
 } from "@/components/workspace/sources/sources-screens";
+import { publishedOn } from "@/lib/presentation/source-producer";
 import {
     filterSourcesRows,
     type SourcesRow,
@@ -365,7 +366,7 @@ function SourceReaderQuery({
         ? sourcesReaderDocument(reading, overview)
         : {
               title: selected.title,
-              meta: selected.host,
+              meta: publishedOn(selected),
               pages: [],
               contributionLabel: selected.title,
               contributions: [],

@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { normalizedHost } from "@convex/domain/producerConfirmation";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import {
     configuredExaHttpDiscovery,
     DiscoveryRequestError,
@@ -27,15 +28,12 @@ async function searchTitle(query: string, officialSites: string[]) {
             dispatchOutcome: "not_dispatched" as const,
         };
     try {
-        const found = await search(
-            query,
-            PRODUCER_TITLE_SEARCH_RESULT_LIMIT,
-            [...new Set(officialSites.map(normalizedHost))],
-            undefined,
-            (outcome) => {
+        const found = await search(query, PRODUCER_TITLE_SEARCH_RESULT_LIMIT, {
+            includeDomains: [...new Set(officialSites.map(normalizedHost))],
+            observeDispatch: (outcome) => {
                 dispatchOutcome = outcome;
             },
-        );
+        });
         return {
             kind: "searched" as const,
             results: found.searchResults.map(({ canonicalUrl, title }) => ({
@@ -69,7 +67,8 @@ export const step = internalAction({
         attempt: v.number(),
     },
     returns: v.null(),
-    handler: async (ctx, args): Promise<null> => {
+    handler: async (actionCtx, args): Promise<null> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const request = await ctx.runMutation(
             internal.producerCheck.open,
             args,

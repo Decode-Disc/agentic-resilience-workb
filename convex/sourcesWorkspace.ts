@@ -1,6 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { type QueryCtx, query } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { publishingSiteName } from "@convex/domain/publishingSite";
 import {
     formatResearchSummary,
     readResearchState,
@@ -35,6 +36,7 @@ import {
     secFilingKindValidator,
 } from "@convex/domain/sourceSelectionPolicy";
 import {
+    contributionsForNeed,
     controlledSourcesContributions,
     latestSourceQualifications,
     projectDossierSource,
@@ -125,8 +127,8 @@ const overviewValidator = v.object({
             outcome: needOutcomeValidator,
             gap: v.optional(v.string()),
             unperformed: v.array(v.string()),
+            /** Documents and contributions usable for this need, counted the same way before and after the handoff. */
             documents: v.number(),
-            /** The documents serving this need: the handed-off result, or served contributions before handoff. */
             sourceIds: v.array(v.id("sources")),
             contributions: v.number(),
             conflicts: v.number(),
@@ -184,6 +186,8 @@ const sourceRowValidator = v.object({
     title: v.string(),
     url: v.string(),
     host: v.string(),
+    /** The name the publishing site gives itself; it never establishes who produced the document. */
+    siteName: v.optional(v.string()),
     origin: v.union(
         v.literal("sec"),
         v.literal("exa"),
@@ -264,7 +268,7 @@ export const readerValidator = v.object({
         v.object({
             index: v.number(),
             url: v.string(),
-            originText: v.string(),
+            label: v.optional(v.string()),
             captured: v.boolean(),
         }),
     ),
@@ -401,10 +405,25 @@ async function sourceRows(
                 controlled,
                 qualifications,
             );
+            const { committed } = await reads.captureState(source._id);
+            const siteName = publishingSiteName({
+                url: source.canonicalUrl,
+                title: source.title,
+                ...(committed
+                    ? {
+                          capture: {
+                              resolvedUrl: committed.resolvedUrl,
+                              declarations:
+                                  committed.pageDeclarations?.items ?? [],
+                          },
+                      }
+                    : {}),
+            });
             return {
                 ...projected,
                 ...leadStatement(controlled, projected.qualification),
                 host: hostOf(source.canonicalUrl),
+                ...(siteName ? { siteName } : {}),
                 origin: source.origin,
                 ...(source.secForm
                     ? {
@@ -506,25 +525,15 @@ export const overview = query({
             })
             .filter((state) => state.membership === "retained");
         const needs = data.needs.map((need) => {
-            const served = contributions.filter((contribution) =>
-                contribution.needIds.includes(need.id),
+            const served = contributionsForNeed(controlled, need.id, result);
+            const usable = served.filter(
+                ({ useForThisNeed }) => useForThisNeed !== "blocked",
             );
-            const sources = new Set(
-                controlled
-                    .filter((qualification) =>
-                        qualification.contributions.some((contribution) =>
-                            contribution.needIds.includes(need.id),
-                        ),
-                    )
-                    .map((qualification) => qualification.sourceId),
-            );
+            const sourceIds = [
+                ...new Set(usable.map(({ sourceId }) => sourceId)),
+            ];
             const outcome = result?.needs.find(
                 (entry) => entry.needId === need.id,
-            );
-            const outcomeTasks = new Set(
-                outcome?.contributions.map(
-                    (entry) => entry.qualificationTaskId,
-                ),
             );
             return {
                 id: need.id,
@@ -541,25 +550,11 @@ export const overview = query({
                     ? { gap: outcome.gap.statement }
                     : {}),
                 unperformed: outcome?.unperformed ?? [],
-                documents: outcome
-                    ? new Set(
-                          outcome.contributions.map(
-                              (entry) => entry.qualificationTaskId,
-                          ),
-                      ).size
-                    : sources.size,
-                sourceIds: outcome
-                    ? (result?.documents ?? [])
-                          .filter((document) =>
-                              outcomeTasks.has(document.qualificationTaskId),
-                          )
-                          .map((document) => document.sourceId)
-                    : [...sources],
-                contributions: outcome
-                    ? outcome.contributions.length
-                    : served.length,
+                documents: sourceIds.length,
+                sourceIds,
+                contributions: usable.length,
                 conflicts: served.filter(
-                    (contribution) =>
+                    ({ contribution }) =>
                         contribution.finding?.conclusion ===
                         "documentary_conflict",
                 ).length,
@@ -770,7 +765,7 @@ async function sourceReader(
             return {
                 index,
                 url: link.url,
-                originText: link.originText,
+                ...(link.label ? { label: link.label } : {}),
                 captured,
             };
         }),

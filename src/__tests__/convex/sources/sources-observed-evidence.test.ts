@@ -1,3 +1,4 @@
+import "@/__tests__/setup/public-dns";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
@@ -18,13 +19,14 @@ import {
     seedCapturedSources,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
     examineDocumentaryContributions: examiner,
 }));
+restoreTestGlobalsAfterEach();
 afterEach(() => {
-    vi.unstubAllEnvs();
     examiner.mockReset();
 });
 
@@ -46,23 +48,16 @@ async function patchToForeignMission(
     await ctx.db.patch(requestId, { missionId: foreignMissionId });
 }
 
-async function qualifyObservedPassage() {
+/** A configured examiner that supports every contribution it is given, so admitted evidence is persisted. */
+async function installSupportingExaminer(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    const f = await seedCapturedSources();
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    const read = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission_and_status", (q) =>
-                q.eq("missionId", f.missionId).eq("status", "completed"),
-            )
-            .first(),
-    );
-    assert(read?.input.kind === "search_available_material");
     examiner.mockImplementation(async (input, route, dependencies) => {
         await dependencies.beforeDispatch(
             JSON.stringify({ model: route.model, fixture: true }),
@@ -84,6 +79,20 @@ async function qualifyObservedPassage() {
             ),
         };
     });
+}
+
+async function qualifyObservedPassage() {
+    const f = await seedCapturedSources();
+    await installSupportingExaminer(f);
+    const read = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_status", (q) =>
+                q.eq("missionId", f.missionId).eq("status", "completed"),
+            )
+            .first(),
+    );
+    assert(read?.input.kind === "search_available_material");
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -759,6 +768,93 @@ test("mission refuses a passage present in the index but absent from the selecte
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
             ?.controls,
     ).toBe(0);
+});
+
+test("a contribution naming a search answer instead of a reading is refused", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await seedCapturedSources();
+    await installSupportingExaminer(f);
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    {
+                        id: "agreement",
+                        url: "https://example.com/agreement",
+                        title: "Agreement",
+                        highlights: [f.passage.quotation],
+                    },
+                ],
+            }),
+        ),
+    );
+    const searchRequestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "search-answer",
+            input: {
+                kind: "discover_sources_for_need",
+                needId: "common-context",
+                query: "Claims agreement",
+            },
+        },
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: searchRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "cite-search-answer",
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId: f.sourceId,
+                captureId: f.captureId,
+                expectedTaskId: null,
+                producer: { state: "not_established" },
+                changes: [
+                    {
+                        contribution: {
+                            needIds: ["common-context"],
+                            statement: "Context",
+                            attribution: "Publisher",
+                            period: "undated",
+                            modality: "description",
+                            kind: "context",
+                            evidence: [
+                                {
+                                    readRequestId: searchRequestId,
+                                    passageOrder: f.passage.order,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    );
+
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({
+        kind: "unavailable",
+        code: "documentary_quote_invalid",
+    });
+    expect(examiner).not.toHaveBeenCalled();
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission,
+    ).toMatchObject({ controls: 0, qualifications: [] });
 });
 
 test.each([

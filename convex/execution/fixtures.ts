@@ -44,7 +44,6 @@ import {
     BROWSER_QUALIFICATION_MAX_COST_USD,
     BROWSER_QUALIFICATION_MAX_REQUESTS,
     MAX_SOURCES_QUALIFICATION_RECEIPTS,
-    QUALIFICATION_TOOLING_POLICY,
     RESOURCE_POLICY_VERSION,
 } from "@convex/resourcePolicy";
 import {
@@ -98,6 +97,7 @@ import {
     simulationInspectionSnapshotHandler,
     skillFixtureSnapshot,
 } from "./fixturesHelpers";
+import { withWriteConflictRetry } from "./writeConflicts";
 
 /** Binds unpaid simulation dossiers before the first turn; the immutable mandate owns their identity. */
 
@@ -2044,35 +2044,11 @@ export const requestApprovalFixture = internalAction({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
     returns: v.null(),
     handler: async (ctx, args): Promise<null> => {
-        let prepared: PreparedRequestApprovalFixture | undefined;
-        for (let attempt = 1; ; attempt++) {
-            try {
-                prepared = await ctx.runMutation(
-                    internal.execution.fixtures.prepareRequestApprovalFixture,
-                    args,
-                );
-                break;
-            } catch (error) {
-                const message =
-                    error instanceof Error ? error.message : String(error);
-                if (
-                    attempt >=
-                        QUALIFICATION_TOOLING_POLICY.fixtureConflictMaxAttempts ||
-                    !message.includes(
-                        "changed while this mutation was being run",
-                    )
-                )
-                    throw error;
-                await new Promise((resolve) =>
-                    // resource-policy-exception: Canonical fixture backoff multiplied by the one-based attempt counter, not a caller-local duration.
-                    setTimeout(
-                        resolve,
-                        QUALIFICATION_TOOLING_POLICY.fixtureConflictRetryBaseMs *
-                            attempt,
-                    ),
-                );
-            }
-        }
+        const prepared: PreparedRequestApprovalFixture =
+            await withWriteConflictRetry(ctx).runMutation(
+                internal.execution.fixtures.prepareRequestApprovalFixture,
+                args,
+            );
         if (prepared.kind === "done") return null;
         const { sessionId, writer, epoch } = await ctx.runMutation(
             internal.execution.piStore.claim,

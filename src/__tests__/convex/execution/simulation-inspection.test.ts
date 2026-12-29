@@ -58,7 +58,12 @@ test.each([
     const value = readInContextResult.parse(
         JSON.parse(reading.outcome.valueJson),
     );
-    value.text = "Document text never delivered to this model.";
+    const undelivered = "Document text never delivered to this model.";
+    value.text = undelivered;
+    value.indexedPassages = value.indexedPassages?.map((passage) => ({
+        ...passage,
+        exactQuote: undelivered,
+    }));
     await t.run((ctx) =>
         ctx.db.patch(reading._id, {
             outcome: {

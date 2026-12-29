@@ -13,15 +13,23 @@ import {
     isLoopbackDeployment,
     requireBrowserTestOwner,
 } from "@convex/domain/browserFixtureAccess";
+import {
+    documentaryControlTargets,
+    isDocumentaryControl,
+} from "@convex/domain/documentaryControls";
 import { readResearchState } from "@convex/domain/researchState";
+import { consultedResearchState } from "@convex/domain/researchStateContracts";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
+import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
+import { isResumableResearchPause } from "@convex/domain/transitions";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
 import {
     CONVEX_NODE_ACTION_TIMEOUT_MS,
     DOSSIER_PURGE_PARENT_SCAN_BYTES,
+    MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
     MAX_OPERATION_RESULT_BYTES,
 } from "@convex/resourcePolicy";
 import { workflow } from "@convex/workflow";
@@ -41,7 +49,7 @@ import {
     readOperationCause,
     recordMissionEvent,
     requireMissionAuthority,
-    requireRunAuthority,
+    requireSettlementAuthority,
 } from "./authority";
 import { commonRefusals } from "./commonRefusals";
 import {
@@ -91,6 +99,8 @@ import {
     sessionForMission,
 } from "./piSession";
 import { adoptProgress, agentProgressValidator } from "./progress";
+import { modelAttemptFitsBeside } from "./providerCallReceipts";
+import { withWriteConflictRetry } from "./writeConflicts";
 
 type Outcome = Infer<typeof operationOutcomeValidator>;
 type Input = Infer<typeof requestInputValidator>;
@@ -139,10 +149,11 @@ export async function purgeDossierOperationBatch(
 
 /** Runs in the scheduled action itself; no parent action remains open to await another worker. */
 export async function executeScheduledOperation(
-    ctx: ActionCtx,
+    actionCtx: ActionCtx,
     args: ScheduledOperationArgs,
-    execute: () => Promise<Outcome>,
+    execute: (ctx: ActionCtx) => Promise<Outcome>,
 ): Promise<Outcome | null> {
+    const ctx = withWriteConflictRetry(actionCtx);
     let phase: Parameters<typeof classifyDispatchFailure>[1] =
         "before_callback";
     try {
@@ -152,7 +163,7 @@ export async function executeScheduledOperation(
         );
         if (!started) return null;
         phase = "effect_callback";
-        const outcome = await execute();
+        const outcome = await execute(ctx);
         return await ctx.runMutation(
             internal.execution.operations.recordResult,
             {
@@ -183,7 +194,7 @@ export async function registerOperationWaitEvent(
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("operation_unavailable");
     const runId = request.runId;
-    const { run } = await requireRunAuthority(
+    const { run } = await requireSettlementAuthority(
         ctx,
         runId,
         args.expectedGeneration,
@@ -836,7 +847,7 @@ export const readRunState = internalQuery({
             lifecycleState: run.lifecycleState,
             executionStatus: run.executionStatus,
             executionGeneration: run.executionGeneration,
-            research: await readResearchState(ctx, run),
+            research: consultedResearchState(await readResearchState(ctx, run)),
         };
     },
 });
@@ -846,6 +857,33 @@ const claimOperationInTxArgs = v.object({
     expectedGeneration: v.number(),
     piLease: v.optional(piDispatchLeaseValidator),
 });
+
+/** Whether a control may start beside the operations already engaged. Otherwise it stays pending and is offered again when one settles. */
+async function documentaryControlMayJoin(
+    ctx: MutationCtx,
+    state: Awaited<ReturnType<typeof authority>>,
+    request: Doc<"agentOperationRequests">,
+    engaged: Doc<"agentOperationRequests">[],
+) {
+    if (!isDocumentaryControl(request.input.kind)) return false;
+    const effects = engaged.filter(
+        ({ input }) =>
+            input.kind === "invalid" ||
+            operationFor(input, state.mission)?.effectKind !== "read",
+    );
+    // Reads hold no budget a control could wait for.
+    if (!effects.length) return true;
+    const targets = new Set(documentaryControlTargets(request.input));
+    return (
+        effects.length < MAX_CONCURRENT_DOCUMENTARY_CONTROLS &&
+        effects.every(
+            ({ input }) =>
+                isDocumentaryControl(input.kind) &&
+                !documentaryControlTargets(input).some((t) => targets.has(t)),
+        ) &&
+        (await modelAttemptFitsBeside(ctx, state.mission, request, effects))
+    );
+}
 
 async function claimOperationInTx(
     ctx: MutationCtx,
@@ -973,21 +1011,23 @@ async function claimOperationInTx(
         };
     if (state.operation?.effectKind !== "read") {
         const missionId = state.mission._id;
-        for (const status of ["running", "waiting"] as const) {
-            const active = await ctx.db
+        const engaged: Doc<"agentOperationRequests">[] = [];
+        for (const status of ["running", "waiting"] as const)
+            for (const row of await ctx.db
                 .query("agentOperationRequests")
                 .withIndex("by_mission_and_status", (q) =>
                     q.eq("missionId", missionId).eq("status", status),
                 )
-                .first();
-            if (active && active._id !== request._id)
-                return {
-                    kind: "outcome" as const,
-                    outcome: commonRefusals.unavailable(
-                        "operation_in_progress",
-                    ),
-                };
-        }
+                .collect())
+                if (row._id !== request._id) engaged.push(row);
+        if (
+            engaged.length > 0 &&
+            !(await documentaryControlMayJoin(ctx, state, request, engaged))
+        )
+            return {
+                kind: "outcome" as const,
+                outcome: commonRefusals.unavailable("operation_in_progress"),
+            };
     }
     if (atomicLocal && !state.operation?.executeInTransaction)
         throw executionError("operation_not_allowed");
@@ -1106,6 +1146,31 @@ async function ownedStructuredAttempt(
         : null;
 }
 
+/** A paid answer refused only because its run was suspended stays waiting, for the resumed generation to adopt. */
+async function paidAnswerAwaitsResume(
+    ctx: QueryCtx,
+    request: Doc<"agentOperationRequests">,
+) {
+    const execution = request.scheduledExecution;
+    if (execution?.phase !== "running" || request.status !== "waiting")
+        return false;
+    const call = await ownedStructuredAttempt(ctx, request);
+    if (call?.status !== "succeeded" || !call.preparationId) return false;
+    const run = await ctx.db.get(request.runId);
+    // A later generation of a live or resumably paused run means a suspension took the authority away.
+    if (
+        !run ||
+        run.withdrawnAt !== undefined ||
+        run.executionGeneration <= execution.dispatchGeneration ||
+        (run.executionStatus !== "running" && !isResumableResearchPause(run))
+    )
+        return false;
+    const preparation = await ctx.db.get(call.preparationId);
+    return (
+        preparation?.kind === "preparation" && preparation.status === "started"
+    );
+}
+
 async function deferStructuredExecution(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
@@ -1155,11 +1220,14 @@ export const authorizeStructuredResume = internalMutation({
                 q.eq("runId", runId).eq("status", "waiting"),
             )
             .take(9);
-        for (const request of requests)
-            if (request.scheduledExecution?.phase === "waiting_provider")
+        for (const request of requests) {
+            const phase = request.scheduledExecution?.phase;
+            // A call still in flight at Resume is deferred later, and must then wake in this generation.
+            if (phase === "waiting_provider" || phase === "running")
                 await ctx.db.patch(request._id, {
                     structuredResumeGeneration: generation,
                 });
+        }
         return null;
     },
 });
@@ -1219,6 +1287,10 @@ export const wakeStructuredExecution = internalMutation({
                     .closeAbandonedStructuredAttempt,
                 args,
             );
+        if (run && isSourcesHandoffDue(run, preparation)) {
+            await closeParkedExecution(ctx, request);
+            return null;
+        }
         if (
             !run ||
             run.withdrawnAt ||
@@ -1543,6 +1615,14 @@ async function recordResultInTx(
     )
         throw executionError("operation_contract_invalid");
     let outcome = args.outcome;
+    if (
+        (outcome.kind === "refused" || outcome.kind === "unavailable") &&
+        operation.effectKind === "durable_effect" &&
+        operation.scheduledAction &&
+        operation.scheduledRecovery === "structured_model_v1" &&
+        (await paidAnswerAwaitsResume(ctx, request))
+    )
+        outcome = { kind: "waiting", reference: `operation:${request._id}` };
     const missingEffectReceipt =
         operation.effectKind === "atomic_effect" &&
         outcome.kind === "success" &&
@@ -1809,6 +1889,24 @@ async function recordResultInTx(
     return outcome;
 }
 
+/** A handoff leaves nothing to wake a call parked for a retry or a Resume: it ends with what the suspension reports. */
+export async function closeParkedExecution(
+    ctx: MutationCtx,
+    request: Doc<"agentOperationRequests">,
+) {
+    const execution = request.scheduledExecution;
+    if (execution?.phase !== "waiting_provider") return;
+    await recordResultInTx(ctx, {
+        requestId: request._id,
+        expectedGeneration: request.expectedGeneration,
+        epoch: execution.epoch,
+        recovery: "owned_wake",
+        outcome: commonRefusals.unavailable("execution_interrupted"),
+    });
+    // The pause refuses adoption, which leaves the result merely observed, and nothing will return to it.
+    await ctx.db.patch(request._id, { status: "completed" });
+}
+
 export const recordResult = internalMutation({
     args: recordResultInTxArgs.fields,
     returns: operationOutcomeValidator,
@@ -1821,7 +1919,8 @@ export const dispatch = internalAction({
         piLease: v.optional(piDispatchLeaseValidator),
     },
     returns: operationOutcomeValidator,
-    handler: async (ctx, { piLease, ...args }): Promise<Outcome> => {
+    handler: async (actionCtx, { piLease, ...args }): Promise<Outcome> => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const claimed = await ctx.runMutation(
             internal.execution.operations.claim,
             { ...args, piLease },

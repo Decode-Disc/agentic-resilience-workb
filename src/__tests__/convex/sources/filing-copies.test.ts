@@ -3,7 +3,7 @@ import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { MAX_HISTORICAL_SOURCE_CANDIDATES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";

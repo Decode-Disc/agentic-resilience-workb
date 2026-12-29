@@ -1,5 +1,5 @@
 {
-    "profileCatalog": "2b4cd7f0cb2797fa27f8abb32fb9736a8900f70d4014dce58fed68f8e09babac",
+    "profileCatalog": "192460415c055a68dbe014035cbbd8ff414ce77673315a0a2bd53d715a5daa56",
     "generatedBy": "UPDATE_PI_INPUT_PROFILES=1 pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1",
     "versions": {
         "pi-ai": "1.6.1",

@@ -1,6 +1,6 @@
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
-import { assertSourcesCompletionCapacity } from "@convex/domain/sources";
+import { assertSourcesCompletionCapacity } from "@convex/domain/sourcesCompletionCapacity";
 import { sourcesCompletionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";

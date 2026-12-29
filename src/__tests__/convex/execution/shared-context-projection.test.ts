@@ -125,7 +125,7 @@ test("required Workbench state preserves a rejected statement with its effective
     assert(result.kind === "ready");
     expect(result.context).toMatchObject({
         documentaryPreparation: {
-            controlledContributions: [
+            controlledDocuments: [
                 {
                     sourceId: f.sourceId,
                     sourceDecision: "rejected",

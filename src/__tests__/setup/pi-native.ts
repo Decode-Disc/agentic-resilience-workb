@@ -17,6 +17,29 @@ export const nativePiFixtureRoute = {
     authorizedForAgent: true as const,
 };
 
+const STATE_MARKER = "Required current mission state:\n";
+
+/** The JSON text of the required mission state a request carries, wherever its message stands in the conversation. */
+export function requiredStateJson(
+    messages: readonly { role: string; content?: unknown }[] | undefined,
+): string {
+    const states = (messages ?? []).flatMap(({ role, content }) =>
+        role === "system" &&
+        typeof content === "string" &&
+        content.includes(STATE_MARKER)
+            ? [
+                  content.slice(
+                      content.indexOf(STATE_MARKER) + STATE_MARKER.length,
+                  ),
+              ]
+            : [],
+    );
+    const [state] = states;
+    if (states.length !== 1 || state === undefined)
+        throw new Error(`Expected one required state, found ${states.length}`);
+    return state;
+}
+
 export function nativeTextReply(
     text: string,
     reasoningDetails?: readonly Record<string, unknown>[],

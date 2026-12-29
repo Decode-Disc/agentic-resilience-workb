@@ -97,6 +97,36 @@ export const BROWSER_QUALIFICATION_MAX_REQUESTS = 20;
 export const BROWSER_QUALIFICATION_MAX_COST_USD = 0.5;
 /** Historical aggregate Sources receipt envelope, including technical I/O. */
 export const MAX_SOURCES_QUALIFICATION_RECEIPTS = 128;
+/**
+ * Maximum independent documentary controls (`submit_documentary_qualification` /
+ * `request_documentary_check`) admitted concurrently within one Source preparation turn.
+ * Kind: concurrency bound, not a work or time cutoff.
+ * Purpose: allow independent captures submitted in the same turn to overlap while staying
+ * within qualification budget reservation ceilings; controls of the same source or capture stay sequential,
+ * and a budget that cannot hold one more reservation lowers the effective concurrency.
+ * Unit: simultaneous in-flight documentary control operations per mission.
+ * Source: 3-arm paid measurement on 6 recorded controls (`z-ai/glm-5.3-flash`, 2026-12-26):
+ * concurrency=3 cut wall clock from 305.1 s to 155.9 s (1.96x speedup), while lighter
+ * reasoning (`low`) yielded no speedup (326.4 s).
+ * Exhaustion behavior: additional independent controls stay pending and start when one settles;
+ * a direct dispatch past the ceiling receives `operation_in_progress`.
+ */
+export const MAX_CONCURRENT_DOCUMENTARY_CONTROLS = 3;
+/**
+ * Additional runs of a mutation that lost every attempt Convex makes for a call from an action.
+ * Kind: anti-runaway bound, not a work or time cutoff.
+ * Purpose: operations of one mission that settle together must not interrupt it by changing the
+ * rows a sibling reads. A failed attempt committed nothing, so running it again repeats no effect.
+ * Unit: runs of one mutation call, each with Convex's own five executions; delays in milliseconds.
+ * Source: two interruptions observed on 2026-12-27 with three controls in flight, one in a paid run
+ * and one in a free rehearsal on the local backend.
+ * Exhaustion behavior: the conflict reaches the caller, which records an interruption.
+ */
+export const WRITE_CONFLICT_RETRY = {
+    additionalAttempts: 6,
+    initialDelayMs: 250,
+    maximumDelayMs: 4_000,
+} as const;
 export const SOURCE_PREPARATION_WORK_LIMIT = 120;
 export const SOURCE_PREPARATION_INCIDENT_LIMIT = 40;
 export const COMPANY_SEARCH_RESULT_LIMIT = 40;
@@ -159,16 +189,6 @@ export const PREVIEW_POLICY = {
 } as const;
 export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
 /**
- * Bounds parse5 memory for direct publisher publication tags, in UTF-8 bytes of decoded HTML.
- * Source: peak RSS increase of one page read inside a freshly started local Convex
- * Node executor (Node 26, 2026-12-10, worst profile: deeply nested elements), 228 MiB at
- * 2 MiB and 341 MiB at 3 MiB. Adding the 121 MiB cold action module baseline and a
- * 64 MiB reserve for runtime and workload variation keeps 2 MiB within Convex's
- * 512 MiB default Node action memory; 3 MiB does not.
- * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
- */
-export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 2 * 1024 * 1024;
-/**
  * Memory constraint: maximum `<` characters in one captured web page before DOM parsing,
  * a proxy for markup node count rather than bytes. Unit: occurrences of `<` in the decoded HTML.
  * Source: peak RSS of one page read in a standalone Node 26 process (2026-12-22, against
@@ -187,6 +207,19 @@ export const MAX_WEB_PAGE_MARKUP_TAGS = 100_000;
  * and JSON-LD, and never runs Readability.
  */
 export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
+/**
+ * Memory constraint: maximum length of one JSON-LD block read for declarations or publication dates.
+ * Unit: UTF-16 code units (JavaScript string length) of one `application/ld+json` script's text.
+ * Purpose: parsed objects take many times the size of their text, so one large block can exhaust
+ * the action's heap while the surrounding page is ordinary.
+ * Source: measured 2026-12-29 on Node 26 outside Convex, for the date reader alone: one 2 MiB
+ * block of empty objects added 154 MiB and a 16 MiB page of such blocks 266 MiB, against 401 MiB
+ * with 4 MiB blocks, for a 512 MiB Node action of which about 121 MiB is used before reading.
+ * Effect: a longer block gives no date and no declaration; the rest of the page is read.
+ * Not covered: article extraction, where Readability parses every block itself and the nodes of
+ * all blocks are held together; several blocks of empty objects can still exceed the memory.
+ */
+export const MAX_JSON_LD_SOURCE_LENGTH = 2 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 /**
  * Detection threshold for a cut web page text.
@@ -211,6 +244,41 @@ export const MIN_CUT_TEXT_LAST_LINE_CHARACTERS = 60;
  */
 export const MIN_DECLARED_ARTICLE_WORD_SHARE = 0.75;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
+/**
+ * Representation bound: maximum length of the label recorded beside one link seen in a page.
+ * Unit: Unicode code points. Source: enough for an ordinary title while the
+ * `MAX_OBSERVED_LINKS_PER_CAPTURE` links of one capture, at their longest address, literal
+ * origin and label, stay within `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Effect: a longer label is cut at a code point; the
+ * address is kept whole and nothing is refused.
+ */
+export const OBSERVED_LINK_LABEL_MAX_CHARACTERS = 80;
+/**
+ * Memory constraint: how much of one link text, `aria-label` or image `alt` is read to make a
+ * label. Unit: UTF-16 code units, as written, of each run of blanks or of other characters in a
+ * link's text, and of each whole `aria-label` or `alt` value.
+ * Purpose: a value can be as long as the page, and cleaning it whole multiplies it in memory.
+ * Source: several times what `OBSERVED_LINK_LABEL_MAX_CHARACTERS` can keep, so that leading
+ * blanks are passed over. Effect: the rest of that run or value is not read, so an `aria-label`
+ * or `alt` that starts with this many blank or invisible characters gives no label.
+ */
+export const OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH = 1024;
+/**
+ * Memory constraint: longest address, as a page writes it, that is resolved into a link.
+ * Unit: UTF-16 code units. Purpose: resolving an address as long as the page encodes it into
+ * several times its size. Source: links read from a 16 MiB page holding one Cyrillic address
+ * peaked at 556 MiB of process memory (2026-12-29, Node 26), against Convex's 512 MiB Node
+ * action limit; a recorded address is at most 2048 characters once resolved. Effect: a longer
+ * one is not recorded; the other links of the page are.
+ */
+export const OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH = 64 * 1024;
+/**
+ * Domain bound: maximum links recorded for one capture. Unit: distinct addresses of one page.
+ * Purpose: keeps the recorded links of one capture readable and, with each label and literal
+ * origin, within `MAX_CAPTURE_OBSERVED_METADATA_BYTES`. Source: `extractObservedDestinations`
+ * and the finalization of a capture. Effect: the first addresses kept after filtering stay and
+ * later ones are not recorded; a capture that submits more is refused as `capture_invalid`.
+ */
+export const MAX_OBSERVED_LINKS_PER_CAPTURE = 64;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_PREPARATION_DIAGNOSTIC_BYTES = 64 * 1024;
 /**
@@ -261,7 +329,12 @@ export const PI_LEASE_RENEW_INTERVAL_MS = 25_000;
 export const PI_SESSION_LEASE_MS = 90_000;
 export const PI_REPLAY_PAGE_SIZE = 256;
 export const PI_REPLAY_PAGE_MAX_BYTES = 2 * 1024 * 1024;
-export const PI_WORKER_SLICE_MS = 80_000;
+/**
+ * Age after which a worker hands over instead of starting another model request. Kind: scheduling policy; exhaustion
+ * reopens the session in a new worker, which reloads the whole retained log. The Node action limit still leaves a
+ * request started at the end more than five minutes, and the longest measured one took 52 seconds.
+ */
+export const PI_WORKER_SLICE_MS = 240_000;
 /** Consecutive identical settled refusals in simulation before the worker stops. Scope: simulated Pi generations only; live corrections stay bounded by budget authority. Operations refusals are stateless for a given input, so two repeats prove the loop. Completion corrections may legitimately repeat while a stub advances a snapshot counter (evidenced legitimate streak: four, sources completion-correction fixture), so completions allow that maximum plus one. Exhaustion: mission blocked with repetition_stop. */
 export const SIMULATION_REPETITION_LIMITS = {
     operations: 2,
@@ -269,8 +342,11 @@ export const SIMULATION_REPETITION_LIMITS = {
 } as const;
 export const PI_RETAINED_OPERATION_BATCH = 20;
 export const PI_OPERATION_WAIT_POLL_MS = 30_000;
-// Briefly retain the worker for a background result, leaving time for a durable checkpoint.
-export const PI_IN_SLICE_WAIT_MS = 8_000;
+/**
+ * How long a worker stays for a background result before a new worker takes over. Source: 25 measured documentary
+ * controls took 10 to 97 seconds, 21 of them under 45; giving up earlier reloads the mission for each one.
+ */
+export const PI_IN_SLICE_WAIT_MS = 45_000;
 export const PI_IN_SLICE_POLL_INTERVAL_MS = 300;
 export const PI_SLICE_YIELD_SAFETY_MS = 1_000;
 
@@ -481,6 +557,17 @@ export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
 /** Maximum authored documentary search length before provider dispatch. */
 export const DOCUMENTARY_SEARCH_QUERY_MAX_CHARS = 512;
 
+/**
+ * Length, in Unicode code points, of the excerpt of one search result that an agent reads to choose what to open.
+ * A domain bound that keeps one search answer readable beside its titles and addresses.
+ * Source: Exa's own claim, a vendor benchmark not verified here, that 500 characters of
+ * highlights answer as accurately as 8,000 characters of page text
+ * (https://exa.ai/docs/search/highlights, read 2026-12-29).
+ * Exhaustion: the number is requested from Exa and applied again by the application, which cuts the excerpt there;
+ * the result is kept and the rest of its excerpt is not seen.
+ */
+export const SEARCH_EXCERPT_MAX_CHARACTERS = 500;
+
 export const MAX_EXA_DISCOVERY_ATTEMPTS = 2;
 
 export const EXA_DISCOVERY_TIMEOUT_MS = 10_000;
@@ -493,6 +580,8 @@ export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;
+/** Fragments staged by one mutation: at three UTF-8 bytes per code unit, under the 5 MiB a Node action may send. */
+export const TEXT_FRAGMENTS_PER_BATCH = 16;
 
 // Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
 export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
@@ -627,9 +716,6 @@ export const QUALIFICATION_TOOLING_POLICY = {
     assessmentSubmitRetryDelayMs: 500,
     // Each failed provider dispatch remains charged. Only these two delays permit another attempt under the same mandate.
     reviewerRetryDelaysMs: [1_000, 3_000],
-    // Browser fixture OCC retries; exhaustion rethrows the last conflict.
-    fixtureConflictMaxAttempts: 6,
-    fixtureConflictRetryBaseMs: 100,
     worktreeLookupMaxBufferBytes: 256 * 1024,
     candidateValidationTimeoutMs: 300_000,
     localCommandTimeoutMs: 30_000,
@@ -642,7 +728,8 @@ export const QUALIFICATION_TOOLING_POLICY = {
     preflightChecksTimeoutMs: 40 * 60_000,
     browserInteractionTimeoutMs: 20_000,
     liveObservationTimeoutMs: 900_000,
-    deterministicObservationTimeoutMs: 120_000,
+    // A rehearsal controls three documents; a loaded host needed over 137 s on 2026-12-27. A preparation that blocked itself ends the wait earlier.
+    deterministicObservationTimeoutMs: 300_000,
     sourcePauseTimeoutMs: 120_000,
     legacyMissionSettleTimeoutMs: 240_000,
     legacyContextDurationMs: 35 * 60_000,

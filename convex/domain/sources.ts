@@ -27,13 +27,12 @@ import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
     MAX_POLICY_REASON_CODE_CHARS,
-    SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
     SOURCES_MAX_EVIDENCE_REFERENCES,
     SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
     SOURCES_WORK_ENTRY_CAPACITY,
 } from "@convex/resourcePolicy";
-import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
+import { getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
 import {
@@ -643,6 +642,7 @@ export function preparedMaterialTotals(
 /** Required conversational state stays bounded; exact source material remains available through saved-material reads. */
 export function summarizeSourcesPreparation(
     preparation: Doc<"sourceSelectionProposalRebuilds">,
+    controlled: readonly ControlledSourceQualification[],
     observation?: ResearchState["sources"],
 ) {
     const data = preparation.sourcesMission;
@@ -678,7 +678,9 @@ export function summarizeSourcesPreparation(
                 id: need.id,
                 version: need.version,
                 informationPreview: preview(need.information, 128),
-                contributionCount: result?.contributions.length ?? 0,
+                contributionCounts: countNeedContributions(
+                    contributionsForNeed(controlled, need.id, data.result),
+                ),
                 unperformedCount: result?.unperformed.length ?? 0,
                 gapPreview: preview(statedGap, 160),
                 gapPreviewComplete:
@@ -1111,194 +1113,6 @@ export async function sourcesReadingReferences(
         // Null states an unknown true total when the read window is full.
         readingReferencesTotal: referenceCount,
     };
-}
-
-/** Reserved controls hold completion capacity until their proposal is retained or cannot be adopted. */
-export async function hasEngagedSourcesControl(
-    reads: SourceReviewReads,
-    data: SourcesPreparation,
-) {
-    for (const work of data.work) {
-        if (
-            work.kind !== "submit_documentary_qualification" &&
-            work.kind !== "request_documentary_check"
-        )
-            continue;
-        const request = await reads.request(work.requestId);
-        if (request && ["running", "waiting"].includes(request.status))
-            return true;
-    }
-    return false;
-}
-
-/** Preserves handoff format and dependency capacity before qualifications, controls or needs enlarge the preparation. */
-export async function assertSourcesCompletionCapacity(
-    reads: SourceReviewReads,
-    preparation: Doc<"sourceSelectionProposalRebuilds">,
-    data: SourcesPreparation,
-    qualification: {
-        input: Infer<typeof materializedQualificationInput>;
-        contributions: DocumentaryContribution[];
-        contentHash: string;
-    } | null,
-    requestId: Id<"agentOperationRequests">,
-    additionalPreparationBytes = 0,
-) {
-    const needOutcomes = data.needs.map((need) => ({
-        needId: need.id,
-        gap: { kind: "none_identified" as const },
-        unperformed: [],
-        workRequestIds: data.work
-            .filter((work) => work.needIds.includes(need.id))
-            .map((work) => work.requestId),
-    }));
-    let bytes =
-        getDocumentSize({
-            ...preparation,
-            sourcesMission: { ...data, result: undefined },
-        }) +
-        additionalPreparationBytes +
-        64 * 1024;
-    bytes += getDocumentSize({
-        needs: needOutcomes.map((need) => ({ ...need, contributions: [] })),
-    });
-    if (data.coveragePolicy) {
-        // Convex IDs share the deployment's encoding. Use an existing ID to size the two reference fields.
-        const readingReference = {
-            sourceId: preparation._id,
-            captureId: preparation._id,
-            passageOrder: 0,
-        };
-        const coverageReadings = Array.from(
-            { length: SOURCES_MAX_EVIDENCE_REFERENCES },
-            () => readingReference,
-        );
-        bytes += data.needs.length * getConvexSize({ coverageReadings });
-        bytes += getDocumentSize({
-            coveragePolicy: data.coveragePolicy,
-            coverageSearches: data.work.flatMap((work) =>
-                work.discovery
-                    ? [
-                          {
-                              requestId: work.requestId,
-                              outcome: "unperformed",
-                              reasonCode: "x".repeat(
-                                  MAX_POLICY_REASON_CODE_CHARS,
-                              ),
-                          },
-                      ]
-                    : [],
-            ),
-        });
-    }
-    if (bytes > CONVEX_MAX_DOCUMENT_BYTES)
-        throw executionError("sources_result_capacity");
-    const count = (
-        taskKey: string,
-        sourceId: Id<"sources">,
-        captureId: Id<"sourceCaptures">,
-        hash: string,
-        version: number,
-        items: DocumentaryContribution[],
-    ) => {
-        bytes += getDocumentSize({
-            sourceId,
-            captureId,
-            contentHash: hash,
-            qualificationTaskId: taskKey,
-            qualificationVersion: version,
-            contributions: items.map((c) => ({ id: c.id, version: c.version })),
-        });
-        for (const item of items)
-            bytes +=
-                getDocumentSize({
-                    qualificationTaskId: taskKey,
-                    contributionId: item.id,
-                    version: item.version,
-                }) * item.needIds.length;
-        if (bytes > CONVEX_MAX_DOCUMENT_BYTES)
-            throw executionError("sources_result_capacity");
-    };
-    for (const id of data.qualifications) {
-        const task = await reads.task(id);
-        if (qualification && task?.sourceId === qualification.input.sourceId)
-            continue;
-        if (!task?.sourceId || task.output.kind !== "documentary_qualification")
-            throw executionError("qualification_invalid");
-        const primaryCapture = await reads.capture(task.output.captureId);
-        if (
-            primaryCapture &&
-            (await reads.decision(
-                preparation.corpusRevisionId,
-                primaryCapture.sourceId,
-            )) === "rejected"
-        )
-            continue;
-        count(
-            task._id,
-            task.sourceId,
-            task.output.captureId,
-            task.output.contentHash,
-            task.output.version,
-            task.output.contributions,
-        );
-        const control = await reads.task(task.output.controlTaskId);
-        if (control?.output.kind !== "documentary_control")
-            throw executionError("documentary_control_unavailable");
-        await reads.prefetchPassages(
-            preparation.corpusRevisionId,
-            task.output.contributions.flatMap((c) => c.evidence),
-        );
-        // Existing unusable contributions are excluded at completion; capacity planning must preserve independent work.
-        for (const contribution of task.output.contributions)
-            await documentaryContributionEvidenceAvailable(
-                reads,
-                preparation.runId,
-                preparation.corpusRevisionId,
-                contribution,
-            );
-    }
-    // The operation's 64-byte logical key is a conservative identity allowance until the task is persisted.
-    const contributions = qualification?.contributions ?? [];
-    if (qualification)
-        count(
-            "x".repeat(64),
-            qualification.input.sourceId,
-            qualification.input.captureId,
-            qualification.contentHash,
-            1,
-            contributions,
-        );
-    await reads.prefetchPassages(
-        preparation.corpusRevisionId,
-        contributions.flatMap((c) => c.evidence),
-    );
-    for (const contribution of contributions)
-        if (
-            !(await documentaryContributionEvidenceAvailable(
-                reads,
-                preparation.runId,
-                preparation.corpusRevisionId,
-                contribution,
-            ))
-        )
-            throw executionError("documentary_quote_invalid");
-    let pendingReceiptBytes = SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES;
-    for (const work of data.work) {
-        const request = await reads.request(work.requestId);
-        if (request && request.status !== "completed")
-            pendingReceiptBytes += 64 * 1024;
-    }
-    await reads.request(requestId);
-    // The qualification is known; its future control is bounded by the storage document limit.
-    reads.requireCapacity(
-        (qualification
-            ? getDocumentSize({ contributions }) +
-              1024 +
-              CONVEX_MAX_DOCUMENT_BYTES
-            : 0) + pendingReceiptBytes,
-        8,
-    );
 }
 
 /** Validates accounting and distinguishes new work from omissions in the admitted context. */
@@ -1866,6 +1680,69 @@ export function latestSourceQualifications(
             bySource.set(qualification.sourceId, qualification);
     }
     return bySource;
+}
+
+/**
+ * The one decision on what a contribution counts for in a need, read by the agent state, the consulted
+ * need and the Sources screen. After the handoff, a contribution it left out no longer supports the need.
+ */
+export function contributionsForNeed(
+    controlled: readonly ControlledSourceQualification[],
+    needId: string,
+    result: SourcesPreparation["result"] | undefined,
+) {
+    const identity = (taskId: string, id: string, version: number) =>
+        JSON.stringify([taskId, id, version]);
+    const outcome = result?.needs.find((entry) => entry.needId === needId);
+    const handedOff =
+        outcome &&
+        new Set(
+            outcome.contributions.map((entry) =>
+                identity(
+                    entry.qualificationTaskId,
+                    entry.contributionId,
+                    entry.version,
+                ),
+            ),
+        );
+    return controlled.flatMap(({ taskId, sourceId, contributions }) =>
+        contributions
+            .filter((contribution) => contribution.needIds.includes(needId))
+            .map((contribution) => ({
+                taskId,
+                sourceId,
+                contribution,
+                useForThisNeed:
+                    handedOff &&
+                    !handedOff.has(
+                        identity(taskId, contribution.id, contribution.version),
+                    )
+                        ? ("blocked" as const)
+                        : (contribution.needs[needId] ?? ("blocked" as const)),
+            })),
+    );
+}
+
+/** `total` is every contribution of the need; `usable` leaves out the blocked ones. */
+export function countNeedContributions(
+    contributions: readonly Pick<
+        ReturnType<typeof contributionsForNeed>[number],
+        "useForThisNeed"
+    >[],
+) {
+    const byUseForThisNeed = {
+        documentary: 0,
+        attributed_argument_only: 0,
+        context_only: 0,
+        blocked: 0,
+    };
+    for (const { useForThisNeed } of contributions)
+        byUseForThisNeed[useForThisNeed]++;
+    return {
+        total: contributions.length,
+        usable: contributions.length - byUseForThisNeed.blocked,
+        byUseForThisNeed,
+    };
 }
 
 /** Counts effective permissions independently from the control's evidentiary conclusions. */

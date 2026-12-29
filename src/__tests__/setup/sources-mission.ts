@@ -13,6 +13,7 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import { preparePiResult } from "@convex/integrations/piInvocation";
+import { OBSERVED_LINK_LABEL_MAX_CHARACTERS } from "@convex/resourcePolicy";
 
 import type { Infer } from "convex/values";
 import { vi } from "vitest";
@@ -28,6 +29,9 @@ import {
     seedInspectedEvidence,
     seedSourcePreparation,
 } from "./source-preparation";
+
+/** The longest label a recorded link keeps, in the characters that take the most bytes. */
+export const longestLinkLabel = "🦉".repeat(OBSERVED_LINK_LABEL_MAX_CHARACTERS);
 
 /**
  * The declaration a Sources completion carries for one need: a stated limitation, or an explicit
@@ -344,6 +348,10 @@ export async function seedSecFilingAcquisition(
     options: {
         /** The file at the acquired address; the filing's primary document by default. */
         file?: string;
+        /** The filing's form, a 10-K by default. */
+        form?: string;
+        /** The events SEC reports for the filing, as its submissions feed gives them. */
+        items?: string;
         source?: Parameters<typeof seedSourcesAcquisition>[0];
     } = {},
 ) {
@@ -351,6 +359,7 @@ export async function seedSecFilingAcquisition(
     const accessionNumber = "0001373715-26-000001";
     const primaryDocument = "filing.htm";
     const file = options.file ?? primaryDocument;
+    const form = options.form ?? "10-K";
     const canonicalUrl = `https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/${file}`;
     const f = await seedSourcesAcquisition({
         canonicalUrl,
@@ -358,7 +367,7 @@ export async function seedSecFilingAcquisition(
         category: "regulatory",
         secAccessionNumber: accessionNumber,
         secPrimaryDocument: file,
-        secForm: "10-K",
+        secForm: form,
         ...options.source,
     });
     rateLimiterTest.register(f.t);
@@ -378,7 +387,8 @@ export async function seedSecFilingAcquisition(
                 accessionNumber,
                 filingDate: "2026-02-01",
                 primaryDocument,
-                form: "10-K",
+                form,
+                items: options.items,
             },
         ],
     });

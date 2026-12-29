@@ -98,10 +98,13 @@ export interface ReaderFollowUp {
     label: string;
     onSelect: () => void;
 }
-/** A link destination seen in the document; `captured` distinguishes a read capture from a label only. */
+/** A link destination seen in the document; `captured` says whether it has been read. */
 export interface ReaderObservedLink {
     id: string;
-    label: ReactNode;
+    /** The document's own words for the link, when it shows any. Untrusted display text. */
+    label?: string;
+    /** Where the link leads; always shown, so a vague label cannot hide it. */
+    url: string;
     captured: boolean;
     meta: ReactNode;
 }
@@ -121,6 +124,8 @@ export interface SourceReaderProps {
     meta: string;
     /** What kind of document this is, such as "Company-authored · annual report". */
     contributionLabel?: string;
+    /** Where the document is published; it opens a second line, apart from its producer. */
+    publication?: string;
     /** What the producer label does not say: the check's limit, its page and the naming passage. */
     producer?: ReaderProducer;
     pages: readonly ReaderPage[];
@@ -231,6 +236,7 @@ function ReaderDocument({
     title,
     meta,
     contributionLabel,
+    publication,
     producer,
     pages,
     contributions,
@@ -510,7 +516,12 @@ function ReaderDocument({
                     </div>
                     <div className={styles.toolbar}>
                         <span className={cn("wb-meta", styles.meta)}>
-                            {[contributionLabel, meta]
+                            {publication && (
+                                <span className="block">
+                                    {contributionLabel}
+                                </span>
+                            )}
+                            {[publication ?? contributionLabel, meta]
                                 .filter(Boolean)
                                 .join(" · ")}
                             {historyNotice && (
@@ -944,7 +955,19 @@ function ReaderDocument({
                                                 }
                                             />
                                             <span className={styles.linkLabel}>
-                                                {link.label}
+                                                {link.label ? (
+                                                    <>
+                                                        {link.label}
+                                                        <span
+                                                            className={
+                                                                styles.linkAddress
+                                                            }>
+                                                            {link.url}
+                                                        </span>
+                                                    </>
+                                                ) : (
+                                                    link.url
+                                                )}
                                             </span>
                                             <span className="wb-meta">
                                                 {link.meta}

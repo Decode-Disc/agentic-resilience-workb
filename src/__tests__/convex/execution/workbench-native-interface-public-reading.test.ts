@@ -1,8 +1,12 @@
-import { api } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { assert, expect, test, vi } from "vitest";
+import {
+    dispatchLookup,
+    enqueueLookup,
+} from "@/__tests__/setup/framing-lookup";
 import {
     ignoringFirstReply,
     nativePiFixtureRoute,
@@ -363,4 +367,56 @@ test("a web search, an opened page and a method reading are each named as the st
         ...named,
         undefined,
     ]);
+}, 30000);
+
+test("a changed excerpt is not progress for the Research partner", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    let highlight = "Claims review is automated.";
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    {
+                        id: "announcement",
+                        url: "https://example.com/announcement",
+                        title: "Announcement",
+                        highlights: [highlight],
+                    },
+                ],
+            }),
+        ),
+    );
+    const f = await enqueueLookup("announcement");
+    const answer = async (requestId: typeof f.requestId) => {
+        const outcome = await dispatchLookup({ ...f, requestId });
+        assert(outcome.kind === "success" && "progressKeys" in outcome);
+        return {
+            progressKeys: outcome.progressKeys,
+            searchResults: JSON.parse(outcome.valueJson).searchResults,
+        };
+    };
+    const first = await answer(f.requestId);
+    highlight = "Claims review still needs an adjuster.";
+    const second = await answer(
+        await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "second-lookup",
+            input: {
+                kind: "search_public_context",
+                messageId: f.messageId,
+                query: "announcement review",
+            },
+        }),
+    );
+
+    expect(first.searchResults[0].searchExcerpt).toBe(
+        "Claims review is automated.",
+    );
+    expect(second.searchResults[0].searchExcerpt).toBe(
+        "Claims review still needs an adjuster.",
+    );
+    expect(first.progressKeys).toHaveLength(1);
+    expect(second.progressKeys).toEqual(first.progressKeys);
 }, 30000);

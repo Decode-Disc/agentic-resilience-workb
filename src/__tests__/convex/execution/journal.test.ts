@@ -982,9 +982,9 @@ test("request staging refuses a manifest that would exceed the database array ca
         stageFixtureRequest(t, {
             invocationId: begun.invocationId,
             expectedGeneration: 1,
-            fragment: {
+            batch: {
                 index: 0,
-                content,
+                contents: [content],
                 contentHash: hash,
                 sizeBytes: count * content.length,
                 characters: count * content.length,
@@ -1023,7 +1023,7 @@ test("fragmented requests publish only after all exact fragments and refuse conf
     const { manifest, parts } = retainedTextParts(json);
     const first = {
         ...args,
-        fragment: { ...manifest, index: 0, content: parts[0] ?? "" },
+        batch: { ...manifest, index: 0, contents: [parts[0] ?? ""] },
     };
     const textId = await stageFixtureRequest(t, first);
     expect(await stageFixtureRequest(t, first)).toBe(textId);
@@ -1036,7 +1036,7 @@ test("fragmented requests publish only after all exact fragments and refuse conf
     for (let index = 1; index < parts.length; index++)
         await stageFixtureRequest(t, {
             ...args,
-            fragment: { ...manifest, index, content: parts[index] ?? "" },
+            batch: { ...manifest, index, contents: [parts[index] ?? ""] },
         });
     expect(
         await retainFixtureRequest(t, {
@@ -1079,7 +1079,7 @@ test("fragmented requests publish only after all exact fragments and refuse conf
     await expect(
         stageFixtureRequest(t, {
             ...first,
-            fragment: { ...first.fragment, content: "Changed" },
+            batch: { ...first.batch, contents: ["Changed"] },
         }),
     ).rejects.toThrow("retained_text_invalid");
 });
@@ -1101,11 +1101,11 @@ test("a false complete-content hash cannot publish even when individual fragment
         stageFixtureRequest(f.t, {
             invocationId: begun.invocationId,
             expectedGeneration: 1,
-            fragment: {
+            batch: {
                 ...manifest,
                 contentHash: "0".repeat(64),
                 index: 0,
-                content: parts[0] ?? "",
+                contents: [parts[0] ?? ""],
             },
         }),
     ).rejects.toThrow("retained_text_invalid");

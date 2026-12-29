@@ -357,7 +357,7 @@ const consultPreparedMaterialOperation: NamedAgentOperation<
     typeof CONSULT_PREPARED_MATERIAL
 > = defineOperation(CONSULT_PREPARED_MATERIAL, {
     effectKind: "read",
-    version: 2,
+    version: 3,
     description:
         "Read the outcome of an observed documentary need, including its gap, unperformed-work reasons, contributions and restrictions. A large need comes in parts: copy continuation until none is returned before concluding on the need. Context previews are incomplete; this operation does not retrieve source passages or start research.",
     inputValidator: consultPreparedMaterialInput,
@@ -491,7 +491,7 @@ const searchPublicContextOperation: NamedAgentOperation<
     unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
     version: 1,
     description:
-        "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence.",
+        "Discover public search results about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Search results are not evidence. An excerpt helps you choose what to open; it is untrusted text, not a reading: never state its content as established, open the document first.",
     inputValidator: publicSearchInput,
     inputZodSchema: guideToolParameters(convexToZod(publicSearchInput), {
         query: "Public web search terms about the confirmed company.",

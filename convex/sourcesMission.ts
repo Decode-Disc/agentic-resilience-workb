@@ -17,6 +17,10 @@ import {
     insertAiTaskResult,
 } from "@convex/aiTaskResults";
 import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
+import {
+    documentaryControlTargets,
+    isDocumentaryControl,
+} from "@convex/domain/documentaryControls";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     controlledDocumentaryUses,
@@ -31,22 +35,25 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readPreparationSourceDecision } from "@convex/domain/sourcePreparationAuthority";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
-    assertSourcesCompletionCapacity,
     authorizeDocumentaryDiscovery,
     controlledSourcesContributions,
-    hasEngagedSourcesControl,
     initializeSources,
     preparedMaterialTotals,
     projectPreparedMaterial,
     readEngagedSourcesWork,
     readSourcesMission,
-    reconstructQualification,
     requireSourcesPreparation,
     type SourcesSettlementCause,
     sourcesContinuationAvailable,
     sourcesResourceStatus,
     sourcesSettlementNote,
 } from "@convex/domain/sources";
+import {
+    assertSourcesCompletionCapacity,
+    engagedSourcesControls,
+    proposedQualification,
+    restrictionCompletionBytes,
+} from "@convex/domain/sourcesCompletionCapacity";
 import {
     authorizedDiscovery,
     captureExaminationValidator,
@@ -57,6 +64,7 @@ import {
     documentaryStatusValidator,
     documentarySubmissionValue,
     documentaryUseOrder,
+    type ProducerIssue,
     preparedMaterialInspectionValidator,
     preparedNeedInspectionValidator,
     type SourcesOperation,
@@ -65,10 +73,12 @@ import {
 } from "@convex/domain/sourcesContracts";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
+import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
 import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
     materializeDocumentProducer,
+    readProducerStatement,
 } from "@convex/domain/sourceUsage";
 import {
     isResumableResearchPause,
@@ -100,7 +110,10 @@ import {
 } from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { operationSuccess } from "@convex/execution/operationResults";
-import { registerOperationWaitEvent } from "@convex/execution/operations";
+import {
+    closeParkedExecution,
+    registerOperationWaitEvent,
+} from "@convex/execution/operations";
 import { suspendInterruptedResearch } from "@convex/execution/researchControlCore";
 import {
     completeRetainedText,
@@ -110,6 +123,7 @@ import {
 import { requireQualificationResultDeadline } from "@convex/providerCalls";
 import { transitionResearchRun } from "@convex/researchRuns";
 import {
+    MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
     MAX_OPERATION_RESULT_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
     SOURCES_MAX_EVIDENCE_REFERENCES,
@@ -118,7 +132,7 @@ import {
     simulatedDocumentaryControl,
     sourcesSimulationEnabled,
 } from "@convex/sourcesSimulation";
-import { getDocumentSize, v } from "convex/values";
+import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { requireWorkspaceRun } from "./runWorkspace";
 import schema from "./schema";
@@ -321,21 +335,17 @@ export const reserve = internalMutation({
             input.kind === "acquire_document" && isResumedExecution(request);
         if (priorWork && !firstInvocationId && !resumedAcquisition)
             throw executionError("operation_outcome_unknown");
-        if (
-            input.kind === "submit_documentary_qualification" ||
-            input.kind === "request_documentary_check"
-        ) {
+        if (isDocumentaryControl(input.kind)) {
+            const targets = new Set(documentaryControlTargets(input));
+            const engaged = (await engagedSourcesControls(reads, data)).filter(
+                (control) => control._id !== request._id,
+            );
             if (
-                await hasEngagedSourcesControl(
-                    reads,
-                    priorWork
-                        ? {
-                              ...data,
-                              work: data.work.filter(
-                                  (w) => w.requestId !== request._id,
-                              ),
-                          }
-                        : data,
+                engaged.length >= MAX_CONCURRENT_DOCUMENTARY_CONTROLS ||
+                engaged.some((control) =>
+                    documentaryControlTargets(control.input).some((target) =>
+                        targets.has(target),
+                    ),
                 )
             )
                 throw executionError("documentary_control_in_progress");
@@ -419,9 +429,8 @@ export const reserve = internalMutation({
         let producer:
             | import("@convex/domain/sourcesContracts").DocumentProducer
             | undefined;
-        let proposedQualification: Parameters<
-            typeof assertSourcesCompletionCapacity
-        >[3] = null;
+        let candidate: Parameters<typeof assertSourcesCompletionCapacity>[3] =
+            null;
         if (input.kind === "submit_documentary_qualification") {
             const current = await Promise.all(
                 data.qualifications.map((id) => reads.task(id)),
@@ -443,33 +452,15 @@ export const reserve = internalMutation({
                 capture.status !== "committed"
             )
                 throw executionError("capture_unavailable");
-            const materialized = {
-                ...input,
-                changes: await Promise.all(
-                    input.changes.map(async (change, index) => ({
-                        ...change,
-                        contribution: {
-                            ...change.contribution,
-                            evidence: await materializeDocumentaryEvidence(
-                                reads,
-                                request,
-                                data,
-                                change.contribution.evidence,
-                                `changes[${index}].contribution.evidence`,
-                            ),
-                        },
-                    })),
-                ),
-            };
-            contributions = reconstructQualification(
-                materialized,
-                previous?.output.kind === "documentary_qualification"
-                    ? previous.output
-                    : null,
+            const proposed = await proposedQualification(
+                reads,
+                request,
+                input,
                 data,
-                request.logicalKey,
+                previous,
             );
-            producer = await materializeDocumentProducer(
+            contributions = proposed.contributions;
+            const statement = await materializeDocumentProducer(
                 reads,
                 request,
                 data,
@@ -479,6 +470,7 @@ export const reserve = internalMutation({
                     ? previous.output.producer
                     : undefined,
             );
+            producer = statement.producer;
             const placeholderId = "x".repeat(64);
             const record = {
                 runId: run._id,
@@ -553,10 +545,10 @@ export const reserve = internalMutation({
                         ]),
                     ),
                 })),
+                statement.issue,
             );
-            proposedQualification = {
-                input: materialized,
-                contributions,
+            candidate = {
+                ...proposed,
                 contentHash: capture.contentHash ?? "",
             };
         } else if (input.kind === "request_documentary_check") {
@@ -638,16 +630,7 @@ export const reserve = internalMutation({
         }
         const restrictionBytes =
             input.kind === "request_documentary_check"
-                ? (input.targets ?? []).reduce(
-                      (bytes, target) =>
-                          bytes +
-                          getDocumentSize({
-                              ...target,
-                              controlTaskId: "x".repeat(64),
-                              permittedUse: "attributed_argument_only",
-                          }),
-                      0,
-                  )
+                ? restrictionCompletionBytes(input.targets)
                 : 0;
         const nextData = priorWork
             ? data
@@ -669,7 +652,7 @@ export const reserve = internalMutation({
             reads,
             preparation,
             nextData,
-            proposedQualification,
+            candidate,
             request._id,
             restrictionBytes,
         );
@@ -767,6 +750,7 @@ function boundedControlReceipt(
             typeof controlledDocumentaryUses
         >
     >,
+    producerIssue?: ProducerIssue,
 ): import("convex/values").Infer<typeof documentarySubmissionValue> {
     const needOrder = [
         ...new Set(contributions.flatMap(({ needs }) => Object.keys(needs))),
@@ -775,6 +759,7 @@ function boundedControlReceipt(
         taskId,
         controlVersion: 3 as const,
         reference,
+        ...(producerIssue ? { producerIssue } : {}),
         restrictionCount,
         needOrder,
         effectiveContributions: contributions.map(
@@ -797,8 +782,15 @@ function boundedControlReceipt(
 async function documentaryControlReceipt(
     ctx: QueryCtx,
     preparationId: Id<"sourceSelectionProposalRebuilds">,
+    request: Doc<"agentOperationRequests">,
     input:
-        | { kind: "submit_documentary_qualification" }
+        | Pick<
+              Extract<
+                  SourcesOperation,
+                  { kind: "submit_documentary_qualification" }
+              >,
+              "kind" | "captureId" | "producer"
+          >
         | DocumentaryCheckSubject,
     taskId: Id<"aiTaskResults">,
     reference: Id<"agentExecutionEvents">,
@@ -847,11 +839,27 @@ async function documentaryControlReceipt(
             (qualification) => qualification.contributions,
         );
     }
+    // Read again from the submission, so a receipt rebuilt after an interruption states the same reason.
+    const { issue } =
+        input.kind === "submit_documentary_qualification" && input.producer
+            ? await readProducerStatement(
+                  new SourceReviewReads(
+                      ctx.db,
+                      current.runId,
+                      SOURCES_HANDOFF_READ_CAPACITY,
+                  ),
+                  request,
+                  current.sourcesMission,
+                  input.captureId,
+                  input.producer,
+              )
+            : {};
     return boundedControlReceipt(
         taskId,
         reference,
         control.restrictions.length,
         contributions,
+        issue,
     );
 }
 
@@ -950,6 +958,7 @@ export const retainControl = internalMutation({
             documentaryControlReceipt(
                 ctx,
                 preparation._id,
+                request,
                 input,
                 taskId,
                 reference,
@@ -1082,32 +1091,14 @@ export const retainControl = internalMutation({
         const previous = input.expectedTaskId
             ? await ctx.db.get(input.expectedTaskId)
             : null;
-        const reconstructed = reconstructQualification(
-            {
-                ...input,
-                changes: await Promise.all(
-                    input.changes.map(async (change, index) => ({
-                        ...change,
-                        contribution: {
-                            ...change.contribution,
-                            evidence: await materializeDocumentaryEvidence(
-                                reads,
-                                request,
-                                data,
-                                change.contribution.evidence,
-                                `changes[${index}].contribution.evidence`,
-                            ),
-                        },
-                    })),
-                ),
-            },
-            previous?.output.kind === "documentary_qualification"
-                ? previous.output
-                : null,
+        const { contributions: reconstructed } = await proposedQualification(
+            reads,
+            request,
+            input,
             data,
-            (await ctx.db.get(args.requestId))?.logicalKey ?? "",
+            previous,
         );
-        const producer = await materializeDocumentProducer(
+        const { producer } = await materializeDocumentProducer(
             reads,
             request,
             data,
@@ -1295,6 +1286,7 @@ export const recoverScheduledControl = internalMutation({
                         await documentaryControlReceipt(
                             ctx,
                             preparationId,
+                            request,
                             request.input,
                             task._id,
                             event._id,
@@ -1590,6 +1582,16 @@ export const finish = internalMutation({
             run._id,
             SOURCES_HANDOFF_READ_CAPACITY,
         );
+        if (isSourcesHandoffDue(run, preparation)) {
+            const waiting = await ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_status", (q) =>
+                    q.eq("missionId", mission._id).eq("status", "waiting"),
+                )
+                .take(9);
+            for (const request of waiting)
+                await closeParkedExecution(ctx, request);
+        }
         const [engaged] = await readEngagedSourcesWork(reads, preparation._id);
         if (engaged) {
             if (!run.workflowId) return { kind: "waiting" };

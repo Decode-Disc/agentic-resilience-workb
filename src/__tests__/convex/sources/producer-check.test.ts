@@ -1172,3 +1172,82 @@ test.each([
         { state: "confirmed", check: "title_search", address: FOUND },
     ]);
 });
+
+const siteDeclared = (value: string): PageDeclaration => ({
+    kind: "publisher",
+    value,
+    origin: "og:site_name",
+});
+
+test.each([
+    [
+        "the name the page declares for its site",
+        { declarations: [siteDeclared("Story  Aggregator")] },
+        "Story Aggregator",
+    ],
+    [
+        "a declared name holding a colon",
+        { declarations: [siteDeclared("Aggregator: Stories")] },
+        "Aggregator: Stories",
+    ],
+    [
+        "the declared name before the one signing the title",
+        {
+            title: "Workflow tool described | AGGREGATOR",
+            declarations: [siteDeclared("Story Aggregator")],
+        },
+        "Story Aggregator",
+    ],
+    [
+        "the name signing the title when it is the host's own",
+        { title: "Workflow tool described | AGGREGATOR" },
+        "AGGREGATOR",
+    ],
+    [
+        "no name for a title ending on anything else",
+        { title: "Workflow tool described | Harbor Ledger" },
+        undefined,
+    ],
+    [
+        "no name for the publisher of the article itself",
+        {
+            declarations: [
+                {
+                    kind: "publisher",
+                    value: "Harbor Ledger",
+                    origin: "JSON-LD publisher",
+                },
+            ],
+        },
+        undefined,
+    ],
+    [
+        "no name that only repeats the address",
+        { declarations: [siteDeclared("www.Aggregator.example")] },
+        undefined,
+    ],
+] satisfies [
+    string,
+    Options,
+    string | undefined,
+][])("the workspace gives %s", async (_, options, expected) => {
+    const f = await reported({ ...options, producer: "not_established" });
+    const row = await producerRow(f);
+    expect(row.siteName).toBe(expected);
+    expect(row.host).toBe("aggregator.example");
+    // The site never stands in for a producer.
+    expect(row.producer).toEqual({ state: "not_established" });
+    expect((await reader(f))?.source.siteName).toBe(expected);
+});
+
+test("a page read at another site's address does not name the listed one", async () => {
+    const f = await reported({
+        declarations: [siteDeclared("Harbor Ledger")],
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.captureId, {
+            resolvedUrl: "https://www.harbor-ledger.example/story",
+        }),
+    );
+    expect((await producerRow(f)).siteName).toBeUndefined();
+});

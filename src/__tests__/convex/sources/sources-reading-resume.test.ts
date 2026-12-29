@@ -45,6 +45,7 @@ import {
     seedSourcesAcquisition,
 } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { advanceRunningWorker } from "@/__tests__/setup/worker-clock";
 
 const url = "https://example.org/results";
 const text = "Revenue increased.";
@@ -986,7 +987,7 @@ test.each([
                                         epoch: request.scheduledExecution.epoch,
                                     },
                                 );
-                                await vi.advanceTimersByTimeAsync(wait);
+                                await advanceRunningWorker(wait);
                                 await reading;
                             }
                             return outcome;

@@ -4,7 +4,11 @@ import {
     providerRetryAfterAt,
 } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_SELECTION_PROPOSAL_TIMEOUT_MS as PROVIDER_TIMEOUT_MS } from "@convex/resourcePolicy";
-import { createExaDiscoveryAdapter, readExaResponseJson } from "./exa";
+import {
+    createExaDiscoveryAdapter,
+    type ExaSearchClient,
+    readExaResponseJson,
+} from "./exa";
 import { readExaApiKey } from "./exaConfiguration";
 
 /** A typed Exa search failure with its retry classification. */
@@ -23,12 +27,7 @@ export class DiscoveryRequestError extends Error {
 export async function fetchExaSearch(
     apiKey: string,
     query: string,
-    options: {
-        type: "auto";
-        numResults: number;
-        contents: false;
-        includeDomains?: Array<string>;
-    },
+    options: Parameters<ExaSearchClient["search"]>[1],
     requestSignal?: AbortSignal,
     observeDispatch?: ObserveProviderDispatch,
 ) {
@@ -47,7 +46,11 @@ export async function fetchExaSearch(
                 "x-api-key": apiKey,
             },
             // `false` opts out in the SDK; the HTTP API expects this field omitted.
-            body: JSON.stringify({ query, ...options, contents: undefined }),
+            body: JSON.stringify({
+                query,
+                ...options,
+                contents: options.contents || undefined,
+            }),
             signal,
             redirect: "error",
         });
@@ -92,6 +95,14 @@ export async function fetchExaSearch(
                         typeof result.publishedDate === "string"
                             ? result.publishedDate
                             : undefined,
+                    highlights:
+                        Array.isArray(result.highlights) &&
+                        result.highlights.every(
+                            (highlight): highlight is string =>
+                                typeof highlight === "string",
+                        )
+                            ? result.highlights
+                            : undefined,
                 },
             ];
         });
@@ -116,19 +127,26 @@ export async function fetchExaSearch(
     }
 }
 
-/** Configures metadata-only HTTP discovery without dispatching a search. */
+/** Configures HTTP discovery without dispatching a search. It reads metadata only unless excerpts are asked for. */
 export function configuredExaHttpDiscovery() {
     const apiKey = readExaApiKey();
     if (!apiKey) return undefined;
     return (
         query: string,
         limit: number,
-        includeDomains?: ReadonlyArray<string>,
-        signal?: AbortSignal,
-        observeDispatch?: ObserveProviderDispatch,
+        {
+            signal,
+            observeDispatch,
+            ...search
+        }: {
+            includeDomains?: ReadonlyArray<string>;
+            excerpts?: true;
+            signal?: AbortSignal;
+            observeDispatch?: ObserveProviderDispatch;
+        } = {},
     ) =>
         createExaDiscoveryAdapter({
             search: (text, options) =>
                 fetchExaSearch(apiKey, text, options, signal, observeDispatch),
-        }).search(query, limit, includeDomains);
+        }).search(query, limit, search);
 }

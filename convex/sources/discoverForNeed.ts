@@ -17,12 +17,15 @@ import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionFailureCode } from "@convex/execution/errors";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
-import { exaDiscoveryDisposition } from "@convex/integrations/exa";
+import {
+    type DiscoveredSearchResult,
+    exaDiscoveryDisposition,
+} from "@convex/integrations/exa";
 import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
 import { validateExaSearchResults } from "@convex/integrations/exaSearchResultValidation";
 import { sourcesReplaySearchResults } from "@convex/qualificationSourceReplay";
 import { SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS } from "@convex/resourcePolicy";
-import { simulatedSourceSearchResult } from "@convex/sourcesSimulation";
+import { simulatedSourceSearchResults } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
 
@@ -92,20 +95,17 @@ export async function discoverForNeed(
             ? {
                   searchResults: replay
                       ? sourcesReplaySearchResults(replay)
-                      : [simulatedSourceSearchResult(preparation.runId)],
+                      : simulatedSourceSearchResults(preparation.runId),
                   rejected: 0,
                   costDollars: 0,
                   searchTime: 0,
               }
-            : await searchExa(
-                  query,
-                  searchLimit,
-                  undefined,
-                  undefined,
-                  (outcome) => {
+            : await searchExa(query, searchLimit, {
+                  excerpts: true,
+                  observeDispatch: (outcome) => {
                       dispatchOutcome = outcome;
                   },
-              );
+              });
         responseReceived = true;
         if (!frozen)
             await ctx.runMutation(internal.providerCalls.recordAttempt, {
@@ -123,7 +123,11 @@ export async function discoverForNeed(
                 },
             });
         await ctx.runQuery(internal.sourcesMission.assertActive, args);
-        const validated = await validateExaSearchResults(
+        // Frozen results carry no excerpt, which their own types do not say.
+        const validated = await validateExaSearchResults<
+            (typeof found.searchResults)[number] &
+                Pick<DiscoveredSearchResult, "searchExcerpt">
+        >(
             found.searchResults.slice(0, searchLimit),
             async (hostname) =>
                 frozen
@@ -164,6 +168,19 @@ export async function discoverForNeed(
             await ctx.runQuery(internal.qualificationSourceReplay.read, {
                 runId: preparation.runId,
             });
+        // An excerpt belongs to this answer only: nothing stored for a document holds it.
+        const excerpts = new Map<string, string>();
+        const searchResults = validated.searchResults.map(
+            ({ searchExcerpt, ...searchResult }) => {
+                if (searchExcerpt)
+                    excerpts.set(searchResult.canonicalUrl, searchExcerpt);
+                return {
+                    ...searchResult,
+                    origin: "exa" as const,
+                    category: "search_result",
+                };
+            },
+        );
         const persisted = await ctx.runMutation(
             internal.sourceDiscovery.persistSearchResults,
             {
@@ -174,11 +191,7 @@ export async function discoverForNeed(
                 operationKey: attempt.operationKey,
                 operationEpoch: args.epoch,
                 foundByRequestId: args.requestId,
-                searchResults: validated.searchResults.map((searchResult) => ({
-                    ...searchResult,
-                    origin: "exa" as const,
-                    category: "search_result",
-                })),
+                searchResults,
                 providerCompletion: claimed
                     ? {
                           providerCallId: claimed.providerCallId,
@@ -198,13 +211,17 @@ export async function discoverForNeed(
                 needId: input.needId,
                 query,
                 ...persisted,
-                documents: persisted.documents.map((document) => ({
-                    ...document,
-                    acquisitionReference: documentaryReference({
-                        issuer: "source",
-                        sourceId: document.sourceId,
-                    }),
-                })),
+                documents: persisted.documents.map((document) => {
+                    const searchExcerpt = excerpts.get(document.url);
+                    return {
+                        ...document,
+                        ...(searchExcerpt && { searchExcerpt }),
+                        acquisitionReference: documentaryReference({
+                            issuer: "source",
+                            sourceId: document.sourceId,
+                        }),
+                    };
+                }),
             },
             {
                 progressKeys: [sha256Hex(`search:${input.needId}:${query}`)],

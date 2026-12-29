@@ -388,18 +388,9 @@ test("a retired open event basis is refused by argument validation with field fe
                             commonQuestionIds: ["control"],
                             candidates: [],
                         },
-                        content: {
-                            scope: "Claims coordination",
-                            questions: [
-                                {
-                                    id: "control",
-                                    shortLabel: "Control",
-                                    text: "Who controls this workflow?",
-                                    rationale:
-                                        "Inspect rule-setting authority.",
-                                },
-                            ],
-                        },
+                        // The reply lost the last brace of its nested program.
+                        content:
+                            '{"scope":"Claims coordination","questions":[]',
                     });
                 return nativeTextReply("The saved program is unchanged.");
             }),
@@ -419,7 +410,15 @@ test("a retired open event basis is refused by argument validation with field fe
         path: "eventBasis.kind",
         expected: "none | analyst | public | unresolved_event",
     });
-    expect(requests[1]).toContain("eventBasis");
+    // The model reads the application's own repairs, not the library's, which repeats the whole refused submission.
+    const refusal = JSON.parse(requests[1] ?? "").messages.findLast(
+        ({ role }: { role: string }) => role === "tool",
+    ).content;
+    expect(refusal).toContain(
+        "Repair eventBasis.kind: none | analyst | public | unresolved_event",
+    );
+    expect(refusal).toContain("received text that is not valid JSON");
+    expect(refusal).not.toContain("the latest announcement");
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 1,
         content: { scope: "", questions: [] },

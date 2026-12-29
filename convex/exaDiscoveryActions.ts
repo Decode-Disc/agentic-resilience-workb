@@ -12,9 +12,8 @@ import { internalAction } from "./_generated/server";
 import { paidWorkDisabledErrorData } from "./domain/providerAvailability";
 import { PublicSourceUrlError } from "./domain/publicSourceUrl";
 import { exaDiscoveryDisposition } from "./integrations/exa";
-
-import { validateExaSearchResults } from "./integrations/exaSearchResultValidation";
 import { configuredExaSdkDiscovery } from "./integrations/exaSdkSearch";
+import { validateExaSearchResults } from "./integrations/exaSearchResultValidation";
 
 class ExaLogicalTimeoutError extends Error {
     constructor() {
@@ -108,7 +107,7 @@ export const discoverForRun = internalAction({
                         exa.search(
                             planQuery.query,
                             Math.min(4, capacity.remaining),
-                            planQuery.includeDomains,
+                            { includeDomains: planQuery.includeDomains },
                         ),
                         EXA_DISCOVERY_TIMEOUT_MS,
                     );

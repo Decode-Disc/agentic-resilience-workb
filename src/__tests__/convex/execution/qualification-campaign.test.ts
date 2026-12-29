@@ -240,6 +240,72 @@ test("a historical campaign cannot dispatch more analysis but can settle an alre
     ]);
 });
 
+test("a fresh live mandate must fund every lot it declares", () => {
+    const review = qualificationReviewApiAnalysis();
+    const draft = {
+        ...configurableCampaign(),
+        version: 3 as const,
+        batteryHash: "a".repeat(64),
+        maximumLots: 2,
+        perLot: { model: 10, search: 2, acquisition: 3, costUsd: 0.1 },
+        total: { model: 20, search: 4, acquisition: 6, costUsd: 0.2 },
+        analysis: {
+            ...review,
+            maxRequestCostMicros: undefined,
+            perLot: { requests: 2, costMicros: 29180 },
+            total: { requests: 4, costMicros: 58360 },
+        },
+    };
+    const refusal = (changes: object) => {
+        const result = campaignPreparationSchema.safeParse({
+            ...draft,
+            ...changes,
+        });
+        return result.success
+            ? null
+            : result.error.issues.map((issue) => issue.message).join();
+    };
+    // Binary rounding of the dollar product must not refuse an exactly funded mandate.
+    expect(
+        refusal({
+            maximumLots: 3,
+            total: { model: 30, search: 6, acquisition: 9, costUsd: 0.3 },
+            analysis: {
+                ...draft.analysis,
+                total: { requests: 6, costMicros: 87540 },
+            },
+        }),
+    ).toBeNull();
+    for (const [key, short] of [
+        ["model", 19],
+        ["search", 3],
+        ["acquisition", 5],
+        ["costUsd", 0.19],
+    ] as const)
+        expect(refusal({ total: { ...draft.total, [key]: short } })).toContain(
+            `2 declared lots need`,
+        );
+    for (const [key, short] of [
+        ["requests", 3],
+        ["costMicros", 58359],
+    ] as const)
+        expect(
+            refusal({
+                analysis: {
+                    ...draft.analysis,
+                    total: { ...draft.analysis.total, [key]: short },
+                },
+            }),
+        ).toContain(`2 declared lots need`);
+    // Mandates already prepared stay readable under the rules that admitted them.
+    expect(
+        campaignManifestSchema.safeParse({
+            ...draft,
+            total: { ...draft.total, costUsd: 0.19 },
+        }).success,
+    ).toBe(true);
+});
+
 test("a fresh API review can reuse settled budget without restoring its call allowance", async () => {
     const { t } = await seedWorkbench(true);
     const draft = qualificationReviewApiAnalysis();

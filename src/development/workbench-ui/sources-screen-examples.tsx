@@ -198,6 +198,8 @@ export function SourcesScreenPreview({
                             pages: source.document.pages,
                             contributionLabel:
                                 source.document.contributionLabel,
+                            publication: source.document.publication,
+                            producer: source.document.producer,
                             contributions: source.document.contributions,
                             questionTexts: readerQuestionTexts,
                             focusConflict,

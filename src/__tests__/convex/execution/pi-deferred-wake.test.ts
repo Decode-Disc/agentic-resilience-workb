@@ -21,6 +21,7 @@ import {
     claimFixturePiLease,
     seedPiHistory,
 } from "@/__tests__/setup/pi-mission";
+import { addIndependentCapture } from "@/__tests__/setup/parallel-controls";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
@@ -618,31 +619,51 @@ test("a result ready as the durable wait starts is adopted once", async () => {
     ]);
 });
 
-async function scheduledResearchWait() {
+type SourcesFixture = Awaited<ReturnType<typeof seedCapturedSources>>;
+type OperationInput = FunctionArgs<
+    typeof internal.execution.operations.enqueue
+>["input"];
+
+async function oneDiscovery(): Promise<OperationInput[]> {
+    return [
+        {
+            kind: "discover_sources_for_need",
+            needId: "common-context",
+            query: "Current documentary work",
+        },
+    ];
+}
+
+async function scheduledResearchWait(
+    waits: (f: SourcesFixture) => Promise<OperationInput[]> = oneDiscovery,
+) {
     vi.useFakeTimers();
     const f = await seedCapturedSources();
+    const inputs = await waits(f);
     await seedPiHistory(f.t, f.missionId, 4, 1, 64);
     const piLease = await claimFixturePiLease(f.t, f.missionId, 4);
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            cause: "owned-wait",
-            input: {
-                kind: "discover_sources_for_need",
-                needId: "common-context",
-                query: "Current documentary work",
+    const requestIds = [];
+    for (const [index, input] of inputs.entries()) {
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                cause: `owned-wait-${index}`,
+                input,
             },
-        },
-    );
-    expect(
-        await f.t.action(internal.execution.operations.dispatch, {
-            requestId,
-            expectedGeneration: 4,
-            piLease,
-        }),
-    ).toMatchObject({ kind: "waiting" });
+        );
+        expect(
+            await f.t.action(internal.execution.operations.dispatch, {
+                requestId,
+                expectedGeneration: 4,
+                piLease,
+            }),
+        ).toMatchObject({ kind: "waiting" });
+        requestIds.push(requestId);
+    }
+    const [requestId] = requestIds;
+    assert(requestId);
     await f.t.mutation(internal.execution.piControl.closeWorker, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -766,4 +787,45 @@ test("a retained scheduled result resumes immediately after an unchanged fallbac
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.before._id)))?.epoch,
     ).toBeGreaterThan(f.before.epoch);
+});
+
+test("controls still in flight together defer hydration until one of them settles", async () => {
+    const f = await scheduledResearchWait(async (sources) => {
+        const documents = [
+            {
+                sourceId: sources.sourceId,
+                readRequestId: sources.readRequestId,
+            },
+            await addIndependentCapture(sources, "second"),
+            await addIndependentCapture(sources, "third"),
+        ];
+        return documents.map(({ sourceId, readRequestId }) => ({
+            kind: "request_documentary_check" as const,
+            needId: "common-context",
+            sourceId,
+            proposition: "The source describes workflow software.",
+            evidence: [{ readRequestId, passageOrder: sources.passage.order }],
+        }));
+    });
+    const wake = async () => {
+        const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+        assert(mission?.piWakeToken);
+        return f.t.mutation(internal.execution.piControl.prepare, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            token: mission.piWakeToken,
+            writer: "periodic-wake",
+        });
+    };
+    expect(await wake()).toBe(false);
+    await f.t.mutation(internal.execution.operations.recordResult, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+        epoch: 1,
+        outcome: {
+            kind: "unavailable",
+            code: "documentary_control_unperformed",
+        },
+    });
+    expect(await wake()).toBe(true);
 });

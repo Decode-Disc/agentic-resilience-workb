@@ -462,11 +462,13 @@ export const invocationFragment = internalQuery({
     },
 });
 
-/** The retained operation a mission still has to see through, oldest unsettled state first. */
-async function nextPendingOperation(
+/** The retained operations a mission still has to see through, oldest unsettled state first. */
+async function unsettledOperations(
     ctx: QueryCtx,
     missionId: Id<"agentMissions">,
+    limit: number,
 ) {
+    const requests: Doc<"agentOperationRequests">[] = [];
     for (const status of [
         "observed",
         "waiting",
@@ -474,15 +476,24 @@ async function nextPendingOperation(
         "pending",
         "unknown",
     ] as const) {
-        const request = await ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission_and_status", (q) =>
-                q.eq("missionId", missionId).eq("status", status),
-            )
-            .first();
-        if (request) return request;
+        if (requests.length >= limit) break;
+        requests.push(
+            ...(await ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_status", (q) =>
+                    q.eq("missionId", missionId).eq("status", status),
+                )
+                .take(limit - requests.length)),
+        );
     }
-    return null;
+    return requests;
+}
+
+async function nextPendingOperation(
+    ctx: QueryCtx,
+    missionId: Id<"agentMissions">,
+) {
+    return (await unsettledOperations(ctx, missionId, 1))[0] ?? null;
 }
 
 export const nextOperation = internalQuery({
@@ -495,6 +506,23 @@ export const nextOperation = internalQuery({
             args.expectedGeneration,
         );
         return nextPendingOperation(ctx, args.missionId);
+    },
+});
+
+export const pendingOperations = internalQuery({
+    args: {
+        missionId: v.id("agentMissions"),
+        expectedGeneration: v.number(),
+        limit: v.number(),
+    },
+    returns: v.array(operationRequestDocument),
+    handler: async (ctx, args) => {
+        await requireMissionAuthority(
+            ctx,
+            args.missionId,
+            args.expectedGeneration,
+        );
+        return unsettledOperations(ctx, args.missionId, args.limit);
     },
 });
 

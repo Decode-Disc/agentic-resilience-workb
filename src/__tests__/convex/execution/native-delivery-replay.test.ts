@@ -2,6 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { commonOperations } from "@convex/execution/commonOperations";
 import { executionError } from "@convex/execution/errors";
 import {
     readMissionHistoryEventFragment,
@@ -32,6 +33,7 @@ import {
     ignoringFirstReply,
     nativePiFixtureRoute,
     nativeTextReply,
+    requiredStateJson,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
@@ -633,21 +635,7 @@ test("an analyst edit during read continuation is delivered before the next prov
     expect(
         assistantMessages[0]?.tool_calls?.map((call) => call.function.name),
     ).toEqual(["consult_mission_state"]);
-    const section = messages.find(
-        (message) => message.role === "system",
-    )?.content;
-    assert(
-        typeof section === "string" &&
-            section.includes("Required current mission state:\n"),
-    );
-    const state = JSON.parse(
-        section
-            .slice(
-                section.indexOf("Required current mission state:\n") +
-                    "Required current mission state:\n".length,
-            )
-            .split("\n\n")[0] ?? "",
-    );
+    const state = JSON.parse(requiredStateJson(messages));
     // Rendered when this provider request was prepared, after the test started.
     expect(state.constraints.remainingMs).toBeGreaterThan(0);
     expect(state.constraints.remainingMs).toBeLessThanOrEqual(
@@ -1260,15 +1248,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
         ),
     );
     expect(requests).toHaveLength(3);
-    const system = requests[2]?.messages[0]?.content;
-    assert(system);
-    const state = JSON.parse(
-        system.slice(
-            system.indexOf("Required current mission state:\n") +
-                "Required current mission state:\n".length,
-            system.indexOf("\n\n<instructions>"),
-        ),
-    );
+    const state = JSON.parse(requiredStateJson(requests[2]?.messages));
     expect(state.domain.documentaryPreparation).toMatchObject({
         executionStop: null,
         allowance: {
@@ -1363,7 +1343,7 @@ test("a saved observation remains available after native compaction and conversa
         calls.filter((call) => call.operation === "agent_compaction"),
     ).toHaveLength(1);
     expect(requests).toHaveLength(3);
-    expect(requests[2]?.messages[0]?.content).toContain('"revision":3');
+    expect(requiredStateJson(requests[2]?.messages)).toContain('"revision":3');
     expect(
         requests[2]?.messages.some(
             (message) =>
@@ -1385,7 +1365,7 @@ test("a saved observation remains available after native compaction and conversa
         500,
     );
     expect(requests).toHaveLength(4);
-    expect(requests[3]?.messages[0]?.content).toContain('"revision":3');
+    expect(requiredStateJson(requests[3]?.messages)).toContain('"revision":3');
     expect(
         (await f.client.query(api.framing.get, { runId: f.runId }))?.revision,
     ).toBe(3);
@@ -1783,18 +1763,7 @@ test("native Workbench consultation preserves captured and retained sets through
         ),
     );
     expect(requests).toHaveLength(3);
-    const required = requests[0]?.messages.find((message) =>
-        message.content?.includes("Required current mission state:\n"),
-    )?.content;
-    assert(required);
-    const state = JSON.parse(
-        required
-            .slice(
-                required.indexOf("Required current mission state:\n") +
-                    "Required current mission state:\n".length,
-            )
-            .split("\n\n")[0] ?? "",
-    );
+    const state = JSON.parse(requiredStateJson(requests[0]?.messages));
     expect(state.domain.availableMaterials).toHaveLength(5);
     const frozen = before.preparation?.sourcesMission?.result;
     assert(frozen);
@@ -1926,7 +1895,10 @@ test("native Workbench consultation preserves captured and retained sets through
     );
     expect(
         operations.find((item) => item.input.kind === "consult_run_state"),
-    ).toMatchObject({ operationVersion: 3, status: "completed" });
+    ).toMatchObject({
+        operationVersion: commonOperations.consult_run_state.version,
+        status: "completed",
+    });
     const after = await f.t.run(async (ctx) => ({
         preparation: await ctx.db.get(f.preparationId),
         run: await ctx.db.get(f.runId),

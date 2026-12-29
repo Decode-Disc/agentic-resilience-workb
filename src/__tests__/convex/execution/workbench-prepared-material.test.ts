@@ -1,7 +1,10 @@
 import { api, internal } from "@convex/_generated/api";
+import { readResearchState } from "@convex/domain/researchState";
+import { controlledSourcesContributions } from "@convex/domain/sources";
 import type { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -17,6 +20,9 @@ import {
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
 type PreparedNeedInspection = Infer<typeof preparedNeedInspectionValidator>;
+type DocumentaryUse = NonNullable<
+    PreparedNeedInspection["unreturnedContributions"]
+>[number]["permittedUse"];
 
 afterEach(() => {
     vi.useRealTimers();
@@ -177,6 +183,13 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
     const value = JSON.parse(outcome.valueJson);
     expect(value.contributionCounts).toEqual({
         total: 0,
+        usable: 0,
+        byUseForThisNeed: {
+            documentary: 0,
+            attributed_argument_only: 0,
+            context_only: 0,
+            blocked: 0,
+        },
         inThisResult: 0,
         notReturnable: 0,
         remaining: 0,
@@ -710,6 +723,8 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
 async function preparedContributions(
     details: string[],
     restricted: number[] = [],
+    uses: { overall: DocumentaryUse; forNeed: DocumentaryUse }[] = [],
+    otherNeed: number[] = [],
 ) {
     const f = await preparedConversation();
     await f.t.run(async (ctx) => {
@@ -737,19 +752,36 @@ async function preparedContributions(
                 examination: {
                     state: "examined",
                     contractVersion: 3,
-                    control: { findings: {}, restrictions: [] },
+                    control: {
+                        findings: Object.fromEntries(
+                            uses.map(({ overall, forNeed }, index) => [
+                                `contribution-${index}`,
+                                {
+                                    conclusion: "supported" as const,
+                                    diagnostic: null,
+                                    permittedUse: overall,
+                                    needs: { "common-context": forNeed },
+                                },
+                            ]),
+                        ),
+                        restrictions: [],
+                    },
                 },
             },
         });
         const contributions = details.map((detail, index) => ({
             id: `contribution-${index}`,
             version: 1,
-            needIds: ["common-context"],
+            needIds: [
+                otherNeed.includes(index) ? "another-need" : "common-context",
+            ],
             statement: `Illustrative statement ${index}.`,
             period: "2026",
             modality: "description",
             attribution: detail,
-            kind: "context" as const,
+            kind: uses[index]
+                ? ("asserted_fact" as const)
+                : ("context" as const),
             evidence: [
                 {
                     captureId: f.captureId,
@@ -800,11 +832,18 @@ async function preparedContributions(
                     ],
                     needs: data.result.needs.map((need) => ({
                         ...need,
-                        contributions: identities.map(({ id, version }) => ({
-                            qualificationTaskId,
-                            contributionId: id,
-                            version,
-                        })),
+                        contributions: identities.flatMap(
+                            ({ id, version }, index) =>
+                                otherNeed.includes(index)
+                                    ? []
+                                    : [
+                                          {
+                                              qualificationTaskId,
+                                              contributionId: id,
+                                              version,
+                                          },
+                                      ],
+                        ),
                     })),
                 },
             },
@@ -857,9 +896,169 @@ async function consultAll(f: Awaited<ReturnType<typeof preparedConversation>>) {
 }
 
 const shownIds = (part: PreparedNeedInspection) =>
-    (part.controlledContributions ?? []).flatMap((qualification) =>
+    (part.controlledDocuments ?? []).flatMap((qualification) =>
         qualification.contributions.map(({ id }) => id),
     );
+
+/** Every contribution's overall use, followed by a narrower use for the consulted need. */
+const narrowedUses = [
+    { overall: "documentary", forNeed: "documentary" },
+    { overall: "documentary", forNeed: "context_only" },
+    { overall: "documentary", forNeed: "blocked" },
+    { overall: "context_only", forNeed: "context_only" },
+] satisfies { overall: DocumentaryUse; forNeed: DocumentaryUse }[];
+
+test("a consulted need names the use for that need apart from the overall use that the state counts", async () => {
+    const f = await preparedContributions(
+        narrowedUses.map(() => "Fixture"),
+        [],
+        narrowedUses,
+    );
+    const [part] = await consultAll(f);
+    const contributions = (part?.controlledDocuments ?? []).flatMap(
+        (qualification) => qualification.contributions,
+    );
+    expect(
+        contributions.map((contribution) => [
+            contribution.permittedUse,
+            contribution.useForThisNeed,
+            contribution.useStatusForThisNeed,
+        ]),
+    ).toEqual([
+        ["documentary", "documentary", "support_with_restrictions"],
+        ["documentary", "context_only", "support_with_restrictions"],
+        ["documentary", "blocked", "inspection_only"],
+        ["context_only", "context_only", "support_with_restrictions"],
+    ]);
+    const state = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        return readResearchState(ctx, run);
+    });
+    // The two tallies differ only because they count different uses of the same four contributions.
+    expect(state.sources?.progress?.qualifications.effectiveUses).toEqual({
+        documentary: 3,
+        attributed_argument_only: 0,
+        context_only: 1,
+        blocked: 0,
+    });
+    expect(part?.contributionCounts).toEqual({
+        total: 4,
+        usable: 3,
+        byUseForThisNeed: {
+            documentary: 1,
+            attributed_argument_only: 0,
+            context_only: 2,
+            blocked: 1,
+        },
+        inThisResult: 4,
+        notReturnable: 0,
+        remaining: 0,
+    });
+});
+
+test("a field shared by the agent state and a consulted need has the same value in both", async () => {
+    const f = await preparedContributions(
+        ["a", "b", "c", "d", "e"],
+        [],
+        [...narrowedUses, { overall: "documentary", forNeed: "documentary" }],
+        [4],
+    );
+    const [part] = await consultAll(f);
+    const consulted = part?.controlledDocuments[0];
+    const [stated] = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation);
+        return controlledSourcesContributions(ctx, preparation);
+    });
+    assert(consulted && stated);
+    // Rows are limited to the need, so these lists are the only shared names whose content may be shorter.
+    const shared = (
+        state: Record<string, unknown>,
+        need: Record<string, unknown>,
+        shortened: string,
+    ) =>
+        Object.keys(need).filter((name) => name in state && name !== shortened);
+    const names = shared(stated, consulted, "contributions");
+    expect(names).toContain("taskId");
+    for (const name of names)
+        expect({ [name]: Reflect.get(consulted, name) }).toEqual({
+            [name]: Reflect.get(stated, name),
+        });
+    expect(consulted.contributions).toHaveLength(4);
+    for (const contribution of consulted.contributions) {
+        const same = stated.contributions.find(
+            ({ id }) => id === contribution.id,
+        );
+        assert(same);
+        const fields = shared(same, contribution, "restrictions");
+        expect(fields).toContain("permittedUse");
+        for (const name of fields)
+            expect({ [name]: Reflect.get(contribution, name) }).toEqual({
+                [name]: Reflect.get(same, name),
+            });
+    }
+});
+
+test("every list of a consulted need states the total of that need and leaves out the document's other needs", async () => {
+    const f = await preparedContributions(
+        ["a", "b", "c", "d", "e"],
+        [0],
+        [],
+        [1, 3, 4],
+    );
+    const [part] = await consultAll(f);
+    assert(part);
+    // The shared state projection adds a total to any list without one, so a new bare list fails here.
+    expect(withContextListTotals(part)).toEqual(part);
+    expect(part).toMatchObject({
+        controlledDocumentsTotal: 1,
+        restrictionsTotal: 1,
+        outcome: { unperformedTotal: 1 },
+        contributionCounts: { total: 2 },
+    });
+    expect(part.controlledDocuments?.[0]?.contributionsTotal).toBe(2);
+    expect(part.controlledDocuments?.[0]).not.toHaveProperty(
+        "contributionCount",
+    );
+    expect(shownIds(part)).toEqual(["contribution-0", "contribution-2"]);
+});
+
+test("every part of a long need states the uses of the whole need, including a contribution no result can hold", async () => {
+    const uses = Array.from({ length: 40 }, (_, index) => ({
+        overall: "documentary" as const,
+        forNeed:
+            index % 4 === 0
+                ? ("context_only" as const)
+                : ("documentary" as const),
+    }));
+    const f = await preparedContributions(
+        uses.map((_, index) => "x".repeat(index === 20 ? 70_000 : 4_000)),
+        [],
+        uses,
+    );
+    const parts = await consultAll(f);
+    expect(parts.length).toBeGreaterThan(2);
+    for (const part of parts)
+        expect(part.contributionCounts).toMatchObject({
+            total: 40,
+            byUseForThisNeed: {
+                documentary: 30,
+                attributed_argument_only: 0,
+                context_only: 10,
+                blocked: 0,
+            },
+        });
+    expect(parts.flatMap((part) => part.unreturnedContributions ?? [])).toEqual(
+        [
+            expect.objectContaining({
+                contributionId: "contribution-20",
+                permittedUse: "documentary",
+                useForThisNeed: "context_only",
+            }),
+        ],
+    );
+});
 
 test("a need above one result is read in bounded parts holding each contribution once with its restrictions", async () => {
     const f = await preparedContributions(
@@ -876,20 +1075,23 @@ test("a need above one result is read in bounded parts holding each contribution
         read += shown.length;
         expect(part.contributionCounts).toEqual({
             total: 40,
+            usable: 0,
+            byUseForThisNeed: {
+                documentary: 0,
+                attributed_argument_only: 0,
+                context_only: 0,
+                blocked: 40,
+            },
             inThisResult: shown.length,
             notReturnable: 0,
             remaining: 40 - read,
         });
+        expect(part).toMatchObject({
+            restrictionsTotal: 2,
+            controlledDocuments: [{ contributionsTotal: 40 }],
+        });
         expect(part.outcome.gap).toEqual(gapDeclaration(fullGap));
         expect(part.outcome.unperformed).toEqual([unperformed]);
-        expect(
-            part.outcome.contributions.map((entry) => entry.contributionId),
-        ).toEqual(shown);
-        expect(
-            part.documents.flatMap((document) =>
-                document.contributions.map(({ id }) => id),
-            ),
-        ).toEqual(shown);
         expect(part.restrictions.map((entry) => entry.contributionId)).toEqual(
             shown.filter((id) =>
                 ["contribution-0", "contribution-39"].includes(id),

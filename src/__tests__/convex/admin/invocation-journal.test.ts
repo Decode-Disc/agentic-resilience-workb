@@ -395,7 +395,7 @@ test("journal inspection rejects a conversation reference belonging to another d
 });
 
 test("administrator pages the exact complete fragmented request with the same authorization and correlation checks", async () => {
-    const { retainedTextParts } = await import(
+    const { retainedTextBatches } = await import(
         "@convex/execution/retainedText"
     );
     const f = await seedInspectedEvidence();
@@ -418,13 +418,12 @@ test("administrator pages the exact complete fragmented request with the same au
     const json = JSON.stringify({
         text: "Exact immutable content 🧭".repeat(26000),
     });
-    const { manifest, parts } = retainedTextParts(json);
     let textId: Id<"retainedTexts"> | undefined;
-    for (const [index, content] of parts.entries())
+    for (const batch of retainedTextBatches(json))
         textId = await stageFixtureRequest(f.t, {
             invocationId: begun.invocationId,
             expectedGeneration: 4,
-            fragment: { ...manifest, index, content },
+            batch,
         });
     await retainFixtureRequest(f.t, {
         invocationId: begun.invocationId,

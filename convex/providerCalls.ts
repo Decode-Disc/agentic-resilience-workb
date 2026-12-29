@@ -18,6 +18,7 @@ import {
     requireQualifiedBrowserMission,
     reserveMissionModelAttempt,
     reserveModelAttempt,
+    structuredModelCapacity,
 } from "./execution/providerCallReceipts";
 import {
     providerAttemptValidator,
@@ -112,7 +113,6 @@ import {
     requireMissionAuthority,
 } from "./execution/authority";
 import { requirePiDispatchLease } from "./execution/piSession";
-import { preparationModelOutputLimit } from "./integrations/modelRouting";
 import { rateLimiter } from "./rateLimiter";
 import {
     BILLING_LOOKUP_LEASE_MS as BILLING_LEASE_MS,
@@ -1669,18 +1669,10 @@ export const recordAttempt = internalMutation({
                         throw sourcePreparationError(
                             "qualification_structured_capacity_not_authorized",
                         );
-                    const model = preparation.modelRevisionId
-                        ? await ctx.db.get(preparation.modelRevisionId)
-                        : null;
-                    if (!model)
-                        throw sourcePreparationError("missing_configuration");
-                    structuredCapacity = {
-                        contextWindow: model.descriptor.contextWindow,
-                        maxTokens: preparationModelOutputLimit({
-                            model: model.model,
-                            descriptor: model.descriptor,
-                        }),
-                    };
+                    structuredCapacity = await structuredModelCapacity(
+                        ctx,
+                        preparation,
+                    );
                 }
             }
             if (qualification) {

@@ -12,6 +12,7 @@ type SecFiling = {
     form?: string;
     filingDate?: string;
     primaryDocument?: string;
+    items?: string;
 };
 
 const ANNUAL_FORMS = new Set(["10-K", "20-F", "40-F"]);
@@ -44,6 +45,7 @@ export function secFilingSearchResult(
             form: filing.form,
             day,
             accessionNumber: filing.accessionNumber,
+            items: filing.items,
         }),
         origin: "sec" as const,
         category: "regulatory",
@@ -147,6 +149,7 @@ export const discoverForRun = internalAction({
                 form: v.optional(v.string()),
                 filingDate: v.optional(v.string()),
                 primaryDocument: v.optional(v.string()),
+                items: v.optional(v.string()),
             }),
         ),
     },

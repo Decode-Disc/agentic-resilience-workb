@@ -195,7 +195,6 @@ export async function runPiMission(
                             cutoff,
                         ),
                     async afterTools() {
-                        operations.adoptPendingWakes();
                         if (await tools.completionAccepted()) return;
                         await turn.afterTools();
                     },
@@ -213,7 +212,7 @@ export async function runPiMission(
             models,
             registry,
             settings: {
-                toolExecution: "sequential",
+                toolExecution: "parallel",
                 retry: MODEL_TRANSIENT_RETRY_POLICY,
                 stream: {
                     maxRetries: settings.maxRetries,

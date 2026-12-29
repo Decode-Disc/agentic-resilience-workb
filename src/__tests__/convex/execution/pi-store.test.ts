@@ -255,7 +255,7 @@ test("fragment staging charges persisted bytes once, publishes only complete com
     const first = {
         ...lease,
         key: "immutable",
-        fragment: { ...manifest, index: 0, content: parts[0] ?? "" },
+        batch: { ...manifest, index: 0, contents: [parts[0] ?? ""] },
     };
     const textId = await t.mutation(
         internal.execution.piStore.stageCommit,
@@ -281,11 +281,11 @@ test("fragment staging charges persisted bytes once, publishes only complete com
             })
         ).page,
     ).toHaveLength(0);
-    for (let index = 1; index < parts.length; index++)
-        await t.mutation(internal.execution.piStore.stageCommit, {
-            ...first,
-            fragment: { ...manifest, index, content: parts[index] ?? "" },
-        });
+    // A batch that repeats the first fragment stores and charges only the new ones.
+    await t.mutation(internal.execution.piStore.stageCommit, {
+        ...first,
+        batch: { ...manifest, index: 0, contents: parts },
+    });
     const publication = {
         ...lease,
         key: "immutable",

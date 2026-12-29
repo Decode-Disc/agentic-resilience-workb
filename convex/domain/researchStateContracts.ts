@@ -80,6 +80,43 @@ export const researchStateValidator = v.object({
 });
 export type ResearchState = Infer<typeof researchStateValidator>;
 
+const researchSourcesValidator =
+    researchStateValidator.fields.sources.members[1];
+/** The same state as a tool result, where each list states its total as it does in the supplied agent state. */
+export const consultedResearchStateValidator = v.object({
+    ...researchStateValidator.fields,
+    approvals: v.object({
+        ...researchStateValidator.fields.approvals.fields,
+        pendingTotal: v.number(),
+        grantsTotal: v.number(),
+    }),
+    sources: v.union(
+        v.null(),
+        v.object({
+            ...researchSourcesValidator.fields,
+            retainedDocumentsTotal: v.number(),
+        }),
+    ),
+});
+
+export function consultedResearchState(
+    research: ResearchState,
+): Infer<typeof consultedResearchStateValidator> {
+    const { approvals, sources } = research;
+    return {
+        ...research,
+        approvals: {
+            ...approvals,
+            pendingTotal: approvals.pending.length,
+            grantsTotal: approvals.grants.length,
+        },
+        sources: sources && {
+            ...sources,
+            retainedDocumentsTotal: sources.retainedDocuments.length,
+        },
+    };
+}
+
 export function researchStatus(
     run: Pick<Doc<"researchRuns">, "lifecycleState" | "executionStatus">,
 ):

@@ -1,18 +1,9 @@
-import {
-    type DateEvidence,
-    pageDateEvidence,
-} from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
-import {
-    type DefaultTreeAdapterTypes,
-    defaultTreeAdapter,
-    parse,
-} from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
-export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v4";
+export const WEB_PAGE_NORMALIZER_VERSION = "web-article-v5";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
 
 /**
@@ -24,158 +15,6 @@ export function captureNormalizerVersion(isSec: boolean): string {
     return `${isSec ? SEC_NORMALIZER_VERSION : WEB_PAGE_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
 }
 
-const publicationMetaLabels = new Map([
-    ["article:published_time", "article:published_time"],
-    ["dcterms.issued", "dcterms.issued"],
-    ["dc.issued", "DC.issued"],
-    ["publisheddate", "publisheddate"],
-]);
-
-/** schema.org properties whose values are other documents (listed items, posts, parts, reviews, comments, embedded media). */
-const containedDocumentProperties = new Set([
-    "itemListElement",
-    "blogPost",
-    "blogPosts",
-    "hasPart",
-    "review",
-    "reviews",
-    "comment",
-    "video",
-    "audio",
-]);
-
-/**
- * Walks a JSON-LD payload and yields the page's own nodes, skipping documents
- * contained in the page (listed items, related posts, reviews, comments, media).
- * `topLevel` marks nodes reached from the root through arrays or `@graph`.
- */
-export function* pageJsonLdNodes(
-    text: string,
-): Generator<{ node: Record<string, unknown>; topLevel: boolean }> {
-    let data: unknown;
-    try {
-        data = JSON.parse(text);
-    } catch {
-        return;
-    }
-
-    const pending: Array<{ value: unknown; topLevel: boolean }> = [
-        { value: data, topLevel: true },
-    ];
-    while (pending.length > 0) {
-        const next = pending.pop();
-        if (!next) continue;
-        if (Array.isArray(next.value)) {
-            for (let index = next.value.length - 1; index >= 0; index--) {
-                pending.push({
-                    value: next.value[index],
-                    topLevel: next.topLevel,
-                });
-            }
-        } else if (next.value && typeof next.value === "object") {
-            const node = next.value as Record<string, unknown>;
-            yield { node, topLevel: next.topLevel };
-            const entries = Object.entries(node);
-            for (let index = entries.length - 1; index >= 0; index--) {
-                const entry = entries[index];
-                if (!entry || containedDocumentProperties.has(entry[0]))
-                    continue;
-                pending.push({
-                    value: entry[1],
-                    topLevel: entry[0] === "@graph" && next.topLevel,
-                });
-            }
-        }
-    }
-}
-
-function* jsonLdPublicationDates(text: string): Generator<string> {
-    for (const { node } of pageJsonLdNodes(text)) {
-        if (typeof node.datePublished === "string") yield node.datePublished;
-    }
-}
-
-/** Reads explicit publication tags from the fetched HTML, including body metadata. */
-export function htmlPublicationEvidence(html: string): DateEvidence[] {
-    const evidence: DateEvidence[] = [];
-    const record = (label: string, raw: string | undefined) => {
-        if (raw === undefined) return;
-        const date = pageDateEvidence(raw.trim(), "publication", {
-            kind: "metadata",
-            label,
-            raw,
-        });
-        if (date) evidence.push(date);
-    };
-
-    type MicrodataScope = "page" | "list" | "listed_item";
-    const pending: Array<[DefaultTreeAdapterTypes.ChildNode, MicrodataScope]> =
-        parse(html).childNodes.map((node) => [node, "page"]);
-    pending.reverse();
-    for (let next = pending.pop(); next; next = pending.pop()) {
-        const [node, inheritedScope] = next;
-        if (!defaultTreeAdapter.isElementNode(node)) continue;
-
-        const attribute = (name: string) =>
-            node.attrs.find((attr) => attr.name === name)?.value;
-        let scope = inheritedScope;
-        if (attribute("itemscope") !== undefined) {
-            if (
-                scope === "list" ||
-                (attribute("itemprop") ?? "")
-                    .split(/\s+/)
-                    .some((name) => containedDocumentProperties.has(name))
-            )
-                scope = "listed_item";
-            if (
-                scope === "page" &&
-                /(?:^|\s)https?:\/\/schema\.org\/ItemList(?:\s|$)/.test(
-                    attribute("itemtype") ?? "",
-                )
-            ) {
-                scope = "list";
-            }
-        }
-        // Template contents live in a separate, inert fragment.
-        for (let index = node.childNodes.length - 1; index >= 0; index--) {
-            const child = node.childNodes[index];
-            if (child) pending.push([child, scope]);
-        }
-        if (node.tagName === "meta") {
-            const label =
-                publicationMetaLabels.get(
-                    attribute("property")?.toLowerCase() ?? "",
-                ) ??
-                publicationMetaLabels.get(
-                    attribute("name")?.toLowerCase() ?? "",
-                );
-            if (label) record(label, attribute("content"));
-        }
-        if (
-            node.tagName === "script" &&
-            attribute("type")?.trim().toLowerCase() === "application/ld+json"
-        ) {
-            const text = node.childNodes
-                .filter(defaultTreeAdapter.isTextNode)
-                .map((child) => child.value)
-                .join("");
-            for (const raw of jsonLdPublicationDates(text)) {
-                record("JSON-LD datePublished", raw);
-            }
-        }
-        if (
-            scope !== "listed_item" &&
-            attribute("itemprop") === "datePublished"
-        ) {
-            record(
-                "itemprop=datePublished",
-                attribute("content") ?? attribute("datetime"),
-            );
-        }
-    }
-    return evidence;
-}
-
 export type NormalizedArtifact = {
     normalizedText: string;
     contentHash: string;
@@ -184,7 +23,7 @@ export type NormalizedArtifact = {
     byteCount: number;
 };
 
-function replaceClosedHtml(
+export function replaceClosedHtml(
     text: string,
     open: RegExp,
     close: RegExp,
@@ -379,49 +218,4 @@ export function normalizeQualificationText(
     return normalizeExaText(text, {
         normalizerVersion: QUALIFICATION_NORMALIZER_VERSION,
     });
-}
-
-/** Retains only literal destinations in the acquired representation; resolution grants no retrieval authority. */
-export function extractObservedDestinations(
-    representation: string,
-    baseUrl: string,
-) {
-    const result: Array<{
-        url: string;
-        originText: string;
-        startOffset: number;
-        representationHash: string;
-    }> = [];
-    const representationHash = sha256Hex(representation);
-    const seen = new Set<string>();
-    const pattern = /href\s*=\s*(["'])(.*?)\1|https:\/\/[^\s<>"'\])]+/gi;
-    for (const match of representation.matchAll(pattern)) {
-        const raw = match[2] ?? match[0];
-        let url: URL;
-        try {
-            url = new URL(raw.replaceAll("&amp;", "&"), baseUrl);
-        } catch {
-            continue;
-        }
-        if (
-            url.protocol !== "https:" ||
-            url.username ||
-            url.password ||
-            (url.port && url.port !== "443") ||
-            url.href.length > 2048 ||
-            seen.has(url.href)
-        )
-            continue;
-        seen.add(url.href);
-        result.push({
-            url: url.href,
-            originText: Array.from(match[0].slice(0, 256))
-                .slice(0, 128)
-                .join(""),
-            startOffset: match.index,
-            representationHash,
-        });
-        if (result.length === 64) break;
-    }
-    return result;
 }

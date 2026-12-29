@@ -1,5 +1,6 @@
 import type { QueryCtx } from "@convex/_generated/server";
-import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import { consultedResearchStateValidator } from "@convex/domain/researchStateContracts";
+import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     executionStatusValidator,
     researchRunLifecycleValidator,
@@ -212,7 +213,7 @@ const runStateBaseValidator = v.object({
     executionGeneration: v.number(),
 });
 export const runStateResultValidator = runStateBaseValidator.extend({
-    research: researchStateValidator,
+    research: consultedResearchStateValidator,
 });
 type FeedbackSchema = Validator<unknown, "required" | "optional", string>;
 type FeedbackFailure = { path: string; expected: string; depth: number };
@@ -266,12 +267,153 @@ function matchesDiscriminatorLiterals(
     return hasDiscriminator;
 }
 
+/** An object of the submitted value, outermost first, with the fields it accepts. */
+type EnclosingObject = {
+    path: string;
+    fields: Record<string, FeedbackSchema>;
+};
+
+function objectFields(
+    validator: FeedbackSchema,
+): Record<string, FeedbackSchema> | undefined {
+    return validator.kind === "object" && "fields" in validator
+        ? (validator.fields as Record<string, FeedbackSchema>)
+        : undefined;
+}
+
+function declaresField(
+    fields: Record<string, FeedbackSchema> | undefined,
+    key: string,
+): boolean {
+    return (
+        fields !== undefined &&
+        Object.getOwnPropertyDescriptor(fields, key) !== undefined
+    );
+}
+
+/** Moves one field, or drops it when `to` already holds the same value; a contradiction stays where it is. */
+function moveField(
+    from: Record<string, unknown>,
+    to: Record<string, unknown>,
+    key: string,
+) {
+    if (
+        to[key] !== undefined &&
+        stableStringify(to[key]) !== stableStringify(from[key])
+    )
+        return;
+    to[key] = from[key];
+    delete from[key];
+}
+
+function withFieldsPlaced(validator: FeedbackSchema, value: unknown): unknown {
+    if (
+        validator.kind === "array" &&
+        "element" in validator &&
+        Array.isArray(value)
+    )
+        return value.map((item) =>
+            withFieldsPlaced(validator.element as FeedbackSchema, item),
+        );
+    const fields = objectFields(validator);
+    if (!fields || !isPlainObject(value)) return value;
+    const placed = { ...value };
+    const children: {
+        fields: Record<string, FeedbackSchema>;
+        value: Record<string, unknown>;
+    }[] = [];
+    for (const [name, field] of Object.entries(fields)) {
+        const nested = objectFields(field);
+        const submitted = placed[name];
+        if (!nested || !isPlainObject(submitted)) continue;
+        const child = { fields: nested, value: { ...submitted } };
+        placed[name] = child.value;
+        children.push(child);
+    }
+    for (const child of children)
+        for (const key of Object.keys(child.value))
+            if (!declaresField(child.fields, key) && declaresField(fields, key))
+                moveField(child.value, placed, key);
+    for (const key of Object.keys(placed)) {
+        if (declaresField(fields, key)) continue;
+        const owners = children.filter((child) =>
+            declaresField(child.fields, key),
+        );
+        if (owners.length === 1 && owners[0])
+            moveField(placed, owners[0].value, key);
+    }
+    for (const [name, field] of Object.entries(fields))
+        if (placed[name] !== undefined)
+            placed[name] = withFieldsPlaced(field, placed[name]);
+    return placed;
+}
+
+/**
+ * Places a field sent one object too low or too high at the level that declares it. Refusing it would cost the model a
+ * whole new generation to send the same values again. Applies only when the complete result is valid and loses no
+ * distinct value; otherwise the submission is returned as sent, so its refusal describes what the model wrote.
+ */
+export function placeMisplacedFields(
+    schema: FeedbackSchema,
+    value: unknown,
+): unknown {
+    if (validate(schema, value)) return value;
+    const placed = withFieldsPlaced(schema, value);
+    return validate(schema, placed) ? placed : value;
+}
+
+/** What to do with a field its object does not accept: the level that declares it, when one is near. */
+function misplacedField(key: string, levels: EnclosingObject[]): string {
+    const outer = levels
+        .slice(0, -1)
+        .reverse()
+        .find(({ fields }) => declaresField(fields, key));
+    const current = levels.at(-1);
+    const child = Object.entries(current?.fields ?? {}).find(([, field]) =>
+        declaresField(objectFields(field), key),
+    );
+    const owner =
+        outer?.path ??
+        (current && child
+            ? joinFeedbackPath(current.path, child[0])
+            : undefined);
+    return owner === undefined
+        ? "nothing"
+        : `nothing here; it belongs at ${joinFeedbackPath(owner, key)}`;
+}
+
+function expectsStructure(validator: FeedbackSchema): boolean {
+    return validator.kind === "union" && "members" in validator
+        ? (validator.members as FeedbackSchema[]).some(expectsStructure)
+        : ["array", "object", "record"].includes(validator.kind);
+}
+
+/** Characters quoted on each side of the place where submitted JSON text breaks. */
+const JSON_BREAK_CONTEXT_CHARACTERS = 40;
+
+/** Why text arrived where a list or object is expected. A malformed value reaches us as its unparsed text. */
+function jsonTextProblem(text: string): string {
+    try {
+        JSON.parse(text);
+        return "; send the value itself, not JSON text";
+    } catch (error) {
+        const position = /position (\d+)/.exec(String(error))?.[1];
+        const at = position === undefined ? text.length : Number(position);
+        const near = text.slice(
+            Math.max(0, at - JSON_BREAK_CONTEXT_CHARACTERS),
+            at + JSON_BREAK_CONTEXT_CHARACTERS,
+        );
+        return ` that is not valid JSON; check brackets, braces and quotes at character ${at}, near: ${near}`;
+    }
+}
+
 function* feedbackFailures(
     validator: FeedbackSchema,
     value: unknown,
     path: string,
     depth: number,
     db?: QueryCtx["db"],
+    enclosing: EnclosingObject[] = [],
 ): Generator<FeedbackFailure> {
     const valid: boolean = validate(validator, value, { db });
     if (valid) return;
@@ -283,7 +425,14 @@ function* feedbackFailures(
               )
             : [];
         if (candidates.length === 1 && candidates[0]) {
-            yield* feedbackFailures(candidates[0], value, path, depth, db);
+            yield* feedbackFailures(
+                candidates[0],
+                value,
+                path,
+                depth,
+                db,
+                enclosing,
+            );
             return;
         }
         // Alternatives describe competing repairs. Only report the best matching branch.
@@ -295,6 +444,7 @@ function* feedbackFailures(
                     path,
                     depth,
                     db,
+                    enclosing,
                 ).next();
                 return first.done ? [] : [{ member, failure: first.value }];
             })
@@ -318,6 +468,7 @@ function* feedbackFailures(
                 path,
                 depth,
                 db,
+                enclosing,
             );
             branch.next();
             yield { ...best.failure, expected };
@@ -331,6 +482,7 @@ function* feedbackFailures(
         isPlainObject(value)
     ) {
         const fields = validator.fields as Record<string, FeedbackSchema>;
+        const levels = [...enclosing, { path, fields }];
         for (const [key, child] of Object.entries(fields))
             yield* feedbackFailures(
                 child,
@@ -338,6 +490,7 @@ function* feedbackFailures(
                 joinFeedbackPath(path, key),
                 depth + 1,
                 db,
+                levels,
             );
         for (const key of Object.keys(value))
             if (
@@ -346,7 +499,7 @@ function* feedbackFailures(
             )
                 yield {
                     path: joinFeedbackPath(path, key),
-                    expected: "nothing",
+                    expected: misplacedField(key, levels),
                     depth: depth + 1,
                 };
         return;
@@ -363,6 +516,7 @@ function* feedbackFailures(
                 `${path}[${index}]`,
                 depth + 1,
                 db,
+                enclosing,
             );
         return;
     }
@@ -392,7 +546,15 @@ function* feedbackFailures(
         }
         return;
     }
-    yield { path, expected: describeSchema(validator), depth };
+    const expected = describeSchema(validator);
+    yield {
+        path,
+        expected:
+            typeof value === "string" && expectsStructure(validator)
+                ? `${expected}, but received text${jsonTextProblem(value)}`
+                : expected,
+        depth,
+    };
 }
 
 /** Error paths locate the canonical type; received prototype names are not expected types. */

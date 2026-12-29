@@ -296,11 +296,11 @@ test.each([
     expect(common).toMatchObject({
         kind: "available",
         value: {
-            controlledContributions: [
+            controlledDocuments: [
                 {
                     contributions: [
                         {
-                            permittedUse: "attributed_argument_only",
+                            useForThisNeed: "attributed_argument_only",
                             restrictions: [],
                         },
                     ],
@@ -311,11 +311,11 @@ test.each([
     expect(restricted).toMatchObject({
         kind: "available",
         value: {
-            controlledContributions: [
+            controlledDocuments: [
                 {
                     contributions: [
                         {
-                            permittedUse: "blocked",
+                            useForThisNeed: "blocked",
                             restrictions: reasons.map((diagnosticPreview) =>
                                 expect.objectContaining({
                                     diagnosticPreview,

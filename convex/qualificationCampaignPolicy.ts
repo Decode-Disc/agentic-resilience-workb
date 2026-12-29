@@ -1072,9 +1072,42 @@ export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
     },
 );
 
-/** Pin the reviewer settlement rules before presenting a new campaign for authorization. */
-export const campaignPreparationSchema = newCampaignManifestSchema.transform(
-    (manifest) => {
+/** Lot admission reserves each full per-lot allowance, and an unconfirmed charge keeps it reserved: declared lots must be fundable without relying on released budget. */
+function requireFundedLots(
+    manifest: z.infer<typeof campaignManifestSchema>,
+    ctx: z.RefinementCtx,
+) {
+    if (manifest.mode !== "live") return;
+    const requireFunded = (
+        label: string,
+        perLot: number | undefined,
+        total: number | undefined,
+    ) => {
+        if (perLot === undefined || total === undefined) return;
+        const required = Number(
+            (perLot * manifest.maximumLots).toPrecision(12),
+        );
+        if (required > total)
+            ctx.addIssue({
+                code: "custom",
+                message: `${manifest.maximumLots} declared lots need ${label} ${required}, but the campaign total is ${total}: raise the total, lower the per-lot allowance or declare fewer lots`,
+            });
+    };
+    for (const key of ["model", "search", "acquisition", "costUsd"] as const)
+        requireFunded(key, manifest.perLot[key], manifest.total[key]);
+    if (!("analysis" in manifest)) return;
+    for (const key of ["requests", "costMicros"] as const)
+        requireFunded(
+            `analysis.${key}`,
+            manifest.analysis.perLot[key],
+            manifest.analysis.total[key],
+        );
+}
+
+/** Refuse underfunded lots and pin the reviewer settlement rules before presenting a new campaign for authorization. */
+export const campaignPreparationSchema = newCampaignManifestSchema
+    .superRefine(requireFundedLots)
+    .transform((manifest) => {
         manifest = {
             ...manifest,
             costAccountingPolicy:
@@ -1103,8 +1136,7 @@ export const campaignPreparationSchema = newCampaignManifestSchema.transform(
                     ),
             },
         };
-    },
-);
+    });
 export type CampaignManifest = z.infer<typeof campaignManifestSchema>;
 export type ConfigurableCampaignManifest =
     | z.infer<typeof configurableCampaignManifestSchema>

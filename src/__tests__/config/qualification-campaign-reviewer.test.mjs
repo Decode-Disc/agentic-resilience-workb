@@ -55,7 +55,7 @@ test("fresh preparation keeps a declared subscription route when a shared API ke
                         routeOverrideReason:
                             "Review under the Codex subscription quota",
                         perLot: { requests: 2 },
-                        total: { requests: 2 },
+                        total: { requests: 8 },
                         timeoutMs: 10000,
                     },
                 }),
@@ -180,10 +180,13 @@ for (const condition of [
                           ],
                           routeOverrideReason: "Frozen reviewer fixture route",
                           perLot: { requests: 2 },
-                          total: { requests: 2 },
+                          total: { requests: 8 },
                           timeoutMs: 10000,
                       }
-                    : qualificationReviewApiAnalysis();
+                    : {
+                          ...qualificationReviewApiAnalysis(),
+                          total: { requests: 8, costMicros: 800000 },
+                      };
                 if (condition === "legacy-accounting") {
                     delete analysis.accounting;
                     delete analysis.pricing;
@@ -1378,7 +1381,7 @@ async function prepareDefaultReviewerCampaign(t, sharedModel) {
                         scope: "evidence_review",
                         accounting: "api_cost",
                         perLot: { requests: 4, costMicros: 4000000 },
-                        total: { requests: 4, costMicros: 4000000 },
+                        total: { requests: 16, costMicros: 16000000 },
                         timeoutMs: 10000,
                     },
                 }),

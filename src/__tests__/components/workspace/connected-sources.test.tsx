@@ -114,7 +114,12 @@ const reading: Reading = {
         {
             index: 0,
             url: "https://investors.example.com/deck.pdf",
-            originText: "Investor day deck",
+            label: "Investor day deck",
+            captured: false,
+        },
+        {
+            index: 1,
+            url: "https://investors.example.com/notes",
             captured: false,
         },
     ],
@@ -939,6 +944,31 @@ test("without a Workbench conversation the reader offers no follow-up it cannot 
         onFollowUp: undefined,
     });
     expect(screen.queryByRole("button", { name: "Follow up" })).toBeNull();
+});
+
+test("the reader shows each seen link's label with its address, or the address alone", () => {
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getByRole("button", {
+            name: "Links seen in this document (2)",
+        }),
+    );
+    /** What a link's row calls it: everything written before its reading state. */
+    const nameOfRow = (address: string) => {
+        const row = screen.getByText(address).closest("li");
+        assert(row);
+        const state = within(row).getByText("link seen, not read");
+        assert(state.previousElementSibling instanceof HTMLElement);
+        return state.previousElementSibling;
+    };
+    const labelled = nameOfRow("https://investors.example.com/deck.pdf");
+    expect(within(labelled).getByText("Investor day deck")).toBeTruthy();
+    expect(
+        within(labelled).getByText("https://investors.example.com/deck.pdf"),
+    ).toBeTruthy();
+    expect(nameOfRow("https://investors.example.com/notes").textContent).toBe(
+        "https://investors.example.com/notes",
+    );
 });
 
 test("captured-only row does not imply qualification", () => {

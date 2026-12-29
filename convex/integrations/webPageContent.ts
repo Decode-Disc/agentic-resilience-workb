@@ -3,13 +3,15 @@
 "use node";
 
 import { endsSentence } from "@convex/domain/documentTextCompleteness";
+import { TITLE_SEPARATOR, titleSignature } from "@convex/domain/publishingSite";
 import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import {
     normalizeSecHtml,
-    pageJsonLdNodes,
+    replaceClosedHtml,
     SEC_NORMALIZER_VERSION,
     WEB_PAGE_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
+import { pageJsonLdNodes } from "@convex/integrations/webPageDates";
 import {
     MAX_WEB_PAGE_ELEMENT_DEPTH,
     MAX_WEB_PAGE_MARKUP_TAGS,
@@ -353,11 +355,39 @@ function words(text: string): string {
 /** The title, and the title without each trailing site or section name. */
 function titleForms(title: string): Set<string> {
     const forms = new Set([words(title)]);
-    for (const separator of title.matchAll(/\s[|\-–—:»›/]\s|\s?\|\s?/g)) {
+    for (const separator of title.matchAll(TITLE_SEPARATOR)) {
         forms.add(words(title.slice(0, separator.index)));
     }
     forms.delete("");
     return forms;
+}
+
+/**
+ * Removes the page title that a reader returning plain text writes above the
+ * page's own words, so its text matches the one read from the page's HTML.
+ * The line is that title when the site signs it, or when the page states its
+ * own headline before its first paragraph. Any other first line, such as the
+ * heading of a PDF, belongs to the document and stays.
+ */
+export function withoutPageTitle(
+    text: string,
+    title: string,
+    url: string,
+): string {
+    const [first = "", ...rest] = text.trim().split("\n");
+    if (first.trim() === "" || words(first) !== words(title)) return text;
+    // A marked first line is the page's own heading.
+    if (/^#+\s/.test(first)) return text;
+    const body = rest.join("\n").trim();
+    if (body === "") return text;
+    if (titleSignature(title, url)) return body;
+
+    const forms = titleForms(title);
+    for (const line of body.split("\n").map((entry) => entry.trim())) {
+        if (/^#\s/.test(line) || forms.has(words(line))) return body;
+        if (endsSentence(line)) break;
+    }
+    return text;
 }
 
 /**
@@ -812,7 +842,10 @@ function fallbackContent(
 ): WebPageContent {
     return {
         articleText,
-        text: normalizeSecHtml(html).normalizedText,
+        // The title is recorded beside the text, never inside it.
+        text: normalizeSecHtml(
+            replaceClosedHtml(html, /<title\b/gi, /<\/title>/gi),
+        ).normalizedText,
         normalizerVersion: SEC_NORMALIZER_VERSION,
         pageExamined,
         declarations,
@@ -832,6 +865,10 @@ export function readWebPage(html: string): WebPageContent {
     const { document } = parseHTML(html);
     const structure = pageStructure(document);
     const pageExamined = structure.root !== null && structure.head !== null;
+    const pageTitle = structure.head
+        ?.querySelector("title")
+        ?.textContent?.replace(/[\s\p{Cc}]+/gu, " ")
+        .trim();
 
     const collected = collectTextBlocks(structure.body);
     const nodes = jsonLdNodes(document);
@@ -846,13 +883,15 @@ export function readWebPage(html: string): WebPageContent {
         collected.blocks,
         claims.restrictedSelectors,
     );
-    const wholePage = (kept: TextBlock[] | null) =>
-        fallbackContent(
+    const wholePage = (kept: TextBlock[] | null): WebPageContent => ({
+        ...fallbackContent(
             html,
             declarations,
             pageExamined,
             assessArticleText(claims, kept, restricted),
-        );
+        ),
+        ...(pageTitle ? { title: pageTitle } : {}),
+    });
     if (collected.tooDeep) return wholePage(null);
     if (collected.blocks.length === 0) {
         return wholePage(structure.body ? [] : null);
@@ -883,10 +922,12 @@ export function readWebPage(html: string): WebPageContent {
     }
 
     const kept = articleBlocks(collected.blocks, selection, places);
+    // Readability drops the site's name, which the other readers report.
+    const title = pageTitle || selection.title;
     return {
         articleText: assessArticleText(claims, kept, restricted),
         text: joinBlocks(kept),
-        ...(selection.title ? { title: selection.title } : {}),
+        ...(title ? { title } : {}),
         normalizerVersion: WEB_PAGE_NORMALIZER_VERSION,
         pageExamined,
         declarations,

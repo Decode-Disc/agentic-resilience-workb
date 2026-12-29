@@ -22,7 +22,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 42;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 44;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -234,6 +234,7 @@ const publicSearchResultItem = v.object({
     title: v.string(),
     publisher: v.string(),
     publishedAt: v.optional(v.string()),
+    searchExcerpt: v.optional(v.string()),
 });
 export const publicSearchResultValidator = v.object({
     replayCorpusHash: v.optional(v.string()),

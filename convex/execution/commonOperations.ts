@@ -116,7 +116,7 @@ const executeRunStateRead: Extract<
 const consultRunStateOperation: NamedReadOperation<typeof CONSULT_RUN_STATE> =
     defineOperation(CONSULT_RUN_STATE, {
         effectKind: "read",
-        version: 3,
+        version: 4,
         description:
             "Consult the authorized dossier's persisted research progress, stops and available actions without starting work.",
         inputValidator: consultRunStateInputValidator,

@@ -53,8 +53,6 @@ import type {
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     EXA_NORMALIZER_VERSION,
-    extractObservedDestinations,
-    htmlPublicationEvidence,
     normalizeSecHtml,
     SEC_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
@@ -85,7 +83,12 @@ import {
     type SecFetchInit,
     waitForSecRetry,
 } from "@convex/integrations/sec";
-import { readWebPage } from "@convex/integrations/webPageContent";
+import {
+    readWebPage,
+    withoutPageTitle,
+} from "@convex/integrations/webPageContent";
+import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
@@ -94,7 +97,6 @@ import {
     IO_SETTLEMENT_GRACE_MS,
     MANUAL_SOURCE_METADATA_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
-    MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
     MAX_REDIRECTS,
     SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
@@ -803,7 +805,9 @@ function exaDocumentReading(
     return {
         url,
         ...(title ? { title } : {}),
-        text: contents.text,
+        text: title
+            ? withoutPageTitle(contents.text, title, url)
+            : contents.text,
         channel: "exa",
         retrievalVersion: EXA_RETRIEVAL_VERSION,
         normalizerVersion: EXA_NORMALIZER_VERSION,
@@ -836,14 +840,15 @@ function htmlPageReading(
     html: string,
     url: string,
     channel: "direct" | "firecrawl",
-    options: {
-        examinePublicationTags: boolean;
-        reportedPartial?: boolean;
-    },
+    reportedPartial?: boolean,
 ): DocumentReading {
     const webPage = readWebPage(html);
-    // A page without its article is a failed read, so the next reader is tried.
-    if (webPage.articleText === "absent")
+    // A page without its article, or with a title and no text, is a failed
+    // read, so the next reader is tried.
+    if (
+        webPage.articleText === "absent" ||
+        (webPage.title && webPage.text === "")
+    )
         throw executionError("source_read_unavailable");
     return {
         url,
@@ -861,16 +866,14 @@ function htmlPageReading(
                 : webPageRepresentationCompleteness(
                       webPage.text,
                       channel,
-                      options.reportedPartial,
+                      reportedPartial,
                   ),
         observedDestinations: extractObservedDestinations(html, url),
         pageDeclarations: {
             pageExamined: webPage.pageExamined,
             items: webPage.declarations,
         },
-        evidence: options.examinePublicationTags
-            ? htmlPublicationEvidence(html)
-            : [],
+        evidence: htmlPublicationEvidence(html),
     };
 }
 
@@ -996,6 +999,7 @@ function filingIdentity(
         form: string;
         accessionNumber: string;
         primaryDocument?: string;
+        items?: string;
     },
     filingDate: DateEvidence | undefined,
     url: string,
@@ -1007,6 +1011,7 @@ function filingIdentity(
             form: filing.form,
             day: filingDate?.precision === "day" ? filingDate.value : undefined,
             accessionNumber: filing.accessionNumber,
+            items: filing.items,
             ...(primary ? {} : { otherFile: file }),
         }),
         ...(primary ? { secForm: filing.form } : {}),
@@ -1226,23 +1231,11 @@ export async function readDocument(
                 observeDispatch,
                 telemetry,
             );
-            const originalBytes = Buffer.byteLength(page.text, "utf8");
-            const examinePublicationTags =
-                originalBytes <= MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
-            if (!examinePublicationTags) {
-                telemetry.diagnostic = {
-                    reason: "html_publication_tags_not_examined_size_limit",
-                    originalBytes,
-                    truncated: false,
-                };
-            }
             if (
                 page.mediaType === "text/html" ||
                 page.mediaType === "application/xhtml+xml"
             ) {
-                const reading = htmlPageReading(page.text, page.url, "direct", {
-                    examinePublicationTags,
-                });
+                const reading = htmlPageReading(page.text, page.url, "direct");
                 if (reading.representationCompleteness === "partial")
                     telemetry.textCut = true;
                 return reading;
@@ -1264,9 +1257,7 @@ export async function readDocument(
                     page.text,
                     page.url,
                 ),
-                evidence: examinePublicationTags
-                    ? htmlPublicationEvidence(page.text)
-                    : [],
+                evidence: htmlPublicationEvidence(page.text),
             };
         },
     );
@@ -1383,10 +1374,7 @@ export async function readDocument(
                         page.rawHtml,
                         readingUrl,
                         "firecrawl",
-                        {
-                            examinePublicationTags: true,
-                            reportedPartial: page.partial,
-                        },
+                        page.partial,
                     );
                     if (reading.representationCompleteness === "partial")
                         telemetry.textCut = true;

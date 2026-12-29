@@ -588,6 +588,7 @@ export const fill = internalMutation({
                 form: v.string(),
                 filingDate: v.string(),
                 primaryDocument: v.string(),
+                items: v.optional(v.string()),
             }),
         ),
     },
@@ -638,7 +639,8 @@ export const fill = internalMutation({
                         previous.fetchId >= args.fetchId) ||
                     (previous.form === row.form &&
                         previous.filingDate === row.filingDate &&
-                        previous.primaryDocument === row.primaryDocument))
+                        previous.primaryDocument === row.primaryDocument &&
+                        previous.items === row.items))
             )
                 continue;
 

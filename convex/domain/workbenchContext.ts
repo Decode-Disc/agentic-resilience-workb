@@ -213,6 +213,7 @@ export async function readWorkbenchFacts(
                   documentaryPreparation: {
                       ...summarizeSourcesPreparation(
                           preparation,
+                          controlled,
                           research.sources,
                       ),
                       coverage: await readSourcesCoverage(
@@ -222,7 +223,7 @@ export async function readWorkbenchFacts(
                       ),
                       unreadSearchResults,
                       unopenedSuppliedDocuments,
-                      controlledContributions: controlled,
+                      controlledDocuments: controlled,
                   },
               }
             : {}),

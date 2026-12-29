@@ -26,6 +26,8 @@ export { sourcesEnvelopeValidator };
 
 export const observedDestinationValidator = v.object({
     url: v.string(),
+    /** Untrusted words the page shows for the link; never evidence. */
+    label: v.optional(v.string()),
     originText: v.string(),
     startOffset: v.number(),
     representationHash: v.string(),
@@ -276,6 +278,12 @@ const documentProducerValidator = v.union(
     unestablishedProducerValidator,
 );
 export type DocumentProducer = Infer<typeof documentProducerValidator>;
+/** Why a submitted producer statement was left out while its contributions were kept. */
+const producerIssueValidator = v.object({
+    path: v.string(),
+    expected: v.string(),
+});
+export type ProducerIssue = Infer<typeof producerIssueValidator>;
 export const documentaryQualificationOutput = v.object({
     kind: v.literal("documentary_qualification"),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
@@ -442,8 +450,7 @@ const controlledSourcesProjectionValidator = v.object({
     controlTaskId: v.id("aiTaskResults"),
     limitations: v.array(v.string()),
     examination: v.optional(documentaryExaminationValidator.members[1]),
-    restrictionCount: v.optional(v.number()),
-    contributionCount: v.number(),
+    contributionsTotal: v.number(),
     contributions: v.array(
         v.object({
             ...documentaryContributionValidator.fields,
@@ -460,7 +467,8 @@ const controlledSourcesProjectionValidator = v.object({
                     documentaryFindingValidator.fields.permittedUse,
                 ),
             ),
-            useStatus: v.optional(documentaryUseStatusValidator),
+            useForThisNeed: documentaryFindingValidator.fields.permittedUse,
+            useStatusForThisNeed: documentaryUseStatusValidator,
             finding: v.union(
                 documentaryFindingValidator,
                 v.object({
@@ -529,20 +537,36 @@ export const captureExaminationValidator = v.union(
     }),
 );
 export const retainedCaptureExaminationValidator = captureExaminationValidator;
+/**
+ * What an agent reads about one need. Every list covers that need only and has a `<name>Total` for the
+ * whole need, which stays the same in every part of a long result. Its contributions are listed once,
+ * in `controlledDocuments`; `contributionCounts` is their only count for the need.
+ */
 export const preparedNeedInspectionValidator = v.object({
     preparationId: preparedMaterialInspectionValidator.fields.preparationId,
     needListRevision: v.number(),
-    need: documentaryNeedValidator,
-    outcome: preparedNeedOutcomeValidator,
+    need: v.object({
+        ...documentaryNeedValidator.fields,
+        questionIdsTotal: v.number(),
+    }),
+    outcome: v.object({
+        ...preparedNeedOutcomeValidator.omit("contributions").fields,
+        unperformedTotal: v.number(),
+        workRequestIdsTotal: v.number(),
+        coverageReadingsTotal: v.optional(v.number()),
+    }),
     documentaryAssessment: v.optional(documentaryAssessmentValidator),
-    controlledContributions: v.optional(
-        v.array(controlledSourcesProjectionValidator),
-    ),
-    documents: v.array(preparedDocumentValidator),
+    controlledDocuments: v.array(controlledSourcesProjectionValidator),
+    controlledDocumentsTotal: v.number(),
     restrictions: v.array(restrictedContributionValidator),
+    restrictionsTotal: v.number(),
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
     contributionCounts: v.object({
         total: v.number(),
+        /** `total` without the contributions blocked for this need. */
+        usable: v.number(),
+        /** Covers the whole need in every part, so its values always add up to `total`. */
+        byUseForThisNeed: documentaryEffectiveUsesValidator,
         inThisResult: v.number(),
         notReturnable: v.number(),
         remaining: v.number(),
@@ -554,6 +578,7 @@ export const preparedNeedInspectionValidator = v.object({
                 contributionId: v.string(),
                 version: v.number(),
                 permittedUse: documentaryFindingValidator.fields.permittedUse,
+                useForThisNeed: documentaryFindingValidator.fields.permittedUse,
                 reason: v.literal("operation_result_capacity"),
             }),
         ),
@@ -809,6 +834,7 @@ export const documentarySubmissionValue = v.object({
     taskId: v.id("aiTaskResults"),
     controlVersion: v.literal(3),
     reference: v.id("agentExecutionEvents"),
+    producerIssue: v.optional(producerIssueValidator),
     restrictionCount: v.number(),
     needOrder: v.array(v.string()),
     effectiveContributions: v.array(

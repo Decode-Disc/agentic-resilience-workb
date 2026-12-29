@@ -1037,6 +1037,7 @@ export default defineSchema({
         form: v.string(),
         filingDate: v.string(),
         primaryDocument: v.string(),
+        items: v.optional(v.string()),
         fetchId: v.id("secFilingIndexFetches"),
         settledAt: v.number(),
     }).index("by_cik_and_accession", ["cik", "accessionNumber"]),

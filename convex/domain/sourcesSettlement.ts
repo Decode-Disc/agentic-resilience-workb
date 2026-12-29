@@ -9,8 +9,27 @@ import {
     notifyResearchControlWaits,
     recordResearchObservation,
 } from "@convex/execution/researchControlCore";
-import { readSourcesMission, SETTLEMENT_REQUESTED_CODE } from "./sources";
+import {
+    readSourcesMission,
+    SETTLEMENT_REQUESTED_CODE,
+    sourcesContinuationAvailable,
+} from "./sources";
 import { isSourcesSettlementPause } from "./transitions";
+
+/** A paused Source preparation hands off instead of resuming: the analyst settled, or nothing is left to continue. */
+export function isSourcesHandoffDue(
+    run: Doc<"researchRuns">,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+) {
+    return (
+        isSourcesSettlementPause(run) &&
+        (preparation.settlementRequestedAt !== undefined ||
+            // An explicit analyst pause lasts until the analyst decides, even with nothing left to spend.
+            (run.pauseReason !== "analyst" &&
+                !sourcesContinuationAvailable(run, preparation)))
+    );
+}
+
 export async function sourcesSettlementBlock(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,

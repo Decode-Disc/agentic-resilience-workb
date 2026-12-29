@@ -1,5 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { commonOperations } from "@convex/execution/commonOperations";
+import { withContextListTotals } from "@convex/execution/contextListTotals";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
@@ -12,7 +14,10 @@ import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
 import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    nativePiFixtureRoute,
+    requiredStateJson,
+} from "@/__tests__/setup/pi-native";
 import {
     fixture,
     inspectReplies,
@@ -1795,18 +1800,7 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
         500,
     );
     expect(requests).toHaveLength(2);
-    const system = requests[0]?.messages.find(
-        (message) => message.role === "system",
-    )?.content;
-    expect(typeof system).toBe("string");
-    const text = String(system);
-    const state = JSON.parse(
-        text.slice(
-            text.indexOf("Required current mission state:\n") +
-                "Required current mission state:\n".length,
-            text.indexOf("\n\n<instructions>"),
-        ),
-    );
+    const state = JSON.parse(requiredStateJson(requests[0]?.messages));
     expect(state.domain.research).toMatchObject({
         status: "idle",
         sources: {
@@ -1855,14 +1849,14 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
         (request) => request.input.kind === "consult_run_state",
     );
     expect(consultation).toMatchObject({
-        operationVersion: 3,
+        operationVersion: commonOperations.consult_run_state.version,
         status: "completed",
         outcome: { kind: "success" },
     });
     if (consultation?.outcome?.kind !== "success")
         throw new Error("Missing retained consultation");
     expect(JSON.parse(consultation.outcome.valueJson).research).toEqual(
-        after.research,
+        withContextListTotals(after.research),
     );
     const { sourcePreparationBudget: beforeBudget, ...beforeAuthority } =
         before.run ?? {};

@@ -1,28 +1,84 @@
+import { isDocumentaryControl } from "@convex/domain/documentaryControls";
 import { MAX_MODEL_OPERATION_OUTPUT_BYTES } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import type {
+    Api,
     AssistantMessageEvent,
+    Model,
     TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
 import { asSchema } from "ai";
-import { agentOperationInputSchema, piInstructionSection } from "./modelInput";
+import {
+    agentOperationInputSchema,
+    PI_STATE_SECTION,
+    piInstructionSection,
+} from "./modelInput";
+
+/**
+ * A round of tool calls runs in parallel only when every tool it calls is parallel: reads and documentary controls.
+ * `effectKind` is required so that a caller cannot drop it unnoticed; only the completion tool has none.
+ */
+export function piExecutionMode(
+    name: string,
+    effectKind: AgentOperationDefinition["effectKind"] | undefined,
+) {
+    return effectKind === "read" || isDocumentaryControl(name)
+        ? ("parallel" as const)
+        : ("sequential" as const);
+}
 
 /** Native execution and offline calibration use the same tool metadata. */
 export async function piToolMetadata(
     name: string,
-    operation: Pick<AgentOperationDefinition, "description" | "inputValidator">,
+    operation: Pick<
+        AgentOperationDefinition,
+        "description" | "inputValidator"
+    > &
+        Partial<Pick<AgentOperationDefinition, "effectKind">>,
 ) {
     return {
         name,
         description: operation.description,
         replay: "safe" as const,
-        executionMode: "sequential" as const,
+        executionMode: piExecutionMode(name, operation.effectKind),
         outputLimits: {
             maxBytes: MAX_MODEL_OPERATION_OUTPUT_BYTES,
         },
         parameters: await asSchema(agentOperationInputSchema(operation))
             .jsonSchema,
+    };
+}
+
+/**
+ * The request as the model receives it: instructions and tools, the conversation, then the state of this call. Providers
+ * reuse a request only up to its first change, and the state changes on every call. Pi's stored transcript, from which
+ * the preparation is proved, keeps its own layout; runtime and offline calibration both dispatch through this one.
+ */
+export function stateAfterConversation<M extends Model<Api>>(
+    model: M,
+    messages: TranscriptContext["messages"],
+): { model: M; messages: TranscriptContext["messages"] } {
+    const system = getCurrentSystemMessage(messages);
+    const { [PI_STATE_SECTION]: state, ...sections } = system?.sections ?? {};
+    if (!system || typeof state !== "string") return { model, messages };
+    return {
+        // Without this, Pi's serializer folds every system message back into the first one.
+        model: {
+            ...model,
+            compat: { ...model.compat, supportsMidConvoSystemMessages: true },
+        },
+        messages: [
+            { ...system, sections },
+            ...messages.filter((message) => message.role !== "system"),
+            {
+                role: "system",
+                content: "",
+                sections: { [PI_STATE_SECTION]: state },
+                timestamp: system.timestamp,
+            },
+        ],
     };
 }
 

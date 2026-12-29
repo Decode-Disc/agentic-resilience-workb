@@ -5,7 +5,15 @@ import { registeredHandler } from "@/__tests__/setup/process-death";
 
 /** Freezes time and the mission's worker, so a test drives the scheduled reading itself. */
 export function freezeScheduledWork() {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({
+        toFake: [
+            "Date",
+            "setTimeout",
+            "clearTimeout",
+            "setInterval",
+            "clearInterval",
+        ],
+    });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.spyOn(registeredHandler(runWorker), "_handler").mockResolvedValue(null);
 }

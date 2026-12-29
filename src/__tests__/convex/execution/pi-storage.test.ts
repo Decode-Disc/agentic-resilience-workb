@@ -1,6 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { retainedTextParts } from "@convex/execution/retainedText";
+import { retainedTextBatches } from "@convex/execution/retainedText";
 import {
     openMissionPiStorage,
     type PiCommit,
@@ -14,6 +14,7 @@ import {
 import { createModels } from "@earendil-works/pi-ai";
 import {
     createRegistry,
+    type EntryId,
     Harness,
     ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
@@ -108,15 +109,14 @@ test.each([
                 },
             },
         ]);
-        const { parts, manifest } = retainedTextParts(payload);
         let textId: Id<"retainedTexts"> | undefined;
-        for (const [index, content] of parts.entries())
+        for (const batch of retainedTextBatches(payload))
             textId = await f.t.mutation(
                 internal.execution.piStore.stageCommit,
                 {
                     ...lease,
                     key: "large-commit",
-                    fragment: { ...manifest, index, content },
+                    batch,
                 },
             );
         if (!textId) throw new Error("Expected fragmented commit");
@@ -159,6 +159,75 @@ test.each([
         vi.useRealTimers();
     }
 }, 60000);
+
+test("a commit too large for one document is staged in one call and reopens intact", async () => {
+    const f = await seedInspectedEvidence();
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.args.runId,
+        corpusRevisionId: f.args.corpusRevisionId,
+        expectedGeneration: 4,
+        definitionId: "saved_material_inspection_v1",
+        requestKey: "large-commit-batches",
+    });
+    // Ten fragments of the retained text layout.
+    const text = `${"é".repeat(300 * 1024)}${"x".repeat(300 * 1024)}`;
+    const writes = [
+        { type: "conversation" as const, value: { id: ROOT_CONVERSATION_ID } },
+        {
+            type: "entry" as const,
+            value: {
+                id: 2 as EntryId,
+                conversationId: ROOT_CONVERSATION_ID,
+                kind: "workbench.original",
+                data: { text },
+            },
+        },
+    ];
+    let staged = 0;
+    await f.t.action(async (ctx) => {
+        const storage = await openMissionPiStorage(
+            {
+                ...ctx,
+                runMutation: async (reference, ...args) => {
+                    if (
+                        getFunctionName(reference) ===
+                        "execution/piStore:stageCommit"
+                    )
+                        staged++;
+                    return ctx.runMutation(reference, ...args);
+                },
+            },
+            missionId,
+            4,
+            "large-commit",
+            BACKGROUND_CONTEXT,
+        );
+        await storage.commit(
+            [writes as never],
+            () => undefined,
+            BACKGROUND_CONTEXT,
+        );
+        await storage.close(BACKGROUND_CONTEXT);
+    });
+    expect(staged).toBe(1);
+    const reopened = await f.t.action(async (ctx) => {
+        const storage = await openMissionPiStorage(
+            ctx,
+            missionId,
+            4,
+            "large-commit",
+            BACKGROUND_CONTEXT,
+        );
+        const sequence = storage.committedSequence;
+        await storage.close(BACKGROUND_CONTEXT);
+        return sequence;
+    });
+    expect(reopened).toBe(1);
+    const fragments = await f.t.run((ctx) =>
+        ctx.db.query("retainedTextFragments").collect(),
+    );
+    expect(fragments.map(({ content }) => content).join("")).toContain(text);
+});
 
 test("replay renews by elapsed lease time rather than once per page", async () => {
     vi.useFakeTimers();

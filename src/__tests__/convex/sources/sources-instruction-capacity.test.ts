@@ -5,7 +5,7 @@ import { completeSources } from "@convex/domain/sources";
 import type { SourcesOperation } from "@convex/domain/sourcesContracts";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { executionFailureCode } from "@convex/execution/errors";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -17,6 +17,7 @@ import {
 import {
     dispatchSourcesOperation,
     gapDeclaration,
+    longestLinkLabel,
     prepareSourcesResult,
     recordDocumentaryRead,
     seedCapturedSources,
@@ -161,10 +162,13 @@ test.each([
                 Array.from(
                     { length: 64 },
                     (_, i) =>
-                        `<a href="https://example.com/${i}/${"🦉".repeat(150)}${"a".repeat(200)}">Guide</a>`,
+                        `<a href="https://example.com/${i}/${"🦉".repeat(150)}${"a".repeat(200)}">${longestLinkLabel}</a>`,
                 ).join("\n"),
                 "https://example.com",
             );
+            expect(
+                capture.observedDestinations.map((link) => link.label),
+            ).toEqual(Array(64).fill(longestLinkLabel));
             await ctx.db.patch(f.captureId, {
                 observedDestinations: capture.observedDestinations,
             });

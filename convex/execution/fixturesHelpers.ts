@@ -5,9 +5,9 @@ import type {
     MutationCtx,
     QueryCtx,
 } from "@convex/_generated/server";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { readSourcesMission } from "@convex/domain/sources";
 import { requireCampaignLot } from "@convex/qualificationCampaigns";
 import {
@@ -182,7 +182,8 @@ export async function simulationInspectionSnapshotHandler(
             const parsed = readInContextResult.parse(
                 JSON.parse(quoted.outcome.valueJson),
             );
-            quotation = parsed.text;
+            // The model receives an indexed page through its passages, not through `text`.
+            quotation = parsed.indexedPassages?.[0]?.exactQuote ?? parsed.text;
         } catch {
             throw new Error("Invalid retained simulation result");
         }

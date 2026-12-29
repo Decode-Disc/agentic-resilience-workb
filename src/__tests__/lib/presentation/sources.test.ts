@@ -145,7 +145,7 @@ test("an incomplete capture stays a captured document and says so beside its sou
     ).toContain("Capturing");
     expect(
         sourcesMatrixRow(row({ sourceId: "full", capture }), overview).meta,
-    ).toBe("example.com");
+    ).toBe("Published on example.com");
     expect(filterRows([saved], { use: "not_read" })).toEqual([]);
 });
 
@@ -1010,4 +1010,46 @@ test("a contribution keeps its kind when contradicted, and any contradiction mar
     expect(
         document.pages[0]?.passages.map((passage) => passage.highlight),
     ).toEqual(["cited", "contradicted", undefined]);
+});
+
+test("a seen link carries its address, and its label only when the page shows one", () => {
+    const document = sourcesReaderDocument(
+        {
+            source: row({ sourceId: "filing" }),
+            capture: null,
+            excerpts: "none",
+            sections: [],
+            contributions: [],
+            observedLinks: [
+                {
+                    index: 0,
+                    url: "https://example.com/deck",
+                    label: "Investor deck",
+                    captured: true,
+                },
+                {
+                    index: 1,
+                    url: "https://example.com/notes",
+                    captured: false,
+                },
+            ],
+            historyStatus: "available",
+        },
+        undefined,
+    );
+    expect(document.observedLinks).toEqual([
+        {
+            id: "link-0",
+            label: "Investor deck",
+            url: "https://example.com/deck",
+            captured: true,
+            meta: "captured",
+        },
+        {
+            id: "link-1",
+            url: "https://example.com/notes",
+            captured: false,
+            meta: "link seen, not read",
+        },
+    ]);
 });

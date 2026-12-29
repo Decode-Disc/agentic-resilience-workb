@@ -3,11 +3,17 @@ import {
     type AgentDefinition,
     domainSnapshot,
 } from "@convex/execution/agentDefinition";
+import { MAX_CONCURRENT_DOCUMENTARY_CONTROLS } from "@convex/resourcePolicy";
 import { z } from "zod";
 
 const snapshot = z.object({
     activeWork: z.object({
         needs: z.array(z.object({ id: z.string() })).min(1),
+        allowance: z
+            .object({
+                acquisitions: z.object({ used: z.number(), limit: z.number() }),
+            })
+            .optional(),
         searchResults: z.array(
             z.object({
                 sourceId: z.string(),
@@ -66,23 +72,29 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
         return { kind: "blocked", code: "simulation_context_invalid" };
     const { activeWork, triggeringRequestsAndResults: requests } = parsed.data;
     const latest = requests.at(-1);
-    if (latest && latest.outcome?.kind !== "success")
+    // The requests of the latest step: one per document when the previous turn worked on several.
+    const step = requests.slice(
+        requests
+            .map((r) => r.input.kind === latest?.input.kind)
+            .lastIndexOf(false) + 1,
+    );
+    if (step.some((r) => r.outcome?.kind !== "success"))
         return { kind: "blocked", code: "simulation_operation_failed" };
     const need = activeWork.needs[0];
     if (!need) return { kind: "blocked", code: "simulation_context_invalid" };
     const needId = need.id;
-    const request = (name: string, value: unknown) => ({
+    const requestEach = (name: string, values: unknown[]) => ({
         kind: "operations" as const,
-        requests: [
-            {
-                callId: `simulated-${name}`,
-                name,
-                inputJson: JSON.stringify(value),
-            },
-        ],
+        requests: values.map((value, index) => ({
+            callId: `simulated-${name}${index ? `-${index + 1}` : ""}`,
+            name,
+            inputJson: JSON.stringify(value),
+        })),
         workingNotes:
             "Simulation only: exercise documentary execution; no company facts established.",
     });
+    const request = (name: string, value: unknown) =>
+        requestEach(name, [value]);
     if (!latest)
         return request("discover_sources_for_need", {
             needId,
@@ -91,62 +103,85 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     const source = activeWork.searchResults[0];
     if (!source)
         return { kind: "blocked", code: "simulation_material_unavailable" };
-    if (latest.input.kind === "discover_sources_for_need")
-        return request("acquire_document", {
-            reference: source.acquisitionReference,
-        });
-    if (latest.input.kind === "acquire_document") {
-        const capture = activeWork.captures?.find(
-            (c) => c.captureId === latest.outcome?.captureId,
+    const captureOf = (captureId: string | undefined) =>
+        captureId
+            ? activeWork.captures?.find((c) => c.captureId === captureId)
+            : undefined;
+    if (latest.input.kind === "discover_sources_for_need") {
+        // As many documents as can be controlled at once, so a rehearsal exercises concurrent controls.
+        const acquisitions = activeWork.allowance?.acquisitions;
+        const documents = Math.min(
+            MAX_CONCURRENT_DOCUMENTARY_CONTROLS,
+            acquisitions ? acquisitions.limit - acquisitions.used : 1,
         );
-        const reference = capture?.readingReferences[0]?.reference;
-        return reference
-            ? request("search_available_material", {
-                  reference,
-                  query: "workflow",
-              })
+        return requestEach(
+            "acquire_document",
+            activeWork.searchResults
+                .slice(0, Math.max(1, documents))
+                .map((s) => ({ reference: s.acquisitionReference })),
+        );
+    }
+    if (latest.input.kind === "acquire_document") {
+        const references = step.flatMap(
+            (r) =>
+                captureOf(r.outcome?.captureId)?.readingReferences[0]
+                    ?.reference ?? [],
+        );
+        return references.length === step.length
+            ? requestEach(
+                  "search_available_material",
+                  references.map((reference) => ({
+                      reference,
+                      query: "workflow",
+                  })),
+              )
             : { kind: "blocked", code: "simulation_material_unavailable" };
     }
     const qualification = (
         captureId: string,
         readRequestId: string,
         passageOrder: number,
-    ) =>
-        request("submit_documentary_qualification", {
-            sourceId: source.sourceId,
-            captureId,
-            // The simulation sees no passage text, so it can name no producer.
-            producer: { state: "not_established" },
-            changes: [
-                {
-                    contribution: {
-                        needIds: [needId],
-                        statement:
-                            "This simulated document describes a documentary workflow.",
-                        period: "Simulation fixture",
-                        modality: "Illustrative description",
-                        attribution: "Simulation fixture; not live",
-                        kind: "context",
-                        evidence: [{ readRequestId, passageOrder }],
-                    },
+    ) => ({
+        sourceId: captureOf(captureId)?.sourceId ?? source.sourceId,
+        captureId,
+        // The simulation sees no passage text, so it can name no producer.
+        producer: { state: "not_established" },
+        changes: [
+            {
+                contribution: {
+                    needIds: [needId],
+                    statement:
+                        "This simulated document describes a documentary workflow.",
+                    period: "Simulation fixture",
+                    modality: "Illustrative description",
+                    attribution: "Simulation fixture; not live",
+                    kind: "context",
+                    evidence: [{ readRequestId, passageOrder }],
                 },
-            ],
-        });
+            },
+        ],
+    });
     if (latest.input.kind === "search_available_material") {
-        if (latest.outcome?.captureId) {
-            const passageOrder = activeWork.readingReferences?.find(
-                (read) => read.readRequestId === latest.requestId,
-            )?.passageOrders[0];
-            if (passageOrder === undefined)
-                return {
-                    kind: "blocked",
-                    code: "simulation_material_unavailable",
-                };
-            return qualification(
-                latest.outcome.captureId,
-                latest.requestId,
-                passageOrder,
-            );
+        const found = step.filter((r) => r.outcome?.captureId);
+        if (found.length) {
+            const qualifications = found.flatMap((r) => {
+                const passageOrder = activeWork.readingReferences?.find(
+                    (read) => read.readRequestId === r.requestId,
+                )?.passageOrders[0];
+                return r.outcome?.captureId && passageOrder !== undefined
+                    ? qualification(
+                          r.outcome.captureId,
+                          r.requestId,
+                          passageOrder,
+                      )
+                    : [];
+            });
+            return qualifications.length === found.length
+                ? requestEach(
+                      "submit_documentary_qualification",
+                      qualifications,
+                  )
+                : { kind: "blocked", code: "simulation_material_unavailable" };
         }
         if (requests.some((entry) => entry.input.kind === "read_in_context"))
             return { kind: "blocked", code: "simulation_material_unavailable" };
@@ -162,7 +197,7 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
         const captureId = latest.outcome?.captureId;
         const query = derivedSearchQuery(source.title);
         const capture = captureId
-            ? (activeWork.captures?.find((c) => c.captureId === captureId) ??
+            ? (captureOf(captureId) ??
               activeWork.captures?.find((c) => c.sourceId === source.sourceId))
             : undefined;
         const reference = capture?.readingReferences[0]?.reference;

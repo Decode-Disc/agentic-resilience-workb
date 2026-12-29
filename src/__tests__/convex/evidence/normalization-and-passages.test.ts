@@ -11,10 +11,10 @@ import {
     preparePassageReproduction,
 } from "@convex/domain/sourcePassages";
 import {
-    htmlPublicationEvidence,
     normalizeExaText,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
+import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
 import { describe, expect, test } from "vitest";
 
 describe("prepared passage reproduction", () => {
@@ -279,10 +279,9 @@ test("an ItemList page retains dates on the list itself and outside it", () => {
     ]);
 });
 
-test("HTML publication tags follow the parsed document's element order and inert contents", () => {
+test("HTML publication tags follow the page's order and ignore inert contents", () => {
     const html = `
         <template><meta property="article:published_time" content="2026-01-01"></template>
-        <select><meta property="article:published_time" content="2026-01-02"></select>
         <textarea><meta property="article:published_time" content="2026-01-03"></textarea>
         <table>
             <tr><td><meta name="DC.issued" content="2026-01-04"></td></tr>
@@ -298,8 +297,8 @@ test("HTML publication tags follow the parsed document's element order and inert
             value,
         ]),
     ).toEqual([
-        ["itemprop=datePublished", "2026-01-05"],
         ["DC.issued", "2026-01-04"],
+        ["itemprop=datePublished", "2026-01-05"],
         ["JSON-LD datePublished", "2026-01-06"],
         ["JSON-LD datePublished", "2026-01-07"],
     ]);

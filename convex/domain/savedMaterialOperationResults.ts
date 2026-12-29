@@ -5,8 +5,10 @@ import {
 } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import { guideToolParameters } from "@convex/execution/toolParameterGuidance";
+import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 import { convexToZod } from "convex-helpers/server/zod4";
+import { z } from "zod";
 import {
     captureRepresentationCompleteness,
     documentaryRange,
@@ -70,6 +72,8 @@ const retainedReferencedContextResult = v.object({
     observedDestinations: v.optional(
         v.array(
             v.object({
+                /** Untrusted words the page shows for the link; never evidence. */
+                label: v.optional(v.string()),
                 urlPreview: v.string(),
                 acquisitionReference: v.string(),
             }),
@@ -97,6 +101,80 @@ export const referencedContextResult = v.object({
     ...retainedReferencedContextResult.fields,
     examination: v.optional(captureExaminationValidator),
 });
+
+const indexedPageText = z.object({
+    text: z.string(),
+    range: z.object({ startOffset: z.number() }),
+    indexedPassages: z
+        .array(
+            z.object({
+                exactQuote: z.string(),
+                range: z.object({
+                    startOffset: z.number(),
+                    endOffset: z.number(),
+                }),
+            }),
+        )
+        .min(1),
+});
+
+/**
+ * The model's view of a documentary page, which sends each covered character once: the indexed passages keep their
+ * exact quotations and passage orders, and only the page text none of them covers accompanies them, in place of `text`.
+ * The retained result keeps `text`, which citations and displayed excerpts read.
+ */
+export function documentaryPageModelValue(value: unknown): unknown {
+    const page = indexedPageText.safeParse(value);
+    if (!page.success) return value;
+    const { text, indexedPassages } = page.data;
+    const pageStart = page.data.range.startOffset;
+    const pageEnd = pageStart + text.length;
+    // Only a quotation equal to the page text at its range covers it, so no character is dropped on trust.
+    const covered = indexedPassages
+        .filter(
+            ({ exactQuote, range }) =>
+                range.startOffset >= pageStart &&
+                text.slice(
+                    range.startOffset - pageStart,
+                    range.endOffset - pageStart,
+                ) === exactQuote,
+        )
+        .map(({ range }) => range)
+        .sort((a, b) => a.startOffset - b.startOffset);
+    const textOutsidePassages = [];
+    let coveredEnd = pageStart;
+    // The empty range at the end of the page closes the last uncovered part.
+    for (const next of [
+        ...covered,
+        { startOffset: pageEnd, endOffset: pageEnd },
+    ]) {
+        const part = text.slice(
+            coveredEnd - pageStart,
+            next.startOffset - pageStart,
+        );
+        if (part.trim())
+            textOutsidePassages.push({
+                range: {
+                    startOffset: coveredEnd,
+                    endOffset: next.startOffset,
+                },
+                text: part,
+            });
+        // Tables overlap and nest: a passage ending earlier must not reopen covered text.
+        coveredEnd = Math.max(coveredEnd, next.endOffset);
+    }
+    const { text: _text, ...rest } = value as Record<string, unknown>;
+    const sent = textOutsidePassages.length
+        ? { ...rest, textOutsidePassages }
+        : rest;
+    // Ranges around very many tiny parts can outweigh the repeated text: a page that would no longer fit one result
+    // is sent as retained.
+    return new TextEncoder().encode(JSON.stringify(sent)).length <=
+        MAX_OPERATION_RESULT_BYTES
+        ? sent
+        : value;
+}
+
 /** One reference read shared by both context wires, so its guidance is stated once. */
 const referencedRead = {
     inputValidator: referencedReadInput,
@@ -105,9 +183,11 @@ const referencedRead = {
             "An issued document, search-match or nextReference value to open.",
     }),
 };
+/** Where a returned page's text is, stated once for both context wires. */
+const pageTextGuidance =
+    "A page with indexedPassages gives its text there: each exactQuote can be cited by its passageOrder, passages may overlap, and textOutsidePassages holds only what no passage covers, such as headings, which no passageOrder cites. Without any such passage the page is in text, and a focal read also names its matched indexedPassage.";
 const scopedContextWire = {
-    description:
-        "Open saved document text at an issued reference. Returns exact text, capture provenance, citable indexedPassages (or focal indexedPassage) with passageOrder values when indexed, and a scoped documentary examination when performed for that capture. Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null restriction index applies to the whole contribution. Use its passage reference or returned passageOrder to cite the text, or nextReference to read further.",
+    description: `Open saved document text at an issued reference. Returns exact page text, capture provenance and a scoped documentary examination when performed for that capture. ${pageTextGuidance} Use needOrder for need positions and useOrder for permission indexes in usesByNeed. A null use means the contribution did not address that need, and a null restriction index applies to the whole contribution. Use reference or a passageOrder to cite the text, or nextReference to read further.`,
     ...referencedRead,
     resultValidator: operationResultValidator(referencedContextResult),
 };
@@ -132,8 +212,7 @@ const searchWire = {
     resultValidator: operationResultValidator(referencedSearchResult),
 };
 const contextWire = {
-    description:
-        "Open saved document text at an issued reference. Returns the exact displayed text, character range, capture identity, recorded dates, representation completeness, and any citable indexedPassages (or focal indexedPassage) with passageOrder values when indexed. Use the returned passage reference or passageOrder when citing displayed text, or nextReference to read further.",
+    description: `Open saved document text at an issued reference. Returns exact page text, character range, capture identity, recorded dates and representation completeness. ${pageTextGuidance} Use reference or a passageOrder to cite the text, or nextReference to read further.`,
     ...referencedRead,
     resultValidator: operationResultValidator(retainedReferencedContextResult),
 };

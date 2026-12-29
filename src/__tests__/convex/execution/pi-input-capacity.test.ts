@@ -37,6 +37,7 @@ import {
 } from "@convex/integrations/modelRouting";
 import inputProfilesArtifact from "@convex/integrations/piInputProfiles.json";
 import { piToolMetadata } from "@convex/integrations/piMission";
+import { stateAfterConversation } from "@convex/integrations/piModelAdapter";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     createModels,
@@ -112,7 +113,7 @@ test("required mission state keeps the newline-delimited journal boundary", () =
         {
             role: "system",
             content:
-                'Instructions\n\nThe state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again. A tool result\'s top-level requestId identifies that operation, and state entries recording an operation use the same requestId.\nRequired current mission state:\n{"question":"Exact original"}',
+                'Instructions\n\nThe state below is computed for this model call and already includes the effects of every operation and observation in the conversation above; do not count them again. A tool result\'s top-level requestId identifies that operation, and state entries recording an operation use the same requestId.\nRequired current mission state:\n{"question":"Exact original"}',
             timestamp: 0,
         },
     ]);
@@ -231,29 +232,31 @@ async function nativeBytes(
                 ? { ...message, content: requiredAnalystInput(prompt) }
                 : message,
         );
-    if (
-        route.model === SIMULATION_MODEL_ROUTE.model &&
-        route.provider === SIMULATION_MODEL_ROUTE.provider
-    )
-        return new TextEncoder().encode(
-            preparePiSimulationRequest(history).json,
-        ).length;
     const provider = openrouterProvider();
+    const simulated =
+        route.model === SIMULATION_MODEL_ROUTE.model &&
+        route.provider === SIMULATION_MODEL_ROUTE.provider;
+    // A simulation has no catalogue model; the layout of its messages does not depend on the one used here.
     const model = provider
         .getModels()
-        .find((model) => model.id === route.model);
+        .find((model) => simulated || model.id === route.model);
     if (!model)
         throw new Error(
             "Profile route is absent from the pinned native catalog",
         );
+    const outgoing = stateAfterConversation(model, history);
+    if (simulated)
+        return new TextEncoder().encode(
+            preparePiSimulationRequest(outgoing.messages).json,
+        ).length;
     let bytes: number | undefined;
     const network = vi.fn(() => {
         throw new Error("Profile calibration prohibits network I/O");
     });
     const stream = provider.streamSimple(
-        model,
+        outgoing.model,
         normalizeContext({
-            messages: history,
+            messages: outgoing.messages,
         }),
         {
             apiKey: "offline-profile-key",

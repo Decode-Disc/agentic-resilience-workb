@@ -1,9 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
-import {
-    assertSourcesCompletionCapacity,
-    reconstructQualification,
-} from "@convex/domain/sources";
+import { reconstructQualification } from "@convex/domain/sources";
+import { assertSourcesCompletionCapacity } from "@convex/domain/sourcesCompletionCapacity";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { agentInputByteLength } from "@convex/integrations/modelInput";

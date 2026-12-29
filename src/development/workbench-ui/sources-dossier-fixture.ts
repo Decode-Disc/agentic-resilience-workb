@@ -13,6 +13,8 @@ interface Entry {
     id: string;
     title: string;
     host: string;
+    /** What the publishing site calls itself, when it says so. */
+    siteName?: string;
     published?: string;
     form?: SourcesRow["secForm"];
     filingKind?: SourcesRow["filingKind"];
@@ -72,6 +74,7 @@ const entries: readonly Entry[] = [
         id: "trade-press",
         title: "Trade press · repair networks",
         host: "repair-trade-weekly.example",
+        siteName: "Repair Trade Weekly",
         published: "2025-09-12",
         producer: press("Repair Trade Weekly", true),
         state: "retained",
@@ -84,6 +87,7 @@ const entries: readonly Entry[] = [
         id: "ai-claims",
         title: "Insurers test AI agents that draft repair estimates",
         host: "news-portal.example",
+        siteName: "News Portal",
         published: "2025-10-03",
         producer: press("Claims Journal Daily", false),
         state: "retained",
@@ -189,6 +193,7 @@ export const dossierRows: readonly SourcesRow[] = entries.map((entry) => {
         title: entry.title,
         url: `https://${entry.host}/${entry.id}`,
         host: entry.host,
+        ...(entry.siteName ? { siteName: entry.siteName } : {}),
         origin: "exa",
         analystSupplied: false,
         producer:

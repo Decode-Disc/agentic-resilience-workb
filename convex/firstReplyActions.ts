@@ -8,6 +8,7 @@ import {
     FIRST_REPLY_SCHEMA_NAME,
 } from "@convex/domain/firstReply";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
+import { withWriteConflictRetry } from "@convex/execution/writeConflicts";
 import { invokeOneShot } from "@convex/integrations/modelTransport";
 import { readOpenRouterApiKey } from "@convex/integrations/openRouterConfiguration";
 import { relayedFetch } from "@convex/integrations/qualificationRelayFetch";
@@ -35,7 +36,8 @@ export const execute = internalAction({
         expectedGeneration: v.number(),
     },
     returns: v.null(),
-    handler: async (ctx, args) => {
+    handler: async (actionCtx, args) => {
+        const ctx = withWriteConflictRetry(actionCtx);
         const startedAt = Date.now();
         const apiKey = readOpenRouterApiKey();
         if (!apiKey) return null;

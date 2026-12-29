@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { displayedDocumentaryPassage } from "@convex/domain/savedMaterial";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
@@ -7,6 +8,11 @@ import {
     prepareSourcesMaterial,
     sourcesReadingReferenceWindow,
 } from "@convex/domain/sources";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import {
+    modelOperationOutcome,
+    type OperationOutcome,
+} from "@convex/execution/agentDefinition";
 import {
     MAX_OPERATION_RESULT_BYTES,
     MAX_SOURCE_SEARCH_BLOCKS,
@@ -110,6 +116,358 @@ async function readContext(
     });
     return { requestId, outcome };
 }
+
+type CharacterRange = { startOffset: number; endOffset: number };
+type StoredPage = { text: string; range: CharacterRange };
+type ModelPage = {
+    indexedPassages: { exactQuote: string; range: CharacterRange }[];
+    textOutsidePassages?: { range: CharacterRange; text: string }[];
+};
+
+function modelView(
+    requestId: Id<"agentOperationRequests">,
+    outcome: OperationOutcome,
+    definitionId:
+        | "sources_v1"
+        | "workbench_v1"
+        | "saved_material_inspection_v1" = "sources_v1",
+) {
+    return modelOperationOutcome(
+        getAgentDefinition(definitionId),
+        requestId,
+        outcome,
+    );
+}
+
+/**
+ * Rebuilds the page from what the model receives: no visible character of the retained text is missing or altered,
+ * and the text sent beside the passages repeats none of theirs.
+ */
+function expectPageSentOnce(stored: StoredPage, sent: ModelPage) {
+    expect(sent).not.toHaveProperty("text");
+    const rebuilt: (string | undefined)[] = stored.text
+        .split("")
+        .map(() => undefined);
+    const inPassages = new Set<number>();
+    for (const passage of sent.indexedPassages)
+        passage.exactQuote.split("").forEach((character, index) => {
+            const at =
+                passage.range.startOffset - stored.range.startOffset + index;
+            rebuilt[at] = character;
+            inPassages.add(at);
+        });
+    for (const part of sent.textOutsidePassages ?? []) {
+        expect(part.text.trim()).not.toBe("");
+        expect(part.text).toHaveLength(
+            part.range.endOffset - part.range.startOffset,
+        );
+        part.text.split("").forEach((character, index) => {
+            const at =
+                part.range.startOffset - stored.range.startOffset + index;
+            expect(inPassages.has(at)).toBe(false);
+            expect(rebuilt[at]).toBeUndefined();
+            rebuilt[at] = character;
+        });
+    }
+    expect(rebuilt).toHaveLength(stored.text.length);
+    expect(
+        rebuilt
+            .map((character) => character ?? " ")
+            .join("")
+            .replace(/\s/g, ""),
+    ).toBe(stored.text.replace(/\s/g, ""));
+}
+
+test("the model receives each covered page character once, can still cite it, and the retained result is unchanged", async () => {
+    stubExaminer();
+    const paragraphOne =
+        "Acme Platform routes enterprise support tickets and retains direct billing authority across regional accounts.";
+    const paragraphTwo =
+        "Independent auditors noted that third-party workflow agents still require Acme API approval before executing refunds.";
+    const opening = "## Billing Authority\n\n";
+    const between = "\n\n## Audit Findings\n\n";
+    const closing = "\n\n## Appendix";
+    const fullText = `${opening}${paragraphOne}${between}${paragraphTwo}${closing}`;
+    const f = await seedCapturedSources({ text: fullText });
+    await installModel(
+        f.t,
+        { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
+        "sources",
+    );
+    await clearCaptureIndex(f);
+    const { requestId, outcome } = await readContext(
+        f,
+        documentaryReference({ issuer: "capture", captureId: f.captureId }),
+        "read-model-view",
+    );
+    assert(outcome.kind === "success");
+    const stored = JSON.parse(outcome.valueJson);
+    expect(stored.text).toBe(fullText);
+
+    const rendered = modelView(requestId, outcome);
+    const sent = JSON.parse(rendered);
+    expectPageSentOnce(stored, sent.value);
+    expect(rendered.split(paragraphOne)).toHaveLength(2);
+    expect(rendered.split(paragraphTwo)).toHaveLength(2);
+    const { text: _text, ...withoutText } = stored;
+    const secondStart = fullText.indexOf(paragraphTwo);
+    expect(sent).toEqual({
+        kind: "success",
+        requestId,
+        value: {
+            ...withoutText,
+            textOutsidePassages: [
+                {
+                    range: { startOffset: 0, endOffset: opening.length },
+                    text: opening,
+                },
+                {
+                    range: {
+                        startOffset: opening.length + paragraphOne.length,
+                        endOffset: secondStart,
+                    },
+                    text: between,
+                },
+                {
+                    range: {
+                        startOffset: secondStart + paragraphTwo.length,
+                        endOffset: fullText.length,
+                    },
+                    text: closing,
+                },
+            ],
+        },
+    });
+    for (const definitionId of [
+        "workbench_v1",
+        "saved_material_inspection_v1",
+    ] as const)
+        expect(modelView(requestId, outcome, definitionId)).toBe(rendered);
+    const retained = await f.t.run((ctx) => ctx.db.get(requestId));
+    assert(retained?.outcome?.kind === "success");
+    expect(retained.outcome.valueJson).toBe(outcome.valueJson);
+
+    // The page reference still resolves the whole displayed page, headings included.
+    expect(
+        await f.t.run((ctx) =>
+            displayedDocumentaryPassage(ctx, sent.value.reference),
+        ),
+    ).toMatchObject({ item: "passage", excerpt: fullText });
+
+    // A passage order read from the model-visible result selects the exact quotation.
+    const cited = sent.value.indexedPassages[1];
+    const submitId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        cause: "qualify-from-model-view",
+        input: {
+            kind: "submit_documentary_qualification",
+            sourceId: f.sourceId,
+            captureId: f.captureId,
+            expectedTaskId: null,
+            producer: { state: "not_established" },
+            changes: [
+                {
+                    contribution: {
+                        needIds: ["common-context"],
+                        statement: "Refunds require Acme API approval.",
+                        attribution: "Independent auditors",
+                        period: "undated",
+                        modality: "reported",
+                        kind: "context",
+                        evidence: [
+                            {
+                                readRequestId: sent.requestId,
+                                passageOrder: cited.passageOrder,
+                            },
+                        ],
+                    },
+                },
+            ],
+        },
+    });
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: submitId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(examiner.mock.calls[0]?.[0].contributions[0].evidence).toEqual([
+        {
+            captureId: f.captureId,
+            passageOrder: cited.passageOrder,
+            quotation: paragraphTwo,
+        },
+    ]);
+});
+
+const PAGE_REQUEST = "page-request" as Id<"agentOperationRequests">;
+
+/** A retained page of a later capture extent, with passages cut at the given page positions. */
+function retainedPage(
+    text: string,
+    spans: [start: number, end: number][],
+    pageStart = 500,
+) {
+    return {
+        kind: "read_in_context" as const,
+        reference: "page-reference",
+        readKind: "context",
+        range: { startOffset: pageStart, endOffset: pageStart + text.length },
+        text,
+        captureCharacters: pageStart + text.length,
+        indexedPassages: spans.map(([start, end], passageOrder) => ({
+            passageOrder,
+            exactQuote: text.slice(start, end),
+            range: {
+                startOffset: pageStart + start,
+                endOffset: pageStart + end,
+            },
+            headingPath: [],
+        })),
+    };
+}
+
+function sentValue(value: unknown) {
+    return JSON.parse(
+        modelView(PAGE_REQUEST, {
+            kind: "success",
+            valueJson: JSON.stringify(value),
+        }),
+    ).value;
+}
+
+const block = (letter: string) => letter.repeat(200);
+
+test("only the parts no passage covers accompany the passages, at exact capture offsets", () => {
+    const text = `${block("a")}\n\n${block("b")}\n\n## Data Rights\n\n${block("c")}`;
+    const page = retainedPage(text, [
+        [0, 200],
+        [202, 402],
+        [420, 620],
+    ]);
+    const sent = sentValue(page);
+    expect(sent.textOutsidePassages).toEqual([
+        {
+            range: { startOffset: 902, endOffset: 920 },
+            text: "\n\n## Data Rights\n\n",
+        },
+    ]);
+    expect(sent.indexedPassages).toEqual(page.indexedPassages);
+    expectPageSentOnce(page, sent);
+});
+
+test("a page its passages cover entirely sends no other text field", () => {
+    const page = retainedPage(`${block("a")}\n\n${block("b")}`, [
+        [0, 200],
+        [202, 402],
+    ]);
+    const sent = sentValue(page);
+    expect(sent).not.toHaveProperty("textOutsidePassages");
+    expectPageSentOnce(page, sent);
+});
+
+test("overlapping and nested passages are sent as they are without repeating or losing page text", () => {
+    const text = `${block("a")}${block("b")}${block("c")} tail ${block("d")}`;
+    const page = retainedPage(text, [
+        [0, 400],
+        [100, 200],
+        [300, 600],
+    ]);
+    const sent = sentValue(page);
+    expect(sent.indexedPassages).toEqual(page.indexedPassages);
+    expect(sent.textOutsidePassages).toEqual([
+        {
+            range: { startOffset: 1100, endOffset: 1306 },
+            text: ` tail ${block("d")}`,
+        },
+    ]);
+    expectPageSentOnce(page, sent);
+});
+
+test("a passage whose quotation is not the page text at its range covers nothing", () => {
+    const page = retainedPage(`${block("a")}\n\n${block("b")}`, [
+        [0, 200],
+        [202, 402],
+    ]);
+    const altered = {
+        ...page,
+        indexedPassages: page.indexedPassages.map((passage, index) =>
+            index === 1 ? { ...passage, exactQuote: block("z") } : passage,
+        ),
+    };
+    expect(sentValue(altered).textOutsidePassages).toEqual([
+        {
+            range: { startOffset: 700, endOffset: 902 },
+            text: `\n\n${block("b")}`,
+        },
+    ]);
+});
+
+test("a page too fragmented to fit one result once split keeps its retained form", () => {
+    const text = Array.from({ length: 450 }, () => "## H\n\nx").join("\n\n");
+    const page = retainedPage(
+        text,
+        [...text.matchAll(/x/g)].map((match): [number, number] => [
+            match.index,
+            match.index + 1,
+        ]),
+    );
+    expect(
+        new TextEncoder().encode(JSON.stringify(page)).length,
+    ).toBeLessThanOrEqual(MAX_OPERATION_RESULT_BYTES);
+    expect(sentValue(page)).toEqual(page);
+});
+
+const page = retainedPage(`## Title\n\n${block("a")}`, [[10, 210]]);
+const { indexedPassages, ...pageWithoutPassages } = page;
+
+test.each([
+    ["a result stored before passages existed", pageWithoutPassages],
+    ["a page with no indexed passage", { ...page, indexedPassages: [] }],
+    [
+        "a blank page with no indexed passage",
+        { ...page, text: "\n\n", indexedPassages: [] },
+    ],
+    [
+        "a focal read",
+        {
+            ...pageWithoutPassages,
+            indexedPassage: {
+                passageOrder: 0,
+                exactQuote: indexedPassages[0]?.exactQuote,
+            },
+        },
+    ],
+])("%s reaches the model unchanged", (_label, value) => {
+    expect(
+        modelView(PAGE_REQUEST, {
+            kind: "success",
+            valueJson: JSON.stringify(value),
+        }),
+    ).toBe(
+        JSON.stringify({
+            kind: "success",
+            requestId: PAGE_REQUEST,
+            value,
+        }),
+    );
+});
+
+test.each([
+    "refused",
+    "unavailable",
+] as const)("a %s page read reaches the model without page fields", (kind) => {
+    const sent = JSON.parse(
+        modelView(PAGE_REQUEST, { kind, code: "capture_corrupt" }),
+    );
+    expect(Object.keys(sent).sort()).toEqual([
+        "code",
+        "diagnostic",
+        "kind",
+        "requestId",
+    ]);
+});
 
 test("reading an unindexed capture from the beginning returns citable indexedPassages accepted by qualification", async () => {
     stubExaminer();
@@ -506,6 +864,10 @@ test("overlapping markdown tables across a page boundary are neither truncated n
         const page = await readContext(f, ref, `read-table-page-${guard}`);
         assert(page.outcome.kind === "success");
         const parsed = JSON.parse(page.outcome.valueJson);
+        expectPageSentOnce(
+            parsed,
+            JSON.parse(modelView(page.requestId, page.outcome)).value,
+        );
         for (const p of parsed.indexedPassages) {
             // Every returned passage must be fully contained in page.text (zero mid-passage truncation).
             expect(p.range.startOffset).toBeGreaterThanOrEqual(

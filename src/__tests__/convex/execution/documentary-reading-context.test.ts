@@ -1,9 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 
 import { assert, expect, test } from "vitest";
 import { framingFilingDate } from "@/__tests__/setup/framing-date-capture";
@@ -487,12 +487,11 @@ test("Sources can reserve an observed link before its destination is a candidate
     });
     assert(read.kind === "success", JSON.stringify(read));
     const [link] = JSON.parse(read.valueJson).observedDestinations ?? [];
-    expect(link).toEqual(
-        expect.objectContaining({
-            urlPreview: "https://example.com/observed-report",
-            acquisitionReference: expect.any(String),
-        }),
-    );
+    expect(link).toEqual({
+        label: "Exact linked annual report",
+        urlPreview: "https://example.com/observed-report",
+        acquisitionReference: expect.any(String),
+    });
     const acquire = async (reference: string) =>
         f.t.mutation(internal.execution.operations.enqueue, {
             missionId: f.missionId,

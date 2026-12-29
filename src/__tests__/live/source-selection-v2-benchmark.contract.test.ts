@@ -82,7 +82,9 @@ test("acquires a bounded metadata-only source-selection benchmark corpus", async
                 throw new Error("Exa benchmark request ceiling exceeded");
             webBatches.push({
                 query,
-                batch: await exa.search(query.query, 4, query.includeDomains),
+                batch: await exa.search(query.query, 4, {
+                    includeDomains: query.includeDomains,
+                }),
             });
         }
         observations.push({

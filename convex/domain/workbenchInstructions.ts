@@ -14,11 +14,11 @@ import { readSourceCandidateCapacity } from "./sourceCandidateCapacity";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import { SourceReviewReads } from "./sourceReviewReads";
+import { sourcesInstructionTreatment } from "./sources";
 import {
     assertSourcesCompletionCapacity,
-    hasEngagedSourcesControl,
-    sourcesInstructionTreatment,
-} from "./sources";
+    engagedSourcesControls,
+} from "./sourcesCompletionCapacity";
 import { addressTitle } from "./sourceTitle";
 import { type SuppliedLink, unopenedLinksStatement } from "./suppliedLinks";
 import {
@@ -373,7 +373,7 @@ export async function processWorkbenchInstructions(
             preparation?.status === "started" &&
             data &&
             !data.result &&
-            (await hasEngagedSourcesControl(reads, data));
+            (await engagedSourcesControls(reads, data)).length > 0;
         const framing = run.fixedFramingRevisionId
             ? await ctx.db.get(run.fixedFramingRevisionId)
             : null;

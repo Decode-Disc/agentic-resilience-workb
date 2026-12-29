@@ -664,6 +664,8 @@ export function createQualificationRelay(
             });
             dispatched = true;
             startedAt = Date.now();
+            // Production sends it so that one host serves, and can reuse, the whole conversation.
+            const sessionId = req.headers["x-session-id"];
             const response = await providerFetch(
                 "https://openrouter.ai/api/v1/chat/completions",
                 {
@@ -671,6 +673,7 @@ export function createQualificationRelay(
                     headers: {
                         authorization: `Bearer ${key}`,
                         "content-type": "application/json",
+                        ...(sessionId ? { "x-session-id": sessionId } : {}),
                     },
                     body: text,
                     redirect: "error",
