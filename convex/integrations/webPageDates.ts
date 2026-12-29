@@ -3,6 +3,7 @@ import {
     pageDateEvidence,
 } from "@convex/domain/documentDates";
 import { type HtmlTag, readHtmlTokens } from "@convex/integrations/htmlTokens";
+import { MAX_JSON_LD_SOURCE_LENGTH } from "@convex/resourcePolicy";
 
 const publicationMetaLabels = new Map([
     ["article:published_time", "article:published_time"],
@@ -32,6 +33,7 @@ const containedDocumentProperties = new Set([
 export function* pageJsonLdNodes(
     text: string,
 ): Generator<{ node: Record<string, unknown>; topLevel: boolean }> {
+    if (text.length > MAX_JSON_LD_SOURCE_LENGTH) return;
     let data: unknown;
     try {
         data = JSON.parse(text);
@@ -77,40 +79,45 @@ function* jsonLdPublicationDates(text: string): Generator<string> {
 
 /**
  * Elements whose closing tag also closes what was left open inside them, such as list items
- * without `</li>`. A map, so that millions of open elements share one string per name.
+ * without `</li>`.
  */
-const containerNames = new Map(
-    [
-        "address",
-        "article",
-        "aside",
-        "blockquote",
-        "dd",
-        "details",
-        "div",
-        "dl",
-        "dt",
-        "fieldset",
-        "figcaption",
-        "figure",
-        "footer",
-        "header",
-        "li",
-        "main",
-        "menu",
-        "nav",
-        "ol",
-        "section",
-        "table",
-        "tbody",
-        "td",
-        "tfoot",
-        "th",
-        "thead",
-        "tr",
-        "ul",
-    ].map((name) => [name, name] as const),
-);
+const containerNames = new Set([
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "canvas",
+    "center",
+    "dd",
+    "details",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "hgroup",
+    "header",
+    "li",
+    "main",
+    "menu",
+    "nav",
+    "object",
+    "ol",
+    "search",
+    "section",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+]);
 
 const voidElements = new Set([
     "area",
@@ -130,7 +137,9 @@ const voidElements = new Set([
 
 /** Opening tags that implicitly close an open `p`, alongside the containers that do. */
 const pEndingTags = new Set([
-    ...containerNames.keys(),
+    ...[...containerNames].filter(
+        (name) => name !== "object" && name !== "canvas",
+    ),
     "p",
     "h1",
     "h2",
@@ -140,12 +149,7 @@ const pEndingTags = new Set([
     "h6",
     "hr",
     "pre",
-    "form",
-    "dialog",
-    "hgroup",
-    "search",
     "summary",
-    "center",
     "dir",
 ]);
 
@@ -163,6 +167,9 @@ const implicitlyEndedBy = new Map<string, Set<string>>([
     ["tbody", new Set(["tbody", "thead", "tfoot"])],
     ["thead", new Set(["tbody", "thead", "tfoot"])],
     ["tfoot", new Set(["tbody", "thead", "tfoot"])],
+    ["option", new Set(["option", "optgroup"])],
+    ["rt", new Set(["rt", "rp"])],
+    ["rp", new Set(["rt", "rp"])],
     ["p", pEndingTags],
 ]);
 
@@ -230,7 +237,7 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
         openTag(tag) {
             const { name } = tag;
             if (inertElement !== undefined) {
-                if (name === inertElement) inertDepth++;
+                if (name === inertElement && name === "template") inertDepth++;
                 return;
             }
             if (inertContentElements.has(name)) {
@@ -249,13 +256,12 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
             const scope = microdataScope(tag, outer);
             const openCount = openByName.get(name) ?? 0;
             const tracked =
-                containerNames.get(name) ??
-                (scope !== outer || openCount > 0 ? name : undefined);
+                containerNames.has(name) || scope !== outer || openCount > 0;
             if (tracked && !voidElements.has(name)) {
                 if (scope !== outer)
                     scopes.push({ depth: openElements.length, scope });
-                openElements.push(tracked);
-                openByName.set(tracked, openCount + 1);
+                openElements.push(name);
+                openByName.set(name, openCount + 1);
             }
 
             if (name === "meta") {

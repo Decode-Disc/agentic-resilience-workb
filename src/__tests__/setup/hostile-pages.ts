@@ -15,8 +15,8 @@ export function fullSizePage(open: string, unit: string, close: string) {
     return open + unit.repeat(Math.floor(room / unit.length)) + close;
 }
 
-/** Loads the production module with plain Node, which strips the types but resolves no alias. */
-const reader = `
+/** Loads a production module with plain Node, which strips the types but resolves no alias. */
+const readerPrelude = `
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 const [root, page] = process.argv.slice(1);
@@ -29,6 +29,9 @@ registerHooks({
         return next(specifier, context);
     },
 });
+`;
+
+const linkReader = `
 const { extractObservedDestinations } = await import(
     new URL("convex/integrations/webPageLinks.ts", root).href
 );
@@ -36,28 +39,57 @@ const links = extractObservedDestinations(readFileSync(page, "utf8"), "https://e
 process.stdout.write(JSON.stringify(links.map(({ url, label }) => ({ url, label }))));
 `;
 
-/**
- * Reads the links of one page in a Node process of its own, whose JavaScript heap
- * is capped at `heapMebibytes`. Rejects when reading the page does not fit in it.
- */
-export async function linksReadInCappedHeap(
+const dateReader = `
+const { htmlPublicationEvidence } = await import(
+    new URL("convex/integrations/webPageDates.ts", root).href
+);
+const dates = htmlPublicationEvidence(readFileSync(page, "utf8"));
+process.stdout.write(JSON.stringify(dates.map(({ value }) => value)));
+`;
+
+/** Reads one page in a Node process whose JavaScript heap is capped at `heapMebibytes`. */
+async function readInCappedHeap<T>(
     page: string,
     heapMebibytes: number,
-): Promise<Array<{ url: string; label?: string }>> {
+    read: string,
+): Promise<T> {
     const directory = await mkdtemp(join(tmpdir(), "hostile-page-"));
     try {
         const file = join(directory, "page.html");
         await writeFile(file, page);
-        const { stdout } = await promisify(execFile)(process.execPath, [
-            `--max-old-space-size=${heapMebibytes}`,
-            "--input-type=module",
-            "--eval",
-            reader,
-            new URL("../../../", import.meta.url).href,
-            file,
-        ]);
-        return JSON.parse(stdout);
+        const { stdout } = await promisify(execFile)(
+            process.execPath,
+            [
+                `--max-old-space-size=${heapMebibytes}`,
+                "--input-type=module",
+                "--eval",
+                readerPrelude + read,
+                new URL("../../../", import.meta.url).href,
+                file,
+            ],
+            { timeout: 30_000 },
+        );
+        return JSON.parse(stdout) as T;
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+}
+
+/**
+ * Reads the links of one page in a Node process of its own, whose JavaScript heap
+ * is capped at `heapMebibytes`. Rejects when reading the page does not fit in it.
+ */
+export function linksReadInCappedHeap(
+    page: string,
+    heapMebibytes: number,
+): Promise<Array<{ url: string; label?: string }>> {
+    return readInCappedHeap(page, heapMebibytes, linkReader);
+}
+
+/** Reads the publication dates of one page in a heap-capped Node process of its own. */
+export function datesReadInCappedHeap(
+    page: string,
+    heapMebibytes: number,
+): Promise<string[]> {
+    return readInCappedHeap(page, heapMebibytes, dateReader);
 }

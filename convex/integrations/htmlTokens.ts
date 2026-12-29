@@ -54,14 +54,16 @@ const textContentElements = new Set([
 ]);
 /** Inside SVG their content is markup like any other, but its text is still not shown. */
 const hiddenInSvg = new Set(["script", "style"]);
+/** htmlparser2 10.1.0 reads what follows these as raw text; none is a raw-text element. */
+const misreadAsTextContent = new Set(["tmp", "xitle", "xextarea"]);
 
-/** First closing tag for `name` after `from`, case-insensitive, followed by whitespace, `/` or `>`. */
+/** First closing tag for `name` after `from`, case-insensitive, followed by HTML blank, `/` or `>`. */
 function findClosingTag(
     source: string,
     from: number,
     name: string,
 ): { contentEnd: number; afterTag: number } | undefined {
-    const endTag = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+    const endTag = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
     endTag.lastIndex = from;
     const match = endTag.exec(source);
     if (!match) return undefined;
@@ -91,9 +93,29 @@ class PieceJoiner {
     }
 }
 
+/** Adds the attribute data with CRLF and lone CR normalized, without copying the whole value. */
+function appendNormalizedAttribute(joiner: PieceJoiner, value: string): void {
+    let start = 0;
+    for (
+        let cr = value.indexOf("\r");
+        cr !== -1;
+        cr = value.indexOf("\r", start)
+    ) {
+        if (cr > start) joiner.add(value.slice(start, cr));
+        joiner.add("\n");
+        start = cr + (value.charCodeAt(cr + 1) === 10 ? 2 : 1);
+    }
+    if (start === 0) {
+        joiner.add(value);
+        return;
+    }
+    if (start < value.length) joiner.add(value.slice(start));
+}
+
 /**
  * The page with each `--!>` replaced by `--->`: browsers end a comment at both, the
- * tokenizer only at the second. The length is the same, so every offset still holds.
+ * tokenizer only at the second. A `!>` that opens a comment (`<!--!>`, `<!---!>`) stays.
+ * The length is the same, so every offset still holds.
  */
 function withStandardCommentEnds(html: string): string {
     const page = new PieceJoiner();
@@ -103,8 +125,11 @@ function withStandardCommentEnds(html: string): string {
         end !== -1;
         end = html.indexOf("--!>", start)
     ) {
-        page.add(html.slice(start, end));
-        page.add("--->");
+        const openedComment =
+            (end >= 2 && html.startsWith("<!--", end - 2)) ||
+            (end >= 3 && html.startsWith("<!---", end - 3));
+        if (end > start) page.add(html.slice(start, end));
+        page.add(openedComment ? html.slice(end, end + 4) : "--->");
         start = end + 4;
     }
     if (start === 0) return html;
@@ -183,6 +208,9 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
                 }
                 // A new tokenizer reads the content as markup; this one would read it as text.
                 pauseAt(afterTag);
+            } else if (misreadAsTextContent.has(name)) {
+                // Restart before htmlparser2's raw-text state consumes the rest of the page.
+                pauseAt(afterTag);
             }
         };
 
@@ -204,9 +232,11 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
                         : undefined;
             },
             onattribdata(s, e) {
-                attr?.value.add(
-                    html.slice(offset + s, offset + e).replace(/\r\n?/g, "\n"),
-                );
+                if (attr)
+                    appendNormalizedAttribute(
+                        attr.value,
+                        html.slice(offset + s, offset + e),
+                    );
             },
             onattribentity(cp) {
                 attr?.value.add(String.fromCodePoint(cp));
@@ -226,7 +256,9 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
                 opened(e, true);
             },
             onclosetag(s, e) {
-                const n = source.slice(offset + s, offset + e).toLowerCase();
+                const raw = source.slice(offset + s, offset + e).toLowerCase();
+                const slash = raw.indexOf("/");
+                const n = slash === -1 ? raw : raw.slice(0, slash);
                 handlers.closeTag(n);
                 if (n === "svg" && svgDepth > 0) {
                     svgDepth--;

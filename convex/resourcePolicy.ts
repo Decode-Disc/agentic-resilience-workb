@@ -207,6 +207,17 @@ export const MAX_WEB_PAGE_MARKUP_TAGS = 100_000;
  * and JSON-LD, and never runs Readability.
  */
 export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
+/**
+ * Memory constraint: maximum length of one JSON-LD block read for declarations or publication dates.
+ * Unit: UTF-16 code units (JavaScript string length) of one `application/ld+json` script's text.
+ * Purpose: parsed objects take many times the size of their text, so one large block can exhaust
+ * the action's heap while the surrounding page is ordinary.
+ * Source: measured 2026-12-29 on Node 26 outside Convex: one 2 MiB block of empty objects added
+ * 154 MiB and a 16 MiB page of such blocks 266 MiB, against 401 MiB with 4 MiB blocks, for a
+ * 512 MiB Node action of which about 121 MiB is used before reading.
+ * Effect: a longer block gives no date and no declaration; the rest of the page is read.
+ */
+export const MAX_JSON_LD_SOURCE_LENGTH = 2 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 /**
  * Detection threshold for a cut web page text.
@@ -241,11 +252,12 @@ export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const OBSERVED_LINK_LABEL_MAX_CHARACTERS = 80;
 /**
  * Memory constraint: how much of one link text, `aria-label` or image `alt` is read to make a
- * label. Unit: UTF-16 code units of each run of text or attribute value as written.
+ * label. Unit: UTF-16 code units, as written, of each run of blanks or of other characters in a
+ * link's text, and of each whole `aria-label` or `alt` value.
  * Purpose: a value can be as long as the page, and cleaning it whole multiplies it in memory.
  * Source: several times what `OBSERVED_LINK_LABEL_MAX_CHARACTERS` can keep, so that leading
- * blanks are passed over. Effect: the rest of the value is not read, so a value that starts
- * with this many blank or invisible characters gives no label.
+ * blanks are passed over. Effect: the rest of that run or value is not read, so an `aria-label`
+ * or `alt` that starts with this many blank or invisible characters gives no label.
  */
 export const OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH = 1024;
 /**

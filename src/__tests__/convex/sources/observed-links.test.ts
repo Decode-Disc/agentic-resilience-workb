@@ -598,3 +598,108 @@ test.each([
         { ...link, label },
     ]);
 });
+
+test.each([
+    {
+        part: "leading blanks",
+        html: `<a href="/r">${" ".repeat(1100)}Annual report</a>`,
+        label: "Annual report",
+    },
+    {
+        part: "leading blanks under the source bound",
+        html: `<a href="/r">${" ".repeat(1020)}Quarterly results</a>`,
+        label: "Quarterly results",
+    },
+    {
+        part: "leading blanks before an entity",
+        html: `<a href="/r">${" ".repeat(1100)}R&amp;D report</a>`,
+        label: "R&D report",
+    },
+    {
+        part: "blanks between words",
+        html: `<a href="/r">Annual${" ".repeat(1100)}report</a>`,
+        label: "Annual report",
+    },
+])("reads a link label past a long run of $part", ({ html, label }) => {
+    expect(urlsAndLabels(linksIn(html))).toEqual([
+        { url: "https://example.com/r", label },
+    ]);
+});
+
+test.each([
+    {
+        attribute: "href",
+        page: () => fullSizePage('<a href="', "\r", '"></a>'),
+        expected: [],
+    },
+    {
+        attribute: "aria-label",
+        page: () => fullSizePage('<a href="/r" aria-label="', "\r", '"></a>'),
+        expected: [link],
+    },
+])("reads a 16 MiB $attribute of carriage returns within a capped heap", async ({
+    page,
+    expected,
+}) => {
+    expect(await linksReadInCappedHeap(page(), 32)).toEqual(expected);
+});
+
+test("reads a link after a tag htmlparser2 misreads as raw text", () => {
+    expect(
+        urlsAndLabels(
+            linksIn(
+                '<p>mkdir <tmp></p><img src="https://cdn.example/x.png"><a href="https://ex.org/a">Alpha</a>',
+            ),
+        ),
+    ).toEqual([{ url: "https://ex.org/a", label: "Alpha" }]);
+});
+
+test("closes a link at an end tag carrying a slash", () => {
+    expect(urlsAndLabels(linksIn('<a href="/r">x</a/> tail'))).toEqual([
+        { url: "https://example.com/r", label: "x" },
+    ]);
+});
+
+test.each([
+    "<!--!>",
+    "<!---!>",
+])("reads no hidden link in a comment opened by %s", (opener) => {
+    expect(
+        urlsAndLabels(
+            linksIn(`${opener} <a href="/hidden">h</a> --><a href="/r">x</a>`),
+        ),
+    ).toEqual([{ url: "https://example.com/r", label: "x" }]);
+});
+
+test("reads a link after 16 MiB of comment end bangs within a capped heap", async () => {
+    const page = fullSizePage('<a href="/r">x</a>', "--!>", "");
+    expect(await linksReadInCappedHeap(page, 32)).toEqual([
+        { ...link, label: "x" },
+    ]);
+});
+
+test("reads a link holding 16 MiB of character references within a capped heap", async () => {
+    const page = fullSizePage('<a href="/r">', "&amp;", "</a>");
+    expect(await linksReadInCappedHeap(page, 32)).toEqual([
+        { ...link, label: "&".repeat(80) },
+    ]);
+});
+
+test.each([
+    `<svg/><script>var a='<a href="/in">x</a>'</script>`,
+    `</svg><iframe><a href="/in">x</a></iframe>`,
+])("records no link inside %s", (html) => {
+    expect(linksIn(html)).toEqual([]);
+});
+
+test("does not close a script at a name sharing its prefix", () => {
+    expect(linksIn(`<script>"</scripts><a href='/in'>x</a>"</script>`)).toEqual(
+        [],
+    );
+});
+
+test("terminates at an unterminated end tag at the end of a page", () => {
+    expect(
+        urlsAndLabels(linksIn('<body><a href="/r">x</a><iframe>y</iframe ')),
+    ).toEqual([{ url: "https://example.com/r", label: "x" }]);
+});

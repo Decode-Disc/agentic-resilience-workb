@@ -145,6 +145,18 @@ test("a comment closed by --!> does not swallow the rest of the page", () => {
     ]);
 });
 
+test.each([
+    "<!--!>",
+    "<!---!>",
+])("a comment opened by %s stays open until a standard comment end", (opener) => {
+    const html = `${opener} <a href="/hidden">h</a> --><a href="/r">x</a>`;
+    expect(tokens(html)).toEqual([
+        open("a", [["href", "/r", html.indexOf('href="/r"')]]),
+        literalText(html, "x"),
+        close("a"),
+    ]);
+});
+
 const textHolding = [
     "script",
     "style",
@@ -359,6 +371,63 @@ test("a tag with 30,000 attributes does not stop the rest of the page", () => {
         open("b"),
         literalText(html, "tail"),
         close("b"),
+    ]);
+});
+
+test("normalizes a carriage return pair across 64 KiB in an attribute value", () => {
+    const prefix = "a".repeat(64 * 1024 - 1);
+    const html = `<a href="${prefix}\r\n\r\n\r">x</a>`;
+    expect(tokens(html)).toEqual([
+        open("a", [["href", `${prefix}\n\n\n`, html.indexOf("href")]]),
+        literalText(html, "x"),
+        close("a"),
+    ]);
+});
+
+test("a closing tag's name ends at a slash", () => {
+    expect(tokens("</noscript/>")).toEqual([close("noscript")]);
+});
+
+test("HTML blanks do not close a text-holding element before its real closing tag", () => {
+    const html = "<script>x</script\u00a0>tail";
+    expect(tokens(html)).toEqual([
+        open("script"),
+        text("<script>".length, html.length, { heldBy: "script" }),
+    ]);
+});
+
+test.each([
+    "tmp",
+    "xitle",
+    "xextarea",
+])("restarts the tokenizer after <%s> so what follows is markup", (name) => {
+    const html = `<p>mkdir <${name}></p><img src="https://cdn.example/x.png"><a href="https://ex.org/a">Alpha</a>`;
+    expect(tokens(html)).toEqual([
+        open("p"),
+        literalFrom(html, 0, "mkdir "),
+        open(name),
+        close("p"),
+        open("img"),
+        open("a", [["href", "https://ex.org/a", html.indexOf("href")]]),
+        literalText(html, "Alpha"),
+        close("a"),
+    ]);
+});
+
+test.each([
+    "tmp",
+    "xitle",
+    "xextarea",
+])("restarts the tokenizer after <%s> inside SVG so what follows is markup", (name) => {
+    const html = `<svg><${name}></${name}><a href="/r">Alpha</a></svg>`;
+    expect(tokens(html)).toEqual([
+        open("svg"),
+        open(name),
+        close(name),
+        open("a", [["href", "/r", html.indexOf("href")]]),
+        literalText(html, "Alpha"),
+        close("a"),
+        close("svg"),
     ]);
 });
 

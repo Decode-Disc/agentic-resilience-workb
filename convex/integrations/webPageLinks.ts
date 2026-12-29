@@ -13,6 +13,8 @@ const htmlMarker = /<(?:!doctype\s+html|html|head|body|a)[\s/>]/i;
 const bareAddress = /https:\/\/[^\s<>"'\])]+/gi;
 /** The literal attribute from its name on, up to the value's quote, whitespace or `>`. */
 const literalHrefAttribute = /href(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/iy;
+/** HTML blanks separate a label's parts; the source bound applies to each part. */
+const labelParts = /[\t\n\f\r ]+|[^\t\n\f\r ]+/g;
 /** Tags that do not separate the words of a link label. */
 const inlineElements = new Set([
     "abbr",
@@ -89,10 +91,11 @@ function readHtmlLinks(
         });
         open = undefined;
     };
-    const appendToLabel = (chars: string) => {
+    /** Appends one part and reports whether the label can take more. */
+    const appendToLabel = (chars: string): boolean => {
         // A code point is at most two code units: beyond this the label is already full.
         if (!open || open.text.length > 2 * OBSERVED_LINK_LABEL_MAX_CHARACTERS)
-            return;
+            return false;
         // Only the new characters are normalized; one space joins them to the label.
         // Browsers drop the NUL characters of a page's text.
         const added = labelText(
@@ -104,6 +107,15 @@ function readHtmlLinks(
             open.text === "" || open.text.endsWith(" ")
                 ? added.trimStart()
                 : added;
+        return open.text.length <= 2 * OBSERVED_LINK_LABEL_MAX_CHARACTERS;
+    };
+    const appendText = (chars: string) => {
+        labelParts.lastIndex = 0;
+        for (
+            let part = labelParts.exec(chars);
+            part !== null && appendToLabel(part[0]);
+            part = labelParts.exec(chars)
+        );
     };
 
     readHtmlTokens(html, {
@@ -141,7 +153,7 @@ function readHtmlLinks(
         text({ startOffset, endOffset, decoded, heldBy }) {
             if (heldBy) return;
             if (open)
-                return appendToLabel(
+                return appendText(
                     decoded ?? html.slice(startOffset, endOffset),
                 );
             // Something other than text, such as a comment, sits in a gap and ends the run.

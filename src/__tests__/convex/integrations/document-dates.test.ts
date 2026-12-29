@@ -10,8 +10,13 @@ import {
 } from "@convex/domain/documentDates";
 import { exaPublicationDate } from "@convex/integrations/exa";
 import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
+import { MAX_JSON_LD_SOURCE_LENGTH } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
-import { attributes } from "@/__tests__/setup/hostile-pages";
+import {
+    attributes,
+    datesReadInCappedHeap,
+    fullSizePage,
+} from "@/__tests__/setup/hostile-pages";
 
 test("date reconciliation retains incompatible origins and separates date roles", () => {
     const dates = documentDates([
@@ -274,6 +279,117 @@ test.each([
 const listedItem = 'itemscope itemprop="itemListElement"';
 const published = (day: string) =>
     `<time itemprop="datePublished" datetime="${day}">d</time>`;
+
+test.each([
+    [
+        "p by div",
+        `<p itemscope itemprop="comment">x<div>${published("2026-10-01")}`,
+    ],
+    [
+        "td by td",
+        `<table><tr><td ${listedItem}>x<td>${published("2026-10-01")}</table>`,
+    ],
+    [
+        "th by td",
+        `<table><tr><th ${listedItem}>x<td>${published("2026-10-01")}</table>`,
+    ],
+    ["dd by dt", `<dl><dd ${listedItem}>x<dt>${published("2026-10-01")}</dl>`],
+    [
+        "thead by tbody",
+        `<table><thead ${listedItem}>x<tbody><tr><td>${published("2026-10-01")}</table>`,
+    ],
+])("an unclosed listed %s followed by the page's own date", (_case, html) => {
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-10-01",
+    ]);
+});
+
+test.each([
+    "form",
+    "dialog",
+    "hgroup",
+    "search",
+    "center",
+    "object",
+    "canvas",
+])("a listed p inside %s without an end tag is closed by the parent", (parent) => {
+    const html = `<${parent}><p itemscope itemprop="review">x</${parent}><meta itemprop="datePublished" content="2026-10-01">`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-10-01",
+    ]);
+});
+
+test.each(["object", "canvas"])("%s does not end an open listed p", (name) => {
+    const html = `<p itemscope itemprop="review">x<${name}>${published("2026-10-01")}</${name}>`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([]);
+});
+
+test.each([
+    ["option", "option"],
+    ["option", "optgroup"],
+    ["rt", "rt"],
+    ["rt", "rp"],
+    ["rp", "rt"],
+    ["rp", "rp"],
+])("a listed %s without an end tag is closed by %s", (open, closer) => {
+    const html = `<${open} ${listedItem}>A<${closer}>${published("2026-10-01")}`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-10-01",
+    ]);
+});
+
+test("a noscript inside noscript does not keep the following date inert", () => {
+    const html = `<noscript><noscript><img></noscript><meta property="article:published_time" content="2026-01-01">`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-01-01",
+    ]);
+});
+
+test("nested templates stay inert until the outer one closes", () => {
+    const html = `<template><template></template><meta property="article:published_time" content="2026-01-01"></template>`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([]);
+});
+
+test("a JSON-LD block over the memory limit gives no date, and the meta date after it is read", () => {
+    const block = `[{"datePublished":"2026-01-01"}${",{}".repeat(
+        Math.ceil((MAX_JSON_LD_SOURCE_LENGTH + 1) / 3),
+    )}]`;
+    expect(block.length).toBeGreaterThan(MAX_JSON_LD_SOURCE_LENGTH);
+    const html = `<script type="application/ld+json">${block}</script><meta property="article:published_time" content="2026-11-17">`;
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-11-17",
+    ]);
+});
+
+test("a JSON-LD block of exactly the memory limit is still read", () => {
+    const node = '{"datePublished":"2026-01-01"}';
+    const block = `[${node}${" ".repeat(
+        MAX_JSON_LD_SOURCE_LENGTH - node.length - 2,
+    )}]`;
+    expect(block.length).toBe(MAX_JSON_LD_SOURCE_LENGTH);
+    expect(
+        htmlPublicationEvidence(
+            `<script type="application/ld+json">${block}</script>`,
+        ).map(({ value }) => value),
+    ).toEqual(["2026-01-01"]);
+});
+
+test("a full-size page of one JSON-LD block of empty objects reads within a capped heap", async () => {
+    const page = fullSizePage(
+        '<script type="application/ld+json">[',
+        "{},",
+        "]</script>",
+    );
+    expect(await datesReadInCappedHeap(page, 96)).toEqual([]);
+}, 30_000);
+
+test("400,000 unmatched closing tags do not slow the date reader", async () => {
+    const page =
+        "<div>".repeat(400_000) +
+        "</span>".repeat(400_000) +
+        '<meta property="article:published_time" content="2026-11-17">';
+    expect(await datesReadInCappedHeap(page, 96)).toEqual(["2026-11-17"]);
+}, 45_000);
 
 test.each([
     [
