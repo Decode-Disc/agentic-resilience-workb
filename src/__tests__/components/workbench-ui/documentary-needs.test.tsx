@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { DocumentaryNeeds } from "@/components/workbench-ui/documentary-needs";
 
@@ -54,16 +60,66 @@ test("a long need and its documents each open from an explicit control", () => {
     expect(documents.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(documents);
     expect(documents.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(
-        within(
-            screen.getAllByRole("list", {
-                name: "Documents for this need",
-            })[0] as HTMLElement,
-        ).getByRole("button", {
-            name: /Salesforce is taking on ServiceNow in ITSM/,
-        }),
-    );
+    // The other copy of the same outcome opens nothing: one window, named by its need.
+    const list = within(screen.getByRole("dialog", { name: longNeed }));
+    // Only a capture that is not complete says so.
+    expect(
+        list.getByRole("button", { name: /10-K · 2026-01-29.*Excerpt only/ }),
+    ).toBeTruthy();
+    const complete = list.getByRole("button", {
+        name: /Salesforce is taking on ServiceNow in ITSM/,
+    });
+    expect(complete.textContent).not.toContain("Complete capture");
+    fireEvent.click(complete);
     expect(onOpenSource).toHaveBeenCalledWith("register", "workflow");
+});
+
+test("Escape closes a need's documents and returns to their control", async () => {
+    renderNeeds();
+    const [documents] = screen.getAllByRole("button", { name: /^2 documents/ });
+    if (!documents) throw new Error("Documents control missing");
+    documents.focus();
+    fireEvent.click(documents);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: longNeed }), {
+        key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(documents));
+});
+
+test("each need opens its own documents and leaves the others closed", async () => {
+    const need = (id: string, label: string) => ({
+        id,
+        label,
+        questions: ["q1"],
+        outcome: "prepared" as const,
+        documents: 1,
+        sources: [
+            {
+                id: `${id}-document`,
+                title: `Document of ${label}`,
+                meta: "1 contribution",
+                reading: "full" as const,
+            },
+        ],
+    });
+    render(
+        <DocumentaryNeeds
+            questions={[{ id: "q1", label: "Q1", question: "Position" }]}
+            onOpenSource={vi.fn()}
+            needs={[need("a", "Pricing terms"), need("b", "Partner rules")]}
+        />,
+    );
+    const row = (name: RegExp) =>
+        within(screen.getByRole("row", { name })).getAllByRole("button", {
+            name: /^1 document/,
+        })[0] as HTMLElement;
+    fireEvent.click(row(/Partner rules/));
+    const opened = await screen.findByRole("dialog");
+    expect(within(opened).getByText("Document of Partner rules")).toBeTruthy();
+    expect(within(opened).queryByText("Document of Pricing terms")).toBeNull();
+    expect(row(/Partner rules/).getAttribute("aria-expanded")).toBe("true");
+    expect(row(/Pricing terms/).getAttribute("aria-expanded")).toBe("false");
 });
 
 test("a prepared need with unperformed notes says so in its mark without a second badge", () => {

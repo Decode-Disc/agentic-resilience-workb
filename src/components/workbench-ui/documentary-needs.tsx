@@ -1,18 +1,25 @@
+import { File01Icon } from "@hugeicons/core-free-icons";
 import { MotionConfig, motion } from "motion/react";
-import { type ReactNode, useId, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import Icon from "@/components/icon";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
 import {
-    Collapsible,
-    CollapsibleContent,
-    CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from "@/components/ui/popover";
 import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip";
 import styles from "./documentary-needs.module.css";
-import { ReadingGlyph, type ReadingState, WorkbenchIcon } from "./glyphs";
+import {
+    ReadingGlyph,
+    type ReadingState,
+    readingLabels,
+    WorkbenchIcon,
+} from "./glyphs";
 import { HelpTip } from "./help-tip";
 import { listTransition, markerTransition } from "./motion";
 
@@ -42,7 +49,7 @@ export interface DocumentaryNeed {
     /** Why the need ended this way, in the analyst's terms. */
     detail?: ReactNode;
     action?: ReactNode;
-    /** Documents serving this need; listed when the need is expanded. */
+    /** Documents serving this need, listed from its outcome. */
     sources?: readonly NeedSource[];
 }
 
@@ -59,23 +66,37 @@ export interface NeedQuestion {
     question: string;
 }
 
-/** `count` reads after a number in the question line when the label alone does not ("1 with nothing usable"). */
+/** `tone` styles the outcome badge and every mark, so they change together. `count` reads after a number in the question line when the label alone does not ("1 with nothing usable"). */
 const outcomes: Record<
     NeedOutcome,
-    { label: string; legend: string; count?: string }
+    { label: string; legend: string; tone: BadgeTone; count?: string }
 > = {
-    in_progress: { label: "In progress", legend: "Work under way" },
+    in_progress: {
+        label: "In progress",
+        legend: "Work under way",
+        tone: "accent",
+    },
     on_hold: {
         label: "On hold",
         legend: "Work stopped until research resumes",
+        tone: "dashed",
     },
-    prepared: { label: "Prepared", legend: "Prepared material" },
+    prepared: {
+        label: "Prepared",
+        legend: "Prepared material",
+        tone: "accent",
+    },
     gap: {
         label: "Nothing usable",
         legend: "Searched, nothing usable",
+        tone: "review",
         count: "with nothing usable",
     },
-    unperformed: { label: "Unperformed", legend: "Work not carried out" },
+    unperformed: {
+        label: "Unperformed",
+        legend: "Work not carried out",
+        tone: "dashed",
+    },
 };
 const outcomeOrder: readonly NeedOutcome[] = [
     "in_progress",
@@ -105,10 +126,11 @@ function needCount(relied: readonly DocumentaryNeed[]) {
     ].join(" · ");
 }
 
-/** The mark a need leaves in each question it serves; shape and colour both carry the outcome. */
+/** The mark a need leaves in each question it serves: a small, wordless version of its outcome badge. */
 export function NeedMark({ outcome }: { outcome: NeedOutcome }) {
     return (
-        <span
+        <Badge
+            tone={outcomes[outcome].tone}
             className={styles.mark}
             data-outcome={outcome}
             aria-hidden="true"
@@ -189,21 +211,75 @@ function NeedLabel({ need }: { need: DocumentaryNeed }) {
     );
 }
 
-/** Each count stays whole, so narrow cells wrap between counts rather than inside one. */
-function Counts({ counts }: { counts: readonly string[] }) {
+/** The need's documents in a small window under its outcome, so the table keeps its place. */
+function NeedDocuments({
+    need,
+    sources,
+    label,
+    anchor,
+    onOpenSource,
+}: {
+    need: DocumentaryNeed;
+    sources: readonly NeedSource[];
+    label: string;
+    /** The whole outcome, so the window never covers a flag under the count. */
+    anchor: RefObject<HTMLElement | null>;
+    onOpenSource?: (sourceId: string, needId: string) => void;
+}) {
+    const [open, setOpen] = useState(false);
     return (
-        <span className={styles.counts}>
-            {counts.map((count, index) => (
-                <span key={count}>
-                    {count}
-                    {index < counts.length - 1 && " ·"}
-                </span>
-            ))}
-        </span>
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger className={styles.documentsToggle}>
+                {label}
+                <WorkbenchIcon name="chevron" size={11} strokeWidth={2} />
+            </PopoverTrigger>
+            <PopoverContent
+                align="end"
+                sideOffset={6}
+                anchor={anchor}
+                className={styles.documents}
+                aria-label={need.label}>
+                <ul
+                    className={styles.needSources}
+                    aria-label="Documents for this need">
+                    {sources.map((source) => (
+                        <li key={source.id}>
+                            <button
+                                type="button"
+                                className={styles.needSource}
+                                disabled={!onOpenSource}
+                                onClick={() => {
+                                    setOpen(false);
+                                    onOpenSource?.(source.id, need.id);
+                                }}>
+                                <span className={styles.needSourceIcon}>
+                                    <Icon iconNode={File01Icon} size={14} />
+                                </span>
+                                <span className={styles.needSourceTitle}>
+                                    {source.title}
+                                </span>
+                                <span className={styles.needSourceMeta}>
+                                    {source.meta}
+                                    {source.reading !== "full" && (
+                                        <span className={styles.reading}>
+                                            <ReadingGlyph
+                                                state={source.reading}
+                                                size={11}
+                                            />
+                                            {readingLabels[source.reading]}
+                                        </span>
+                                    )}
+                                </span>
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            </PopoverContent>
+        </Popover>
     );
 }
 
-/** Where the need ended, with its documents behind an explicit toggle. */
+/** Where the need ended, with its documents behind an explicit control. */
 function NeedOutcomeSummary({
     need,
     onOpenSource,
@@ -211,81 +287,42 @@ function NeedOutcomeSummary({
     need: DocumentaryNeed;
     onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
-    if (need.outcome === "gap")
-        return <Badge tone="review">Nothing usable</Badge>;
+    const anchor = useRef<HTMLSpanElement>(null);
+    const { label, tone } = outcomes[need.outcome];
     const badge =
-        need.outcome === "in_progress" ? (
-            <Badge tone="accent">In progress</Badge>
-        ) : need.outcome === "on_hold" ? (
-            <Badge tone="dashed">On hold</Badge>
-        ) : need.outcome === "unperformed" ? (
-            <Badge tone="dashed">Unperformed</Badge>
+        need.outcome !== "prepared" ? (
+            <Badge tone={tone}>{label}</Badge>
         ) : need.statedGap ? (
-            // The not-established tone: dashed stays reserved for unperformed work.
+            // The not-established tone: dashed stays reserved for work not done.
             <Badge tone="unknown">Gap</Badge>
         ) : null;
-    const showCounts =
-        !badge || Boolean(need.documents) || Boolean(need.contributions);
+    if (need.outcome === "gap") return badge;
     // Contributions stay in each mark's explanation and the document list; the cell keeps one count.
-    const counts =
-        showCounts && need.documents !== undefined
-            ? [countLabel(need.documents, "document")]
-            : [];
-    if (!counts.length && !need.flag && badge) return badge;
-    const sources = need.sources ?? [];
+    const count =
+        need.documents !== undefined &&
+        (!badge || need.documents > 0 || Boolean(need.contributions))
+            ? countLabel(need.documents, "document")
+            : undefined;
+    if (!count && !need.flag && badge) return badge;
     return (
-        <span className={styles.prepared}>
-            {sources.length > 0 ? (
-                <Collapsible className={styles.documents}>
-                    <span className={styles.documentsHead}>
-                        {badge}
-                        <CollapsibleTrigger className={styles.documentsToggle}>
-                            <WorkbenchIcon
-                                name="chevron"
-                                size={11}
-                                strokeWidth={2}
-                            />
-                            <Counts counts={counts} />
-                        </CollapsibleTrigger>
-                        {need.flag}
-                    </span>
-                    <CollapsibleContent>
-                        <ul
-                            className={styles.needSources}
-                            aria-label="Documents for this need">
-                            {sources.map((source) => (
-                                <li key={source.id}>
-                                    <button
-                                        type="button"
-                                        className={styles.needSource}
-                                        disabled={!onOpenSource}
-                                        onClick={() =>
-                                            onOpenSource?.(source.id, need.id)
-                                        }>
-                                        <ReadingGlyph
-                                            state={source.reading}
-                                            size={12}
-                                        />
-                                        <span
-                                            className={styles.needSourceTitle}>
-                                            {source.title}
-                                        </span>
-                                        <span className="wb-meta">
-                                            {source.meta}
-                                        </span>
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                    </CollapsibleContent>
-                </Collapsible>
+        <span ref={anchor} className={styles.prepared}>
+            {need.sources?.length ? (
+                <>
+                    {badge}
+                    <NeedDocuments
+                        need={need}
+                        sources={need.sources}
+                        label={
+                            count ?? countLabel(need.sources.length, "document")
+                        }
+                        anchor={anchor}
+                        onOpenSource={onOpenSource}
+                    />
+                    {need.flag}
+                </>
             ) : (
                 <>
-                    {counts.length > 0 && (
-                        <span className="wb-meta">
-                            <Counts counts={counts} />
-                        </span>
-                    )}
+                    {count && <span className="wb-meta">{count}</span>}
                     {need.flag}
                     {badge}
                 </>
@@ -308,7 +345,7 @@ export function DocumentaryNeeds({
     title?: string;
     questions: readonly NeedQuestion[];
     needs: readonly DocumentaryNeed[];
-    /** Opens a document from an expanded need. */
+    /** Opens one of a need's documents. */
     onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
     const headingId = useId();

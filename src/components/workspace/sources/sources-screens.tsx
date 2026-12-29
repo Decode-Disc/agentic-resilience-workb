@@ -5,7 +5,6 @@ import {
 } from "@hugeicons/core-free-icons";
 import {
     type ReactNode,
-    type Ref,
     useEffect,
     useLayoutEffect,
     useRef,
@@ -22,6 +21,14 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from "@/components/ui/dialog";
 import { Drawer, DrawerClose, DrawerContent } from "@/components/ui/drawer";
 import {
     Empty,
@@ -207,41 +214,40 @@ export function SourcesPreparationResult({
     view,
     onOpenSource,
     onOpenUnreadDocuments,
-    runOpen,
-    onRunOpenChange,
-    runTriggerRef,
 }: {
     view: SourcesPreparationView;
     /** Opens one of a need's documents in the reader. */
     onOpenSource?: (sourceId: string, needId: string) => void;
     /** Opens the document library on the documents found but not read. */
     onOpenUnreadDocuments?: () => void;
-    runOpen?: boolean;
-    onRunOpenChange?: (open: boolean) => void;
-    runTriggerRef?: Ref<HTMLButtonElement>;
 }) {
-    const [localRunOpen, setLocalRunOpen] = useState(false);
     return (
         <>
-            <div className={styles.stageSummary} role="status">
-                <p>{view.summary}</p>
-                {view.researchNotice && <p>{view.researchNotice}</p>}
-                <AgentByline agent={SOURCES_AGENT} />
-                {view.notice && (
-                    <div className={styles.stopNotice}>
-                        <DisclosedLimitation
-                            unperformed
-                            cause={
-                                <>
-                                    <NeedMark outcome="unperformed" />
-                                    <span>{view.notice.title}</span>
-                                </>
-                            }>
-                            {view.notice.reasons.join(" ")}
-                        </DisclosedLimitation>
-                    </div>
-                )}
+            <div className={styles.stageSummary}>
+                <div role="status">
+                    <p>{view.summary}</p>
+                    {view.researchNotice && <p>{view.researchNotice}</p>}
+                </div>
+                <div className={styles.byline}>
+                    <AgentByline agent={SOURCES_AGENT} />
+                    <PreparationRunDialog
+                        view={view}
+                        onOpenSource={onOpenSource}
+                    />
+                </div>
             </div>
+            {view.notice && (
+                <DisclosedLimitation
+                    unperformed
+                    cause={
+                        <>
+                            <NeedMark outcome="unperformed" />
+                            <span>{view.notice.title}</span>
+                        </>
+                    }>
+                    {view.notice.reasons.join(" ")}
+                </DisclosedLimitation>
+            )}
             <DocumentaryNeeds
                 questions={view.questions}
                 needs={view.needs}
@@ -258,34 +264,20 @@ export function SourcesPreparationResult({
                 documents={view.unreadDocuments}
                 onOpenLibrary={onOpenUnreadDocuments}
             />
-            <PreparationRun
-                view={view}
-                open={runOpen ?? localRunOpen}
-                onOpenChange={onRunOpenChange ?? setLocalRunOpen}
-                triggerRef={runTriggerRef}
-                onOpenSource={onOpenSource}
-            />
-            {view.description && (
-                <p className={cn("wb-meta", styles.preparationNote)}>
-                    {view.description}
-                </p>
-            )}
         </>
     );
 }
 
-/** One quiet disclosure line, shared by the preparation details and the documents left unread. */
+/** One quiet disclosure line for documents left unread. */
 function QuietDisclosure({
     open,
     onOpenChange,
-    triggerRef,
     label,
     detail,
     children,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    triggerRef?: Ref<HTMLButtonElement>;
     label: string;
     detail?: ReactNode;
     children: ReactNode;
@@ -296,7 +288,6 @@ function QuietDisclosure({
             onOpenChange={onOpenChange}
             className={styles.process}>
             <CollapsibleTrigger
-                ref={triggerRef}
                 render={
                     <Button variant="unstyled" className={styles.processLine} />
                 }>
@@ -377,73 +368,74 @@ function UnreadDocuments({
     );
 }
 
-/** How Sources collected, read and organized the material; secondary to the needs, open on demand. */
-function PreparationRun({
+/** How Sources collected, read and organized the material; secondary to the needs, opened on demand. */
+function PreparationRunDialog({
     view,
-    open,
-    onOpenChange,
-    triggerRef,
     onOpenSource,
 }: {
     view: SourcesPreparationView;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    triggerRef?: Ref<HTMLButtonElement>;
     onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
-    const { collect, reading, organize } = view;
+    const { coverage } = view;
     return (
-        <QuietDisclosure
-            open={open}
-            onOpenChange={onOpenChange}
-            triggerRef={triggerRef}
-            label="How preparation ran"
-            detail={
-                <span className={styles.flow}>
-                    {collect.searchResults} collected → {reading.captured}{" "}
-                    captured → {organize.selected} retained
-                </span>
-            }>
-            {view.coverage && (
-                <div className="space-y-2 py-3 text-sm">
-                    <p>
-                        <strong>{view.coverage.label}</strong> ·{" "}
-                        {view.coverage.description}
-                    </p>
-                    {view.coverage.searches.length > 0 && (
-                        <ul
-                            aria-label="Coverage searches"
-                            className="max-h-36 space-y-1 overflow-y-auto">
-                            {view.coverage.searches.map((search) => (
-                                <li key={search.id}>
-                                    {search.focus} · {search.status}
-                                </li>
-                            ))}
-                        </ul>
+        <Dialog>
+            <DialogTrigger render={<Button variant="outline" size="xs" />}>
+                How preparation ran
+            </DialogTrigger>
+            <DialogContent
+                className={cn(
+                    styles.runDialog,
+                    "sm:max-w-[min(1080px,calc(100%-2rem))]",
+                )}>
+                <DialogHeader>
+                    <DialogTitle>How preparation ran</DialogTitle>
+                    {view.description && (
+                        <DialogDescription>
+                            {view.description}
+                        </DialogDescription>
                     )}
-                    {view.coverage.assessments.map((assessment) => (
-                        <div key={assessment.needId}>
-                            <p>{assessment.statement}</p>
-                            {onOpenSource &&
-                                assessment.sources.map((source) => (
-                                    <Button
-                                        key={source.sourceId}
-                                        variant="link"
-                                        onClick={() =>
-                                            onOpenSource(
-                                                source.sourceId,
-                                                assessment.needId,
-                                            )
-                                        }>
-                                        {source.label}
-                                    </Button>
-                                ))}
+                </DialogHeader>
+                <WorkbenchUiRoot className={styles.runBody}>
+                    {coverage && (
+                        <div className={styles.coverage}>
+                            <p>
+                                <strong>{coverage.label}</strong> ·{" "}
+                                {coverage.description}
+                            </p>
+                            {coverage.searches.length > 0 && (
+                                <ul aria-label="Coverage searches">
+                                    {coverage.searches.map((search) => (
+                                        <li key={search.id}>
+                                            {search.focus} · {search.status}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {coverage.assessments.map((assessment) => (
+                                <div key={assessment.needId}>
+                                    <p>{assessment.statement}</p>
+                                    {onOpenSource &&
+                                        assessment.sources.map((source) => (
+                                            <Button
+                                                key={source.sourceId}
+                                                variant="link"
+                                                onClick={() =>
+                                                    onOpenSource(
+                                                        source.sourceId,
+                                                        assessment.needId,
+                                                    )
+                                                }>
+                                                {source.label}
+                                            </Button>
+                                        ))}
+                                </div>
+                            ))}
                         </div>
-                    ))}
-                </div>
-            )}
-            <PreparationStages view={view} />
-        </QuietDisclosure>
+                    )}
+                    <PreparationStages view={view} />
+                </WorkbenchUiRoot>
+            </DialogContent>
+        </Dialog>
     );
 }
 

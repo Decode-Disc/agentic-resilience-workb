@@ -219,7 +219,7 @@ test("Sources opens on the document matrix without a preparation step", () => {
     expect(document.body.textContent).not.toMatch(rawValues);
 });
 
-test("the Progress Sources result accounts for every search result and names conflicts and search results for what they are", () => {
+test("the Progress Sources result accounts for every search result and names conflicts and search results for what they are", async () => {
     convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
         ...rows.map((row) => ({
             ...row,
@@ -337,10 +337,14 @@ test("the Progress Sources result accounts for every search result and names con
         />,
     );
     fireEvent.click(
-        screen.getByRole("button", {
-            name: /How preparation ran.*9 collected → 5 captured → 4 retained/,
-        }),
+        screen.getByRole("button", { name: "How preparation ran" }),
     );
+    const runDialog = screen.getByRole("dialog", {
+        name: "How preparation ran",
+    });
+    expect(
+        within(runDialog).getByRole("heading", { name: "Collect documents" }),
+    ).toBeTruthy();
     expect(screen.getByText("Independent scrutiny")).toBeTruthy();
     expect(screen.getByText("Added by analyst")).toBeTruthy();
     expect(screen.getByText("SEC filings")).toBeTruthy();
@@ -386,6 +390,8 @@ test("the Progress Sources result accounts for every search result and names con
     expect(
         screen.getByText("1 targeted search · 5 documents acquired"),
     ).toBeTruthy();
+    fireEvent.click(within(runDialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // Documents open from the outcome; the narrow-layout copy is hidden by CSS jsdom does not apply.
     fireEvent.click(
         screen.getAllByRole("button", {
@@ -394,9 +400,7 @@ test("the Progress Sources result accounts for every search result and names con
     );
     fireEvent.click(
         within(
-            screen.getAllByRole("list", {
-                name: "Documents for this need",
-            })[0] as HTMLElement,
+            screen.getByRole("list", { name: "Documents for this need" }),
         ).getByRole("button", { name: /Form 10-K · FY2025/ }),
     );
     expect(onOpenSource).toHaveBeenCalledWith(sourceId, "workflow");

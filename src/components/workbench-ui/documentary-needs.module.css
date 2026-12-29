@@ -107,10 +107,10 @@
 }
 .moreToggle {
     all: unset;
-    @apply mt-[4px] block w-fit text-[12.5px] font-medium text-accent-foreground cursor-pointer radius-4;
+    @apply mt-[4px] block w-fit text-[12.5px] text-muted-foreground cursor-pointer radius-4;
 }
 .moreToggle:hover {
-    @apply underline underline-offset-[3px];
+    @apply text-foreground underline underline-offset-[3px];
 }
 .moreToggle:focus-visible {
     outline: 2px solid var(--ring);
@@ -119,54 +119,34 @@
 .needLabel[data-clamp] {
     @apply line-clamp-2;
 }
-.documents {
-    @apply flex flex-col gap-[6px] min-w-[0] max-w-[100%];
-}
-/* The outcome badge, the documents toggle and any flag stack, so the column stays narrow. */
-.documentsHead {
-    @apply flex flex-col items-start gap-[4px];
-}
 .documentsToggle {
     all: unset;
-    @apply inline-flex items-start gap-x-[6px] radius-6 py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] text-muted-foreground cursor-pointer;
+    @apply inline-flex items-center gap-x-[6px] radius-6 py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] whitespace-nowrap text-muted-foreground cursor-pointer;
 }
 .documentsToggle svg {
-    @apply shrink-0 mt-[3px];
+    @apply shrink-0;
+    rotate: 90deg;
 }
-.counts {
-    @apply flex flex-wrap gap-x-[0.6em] min-w-[0];
-}
-.counts > span {
-    @apply whitespace-nowrap;
-}
-.documentsToggle:hover {
+.documentsToggle:hover,
+.documentsToggle[data-popup-open] {
     @apply text-foreground bg-foreground/5 bg-none;
 }
 .documentsToggle:focus-visible {
     outline: 2px solid var(--ring);
     @apply outline-offset-[1px];
 }
-.documentsToggle svg {
-    transition: rotate 0.2s var(--wb-ease-arrive);
-}
-.documentsToggle[data-panel-open] svg {
-    rotate: 90deg;
+/* Never wider than a phone nor taller than the room beside the outcome; a long list scrolls. */
+.documents {
+    @apply w-[400px] max-w-(--available-width) gap-0 p-[6px] overflow-y-auto overscroll-contain;
+    max-height: min(420px, var(--available-height));
 }
 .needSources {
-    @apply m-[0] p-[0] flex flex-col gap-[2px];
+    @apply m-[0] p-[0] flex flex-col;
     list-style: none;
 }
-/* Titles wrap and the count sits under them, so documents fit narrow cells. */
 .needSource {
     all: unset;
-    @apply box-border w-[100%] grid grid-cols-[12px_minmax(0,_1fr)] items-start gap-x-[8px] gap-y-[1px] py-[5px] px-[6px] -mx-[6px] radius-8 cursor-pointer;
-}
-.needSource > :first-child {
-    @apply mt-[3px];
-}
-.needSource > .wb-meta,
-.needSource > :last-child {
-    grid-column: 2;
+    @apply box-border w-[100%] grid grid-cols-[14px_minmax(0,_1fr)] items-start gap-x-[10px] gap-y-[2px] py-[8px] px-[10px] rounded-(--radius-item) cursor-pointer;
 }
 .needSource:hover {
     @apply bg-foreground/5 bg-none;
@@ -178,14 +158,18 @@
 .needSource:disabled {
     @apply cursor-default;
 }
+.needSourceIcon {
+    @apply inline-flex mt-[2px] text-muted-foreground;
+}
 .needSourceTitle {
-    @apply min-w-[0] text-[13px] leading-[18px] font-medium;
+    @apply min-w-[0] text-[13px] leading-[18px];
     overflow-wrap: anywhere;
 }
-@media (prefers-reduced-motion: reduce) {
-    .documentsToggle svg {
-        transition: none;
-    }
+.needSourceMeta {
+    @apply col-start-2 flex flex-wrap items-center gap-x-[12px] text-[12px] leading-[16px] text-muted-foreground;
+}
+.reading {
+    @apply inline-flex items-center gap-[5px];
 }
 .detail {
     @apply block mt-[3px] text-[12.5px] leading-[18px] text-muted-foreground;
@@ -231,27 +215,25 @@
     overflow-wrap: anywhere;
 }
 
+/* Radius, tint and dashes come from Badge; the mark adds its size and its fill. */
 .mark {
-    @apply inline-block shrink-0 align-middle size-[12px] rounded-[50%];
+    @apply align-middle size-[12px] p-[0];
     transition: scale 0.22s var(--wb-ease-arrive);
 }
+/* No badge exists for prepared material: it keeps the stage's own violet. */
 .mark[data-outcome="prepared"] {
     @apply bg-brand-purple bg-none;
 }
 .mark[data-outcome="gap"] {
-    box-shadow: inset 0 0 0 2px var(--review-foreground);
+    box-shadow: inset 0 0 0 1.5px currentColor;
 }
-.mark[data-outcome="unperformed"] {
-    border: 1.5px dashed var(--muted-foreground);
+/* Half filled: the outcome is not settled yet. */
+.mark[data-outcome="in_progress"],
+.mark[data-outcome="on_hold"] {
+    background-image: linear-gradient(90deg, currentColor 50%, transparent 50%);
 }
-/* Half filled: material is arriving, the outcome is not settled yet. */
 .mark[data-outcome="in_progress"] {
-    background: linear-gradient(
-        90deg,
-        var(--brand-purple) 50%,
-        transparent 50%
-    );
-    box-shadow: inset 0 0 0 1.5px var(--brand-purple);
+    box-shadow: inset 0 0 0 1.5px currentColor;
 }
 .cell[data-lens] .mark {
     scale: 1.25;

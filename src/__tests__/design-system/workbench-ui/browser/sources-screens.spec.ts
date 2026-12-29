@@ -107,10 +107,36 @@ test("the handed-off Sources result in Progress maps documentary needs to the qu
         "Could core platforms replace it?",
     );
 
-    await page.getByRole("button", { name: /How preparation ran/ }).click();
+    // A need's documents open beside its whole outcome, so the contradiction stays readable.
+    const documents = needs.getByRole("button", { name: /^3 documents/ });
+    await documents.click();
+    const list = page.getByRole("dialog", {
+        name: "Who sets assignment rules",
+    });
+    await expect(list.getByRole("button")).toHaveCount(3);
+    const flag = await needs
+        .getByRole("cell")
+        .getByText("1 contradicted")
+        .boundingBox();
+    const listBox = await list.boundingBox();
+    if (!flag || !listBox) throw new Error("Outcome or documents missing");
+    expect(
+        listBox.y >= flag.y + flag.height ||
+            listBox.y + listBox.height <= flag.y,
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(documents).toBeFocused();
+
+    const run = page.getByRole("button", { name: "How preparation ran" });
+    await run.click();
     await expect(
-        page.getByRole("heading", { name: "Collect documents" }),
+        page
+            .getByRole("dialog", { name: "How preparation ran" })
+            .getByRole("heading", { name: "Collect documents" }),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(run).toBeFocused();
     expect(errors).toEqual([]);
 });
 
