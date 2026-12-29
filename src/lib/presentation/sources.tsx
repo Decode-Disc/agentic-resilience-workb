@@ -79,6 +79,8 @@ const phaseCopy: Record<
         workState: ConversationWorkItem["state"];
         title: string;
         detail: string;
+        /** `detail` for a surface that already names the agent beside it. */
+        ownDetail?: string;
     }
 > = {
     collecting: {
@@ -90,6 +92,8 @@ const phaseCopy: Record<
         workState: "waiting",
         title: "Source preparation is waiting",
         detail: `${sourcesAgent} is waiting before its next step. Captured material remains inspectable.`,
+        ownDetail:
+            "Waiting before its next step. Captured material remains inspectable.",
     },
     paused: {
         workState: "paused",
@@ -100,6 +104,7 @@ const phaseCopy: Record<
         workState: "paused",
         title: `${sourcesAgent} reached its time limit`,
         detail: `${sourcesAgent} used its time window before finishing.`,
+        ownDetail: "Used its time window before finishing.",
     },
     completed: {
         workState: "completed",
@@ -125,6 +130,8 @@ const phaseCopy: Record<
         workState: "interrupted",
         title: "Source preparation interrupted",
         detail: `${sourcesAgent} stopped before handing off its material. Captured documents remain visible.`,
+        ownDetail:
+            "Stopped before handing off its material. Captured documents remain visible.",
     },
     failed: {
         workState: "interrupted",
@@ -141,6 +148,24 @@ const phaseCopy: Record<
 /** A phase's copy with its shared label, tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
 export function sourcesPhasePresentation(phase: SourcesPhase) {
     return { ...phaseCopy[phase], ...sourcesPhaseState[phase] };
+}
+
+/** Why preparation stands where it does: the recorded interruption, else its phase. `agentNamed` when the agent's name already stands beside it. */
+export function preparationDetail(
+    {
+        sourcesPhase,
+        sourcesWork,
+    }: Pick<
+        FunctionReturnType<typeof api.workbench.snapshot>,
+        "sourcesPhase" | "sourcesWork"
+    >,
+    { agentNamed = false } = {},
+) {
+    const { detail, ownDetail } = phaseCopy[sourcesPhase];
+    return (
+        sourcesWork?.interruptionDetail ??
+        (agentNamed ? (ownDetail ?? detail) : detail)
+    );
 }
 
 /** Phases in which Sources has handed its result back; later dossier activity never reopens them. */

@@ -350,7 +350,6 @@ export function StartResearchScreen({
     heading,
     notice,
     summary,
-    stages,
     lanes,
     result,
     history,
@@ -366,8 +365,8 @@ export function StartResearchScreen({
     overview?: ReactNode;
     heading: ReactNode;
     notice?: ReactNode;
+    /** What the stage is doing now. */
     summary?: ReactNode;
-    stages?: ReactNode;
     lanes: ReactNode;
     /** The current stage's handed-off result; it takes the place of the collection lanes. */
     result?: ReactNode;
@@ -544,22 +543,15 @@ export function StartResearchScreen({
                                 </header>
                                 {notice}
                                 {!result && (
-                                    <GlassPanel className={styles.summaryPanel}>
-                                        <div
-                                            className={
-                                                handoff
-                                                    ? `${styles.summaryOverview} ${styles.muted}`
-                                                    : styles.summaryOverview
-                                            }>
-                                            {summary}
-                                            {stages && (
-                                                <div className={styles.stages}>
-                                                    {stages}
-                                                </div>
-                                            )}
-                                        </div>
-                                        {limitations}
-                                    </GlassPanel>
+                                    <>
+                                        {summary}
+                                        {limitations && (
+                                            <GlassPanel
+                                                className={styles.summaryPanel}>
+                                                {limitations}
+                                            </GlassPanel>
+                                        )}
+                                    </>
                                 )}
                                 {result ? (
                                     <div className={styles.stageResult}>
@@ -1613,75 +1605,6 @@ function QuestionEditor({
         </form>
     );
 }
-/** Source progress labels and numbers are supplied by the execution owner. */
-export function StartSourceCounts({
-    counts,
-}: {
-    counts: readonly { value: number; label: string; highlight?: boolean }[];
-}) {
-    return (
-        <div className={styles.counts}>
-            {counts.map((count) => (
-                <div key={count.label}>
-                    {/* A changed count rolls to its new value; the first render appears without motion. */}
-                    <div className={styles.countValue}>
-                        <AnimatePresence initial={false} mode="popLayout">
-                            <motion.b
-                                key={count.value}
-                                className={
-                                    count.highlight
-                                        ? styles.highlight
-                                        : undefined
-                                }
-                                initial={{ opacity: 0, y: "60%" }}
-                                animate={{
-                                    opacity: 1,
-                                    y: 0,
-                                    transition: listTransition,
-                                }}
-                                exit={{
-                                    opacity: 0,
-                                    y: "-60%",
-                                    transition: listExitTransition,
-                                }}>
-                                {count.value}
-                            </motion.b>
-                        </AnimatePresence>
-                    </div>
-                    <span>{count.label}</span>
-                </div>
-            ))}
-        </div>
-    );
-}
-export function StartSourceStages({
-    completedPercent,
-    activePercent = 0,
-    running = false,
-}: {
-    completedPercent: number;
-    activePercent?: number;
-    running?: boolean;
-}) {
-    return (
-        <div className={styles.stageProgress}>
-            <div className={styles.stageTrack} aria-hidden="true">
-                <span style={{ width: `${completedPercent}%` }} />
-                <span
-                    className={
-                        running ? `wb-sweep ${styles.stageSweep}` : undefined
-                    }
-                    style={{ width: `${activePercent}%` }}
-                />
-            </div>
-            <div className={styles.stageLabels}>
-                <span>Collect</span>
-                <span>Read and check</span>
-                <span>Organize</span>
-            </div>
-        </div>
-    );
-}
 function SourcesStateGlyph({ mark }: { mark: SourcesStateMark }) {
     if (mark === "live")
         return <span className={cn("wb-live", styles.liveDot)} />;
@@ -1877,8 +1800,6 @@ function FramingDialog({
 export function StartSourcesHeader({
     label,
     title,
-    description,
-    attribution,
     actions,
     detail,
     mark = "live",
@@ -1888,10 +1809,6 @@ export function StartSourcesHeader({
     label?: string;
     /** The stage name. */
     title: string;
-    /** Status summary or explanation shown directly under the title. */
-    description?: ReactNode;
-    /** Who produced the stage's work, after its explanation. */
-    attribution?: ReactNode;
     /** Stage controls such as pause, resume, a pending decision or settlement. */
     actions?: ReactNode;
     detail?: string;
@@ -1928,12 +1845,6 @@ export function StartSourcesHeader({
                             </span>
                         )}
                     </div>
-                    {description && (
-                        <p className={styles.sourceDescription} role="status">
-                            {description}
-                        </p>
-                    )}
-                    {attribution}
                 </motion.div>
             </AnimatePresence>
             {(actions || detail) && (

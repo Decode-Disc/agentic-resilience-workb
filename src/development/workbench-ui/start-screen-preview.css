@@ -45,7 +45,6 @@
     line-height: 19px;
 }
 .start-preview-limitations {
-    border-top: 1px solid var(--divider);
     font-size: 12px;
     line-height: 18px;
 }
@@ -79,7 +78,7 @@
     font-weight: 400;
 }
 .start-preview-limitations-toggle[aria-expanded="false"] {
-    border-radius: 0 0 var(--radius-2xl) var(--radius-2xl);
+    border-radius: var(--radius-2xl);
 }
 .start-preview-limitations-toggle svg {
     transform: rotate(90deg);

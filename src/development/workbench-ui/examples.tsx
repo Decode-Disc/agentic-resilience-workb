@@ -193,67 +193,67 @@ function FramingControlsExample() {
     );
 }
 function SourcingLaneExample() {
+    const target = { onOpen: () => notify("Open the document") };
     return (
-        <div className="grid max-w-[900px] grid-cols-3 gap-[14px]">
+        <div className="grid max-w-[900px] grid-cols-3 items-start gap-[14px]">
             <SourcingLane
                 state="found"
                 label="Found"
-                count={6}
                 documents={[
-                    {
-                        id: "press",
-                        format: "PRESS",
-                        title: "Repair networks and claims",
-                        meta: "trade press · just found",
-                        fresh: true,
-                    },
-                    {
-                        id: "8k",
-                        format: "8-K",
-                        title: "Form 8-K · partnership",
-                        meta: "sec.gov",
-                    },
-                ]}
-                remainingLabel="+4 more"
+                    "Repair networks and claims",
+                    "Form 8-K · partnership",
+                    "Proxy statement 2025",
+                    "Shareholder letter · 2025",
+                    "Investor day 2025 deck",
+                    "Q1 2025 earnings call",
+                ].map((title) => ({
+                    id: title,
+                    format: "WEB",
+                    title,
+                    target: { href: "https://example.com/" },
+                }))}
+                emptyMessage="No document left to open."
             />
             <SourcingLane
-                state="capturing"
-                label="Capturing"
-                count={2}
+                state="inProgress"
+                label="In progress"
+                active
                 documents={[
                     {
                         id: "call",
                         format: "CALL",
                         title: "Q2 2025 earnings call",
-                        meta: "transcript · 62%",
+                        target,
+                        step: { label: "Checking", elapsed: "43s" },
                     },
                     {
                         id: "deck",
                         format: "DECK",
                         title: "Investor day 2025 deck",
-                        meta: "slides · 30%",
+                        target,
+                        step: { label: "Opening", elapsed: "2s" },
                     },
                 ]}
+                emptyMessage="No document open right now."
             />
             <SourcingLane
                 state="captured"
                 label="Captured"
-                count={30}
                 documents={[
                     {
                         id: "10k",
                         format: "10-K",
                         title: "Form 10-K · FY2025",
-                        meta: "sec.gov · 142 pages",
+                        target,
                     },
                     {
                         id: "q1",
                         format: "CALL",
                         title: "Q1 2025 earnings call",
-                        meta: "transcript",
+                        target,
                     },
                 ]}
-                remainingLabel="+28 more"
+                emptyMessage="No document captured yet."
             />
         </div>
     );

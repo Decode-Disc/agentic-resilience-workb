@@ -9,7 +9,6 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { MotionConfig, motion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AgentByline } from "@/components/chat/agent-identity";
 import { ConversationActivityList } from "@/components/chat/conversation-activity-list";
 import {
     DEFAULT_CONVERSATION_AGENTS as agents,
@@ -44,7 +43,6 @@ import {
 import { LoadErrorAlert } from "@/components/ui/load-error-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
-import { SourcingLane } from "@/components/workbench-ui/sourcing-lane";
 import {
     approvalCardElementId,
     ConnectedApprovalCard,
@@ -55,7 +53,12 @@ import { UsePreparedSourcesButton } from "@/components/workspace/use-prepared-so
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
 import { convexErrorCode } from "@/lib/convex-error";
 import {
+    preparationProgress,
+    preparationSettlingCopy,
+} from "@/lib/presentation/source-preparation-progress";
+import {
     dossierStages,
+    preparationDetail,
     sourcesHandedOff,
     sourcesPhasePresentation,
 } from "@/lib/presentation/sources";
@@ -84,6 +87,10 @@ import {
     documentCountLabel,
 } from "./dossier-documents";
 import { CitedSource, FramingCitationReader } from "./framing-citations";
+import {
+    PreparationActivityBar,
+    PreparationLanes,
+} from "./preparation-progress";
 import { ProgramPreparation } from "./program-preparation";
 import { programLabels } from "./program-slots";
 import {
@@ -95,7 +102,6 @@ import {
     StageOverview,
     StartFramingScreen,
     StartResearchScreen,
-    StartSourceCounts,
     StartSourcesHeader,
     useRevealInConversation,
 } from "./start-screens";
@@ -800,8 +806,7 @@ function StartWorkspaceContent({
     const stageResult = sourcesHandedOff(snapshot.sourcesPhase)
         ? sourcesResult
         : undefined;
-    const sourceDetail =
-        snapshot.sourcesWork?.interruptionDetail ?? sourcePresentation.detail;
+    const sourceDetail = preparationDetail(snapshot);
     const sourceState = sourcePresentation.workState;
     const sourceOperations = conversationOperations(
         snapshot.sourcesWork?.operations ?? [],
@@ -842,6 +847,15 @@ function StartWorkspaceContent({
     const handingOff =
         snapshot.sourcesPhase === "paused" &&
         snapshot.sourcesWork?.interruptionDetail !== undefined;
+    const progress = preparationProgress(snapshot, {
+        settling: pausing ? "pausing" : handingOff ? "handingOff" : undefined,
+    });
+    const openDocument = (source: Id<"sources">) =>
+        void navigate({
+            to: "/workspace/$runId",
+            params: { runId },
+            search: { section: "sources", sourcesView: "reader", source },
+        });
     const operationCount = `${sourceOperations.length}${snapshot.sourcesWork?.operationsLimited ? "+" : ""} ${sourceOperations.length === 1 ? "operation" : "operations"}`;
     const missions: ConversationMissionSnapshot[] = launched
         ? [
@@ -864,9 +878,9 @@ function StartWorkspaceContent({
                       : undefined,
                   pausedMs: snapshot.sourcesWork?.pausedMs,
                   summary: pausing
-                      ? "Finishing the current step"
+                      ? preparationSettlingCopy.pausing
                       : handingOff
-                        ? "Handing off what's prepared"
+                        ? preparationSettlingCopy.handingOff
                         : [
                               sourceOperations.length > 0 && operationCount,
                               captured &&
@@ -1529,16 +1543,6 @@ function StartWorkspaceContent({
                                     tone={sourcePresentation.tone}
                                     label={sourcePresentation.label}
                                     title="Source preparation"
-                                    description={
-                                        stageResult ? undefined : sourceDetail
-                                    }
-                                    attribution={
-                                        stageResult ? undefined : (
-                                            <AgentByline
-                                                agent={SOURCES_AGENT}
-                                            />
-                                        )
-                                    }
                                     actions={
                                         stageResult ? (
                                             <>
@@ -1566,29 +1570,8 @@ function StartWorkspaceContent({
                                 />
                             }
                             summary={
-                                <StartSourceCounts
-                                    counts={[
-                                        {
-                                            value: snapshot.sources.length,
-                                            label: "found",
-                                        },
-                                        {
-                                            value: snapshot.sources.filter(
-                                                (s) => s.state === "capturing",
-                                            ).length,
-                                            label:
-                                                sourceState === "running"
-                                                    ? "capturing"
-                                                    : "waiting",
-                                            highlight:
-                                                sourceState === "running" &&
-                                                snapshot.sources.some(
-                                                    (s) =>
-                                                        s.state === "capturing",
-                                                ),
-                                        },
-                                        { value: captured, label: "captured" },
-                                    ]}
+                                <PreparationActivityBar
+                                    activity={progress.activity}
                                 />
                             }
                             resting={launched && sourceState !== "running"}
@@ -1601,55 +1584,10 @@ function StartWorkspaceContent({
                             }
                             lanes={
                                 snapshot.sources.length ? (
-                                    (
-                                        [
-                                            "found",
-                                            "capturing",
-                                            "captured",
-                                        ] as const
-                                    ).map((stage) => {
-                                        const docs = snapshot.sources.filter(
-                                            (s) => s.state === stage,
-                                        );
-                                        return (
-                                            <SourcingLane
-                                                key={stage}
-                                                state={stage}
-                                                active={
-                                                    stage === "capturing" &&
-                                                    sourceState === "running" &&
-                                                    docs.length > 0
-                                                }
-                                                label={
-                                                    stage === "found"
-                                                        ? "Found"
-                                                        : stage === "capturing"
-                                                          ? sourceState ===
-                                                            "running"
-                                                              ? "Capturing"
-                                                              : "Waiting"
-                                                          : "Captured"
-                                                }
-                                                count={docs.length}
-                                                documents={docs
-                                                    .slice(0, 4)
-                                                    .map((s) => ({
-                                                        id: s.id,
-                                                        title: s.title,
-                                                        format: s.format,
-                                                        meta: s.unavailable
-                                                            ? "Reading unavailable"
-                                                            : "",
-                                                    }))}
-                                                remainingLabel={
-                                                    docs.length > 4
-                                                        ? `+${docs.length - 4} more`
-                                                        : undefined
-                                                }
-                                                emptyMessage="No documents at this stage."
-                                            />
-                                        );
-                                    })
+                                    <PreparationLanes
+                                        documents={progress.lanes}
+                                        openDocument={openDocument}
+                                    />
                                 ) : (
                                     <Empty>
                                         <EmptyHeader>

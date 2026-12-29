@@ -67,7 +67,12 @@ export async function readMissionWorkTime(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
     working: boolean,
-): Promise<{ startedAt: number; finishedAt?: number; pausedMs: number }> {
+): Promise<{
+    startedAt: number;
+    finishedAt?: number;
+    pausedMs: number;
+    resumedAt?: number;
+}> {
     const transitions = (
         await Promise.all(
             [...RESEARCH_STOPS, "research_resumed" as const].map((kind) =>
@@ -87,14 +92,20 @@ export async function readMissionWorkTime(
         .sort((a, b) => a._creationTime - b._creationTime);
     let pausedMs = 0;
     let stoppedAt: number | undefined;
+    let resumedAt: number | undefined;
     for (const { kind, occurredAt } of transitions) {
         if (kind !== "research_resumed") stoppedAt ??= occurredAt;
         else if (stoppedAt !== undefined) {
             pausedMs += occurredAt - stoppedAt;
             stoppedAt = undefined;
+            resumedAt = occurredAt;
         }
     }
-    const time = { startedAt: mission.createdAt, pausedMs };
+    const time = {
+        startedAt: mission.createdAt,
+        pausedMs,
+        ...(resumedAt !== undefined ? { resumedAt } : {}),
+    };
     if (working) return time;
     if (stoppedAt !== undefined) return { ...time, finishedAt: stoppedAt };
     const events = () => ctx.db.query("agentExecutionEvents");

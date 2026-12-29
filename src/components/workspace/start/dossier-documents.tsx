@@ -36,6 +36,16 @@ const origin = (source: DossierDocument) =>
         .filter(Boolean)
         .join(" · ");
 
+/** A document with passages to show opens in the Documents reader; any other opens at its source. */
+export function documentTarget(
+    source: Pick<DossierDocument, "id" | "url" | "passagesAvailable">,
+    openDocument?: (sourceId: Id<"sources">) => void,
+) {
+    return source.passagesAvailable && openDocument
+        ? { onOpen: () => openDocument(source.id) }
+        : { href: source.url };
+}
+
 /** Above this many documents the list scrolls, and finding one by title is worth a field. */
 const searchedFrom = 7;
 
@@ -76,8 +86,7 @@ export function ConnectedDossierDocuments({
 
 /**
  * The dossier's documents, to open one while discussing; the document matrix
- * owns their status. A document with passages to show opens in the Documents
- * reader; any other opens at its source.
+ * owns their status.
  */
 export function DossierDocuments({
     sources,
@@ -172,7 +181,8 @@ function DocumentRow({
     source: DossierDocument;
     openDocument?: (sourceId: Id<"sources">) => void;
 }) {
-    const inApp = source.passagesAvailable && openDocument;
+    const target = documentTarget(source, openDocument);
+    const inApp = "onOpen" in target;
     const body = (
         <>
             <span className={styles.documentText}>
@@ -189,12 +199,12 @@ function DocumentRow({
         <button
             type="button"
             className={styles.document}
-            onClick={() => openDocument(source.id)}>
+            onClick={target.onOpen}>
             {body}
         </button>
     ) : (
         <a
-            href={source.url}
+            href={target.href}
             target="_blank"
             rel="noreferrer"
             title="Open original in a new tab"

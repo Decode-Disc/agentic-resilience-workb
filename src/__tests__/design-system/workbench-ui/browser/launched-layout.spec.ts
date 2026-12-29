@@ -1,8 +1,8 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
 
 for (const width of [320, 390, 768]) {
     test(`mobile launched opens conversation from Ask AI and retains the reader at ${width}px`, async ({
@@ -318,3 +318,32 @@ for (const width of [1440, 1024, 390]) {
         expect(errors).toEqual([]);
     });
 }
+
+test("the keyboard reaches preparation lanes in the order they are shown, stacked or side by side", async ({
+    page,
+}) => {
+    await page.goto("/?layout=start&screen=launched");
+    const lanes = page
+        .getByRole("region", { name: "Documentary progress", exact: true })
+        .getByRole("region", { name: /^(Found|In progress|Captured)$/ });
+    for (const [width, order] of [
+        [390, ["In progress", "Found", "Captured"]],
+        [1440, ["Found", "In progress", "Captured"]],
+    ] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect
+            .poll(() =>
+                lanes.evaluateAll((elements) =>
+                    elements.map((lane) => lane.getAttribute("aria-label")),
+                ),
+            )
+            .toEqual(order);
+        const places = await lanes.evaluateAll((elements) =>
+            elements.map((lane) => {
+                const { left, top } = lane.getBoundingClientRect();
+                return top * 10_000 + left;
+            }),
+        );
+        expect(places).toEqual([...places].sort((a, b) => a - b));
+    }
+});

@@ -367,14 +367,12 @@ for (const width of [1440, 390]) {
         await expect(notice).toContainText(
             "Listed documents and your conversation are preserved.",
         );
+        // Nothing reads as under way while the work is stopped.
         await expect(
-            progress.getByText("Capturing", { exact: true }),
+            progress.getByText("Checking", { exact: true }),
         ).toHaveCount(0);
         await expect(
-            progress.getByText("capturing", { exact: true }),
-        ).toHaveCount(0);
-        await expect(
-            progress.getByText("Waiting", { exact: true }),
+            progress.getByText("No document open right now.", { exact: true }),
         ).toBeVisible();
         const oldTurnId = await page.evaluate(
             () =>
@@ -394,7 +392,9 @@ for (const width of [1440, 390]) {
             progress.getByText("Working", { exact: true }),
         ).toBeVisible();
         await expect(
-            progress.getByText("Capturing", { exact: true }),
+            progress.getByText("Checking 3 documents against their text", {
+                exact: true,
+            }),
         ).toBeVisible();
         const saved = await page.evaluate(() =>
             JSON.parse(
