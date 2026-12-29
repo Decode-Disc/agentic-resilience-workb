@@ -72,6 +72,25 @@ function findClosingTag(
     };
 }
 
+/**
+ * Builds one string from many pieces. Added one by one, each piece of a V8 string stays an
+ * object of its own: an address of 3 million `&amp;` would hold over 100 MiB.
+ */
+class PieceJoiner {
+    private readonly joined: string[] = [];
+    private pieces: string[] = [];
+
+    add(piece: string): void {
+        if (this.pieces.push(piece) < 4096) return;
+        this.joined.push(this.pieces.join(""));
+        this.pieces = [];
+    }
+
+    toString(): string {
+        return this.joined.join("") + this.pieces.join("");
+    }
+}
+
 /** Reads a page once, in order, without a tree, reporting only the tags and text the consumers need. */
 export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
     // Browsers accept `--!>` as a comment end; replacing it keeps every offset aligned.
@@ -92,9 +111,10 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
         nextBase = undefined;
         let name = "";
         let attrs = new Map<string, { value: string; start: number }>();
-        let attr: HtmlAttributeName | undefined;
-        let attrStart = 0;
-        let attrValue = "";
+        /** The attribute being read, when a consumer needs it. */
+        let attr:
+            | { name: HtmlAttributeName; start: number; value: PieceJoiner }
+            | undefined;
         let tokenizer: Tokenizer;
 
         const emitText = (start: number, end: number, decoded?: string) => {
@@ -156,23 +176,27 @@ export function readHtmlTokens(html: string, handlers: HtmlHandlers): void {
                 const n = source.slice(offset + s, offset + e).toLowerCase();
                 attr =
                     wanted.has(n) && !attrs.has(n)
-                        ? (n as HtmlAttributeName)
+                        ? {
+                              name: n as HtmlAttributeName,
+                              start: offset + s,
+                              value: new PieceJoiner(),
+                          }
                         : undefined;
-                attrStart = offset + s;
-                attrValue = "";
             },
             onattribdata(s, e) {
-                if (attr !== undefined)
-                    attrValue += html
-                        .slice(offset + s, offset + e)
-                        .replace(/\r\n?/g, "\n");
+                attr?.value.add(
+                    html.slice(offset + s, offset + e).replace(/\r\n?/g, "\n"),
+                );
             },
             onattribentity(cp) {
-                if (attr !== undefined) attrValue += String.fromCodePoint(cp);
+                attr?.value.add(String.fromCodePoint(cp));
             },
             onattribend() {
-                if (attr !== undefined)
-                    attrs.set(attr, { value: attrValue, start: attrStart });
+                if (attr)
+                    attrs.set(attr.name, {
+                        value: attr.value.toString(),
+                        start: attr.start,
+                    });
                 attr = undefined;
             },
             onopentagend(e) {

@@ -5,7 +5,6 @@ import {
 } from "@convex/domain/sourcesContracts";
 import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import {
-    HTML_TOKENIZER_PART_LENGTH,
     MAX_CAPTURE_OBSERVED_METADATA_BYTES,
     OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH,
     OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH,
@@ -402,108 +401,124 @@ test.each([
 });
 
 const before = { url: "https://example.com/before", label: "Before" };
-
-test("stops at a tag with 30,000 attributes and keeps the link read before it", () => {
-    const html = `<body><a href="/before">Before</a><div ${attributes(30_000)}></div><a href="/after">After</a></body>`;
-    expect(urlsAndLabels(linksIn(html))).toEqual([before]);
-});
+const after = { url: "https://example.com/after", label: "After" };
 
 test.each([
     {
-        stop: "a 257th attribute on a start tag",
-        html: `<a href="/before">Before</a><div ${attributes(257)}></div><a href="/after">After</a>`,
-        expected: [before],
+        place: "a start tag",
+        html: `<a href="/before">Before</a><div ${attributes(30_000)}></div><a href="/after">After</a>`,
+        expected: [before, after],
     },
     {
-        stop: "a 257th attribute on an end tag",
-        html: `<a href="/before">Before</a><div></div ${attributes(257)}><a href="/after">After</a>`,
-        expected: [before],
+        place: "an end tag",
+        html: `<a href="/before">Before</a><div></div ${attributes(30_000)}><a href="/after">After</a>`,
+        expected: [before, after],
     },
     {
-        stop: "a link tag over the bound itself",
-        html: `<a href="/before">Before</a><a href="/after" ${attributes(256)}>After</a>`,
-        expected: [before],
+        place: "the link tag itself",
+        html: `<a href="/before">Before</a><a href="/after" ${attributes(30_000)}>After</a>`,
+        expected: [before, after],
     },
     {
-        stop: "a tag inside a link still open",
-        html: `<a href="/before">Before<div ${attributes(257)}></div></a><a href="/after">After</a>`,
-        expected: [before],
+        place: "a tag inside a link still open",
+        html: `<a href="/before">Before<div ${attributes(30_000)}></div></a><a href="/after">After</a>`,
+        expected: [before, after],
     },
     {
-        stop: "a tag after an address written in the text",
-        html: `<p>https://example.com/before</p><div ${attributes(257)}></div><a href="/after">After</a>`,
-        expected: [{ url: "https://example.com/before", label: undefined }],
+        place: "a tag after an address written in the text",
+        html: `<p>https://example.com/before</p><div ${attributes(30_000)}></div><a href="/after">After</a>`,
+        expected: [
+            { url: "https://example.com/before", label: undefined },
+            after,
+        ],
     },
-])("keeps what it read before $stop", ({ html, expected }) => {
+])("reads the links before and after $place with 30,000 attributes", ({
+    html,
+    expected,
+}) => {
     expect(urlsAndLabels(linksIn(`<body>${html}</body>`))).toEqual(expected);
 });
 
-test.each([
-    {
-        page: "a tag of exactly 256 attributes",
-        html: `<a ${attributes(255)} href="/r">After</a>`,
-    },
-    {
-        page: "hundreds of words after a < inside a script",
-        html: `<script>if (a<b ${attributes(600)}) {}</script><a href="/r">After</a>`,
-    },
-])("reads a page with $page", ({ html }) => {
-    expect(urlsAndLabels(linksIn(`<body>${html}</body>`))).toEqual([
-        { url: "https://example.com/r", label: "After" },
-    ]);
+test("reads a link after hundreds of words following a < inside a script", () => {
+    expect(
+        urlsAndLabels(
+            linksIn(
+                `<body><script>if (a<b ${attributes(600)}) {}</script><a href="/r">After</a></body>`,
+            ),
+        ),
+    ).toEqual([{ url: "https://example.com/r", label: "After" }]);
 });
 
-test("stops at a tag over the bound that spans two parts", () => {
-    const start = '<body><a href="/before">Before</a>';
-    const blank = " ".repeat(HTML_TOKENIZER_PART_LENGTH - start.length - 100);
-    const html = `${start}${blank}<div ${attributes(300)}></div><a href="/after">After</a>`;
-    expect(urlsAndLabels(linksIn(html))).toEqual([before]);
-});
-
-test("reads links, text and literal origins across the parts a long page is read in", () => {
-    const part = HTML_TOKENIZER_PART_LENGTH;
-    let html = "<body>";
-    /** Writes `markup` so that the end of part `index` falls just before `marker`'s character `into`. */
-    const across = (
-        index: number,
-        markup: string,
-        marker: string,
-        into: number,
-    ) => {
-        const start = index * part - markup.indexOf(marker) - into;
-        html += " ".repeat(start - html.length) + markup;
-    };
-    across(1, '<a href="/tag">Tag link</a>', "/tag", 2);
-    across(2, '<a href="/entity?x=1&amp;y=2">R&amp;D</a>', "&amp;D", 2);
-    across(3, '<a href="/emoji">Owl 🦉 report</a>', "🦉", 1);
-    across(
-        4,
+test("preserves labels and literal origins around character references, emoji and line breaks", () => {
+    const raw = [
+        '<a href="/entity?x=1&amp;y=2">R&amp;D</a>',
+        '<a href="/emoji">Owl 🦉 report</a>',
         "<p>see https://example.com/written?a=1&amp;b=2 </p>",
-        "&amp;",
-        3,
-    );
-    across(5, 'line\r\n<a href="/after">After</a>', "\n", 0);
-    expect(html.charCodeAt(3 * part - 1)).toBe("🦉".charCodeAt(0));
-
-    const links = linksIn(html);
-
+        'line\r\n<a href="/after">After</a>',
+    ].join("");
+    const links = linksIn(raw);
     expect(urlsAndLabels(links)).toEqual([
-        { url: "https://example.com/tag", label: "Tag link" },
         { url: "https://example.com/entity?x=1&y=2", label: "R&D" },
         { url: "https://example.com/emoji", label: "Owl 🦉 report" },
-        {
-            url: "https://example.com/written?a=1&b=2",
-            label: undefined,
-        },
-        { url: "https://example.com/after", label: "After" },
+        { url: "https://example.com/written?a=1&b=2", label: undefined },
+        after,
     ]);
     expect(links.map((link) => link.originText)).toEqual([
-        'href="/tag"',
         'href="/entity?x=1&amp;y=2"',
         'href="/emoji"',
         "https://example.com/written?a=1&amp;b=2",
         'href="/after"',
     ]);
+});
+
+test("reads a link after a comment closed by --!>", () => {
+    expect(urlsAndLabels(linksIn('<!-- x --!><a href="/r">After</a>'))).toEqual(
+        [{ url: "https://example.com/r", label: "After" }],
+    );
+});
+
+test("keeps the first of two href attributes on one link", () => {
+    expect(
+        urlsAndLabels(linksIn('<a href="/r1" href="/other">One</a>')),
+    ).toEqual([{ url: "https://example.com/r1", label: "One" }]);
+});
+
+test.each([
+    "iframe",
+    "noembed",
+    "noframes",
+])("reads no link inside <%s> and reads the link after it", (name) => {
+    expect(
+        urlsAndLabels(
+            linksIn(
+                `<${name}><a href="/in">in</a></${name}><a href="/out">out</a>`,
+            ),
+        ),
+    ).toEqual([{ url: "https://example.com/out", label: "out" }]);
+});
+
+test("reads no link in the held content of a self-closed script", () => {
+    expect(
+        urlsAndLabels(
+            linksIn(
+                '<script src="a.js"/><a href="/in">in</a></script><a href="/out">out</a>',
+            ),
+        ),
+    ).toEqual([{ url: "https://example.com/out", label: "out" }]);
+});
+
+test("drops NUL characters from a link label instead of spacing them", () => {
+    expect(urlsAndLabels(linksIn('<a href="/r">Q\0R</a>'))).toEqual([
+        { url: "https://example.com/r", label: "QR" },
+    ]);
+});
+
+test("uses the text of an SVG title inside a link as its label", () => {
+    expect(
+        urlsAndLabels(
+            linksIn('<a href="/r"><svg><title>Logo</title></svg></a>'),
+        ),
+    ).toEqual([{ url: "https://example.com/r", label: "Logo" }]);
 });
 
 const link = { url: "https://example.com/r" };
@@ -564,11 +579,22 @@ test.each([
         page: manyLongAttributes,
         label: "x",
     },
+    {
+        holding: "an href of character references",
+        page: () =>
+            fullSizePage('<a href="/r">x</a><a href="', "&amp;", '">y</a>'),
+        label: "x",
+    },
+    {
+        holding: "many repeated links",
+        page: () => fullSizePage("", '<a href="/r">x</a>', ""),
+        label: "x",
+    },
 ])("reads a full-size page holding $holding within a capped heap", async ({
     page,
     label,
 }) => {
-    expect(await linksReadInCappedHeap(page(), 256)).toEqual([
+    expect(await linksReadInCappedHeap(page(), 32)).toEqual([
         { ...link, label },
     ]);
 });

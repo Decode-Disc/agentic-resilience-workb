@@ -1,21 +1,17 @@
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { visibleText } from "@convex/domain/visibleText";
-import {
-    BoundedTokenizer,
-    textContentStates,
-} from "@convex/integrations/boundedHtmlTokenizer";
+import { readHtmlTokens } from "@convex/integrations/htmlTokens";
 import {
     MAX_OBSERVED_LINKS_PER_CAPTURE,
     OBSERVED_LINK_ADDRESS_SOURCE_MAX_LENGTH,
     OBSERVED_LINK_LABEL_MAX_CHARACTERS,
     OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH,
 } from "@convex/resourcePolicy";
-import type { Token } from "parse5";
 
 /** A representation without one of these is plain text, such as Exa Contents or a frozen document. */
 const htmlMarker = /<(?:!doctype\s+html|html|head|body|a)[\s/>]/i;
 const bareAddress = /https:\/\/[^\s<>"'\])]+/gi;
-/** The literal attribute from its name on; parse5 ends its location early when the next attribute touches it. */
+/** The literal attribute from its name on, up to the value's quote, whitespace or `>`. */
 const literalHrefAttribute = /href(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/iy;
 /** Tags that do not separate the words of a link label. */
 const inlineElements = new Set([
@@ -57,7 +53,7 @@ type LinkOccurrence = {
 
 /**
  * Reads the `a` links of an HTML page and hands every run of text outside them to
- * `readText` by its offsets. A tag over the attribute bound ends the reading there.
+ * `readText` by its offsets.
  */
 function readHtmlLinks(
     html: string,
@@ -74,8 +70,6 @@ function readHtmlLinks(
               endOffset: number;
           }
         | undefined;
-    let hiddenElement: string | undefined;
-    let svgDepth = 0;
     let run: { startOffset: number; endOffset: number } | undefined;
 
     const flushRun = () => {
@@ -100,85 +94,62 @@ function readHtmlLinks(
         if (!open || open.text.length > 2 * OBSERVED_LINK_LABEL_MAX_CHARACTERS)
             return;
         // Only the new characters are normalized; one space joins them to the label.
-        const added = labelText(chars);
+        // Browsers drop the NUL characters of a page's text.
+        const added = labelText(
+            chars
+                .slice(0, OBSERVED_LINK_LABEL_SOURCE_MAX_LENGTH)
+                .replaceAll("\0", ""),
+        );
         open.text +=
             open.text === "" || open.text.endsWith(" ")
                 ? added.trimStart()
                 : added;
     };
-    const readCharacters = (token: Token.CharacterToken) => {
-        if (hiddenElement || !token.location) return;
-        if (open) return appendToLabel(token.chars);
-        run ??= { ...token.location };
-        run.endOffset = token.location.endOffset;
-    };
 
-    const tokenizer = new BoundedTokenizer(
-        { sourceCodeLocationInfo: true },
-        {
-            onStartTag(token) {
-                flushRun();
-                const name = token.tagName;
-                const attribute = (wanted: string) =>
-                    token.attrs.find((attr) => attr.name === wanted)?.value;
-                if (name === "svg" && !token.selfClosing) svgDepth += 1;
-                // Without a tree builder, the tokenizer is told here that an element holds
-                // text. Inside SVG these elements hold markup, yet `style` and `script`
-                // text is still not a label.
-                const textState =
-                    svgDepth === 0 ? textContentStates.get(name) : undefined;
-                if (textState !== undefined) {
-                    tokenizer.state = textState;
-                    tokenizer.lastStartTagName = name;
-                }
-                if (
-                    textState !== undefined ||
-                    ((name === "style" || name === "script") &&
-                        !token.selfClosing)
-                )
-                    hiddenElement = name;
-                if (name === "a") {
-                    closeLink();
-                    const address = attribute("href");
-                    const location = token.location?.attrs?.href;
-                    if (address === undefined || !location) return;
-                    literalHrefAttribute.lastIndex = location.startOffset;
-                    if (!literalHrefAttribute.test(html)) return;
-                    open = {
-                        address,
-                        text: "",
-                        ariaLabel: labelText(
-                            attribute("aria-label") ?? "",
-                        ).trim(),
-                        imageAlt: "",
-                        startOffset: location.startOffset,
-                        endOffset: literalHrefAttribute.lastIndex,
-                    };
-                    return;
-                }
-                if (open && name === "img")
-                    open.imageAlt ||= labelText(attribute("alt") ?? "").trim();
-                if (!inlineElements.has(name)) appendToLabel(" ");
-            },
-            onEndTag(token) {
-                flushRun();
-                const name = token.tagName;
-                if (name === "svg" && svgDepth > 0) svgDepth -= 1;
-                if (name === hiddenElement || name === "svg")
-                    hiddenElement = undefined;
-                if (name === "a") closeLink();
-                else if (!inlineElements.has(name)) appendToLabel(" ");
-            },
-            onCharacter: readCharacters,
-            onWhitespaceCharacter: readCharacters,
-            onNullCharacter: () => {},
-            onComment: flushRun,
-            onDoctype: flushRun,
-            onEof: () => {},
+    readHtmlTokens(html, {
+        openTag(tag) {
+            flushRun();
+            const name = tag.name;
+            if (name === "a") {
+                closeLink();
+                const address = tag.attribute("href");
+                const startOffset = tag.attributeStart("href");
+                if (address === undefined || startOffset === undefined) return;
+                literalHrefAttribute.lastIndex = startOffset;
+                if (!literalHrefAttribute.test(html)) return;
+                open = {
+                    address,
+                    text: "",
+                    ariaLabel: labelText(
+                        tag.attribute("aria-label") ?? "",
+                    ).trim(),
+                    imageAlt: "",
+                    startOffset,
+                    endOffset: literalHrefAttribute.lastIndex,
+                };
+                return;
+            }
+            if (open && name === "img")
+                open.imageAlt ||= labelText(tag.attribute("alt") ?? "").trim();
+            if (!inlineElements.has(name)) appendToLabel(" ");
         },
-    );
-    tokenizer.readWithinBound(html);
-    // The end of the reading, whether the page ended or a tag over the bound stopped it.
+        closeTag(name) {
+            flushRun();
+            if (name === "a") closeLink();
+            else if (!inlineElements.has(name)) appendToLabel(" ");
+        },
+        text({ startOffset, endOffset, decoded, heldBy }) {
+            if (heldBy) return;
+            if (open)
+                return appendToLabel(
+                    decoded ?? html.slice(startOffset, endOffset),
+                );
+            // A gap between two pieces of text is a comment, which ends the run.
+            if (run && startOffset > run.endOffset) flushRun();
+            run ??= { startOffset, endOffset };
+            run.endOffset = endOffset;
+        },
+    });
     flushRun();
     closeLink();
 }

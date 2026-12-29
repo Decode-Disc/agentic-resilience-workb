@@ -189,16 +189,6 @@ export const PREVIEW_POLICY = {
 } as const;
 export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
 /**
- * Bounds parse5 memory for direct publisher publication tags, in UTF-8 bytes of decoded HTML.
- * Source: peak RSS increase of one page read inside a freshly started local Convex
- * Node executor (Node 26, 2026-12-10, worst profile: deeply nested elements), 228 MiB at
- * 2 MiB and 341 MiB at 3 MiB. Adding the 121 MiB cold action module baseline and a
- * 64 MiB reserve for runtime and workload variation keeps 2 MiB within Convex's
- * 512 MiB default Node action memory; 3 MiB does not.
- * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
- */
-export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 2 * 1024 * 1024;
-/**
  * Memory constraint: maximum `<` characters in one captured web page before DOM parsing,
  * a proxy for markup node count rather than bytes. Unit: occurrences of `<` in the decoded HTML.
  * Source: peak RSS of one page read in a standalone Node 26 process (2026-12-22, against
@@ -217,27 +207,6 @@ export const MAX_WEB_PAGE_MARKUP_TAGS = 100_000;
  * and JSON-LD, and never runs Readability.
  */
 export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
-/**
- * Anti-runaway bound: maximum attributes on one tag of a page `parse5` reads.
- * Unit: distinct attribute names of one start or end tag. Source: `parse5` 8.0.1 compares each
- * new name with all previous ones of its tag; measured on this module's host (2026-12-29,
- * Node 26), a DOM parse of one tag took 0.6 s with 12,000 names, 4 s with 30,000 and 17 s with
- * 60,000, while a 256-name tag costs about 33,000 comparisons. Ten public
- * pages and SEC filings read the same day had at most 27. Effect: reading stops at that tag:
- * links read before it are kept and `htmlPublicationEvidence` gives no evidence.
- */
-export const MAX_HTML_TAG_ATTRIBUTES = 256;
-/**
- * Memory constraint: length of the parts in which a page reaches the `parse5` tokenizer.
- * Kind: processing step, not a limit on the page. Unit: UTF-16 code units. Purpose: `parse5`
- * builds the text of a token one character at a time, and each character stays a separate
- * object until the string is flattened, which is done for the open token after each part.
- * Source: links read from 16 MiB pages holding one long attribute, comment or text run, in a
- * standalone Node 26 process (2026-12-29): with the open text flattened after each 256 KiB, a
- * read added about 200 MiB under a 390 MiB heap and took about 2.5 s; before, up to 1.6 GiB. Effect: none on the result; a longer part holds more memory and a
- * shorter one copies a long token more often.
- */
-export const HTML_TOKENIZER_PART_LENGTH = 256 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 /**
  * Detection threshold for a cut web page text.

@@ -246,6 +246,7 @@ import type * as integrations_exaSearchClient from "../integrations/exaSearchCli
 import type * as integrations_exaSearchResultValidation from "../integrations/exaSearchResultValidation.js";
 import type * as integrations_firecrawl from "../integrations/firecrawl.js";
 import type * as integrations_firecrawlConfiguration from "../integrations/firecrawlConfiguration.js";
+import type * as integrations_htmlTokens from "../integrations/htmlTokens.js";
 import type * as integrations_modelCapacity from "../integrations/modelCapacity.js";
 import type * as integrations_modelInput from "../integrations/modelInput.js";
 import type * as integrations_modelRouting from "../integrations/modelRouting.js";
@@ -280,6 +281,8 @@ import type * as integrations_sourceEmbeddings from "../integrations/sourceEmbed
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_transientFetchError from "../integrations/transientFetchError.js";
 import type * as integrations_webPageContent from "../integrations/webPageContent.js";
+import type * as integrations_webPageDates from "../integrations/webPageDates.js";
+import type * as integrations_webPageLinks from "../integrations/webPageLinks.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as integrations_wikidata from "../integrations/wikidata.js";
 import type * as invitations from "../invitations.js";
@@ -588,6 +591,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/exaSearchResultValidation": typeof integrations_exaSearchResultValidation;
   "integrations/firecrawl": typeof integrations_firecrawl;
   "integrations/firecrawlConfiguration": typeof integrations_firecrawlConfiguration;
+  "integrations/htmlTokens": typeof integrations_htmlTokens;
   "integrations/modelCapacity": typeof integrations_modelCapacity;
   "integrations/modelInput": typeof integrations_modelInput;
   "integrations/modelRouting": typeof integrations_modelRouting;
@@ -622,6 +626,8 @@ declare const fullApi: ApiFromModules<{
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/transientFetchError": typeof integrations_transientFetchError;
   "integrations/webPageContent": typeof integrations_webPageContent;
+  "integrations/webPageDates": typeof integrations_webPageDates;
+  "integrations/webPageLinks": typeof integrations_webPageLinks;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   "integrations/wikidata": typeof integrations_wikidata;
   invitations: typeof invitations;
