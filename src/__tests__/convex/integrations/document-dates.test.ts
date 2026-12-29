@@ -367,6 +367,11 @@ test.each([
         ["2026-10-01"],
     ],
     [
+        "a dialog ending a listed p whose end tag is omitted",
+        `<p itemscope itemprop="comment">A<dialog>x</dialog>${published("2026-10-02")}`,
+        ["2026-10-02"],
+    ],
+    [
         "a heading ending a listed p whose end tag is omitted",
         `<p itemscope itemprop="comment">A<h2>${published("2026-10-01")}</h2>`,
         ["2026-10-01"],

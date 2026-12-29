@@ -141,6 +141,12 @@ const pEndingTags = new Set([
     "hr",
     "pre",
     "form",
+    "dialog",
+    "hgroup",
+    "search",
+    "summary",
+    "center",
+    "dir",
 ]);
 
 /**
