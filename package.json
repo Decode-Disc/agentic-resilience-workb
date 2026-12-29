@@ -105,6 +105,7 @@
         "exa-js": "2.16.0",
         "firecrawl": "4.60.0",
         "fuse.js": "7.5.0",
+        "htmlparser2": "10.1.0",
         "input-otp": "1.4.2",
         "lexical": "0.54.0",
         "linkedom": "0.18.15",
