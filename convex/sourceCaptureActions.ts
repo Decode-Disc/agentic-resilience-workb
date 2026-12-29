@@ -46,12 +46,12 @@ import { operationSuccess } from "@convex/execution/operationResults";
 import { executeScheduledOperation } from "@convex/execution/operations";
 import {
     EXA_NORMALIZER_VERSION,
-    extractObservedDestinations,
     normalizeExaText,
     normalizeQualificationText,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import {
     MAX_EXA_TEXT_CHARACTERS,
     nodeActionGenerationDeadline,

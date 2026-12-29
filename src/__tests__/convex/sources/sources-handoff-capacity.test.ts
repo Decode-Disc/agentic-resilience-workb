@@ -5,7 +5,7 @@ import {
     reconstructQualification,
 } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";

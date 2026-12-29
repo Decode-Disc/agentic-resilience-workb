@@ -8,8 +8,8 @@ import {
     providerDateEvidence,
     textDateEvidence,
 } from "@convex/domain/documentDates";
-import { htmlPublicationEvidence } from "@convex/integrations/evidenceNormalization";
 import { exaPublicationDate } from "@convex/integrations/exa";
+import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
 import { HTML_TOKENIZER_PART_LENGTH } from "@convex/resourcePolicy";
 import { assert, expect, test } from "vitest";
 import { attributes } from "@/__tests__/setup/hostile-pages";

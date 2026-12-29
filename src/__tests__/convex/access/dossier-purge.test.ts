@@ -6,7 +6,7 @@ import {
     retainedTextParts,
     stageRetainedText,
 } from "@convex/execution/retainedText";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { DOSSIER_PURGE_BATCH } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {

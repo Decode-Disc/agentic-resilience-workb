@@ -30,7 +30,7 @@ registerHooks({
     },
 });
 const { extractObservedDestinations } = await import(
-    new URL("convex/integrations/evidenceNormalization.ts", root).href
+    new URL("convex/integrations/webPageLinks.ts", root).href
 );
 const links = extractObservedDestinations(readFileSync(page, "utf8"), "https://example.com/");
 process.stdout.write(JSON.stringify(links.map(({ url, label }) => ({ url, label }))));

@@ -3,7 +3,7 @@ import {
     boundedPageDeclarations,
     observedMetadataSize,
 } from "@convex/domain/sourcesContracts";
-import * as normalization from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import {
     HTML_TOKENIZER_PART_LENGTH,
     MAX_CAPTURE_OBSERVED_METADATA_BYTES,
@@ -56,7 +56,7 @@ test("capture finalization refuses oversized destination metadata and preserves 
         { length: 64 },
         (_, i) => `https://example.com/${i}/${"a".repeat(1990)}`,
     );
-    const links = normalization.extractObservedDestinations(
+    const links = extractObservedDestinations(
         urls
             .map((url) => `<a href="${" ".repeat(2200)}${url}">Guide</a>`)
             .join("\n"),
@@ -92,7 +92,7 @@ test("the analyst reader receives each link's address and label, without its lit
     await f.t.mutation(internal.sourceCaptures.finalize, {
         dateEvidence: [],
         ...args,
-        observedDestinations: normalization.extractObservedDestinations(
+        observedDestinations: extractObservedDestinations(
             '<a href="/deck">Investor deck</a><a href="/notes"></a>',
             "https://example.com",
         ),
@@ -161,10 +161,7 @@ test.each([
                 `<a href="${" ".repeat(padding)}${url}">${"🦉".repeat(90)}</a>`,
         )
         .join("\n");
-    const links = normalization.extractObservedDestinations(
-        raw,
-        "https://example.com",
-    );
+    const links = extractObservedDestinations(raw, "https://example.com");
     expect(links.map((link) => link.url)).toEqual(urls);
     expect(links.map((link) => link.label)).toEqual(
         Array.from({ length: 64 }, () => "🦉".repeat(80)),
@@ -187,19 +184,15 @@ test.each([
 });
 
 test("observed destinations preserve their actual origin and never invent the URL of an index label", () => {
-    expect(normalization).toHaveProperty("extractObservedDestinations");
     const raw = '<a href="/guide?x=1&amp;y=2">Guide</a> Other guide label';
-    const links = normalization.extractObservedDestinations(
-        raw,
-        "https://example.com/index",
-    );
+    const links = extractObservedDestinations(raw, "https://example.com/index");
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({
         url: "https://example.com/guide?x=1&y=2",
         originText: 'href="/guide?x=1&amp;y=2"',
     });
     expect(
-        normalization.extractObservedDestinations(
+        extractObservedDestinations(
             "Product guide",
             "https://example.com/index",
         ),
@@ -208,10 +201,7 @@ test("observed destinations preserve their actual origin and never invent the UR
 
 /** Extracts from one page and checks that every recorded origin is literal source text. */
 function linksIn(representation: string, baseUrl = "https://example.com") {
-    const links = normalization.extractObservedDestinations(
-        representation,
-        baseUrl,
-    );
+    const links = extractObservedDestinations(representation, baseUrl);
     for (const link of links)
         expect(
             representation.slice(

@@ -5,7 +5,7 @@ import {
     completeSources,
     summarizeSourcesPreparation,
 } from "@convex/domain/sources";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { approvedPassagesForMission } from "@convex/sourceRetrieval";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";

@@ -7,11 +7,11 @@ import { TITLE_SEPARATOR, titleSignature } from "@convex/domain/publishingSite";
 import type { PageDeclaration } from "@convex/domain/sourcesContracts";
 import {
     normalizeSecHtml,
-    pageJsonLdNodes,
     replaceClosedHtml,
     SEC_NORMALIZER_VERSION,
     WEB_PAGE_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
+import { pageJsonLdNodes } from "@convex/integrations/webPageDates";
 import {
     MAX_WEB_PAGE_ELEMENT_DEPTH,
     MAX_WEB_PAGE_MARKUP_TAGS,

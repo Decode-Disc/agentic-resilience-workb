@@ -3,7 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 
 import { assert, expect, test } from "vitest";
 import { framingFilingDate } from "@/__tests__/setup/framing-date-capture";

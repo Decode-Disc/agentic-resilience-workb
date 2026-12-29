@@ -11,10 +11,10 @@ import {
     preparePassageReproduction,
 } from "@convex/domain/sourcePassages";
 import {
-    htmlPublicationEvidence,
     normalizeExaText,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
+import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
 import { describe, expect, test } from "vitest";
 
 describe("prepared passage reproduction", () => {

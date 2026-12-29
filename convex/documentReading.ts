@@ -53,8 +53,6 @@ import type {
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     EXA_NORMALIZER_VERSION,
-    extractObservedDestinations,
-    htmlPublicationEvidence,
     normalizeSecHtml,
     SEC_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
@@ -89,6 +87,8 @@ import {
     readWebPage,
     withoutPageTitle,
 } from "@convex/integrations/webPageContent";
+import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
+import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
