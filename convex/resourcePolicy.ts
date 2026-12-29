@@ -217,6 +217,16 @@ export const MAX_WEB_PAGE_MARKUP_TAGS = 100_000;
  * and JSON-LD, and never runs Readability.
  */
 export const MAX_WEB_PAGE_ELEMENT_DEPTH = 256;
+/**
+ * Anti-runaway bound: maximum attributes on one tag of a page `parse5` reads.
+ * Unit: distinct attribute names of one start or end tag. Source: `parse5` 8.0.1 compares each
+ * new name with all previous ones of its tag; measured on this module's host (2026-12-29,
+ * Node 26), a DOM parse of one tag took 0.6 s with 12,000 names, 4 s with 30,000 and 17 s with
+ * 60,000, while a 256-name tag costs about 33,000 comparisons. Ten public
+ * pages and SEC filings read the same day had at most 27. Effect: reading stops at that tag:
+ * links read before it are kept and `htmlPublicationEvidence` gives no evidence.
+ */
+export const MAX_HTML_TAG_ATTRIBUTES = 256;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 /**
  * Detection threshold for a cut web page text.

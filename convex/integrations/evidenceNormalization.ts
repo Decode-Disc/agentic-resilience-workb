@@ -4,16 +4,20 @@ import {
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
+    MAX_HTML_TAG_ATTRIBUTES,
     MAX_NORMALIZED_ARTIFACT_BYTES,
     OBSERVED_LINK_LABEL_MAX_CHARACTERS,
 } from "@convex/resourcePolicy";
 import {
+    type DefaultTreeAdapterMap,
     type DefaultTreeAdapterTypes,
     defaultTreeAdapter,
-    parse,
+    Parser,
     type Token,
+    type TokenHandler,
     Tokenizer,
     TokenizerMode,
+    type TokenizerOptions,
 } from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
@@ -101,6 +105,108 @@ function* jsonLdPublicationDates(text: string): Generator<string> {
     }
 }
 
+/** A page reaches the tokenizer in parts of this length, in UTF-16 code units, so a tag still open is checked between two. */
+const HTML_PART_LENGTH = 32 * 1024;
+
+/**
+ * `parse5`'s tokenizer, stopping at the first tag with more than `MAX_HTML_TAG_ATTRIBUTES`
+ * attributes, because it compares each new attribute with all previous ones of the tag.
+ * The text before that tag is handed on; the tag and what follows it are not.
+ */
+class BoundedTokenizer extends Tokenizer {
+    private overBound = false;
+
+    /** Reads the page part by part. False: a tag over the bound stopped it before the end. */
+    readWithinBound(html: string): boolean {
+        let end = 0;
+        do {
+            const start = end;
+            end += HTML_PART_LENGTH;
+            this.write(html.slice(start, end), end >= html.length);
+            this.stopAtOverBoundTag();
+        } while (!this.overBound && end < html.length);
+        return !this.overBound;
+    }
+
+    protected override emitCurrentTagToken(): void {
+        this.stopAtOverBoundTag();
+        if (!this.overBound) super.emitCurrentTagToken();
+    }
+
+    private stopAtOverBoundTag(): void {
+        const token = this.currentToken;
+        if (
+            !token ||
+            !("attrs" in token) ||
+            token.attrs.length <= MAX_HTML_TAG_ATTRIBUTES
+        )
+            return;
+        // Hands on the pending text; the tag itself is never emitted.
+        this.prepareToken(token);
+        this.overBound = true;
+        this.pause();
+    }
+}
+
+/** Elements whose content is text. The tokenizer alone does not know it: the tree builder normally tells it. */
+const textContentStates = new Map([
+    ["script", TokenizerMode.SCRIPT_DATA],
+    ["style", TokenizerMode.RAWTEXT],
+    ["iframe", TokenizerMode.RAWTEXT],
+    ["noembed", TokenizerMode.RAWTEXT],
+    ["noframes", TokenizerMode.RAWTEXT],
+    ["xmp", TokenizerMode.RAWTEXT],
+    ["textarea", TokenizerMode.RCDATA],
+    ["title", TokenizerMode.RCDATA],
+]);
+
+type HtmlTokenHandler = Omit<TokenHandler, "onStartTag"> & {
+    /** `holdsText`: what follows up to the end tag is the element's text, not markup. */
+    onStartTag(token: Token.TagToken, holdsText: boolean): void;
+};
+
+/**
+ * Reads the tokens of a page without building a tree, so no DOM size bound applies.
+ * A tag over the attribute bound ends the reading there.
+ */
+function tokenizeWithinBound(
+    html: string,
+    handler: HtmlTokenHandler,
+    options: TokenizerOptions,
+): void {
+    let svgDepth = 0;
+    const tokenizer = new BoundedTokenizer(options, {
+        ...handler,
+        onStartTag(token) {
+            const name = token.tagName;
+            if (name === "svg" && !token.selfClosing) svgDepth += 1;
+            const state =
+                svgDepth === 0 ? textContentStates.get(name) : undefined;
+            if (state !== undefined) {
+                tokenizer.state = state;
+                tokenizer.lastStartTagName = name;
+            }
+            handler.onStartTag(token, state !== undefined);
+        },
+        onEndTag(token) {
+            if (token.tagName === "svg" && svgDepth > 0) svgDepth -= 1;
+            handler.onEndTag(token);
+        },
+    });
+    tokenizer.readWithinBound(html);
+}
+
+/**
+ * The `parse5` DOM parse, run on the bounded tokenizer so that exactly the tags it
+ * reads are checked. Undefined: a tag is over the attribute bound.
+ */
+function parseWithinBound(html: string) {
+    const parser = new Parser<DefaultTreeAdapterMap>();
+    const tokenizer = new BoundedTokenizer(parser.options, parser);
+    parser.tokenizer = tokenizer;
+    return tokenizer.readWithinBound(html) ? parser.document : undefined;
+}
+
 /** Reads explicit publication tags from the fetched HTML, including body metadata. */
 export function htmlPublicationEvidence(html: string): DateEvidence[] {
     const evidence: DateEvidence[] = [];
@@ -114,9 +220,12 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
         if (date) evidence.push(date);
     };
 
+    const page = parseWithinBound(html);
+    if (!page) return evidence;
+
     type MicrodataScope = "page" | "list" | "listed_item";
     const pending: Array<[DefaultTreeAdapterTypes.ChildNode, MicrodataScope]> =
-        parse(html).childNodes.map((node) => [node, "page"]);
+        page.childNodes.map((node) => [node, "page"]);
     pending.reverse();
     for (let next = pending.pop(); next; next = pending.pop()) {
         const [node, inheritedScope] = next;
@@ -392,17 +501,6 @@ const htmlMarker = /<(?:!doctype\s+html|html|head|body|a)[\s/>]/i;
 const bareAddress = /https:\/\/[^\s<>"'\])]+/gi;
 /** The literal attribute from its name on; parse5 ends its location early when the next attribute touches it. */
 const literalHrefAttribute = /href(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/iy;
-/** Elements whose content is text. The tokenizer alone does not know it: the tree builder normally tells it. */
-const textContentStates = new Map([
-    ["script", TokenizerMode.SCRIPT_DATA],
-    ["style", TokenizerMode.RAWTEXT],
-    ["iframe", TokenizerMode.RAWTEXT],
-    ["noembed", TokenizerMode.RAWTEXT],
-    ["noframes", TokenizerMode.RAWTEXT],
-    ["xmp", TokenizerMode.RAWTEXT],
-    ["textarea", TokenizerMode.RCDATA],
-    ["title", TokenizerMode.RCDATA],
-]);
 /** Tags that do not separate the words of a link label. */
 const inlineElements = new Set([
     "abbr",
@@ -433,7 +531,7 @@ type LinkOccurrence = {
 
 /**
  * Reads the `a` links of an HTML page and hands every run of text outside them to
- * `readText` by its offsets. Tokens only: no tree is built, so no DOM size bound applies.
+ * `readText` by its offsets. A tag over the attribute bound ends the reading there.
  */
 function readHtmlLinks(
     html: string,
@@ -451,7 +549,6 @@ function readHtmlLinks(
           }
         | undefined;
     let hiddenElement: string | undefined;
-    let svgDepth = 0;
     let run: { startOffset: number; endOffset: number } | undefined;
 
     const flushRun = () => {
@@ -484,27 +581,21 @@ function readHtmlLinks(
         run.endOffset = token.location.endOffset;
     };
 
-    const tokenizer = new Tokenizer(
-        { sourceCodeLocationInfo: true },
+    tokenizeWithinBound(
+        html,
         {
-            onStartTag(token) {
+            onStartTag(token, holdsText) {
                 flushRun();
                 const name = token.tagName;
                 const attribute = (wanted: string) =>
                     token.attrs.find((attr) => attr.name === wanted)?.value;
-                if (name === "svg" && !token.selfClosing) svgDepth += 1;
-                const state = textContentStates.get(name);
-                if (state !== undefined && svgDepth === 0) {
-                    tokenizer.state = state;
-                    tokenizer.lastStartTagName = name;
-                    hiddenElement = name;
-                } else if (
+                if (
+                    holdsText ||
                     // Inside SVG these hold markup, but their text is still not a label.
-                    (name === "style" || name === "script") &&
-                    !token.selfClosing
-                ) {
+                    ((name === "style" || name === "script") &&
+                        !token.selfClosing)
+                )
                     hiddenElement = name;
-                }
                 if (name === "a") {
                     closeLink();
                     const address = attribute("href");
@@ -529,7 +620,6 @@ function readHtmlLinks(
             onEndTag(token) {
                 flushRun();
                 const name = token.tagName;
-                if (name === "svg" && svgDepth > 0) svgDepth -= 1;
                 if (name === hiddenElement || name === "svg")
                     hiddenElement = undefined;
                 if (name === "a") closeLink();
@@ -540,13 +630,13 @@ function readHtmlLinks(
             onNullCharacter: () => {},
             onComment: flushRun,
             onDoctype: flushRun,
-            onEof() {
-                flushRun();
-                closeLink();
-            },
+            onEof: () => {},
         },
+        { sourceCodeLocationInfo: true },
     );
-    tokenizer.write(html, true);
+    // The end of the reading, whether the page ended or a tag over the bound stopped it.
+    flushRun();
+    closeLink();
 }
 
 /**

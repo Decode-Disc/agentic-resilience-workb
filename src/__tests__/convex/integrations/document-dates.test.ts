@@ -255,6 +255,45 @@ const publicationTag = (raw: string) =>
         `<meta property="article:published_time" content="${raw}">`,
     );
 
+const attributes = (count: number) =>
+    Array.from({ length: count }, (_, i) => `a${i}`).join(" ");
+
+test.each([
+    ["a tag of 30,000 attributes", `<div ${attributes(30_000)}></div>`],
+    [
+        "a tag over the bound inside MathML style",
+        `<math><style><div ${attributes(257)}></div></style></math>`,
+    ],
+    [
+        "a tag over the bound after an SVG CDATA section",
+        `<svg><![CDATA[><!--]]></svg><div ${attributes(257)}></div>`,
+    ],
+])("gives no evidence for a page with %s", (_page, markup) => {
+    const html = `<meta property="article:published_time" content="2026-11-17">${markup}`;
+
+    const started = performance.now();
+    const evidence = htmlPublicationEvidence(html);
+
+    expect.soft(performance.now() - started).toBeLessThan(1000);
+    expect(evidence).toEqual([]);
+});
+
+test.each([
+    ["a tag of exactly 256 attributes", `<div ${attributes(256)}></div>`],
+    [
+        "hundreds of words after a < inside a script",
+        `<script>if (a<b ${attributes(600)}) {}</script>`,
+    ],
+    // The date tag below starts in one part of the page and ends in the next.
+    ["a length of several parts", `<p>${" ".repeat(64 * 1024 - 20)}</p>`],
+])("reads the date of a page with %s", (_page, markup) => {
+    const html = `${markup}<meta property="article:published_time" content="2026-11-17">`;
+
+    expect(htmlPublicationEvidence(html).map(({ value }) => value)).toEqual([
+        "2026-11-17",
+    ]);
+});
+
 test.each([
     ["November 23, 2026, 5:20 PM EST", "2026-11-23"],
     ["Nov. 23, 2026", "2026-11-23"],

@@ -325,3 +325,108 @@ test.each([
     linksIn(html);
     expect(performance.now() - started).toBeLessThan(2000);
 });
+
+/** `count` distinct attribute names, as one tag of a hostile page would carry. */
+const attributes = (count: number) =>
+    Array.from({ length: count }, (_, i) => `a${i}`).join(" ");
+const before = { url: "https://example.com/before", label: "Before" };
+
+test("stops at a tag with 30,000 attributes and keeps the link read before it", () => {
+    const html = `<body><a href="/before">Before</a><div ${attributes(30_000)}></div><a href="/after">After</a></body>`;
+    const started = performance.now();
+    const links = linksIn(html);
+    expect.soft(performance.now() - started).toBeLessThan(1000);
+    expect(urlsAndLabels(links)).toEqual([before]);
+});
+
+test.each([
+    {
+        stop: "a 257th attribute on a start tag",
+        html: `<a href="/before">Before</a><div ${attributes(257)}></div><a href="/after">After</a>`,
+        expected: [before],
+    },
+    {
+        stop: "a 257th attribute on an end tag",
+        html: `<a href="/before">Before</a><div></div ${attributes(257)}><a href="/after">After</a>`,
+        expected: [before],
+    },
+    {
+        stop: "a link tag over the bound itself",
+        html: `<a href="/before">Before</a><a href="/after" ${attributes(256)}>After</a>`,
+        expected: [before],
+    },
+    {
+        stop: "a tag inside a link still open",
+        html: `<a href="/before">Before<div ${attributes(257)}></div></a><a href="/after">After</a>`,
+        expected: [before],
+    },
+    {
+        stop: "a tag after an address written in the text",
+        html: `<p>https://example.com/before</p><div ${attributes(257)}></div><a href="/after">After</a>`,
+        expected: [{ url: "https://example.com/before", label: undefined }],
+    },
+])("keeps what it read before $stop", ({ html, expected }) => {
+    expect(urlsAndLabels(linksIn(`<body>${html}</body>`))).toEqual(expected);
+});
+
+test.each([
+    {
+        page: "a tag of exactly 256 attributes",
+        html: `<a ${attributes(255)} href="/r">After</a>`,
+    },
+    {
+        page: "hundreds of words after a < inside a script",
+        html: `<script>if (a<b ${attributes(600)}) {}</script><a href="/r">After</a>`,
+    },
+])("reads a page with $page", ({ html }) => {
+    expect(urlsAndLabels(linksIn(`<body>${html}</body>`))).toEqual([
+        { url: "https://example.com/r", label: "After" },
+    ]);
+});
+
+test("reads links, text and literal origins across the parts a long page is read in", () => {
+    // A long page reaches the tokenizer in parts of this many code units.
+    const part = 32 * 1024;
+    let html = "<body>";
+    /** Writes `markup` so that the end of part `index` falls just before `marker`'s character `into`. */
+    const across = (
+        index: number,
+        markup: string,
+        marker: string,
+        into: number,
+    ) => {
+        const start = index * part - markup.indexOf(marker) - into;
+        html += " ".repeat(start - html.length) + markup;
+    };
+    across(1, '<a href="/tag">Tag link</a>', "/tag", 2);
+    across(2, '<a href="/entity?x=1&amp;y=2">R&amp;D</a>', "&amp;D", 2);
+    across(3, '<a href="/emoji">Owl 🦉 report</a>', "🦉", 1);
+    across(
+        4,
+        "<p>see https://example.com/written?a=1&amp;b=2 </p>",
+        "&amp;",
+        3,
+    );
+    across(5, 'line\r\n<a href="/after">After</a>', "\n", 0);
+    expect(html.charCodeAt(3 * part - 1)).toBe("🦉".charCodeAt(0));
+
+    const links = linksIn(html);
+
+    expect(urlsAndLabels(links)).toEqual([
+        { url: "https://example.com/tag", label: "Tag link" },
+        { url: "https://example.com/entity?x=1&y=2", label: "R&D" },
+        { url: "https://example.com/emoji", label: "Owl 🦉 report" },
+        {
+            url: "https://example.com/written?a=1&b=2",
+            label: undefined,
+        },
+        { url: "https://example.com/after", label: "After" },
+    ]);
+    expect(links.map((link) => link.originText)).toEqual([
+        'href="/tag"',
+        'href="/entity?x=1&amp;y=2"',
+        'href="/emoji"',
+        "https://example.com/written?a=1&amp;b=2",
+        'href="/after"',
+    ]);
+});
