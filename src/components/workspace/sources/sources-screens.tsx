@@ -237,16 +237,18 @@ export function SourcesPreparationResult({
                 </div>
             </div>
             {view.notice && (
-                <DisclosedLimitation
-                    unperformed
-                    cause={
-                        <>
-                            <NeedMark outcome="unperformed" />
-                            <span>{view.notice.title}</span>
-                        </>
-                    }>
-                    {view.notice.reasons.join(" ")}
-                </DisclosedLimitation>
+                <div role="status">
+                    <DisclosedLimitation
+                        unperformed
+                        cause={
+                            <>
+                                <NeedMark outcome="unperformed" />
+                                <span>{view.notice.title}</span>
+                            </>
+                        }>
+                        {view.notice.reasons.join(" ")}
+                    </DisclosedLimitation>
+                </div>
             )}
             <DocumentaryNeeds
                 questions={view.questions}

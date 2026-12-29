@@ -1138,9 +1138,11 @@ test("the Progress Sources result states the stop in its own notice, not in the 
             onOpenSource={vi.fn()}
         />,
     );
-    expect(
-        screen.getByText("The Source researcher stopped before finishing"),
-    ).toBeTruthy();
+    const notice = screen.getByText(
+        "The Source researcher stopped before finishing",
+    );
+    // Assistive technology hears the stop, as it hears the summary.
+    expect(notice.closest('[role="status"]')).toBeTruthy();
     expect(
         screen.getByText(
             "Its model response could not be used. You chose to use what was prepared.",
