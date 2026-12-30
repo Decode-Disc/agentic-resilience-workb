@@ -27,6 +27,10 @@ import {
     documentaryControlIssue,
     longestDocumentaryControl,
 } from "@convex/domain/documentaryUsePolicy";
+import {
+    type DocumentTitle,
+    displayedDocumentTitle,
+} from "@convex/domain/documentTitle";
 import { readPreparedNeed } from "@convex/domain/preparedNeed";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
 import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
@@ -78,6 +82,8 @@ import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
     materializeDocumentProducer,
+    materializeDocumentTitle,
+    readDocumentTitle,
     readProducerStatement,
 } from "@convex/domain/sourceUsage";
 import {
@@ -429,6 +435,7 @@ export const reserve = internalMutation({
         let producer:
             | import("@convex/domain/sourcesContracts").DocumentProducer
             | undefined;
+        let documentTitle: DocumentTitle | undefined;
         let candidate: Parameters<typeof assertSourcesCompletionCapacity>[3] =
             null;
         if (input.kind === "submit_documentary_qualification") {
@@ -461,6 +468,7 @@ export const reserve = internalMutation({
             );
             contributions = proposed.contributions;
             const statement = await materializeDocumentProducer(
+                ctx.db,
                 reads,
                 request,
                 data,
@@ -471,6 +479,15 @@ export const reserve = internalMutation({
                     : undefined,
             );
             producer = statement.producer;
+            const source = await ctx.db.get(input.sourceId);
+            const titleStatement = await materializeDocumentTitle(
+                ctx.db,
+                capture,
+                source,
+                input.documentTitle,
+                previous,
+            );
+            documentTitle = titleStatement.documentTitle;
             const placeholderId = "x".repeat(64);
             const record = {
                 runId: run._id,
@@ -504,6 +521,7 @@ export const reserve = internalMutation({
                         contributions,
                         controlTaskId: placeholderId,
                         producer,
+                        ...(documentTitle ? { documentTitle } : {}),
                     },
                 },
                 "sources_result_capacity",
@@ -546,6 +564,7 @@ export const reserve = internalMutation({
                     ),
                 })),
                 statement.issue,
+                titleStatement.issue,
             );
             candidate = {
                 ...proposed,
@@ -751,6 +770,7 @@ function boundedControlReceipt(
         >
     >,
     producerIssue?: ProducerIssue,
+    titleIssue?: ProducerIssue,
 ): import("convex/values").Infer<typeof documentarySubmissionValue> {
     const needOrder = [
         ...new Set(contributions.flatMap(({ needs }) => Object.keys(needs))),
@@ -760,6 +780,7 @@ function boundedControlReceipt(
         controlVersion: 3 as const,
         reference,
         ...(producerIssue ? { producerIssue } : {}),
+        ...(titleIssue ? { titleIssue } : {}),
         restrictionCount,
         needOrder,
         effectiveContributions: contributions.map(
@@ -789,7 +810,7 @@ async function documentaryControlReceipt(
                   SourcesOperation,
                   { kind: "submit_documentary_qualification" }
               >,
-              "kind" | "captureId" | "producer"
+              "kind" | "sourceId" | "captureId" | "producer" | "documentTitle"
           >
         | DocumentaryCheckSubject,
     taskId: Id<"aiTaskResults">,
@@ -843,6 +864,7 @@ async function documentaryControlReceipt(
     const { issue } =
         input.kind === "submit_documentary_qualification" && input.producer
             ? await readProducerStatement(
+                  ctx.db,
                   new SourceReviewReads(
                       ctx.db,
                       current.runId,
@@ -854,12 +876,27 @@ async function documentaryControlReceipt(
                   input.producer,
               )
             : {};
+    let titleIssue: ProducerIssue | undefined;
+    if (
+        input.kind === "submit_documentary_qualification" &&
+        input.documentTitle
+    ) {
+        const capture = await ctx.db.get(input.captureId);
+        if (!capture) throw executionError("capture_unavailable");
+        ({ issue: titleIssue } = await readDocumentTitle(
+            ctx.db,
+            capture,
+            await ctx.db.get(input.sourceId),
+            input.documentTitle,
+        ));
+    }
     return boundedControlReceipt(
         taskId,
         reference,
         control.restrictions.length,
         contributions,
         issue,
+        titleIssue,
     );
 }
 
@@ -1099,6 +1136,7 @@ export const retainControl = internalMutation({
             previous,
         );
         const { producer } = await materializeDocumentProducer(
+            ctx.db,
             reads,
             request,
             data,
@@ -1107,6 +1145,14 @@ export const retainControl = internalMutation({
             previous?.output.kind === "documentary_qualification"
                 ? previous.output.producer
                 : undefined,
+        );
+        const source = await ctx.db.get(input.sourceId);
+        const { documentTitle } = await materializeDocumentTitle(
+            ctx.db,
+            capture,
+            source,
+            input.documentTitle,
+            previous,
         );
         if (
             stableStringify(reconstructed) !==
@@ -1127,7 +1173,9 @@ export const retainControl = internalMutation({
             stableStringify(previous.output.contributions) ===
                 stableStringify(reconstructed) &&
             stableStringify(previous.output.producer ?? null) ===
-                stableStringify(producer)
+                stableStringify(producer) &&
+            stableStringify(previous.output.documentTitle ?? null) ===
+                stableStringify(documentTitle ?? null)
         ) {
             const observation = await ctx.db
                 .query("agentExecutionEvents")
@@ -1164,10 +1212,22 @@ export const retainControl = internalMutation({
                     contributions: reconstructed,
                     controlTaskId,
                     producer,
+                    ...(documentTitle ? { documentTitle } : {}),
                 },
             },
             "sources_result_capacity",
         );
+        const withdrawnTitle =
+            !documentTitle &&
+            previous?.output.kind === "documentary_qualification" &&
+            previous.output.documentTitle !== undefined;
+        const title = documentTitle
+            ? displayedDocumentTitle(documentTitle)
+            : withdrawnTitle
+              ? capture.document?.title
+              : undefined;
+        if (source && title && source.title !== title)
+            await ctx.db.patch(source._id, { title });
         await ctx.db.patch(preparation._id, {
             sourcesMission: {
                 ...data,

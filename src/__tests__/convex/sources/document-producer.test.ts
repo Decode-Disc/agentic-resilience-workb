@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
 import type {
     documentProducerSelectionValidator,
     qualificationSubmissionInput,
@@ -418,4 +419,200 @@ test("a qualification stored without a producer still reads and needs one at its
         code: "qualification_invalid",
         issues: [expect.objectContaining({ path: "producer" })],
     });
+});
+
+test("joint filers in one name field are accepted when the passage names all of them", async () => {
+    const f = await producerFixture(
+        "ALPHA INC. and BETA, INC. filed this joint motion. A workflow.",
+    );
+    expect(
+        (
+            await submit(
+                f,
+                "joint",
+                stated(f, {
+                    name: "ALPHA INC.; BETA, INC.",
+                    nature: "other_organization",
+                }),
+            )
+        ).kind,
+    ).toBe("success");
+    const [task] = await qualifications(f);
+    expect(task?.output.producer).toMatchObject({
+        state: "stated",
+        name: "ALPHA INC.; BETA, INC.",
+    });
+});
+
+test("a joint producer statement is left out unless its passage names every filer", async () => {
+    const f = await producerFixture(
+        "ALPHA INC. filed this joint motion. A workflow.",
+    );
+    const reason = await expectContributionsKept(
+        f,
+        stated(f, { name: "ALPHA INC.; BETA, INC." }),
+        "producer.name",
+    );
+    expect(reason).toContain("does not write BETA, INC.");
+    expect(reason).not.toContain("ALPHA INC.");
+});
+
+test("a person named as the producer is saved as an individual", async () => {
+    const f = await producerFixture("Signed by Jane Roe. A workflow.");
+    expect(
+        (
+            await submit(
+                f,
+                "first",
+                stated(f, {
+                    name: "Jane Roe",
+                    nature: "individual",
+                    officialWebsite: null,
+                }),
+            )
+        ).kind,
+    ).toBe("success");
+    const [task] = await qualifications(f);
+    expect(task?.output.producer).toMatchObject({
+        state: "stated",
+        name: "Jane Roe",
+        nature: "individual",
+    });
+});
+
+async function indexedPassages(f: Fixture) {
+    return f.t.run((ctx) =>
+        ctx.db
+            .query("sourceSearchPassages")
+            .withIndex("by_scope_capture_order", (q) =>
+                q
+                    .eq("scopeKey", sourceCaptureScopeKey(f.runId))
+                    .eq("captureId", f.captureId),
+            )
+            .collect(),
+    );
+}
+
+test("a court heading kept only in headingPath establishes the court as producer", async () => {
+    const f = await producerFixture(
+        "# United States Court of Appeals For the Seventh Circuit\n\nOpinion on workflow licensing.",
+    );
+    const outcome = await submit(
+        f,
+        "court-heading",
+        stated(f, {
+            name: "United States Court of Appeals For the Seventh Circuit",
+            nature: "public_body",
+            officialWebsite: null,
+        }),
+    );
+    expect(outcome.kind).toBe("success");
+    const [task] = await qualifications(f);
+    expect(task?.output.producer).toMatchObject({
+        state: "stated",
+        name: "United States Court of Appeals For the Seventh Circuit",
+    });
+});
+
+test("joint parties written across passages with markdown marks and an optional comma are accepted", async () => {
+    const f = await producerFixture(
+        [
+            "JOINT STIPULATION",
+            "",
+            "Plaintiff Tractable, Inc. joins this stipulation. A workflow.",
+            "",
+            "*Counsel for Plaintiff CCC Intelligent*",
+            "*Solutions Inc.*",
+            "",
+            "Both parties submit. Another workflow.",
+        ].join("\n"),
+    );
+    const passages = await indexedPassages(f);
+    const tractable = passages.find((p) => p.quotation.includes("Tractable"));
+    const ccc = passages.find((p) => p.quotation.includes("Solutions Inc"));
+    assert(tractable && ccc);
+    const readRequestId = await f.t.run((ctx) =>
+        recordDocumentaryRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            captureId: f.captureId,
+            evidence: [
+                {
+                    passageOrder: tractable.order,
+                    quotation: tractable.quotation,
+                },
+                { passageOrder: ccc.order, quotation: ccc.quotation },
+            ],
+        }),
+    );
+    const outcome = await submit(
+        f,
+        "joint-across-passages",
+        stated(f, {
+            name: "CCC Intelligent Solutions Inc.; Tractable Inc.",
+            nature: "other_organization",
+            officialWebsite: null,
+            evidence: { readRequestId, passageOrder: tractable.order },
+        }),
+    );
+    expect(outcome.kind).toBe("success");
+    const [task] = await qualifications(f);
+    expect(task?.output.producer).toMatchObject({
+        state: "stated",
+        name: "CCC Intelligent Solutions Inc.; Tractable Inc.",
+    });
+});
+
+test("a single name absent from the selected passage is refused even when the opening writes it", async () => {
+    const f = await producerFixture();
+    const readRequestId = await f.t.run((ctx) =>
+        recordDocumentaryRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            captureId: f.captureId,
+            evidence: [
+                {
+                    passageOrder: 3,
+                    quotation: "Teams use the software. A workflow.",
+                },
+                { passageOrder: f.passage.order, quotation: PASSAGE },
+            ],
+        }),
+    );
+    const reason = await expectContributionsKept(
+        f,
+        stated(f, { evidence: { readRequestId, passageOrder: 3 } }),
+        "producer.name",
+    );
+    expect(reason).toContain(
+        "The selected passage does not write example wire.",
+    );
+    expect(reason).toContain(`write it: ${f.passage.order}.`);
+});
+
+test("a comma that is not before a legal form still separates different names", async () => {
+    const f = await producerFixture("Alpha, Beta said it. A workflow.");
+    await expectContributionsKept(
+        f,
+        stated(f, { name: "Alpha Beta" }),
+        "producer.name",
+    );
+});
+
+test("a refusal that finds no name in the reading directs the agent to opening or closing passages", async () => {
+    const f = await producerFixture();
+    const reason = await expectContributionsKept(
+        f,
+        stated(f, { name: "Another Agency" }),
+        "producer.name",
+    );
+    expect(reason).toContain(
+        "The selected passage does not write Another Agency.",
+    );
+    expect(reason).toContain("No passage of that reading writes it.");
+    expect(reason).toContain(
+        "Read this document's opening or closing passages",
+    );
+    expect(reason).toContain("the producer stays not established");
+    expect(reason).not.toContain("nothing more is needed");
 });

@@ -63,6 +63,7 @@ export const sourceProducerValidator = v.union(
         check: producerCheckValidator,
     }),
     v.object({ state: v.literal("not_established") }),
+    v.object({ state: v.literal("declared_by_site"), name: v.string() }),
     // Qualified before producers were recorded.
     v.object({ state: v.literal("not_stated") }),
     v.object({ state: v.literal("not_examined") }),
@@ -100,6 +101,21 @@ function producerCheck(
     };
 }
 
+/** A PDF by saved format or by address, including captures saved before the format field. */
+export function isPdfDocument(
+    urls: readonly string[],
+    format?: "pdf",
+): boolean {
+    return (
+        format === "pdf" ||
+        urls.some(
+            (url) =>
+                URL.canParse(url) &&
+                new URL(url).pathname.toLowerCase().endsWith(".pdf"),
+        )
+    );
+}
+
 export function projectSourceProducer(input: {
     documentUrl: string;
     company: Parameters<typeof officialHostOwner>[1];
@@ -107,6 +123,8 @@ export function projectSourceProducer(input: {
     qualification:
         | { producer?: DocumentProducer; outcome?: ProducerConfirmation }
         | undefined;
+    /** The `publishingSiteName` result, offered only for a signed article that is neither a PDF nor an SEC filing. */
+    siteName?: string;
 }): SourceProducer {
     const ownerOf = (url: string) =>
         officialHostOwner(normalizedHost(url), input.company);
@@ -121,7 +139,10 @@ export function projectSourceProducer(input: {
     if (!input.qualification) return { state: "not_examined" };
     const { producer, outcome } = input.qualification;
     if (!producer) return { state: "not_stated" };
-    if (producer.state !== "stated") return { state: "not_established" };
+    if (producer.state !== "stated")
+        return producer.state === "not_established" && input.siteName
+            ? { state: "declared_by_site", name: input.siteName }
+            : { state: "not_established" };
     return {
         state: "stated",
         name: producer.name,

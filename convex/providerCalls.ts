@@ -1177,9 +1177,11 @@ export const recordAttempt = internalMutation({
                                 sourcesDirect) ||
                             (args.service === "exa" &&
                                 args.preparationId &&
-                                ["source_need_search", "get_contents"].includes(
-                                    args.operation,
-                                ))
+                                [
+                                    "source_need_search",
+                                    "get_contents",
+                                    publicationDateOperation,
+                                ].includes(args.operation))
                         )
                     )
                         throw sourcePreparationError("paid_work_disabled");

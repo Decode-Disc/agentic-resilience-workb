@@ -36,10 +36,12 @@ import type * as domain_conversationFixtureAuthority from "../domain/conversatio
 import type * as domain_conversationValidation from "../domain/conversationValidation.js";
 import type * as domain_conversationValidationContracts from "../domain/conversationValidationContracts.js";
 import type * as domain_conversationValidationOperations from "../domain/conversationValidationOperations.js";
+import type * as domain_courtFiling from "../domain/courtFiling.js";
 import type * as domain_coverImageUrl from "../domain/coverImageUrl.js";
 import type * as domain_documentDates from "../domain/documentDates.js";
 import type * as domain_documentReadingPlan from "../domain/documentReadingPlan.js";
 import type * as domain_documentTextCompleteness from "../domain/documentTextCompleteness.js";
+import type * as domain_documentTitle from "../domain/documentTitle.js";
 import type * as domain_documentaryAccess from "../domain/documentaryAccess.js";
 import type * as domain_documentaryControls from "../domain/documentaryControls.js";
 import type * as domain_documentaryRefusals from "../domain/documentaryRefusals.js";
@@ -382,10 +384,12 @@ declare const fullApi: ApiFromModules<{
   "domain/conversationValidation": typeof domain_conversationValidation;
   "domain/conversationValidationContracts": typeof domain_conversationValidationContracts;
   "domain/conversationValidationOperations": typeof domain_conversationValidationOperations;
+  "domain/courtFiling": typeof domain_courtFiling;
   "domain/coverImageUrl": typeof domain_coverImageUrl;
   "domain/documentDates": typeof domain_documentDates;
   "domain/documentReadingPlan": typeof domain_documentReadingPlan;
   "domain/documentTextCompleteness": typeof domain_documentTextCompleteness;
+  "domain/documentTitle": typeof domain_documentTitle;
   "domain/documentaryAccess": typeof domain_documentaryAccess;
   "domain/documentaryControls": typeof domain_documentaryControls;
   "domain/documentaryRefusals": typeof domain_documentaryRefusals;

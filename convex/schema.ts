@@ -596,6 +596,7 @@ export default defineSchema({
         contentHash: v.optional(v.string()),
         byteCount: v.optional(v.number()),
         mediaType: v.optional(v.string()),
+        documentFormat: v.optional(v.literal("pdf")),
         retrievalVersion: v.optional(v.string()),
         normalizerVersion: v.string(),
         retrievedAt: v.optional(v.number()),

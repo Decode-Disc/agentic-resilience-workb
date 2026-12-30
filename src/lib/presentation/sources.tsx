@@ -35,12 +35,13 @@ import {
     coveragePresetOptions,
 } from "@/lib/presentation/research-copy";
 import {
-    documentOrigin,
     matchesSource,
+    openingName,
     producerGroupsFound,
     producerLabel,
     producerName,
     producerTag,
+    proseProducerName,
     publishedOn,
     readerProducer,
     sourceChoices,
@@ -217,36 +218,25 @@ export function dossierStages(phase: SourcesPhase): DossierStage[] {
 /** Documentary contributions borrow claim tones for colour only; their labels never imply an inventory class. */
 export const documentaryKinds: Record<
     ContributionKind,
-    { tone: ClaimTone; label: string; counted: [string, string] }
+    { tone: ClaimTone; label: string }
 > = {
     asserted_fact: {
         tone: "fact",
         label: "Asserted fact",
-        counted: ["asserted fact", "asserted facts"],
     },
     attributed_argument: {
         tone: "inference",
         label: "Attributed argument",
-        counted: ["attributed argument", "attributed arguments"],
     },
     forecast: {
         tone: "hypothesis",
         label: "Forecast",
-        counted: ["forecast", "forecasts"],
     },
     context: {
         tone: "unknown",
         label: "Context",
-        counted: ["context statement", "context statements"],
     },
 };
-const kindOrder: readonly ContributionKind[] = [
-    "asserted_fact",
-    "attributed_argument",
-    "forecast",
-    "context",
-];
-
 /** Capture completeness, not agent reading; mirrors the library's reading labels. */
 const readingLabels: Record<SourcesRow["reading"], string> = {
     ...captureReadingLabels,
@@ -277,6 +267,16 @@ function unreadDateLabel(value?: number) {
               year: "numeric",
               timeZone: "UTC",
           }).format(value);
+}
+
+/** A filing's date says it was filed; a publication date keeps its plain date. */
+function documentDateLabel(
+    date: Pick<SourcesRow, "publishedAt" | "dateKind">,
+    format: (value: number) => string | undefined,
+) {
+    const label =
+        date.publishedAt === undefined ? undefined : format(date.publishedAt);
+    return label && date.dateKind === "filing" ? `Filed ${label}` : label;
 }
 
 /** A page never read is named only by its host; its address tells several links to one site apart. */
@@ -408,42 +408,30 @@ function contributionAlerts(
     );
 }
 
-/** How a document states what it contributes; stating something as fact never makes it one. */
-const statedAs: Record<ContributionKind, string> = {
-    asserted_fact: "stated as fact",
-    attributed_argument: "attributed to someone",
-    forecast: "stated as forecast",
-    context: "given as context",
-};
-
-function statedSummary({
-    kinds,
-    total,
-    supported,
-}: NonNullable<SourcesRow["contributions"]>) {
-    const present = kindOrder.filter((kind) => kinds[kind] > 0);
-    return [
-        ...present.map((kind) =>
-            present.length === 1
-                ? `All ${statedAs[kind]}`
-                : `${kinds[kind]} ${statedAs[kind]}`,
-        ),
-        ...(total > 0 && supported === total ? ["match the text"] : []),
-    ].join(" · ");
-}
-
 function matrixContributions(
     row: SourcesRow,
 ): SourceMatrixRow["contributions"] {
     const tally = row.contributions;
     if (!tally) return undefined;
-    const kinds = statedSummary(tally);
     const statement = displayedStatement(row);
     return {
-        count: tally.total,
-        ...(kinds ? { kinds } : {}),
+        ...(statement
+            ? {
+                  statement,
+                  ...(tally.total > 1
+                      ? { more: `and ${tally.total - 1} more` }
+                      : {}),
+              }
+            : {
+                  countLabel:
+                      tally.total === 0
+                          ? "No contribution"
+                          : plural(tally.total, [
+                                "contribution",
+                                "contributions",
+                            ]),
+              }),
         alerts: contributionAlerts(tally),
-        ...(statement ? { statement } : {}),
     };
 }
 
@@ -458,24 +446,124 @@ function emptyContributionsLabel(row: SourcesRow) {
         : "Text saved, not evaluated. No contribution yet.";
 }
 
-/** Where the document comes from, and how much of it was captured when not all. */
-function matrixMeta(row: SourcesRow) {
-    const limit =
-        row.reading === "partial" ||
-        row.reading === "unknown" ||
-        row.reading === "capturing"
-            ? readingLabels[row.reading]
-            : undefined;
-    // The origin line names the kind of document; only a filing's own kind adds to it.
+const titleSeparators = [" | ", " - ", " – ", " — ", " · "];
+
+/** A trailing separator and the source or site name is redundant in the table; the reader keeps the stored title. */
+function displayTitle(row: SourcesRow) {
+    const names = [
+        row.producer.state === "stated" ||
+        row.producer.state === "declared_by_site"
+            ? row.producer.name
+            : undefined,
+        row.siteName,
+    ]
+        .filter((name): name is string => Boolean(name?.trim()))
+        .map((name) => name.trim())
+        .sort((a, b) => b.length - a.length);
+    const lower = row.title.toLowerCase();
+    for (const name of names)
+        for (const separator of titleSeparators) {
+            const end = `${separator}${name.toLowerCase()}`;
+            if (!lower.endsWith(end)) continue;
+            const head = row.title.slice(0, row.title.length - end.length);
+            if (head.trim()) return head;
+        }
+    return row.title;
+}
+
+function matrixWho(row: SourcesRow) {
+    if (matchesSource(row, "regulatory"))
+        return sourceTypeLabel(row) ?? "SEC filing";
+    const { producer } = row;
+    if (producer.state === "official") return "Company statement";
+    if (producer.state === "stated" || producer.state === "declared_by_site")
+        return openingName(proseProducerName(producer.name, true));
+    return undefined;
+}
+
+function matrixWhere(row: SourcesRow, host: string) {
+    if (matchesSource(row, "regulatory")) return undefined;
+    const { producer, siteName } = row;
+    if (producer.state === "official") return undefined;
+    if (
+        (producer.state === "stated" ||
+            producer.state === "declared_by_site") &&
+        siteName?.toLowerCase() === producer.name.toLowerCase()
+    )
+        return undefined;
+    if (
+        producer.state === "stated" &&
+        producer.check.state === "confirmed" &&
+        producer.check.check === "address"
+    )
+        return undefined;
+    return host;
+}
+
+/** One quiet line: who, date, where and, while a capture is under way, Capturing. */
+function matrixLine(row: SourcesRow) {
+    const who = matrixWho(row);
+    const date = documentDateLabel(row, dateLabel);
+    const dated = date?.replace(/^Filed/, who ? "filed" : "Filed");
+    const where = matrixWhere(row, row.host.replace(/^www\./, ""));
+    const located = where ? (who || dated ? `on ${where}` : where) : undefined;
     return [
-        publishedOn(row),
-        row.filingKind ? sourceTypeLabel(row) : undefined,
-        dateLabel(row.publishedAt),
-        row.analystSupplied ? addedByAnalystLabel : undefined,
-        limit,
+        who,
+        dated,
+        located,
+        row.reading === "capturing" ? "Capturing" : undefined,
     ]
         .filter(Boolean)
         .join(" · ");
+}
+
+function matrixBadges(row: SourcesRow): {
+    leading?: { tone: "unknown"; label: string };
+    after: readonly { tone: "unknown" | "dashed"; label: string }[];
+} {
+    const { producer } = row;
+    return {
+        leading:
+            (producer.state === "not_established" ||
+                producer.state === "not_stated") &&
+            !matchesSource(row, "regulatory")
+                ? { tone: "unknown", label: "Source not established" }
+                : undefined,
+        after: [
+            producer.state === "stated" &&
+            producer.check.state === "not_confirmed"
+                ? { tone: "unknown" as const, label: "Origin not confirmed" }
+                : undefined,
+            row.reading === "partial"
+                ? { tone: "dashed" as const, label: readingLabels.partial }
+                : undefined,
+        ].filter(
+            (badge): badge is { tone: "unknown" | "dashed"; label: string } =>
+                Boolean(badge),
+        ),
+    };
+}
+
+function matrixToCheck(row: SourcesRow): SourceMatrixRow["toCheck"] {
+    const { producer, reading } = row;
+    const sentences = [
+        producer.state === "stated" && producer.check.state === "pending"
+            ? "The origin has not been checked yet."
+            : undefined,
+        producer.state === "declared_by_site"
+            ? "The source's name comes from the site itself."
+            : undefined,
+        reading === "unknown" ? "The saved text may be incomplete." : undefined,
+        reading === "partial"
+            ? "Only an excerpt of the document was saved."
+            : undefined,
+    ].filter(Boolean);
+    return sentences.length
+        ? {
+              text: sentences.join(" "),
+              reading: reading === "partial" ? "partial" : "unknown",
+          }
+        : undefined;
 }
 
 export function sourcesMatrixRow(
@@ -487,12 +575,16 @@ export function sourcesMatrixRow(
         overview,
         row.sourceId,
     );
+    const badges = matrixBadges(row);
     return {
         id: row.sourceId,
         docType: producerTag(row),
         title: row.title,
-        meta: matrixMeta(row),
-        origin: documentOrigin(row),
+        displayTitle: displayTitle(row),
+        line: matrixLine(row),
+        leadingBadge: badges.leading,
+        badges: badges.after,
+        toCheck: matrixToCheck(row),
         contributions: matrixContributions(row),
         emptyContributionsLabel: emptyContributionsLabel(row),
         questions,
@@ -824,18 +916,15 @@ function unperformedReason(need: Overview["needs"][number]) {
     return need.unperformed.filter(Boolean).join(" ") || undefined;
 }
 
-/** One need's own notes: its stated gap always, and unperformed notes not already stated by the stop notice. */
+/** One need's unperformed notes, unless the stop notice already states them. */
 function needDetail(
     need: Overview["needs"][number],
     settlementNotes: ReadonlySet<string>,
 ) {
-    const gap = need.gap?.trim() || undefined;
     const unperformed = unperformedReason(need);
-    const own =
-        unperformed && !settlementNotes.has(unperformed)
-            ? unperformed
-            : undefined;
-    return [gap, own].filter(Boolean).join(" ") || undefined;
+    return unperformed && !settlementNotes.has(unperformed)
+        ? unperformed
+        : undefined;
 }
 
 function controlCounts(tally: Overview["contributions"]) {
@@ -1095,16 +1184,18 @@ export function sourcesPreparationView(
                     : {}),
             }),
         ),
-        unreadDocuments: overview.unreadSearchResults.map((result) => ({
-            sourceId: result.sourceId,
-            title: result.title,
-            url: result.url,
-            ...(result.publishedAt !== undefined
-                ? { detail: unreadDateLabel(result.publishedAt) }
-                : {}),
-        })),
+        unreadDocuments: overview.unreadSearchResults.map((result) => {
+            const detail = documentDateLabel(result, unreadDateLabel);
+            return {
+                sourceId: result.sourceId,
+                title: result.title,
+                url: result.url,
+                ...(detail !== undefined ? { detail } : {}),
+            };
+        }),
         needs: overview.needs.map((need): DocumentaryNeed => {
             const detail = needDetail(need, settlementNotes);
+            const stillMissing = need.gap?.trim();
             return {
                 id: need.id,
                 label: need.information,
@@ -1112,7 +1203,6 @@ export function sourcesPreparationView(
                 outcome: need.outcome,
                 documents: need.documents,
                 contributions: need.contributions,
-                ...(hasStatedGap(need) ? { statedGap: true } : {}),
                 ...(hasIncompleteWork(need) ? { incomplete: true } : {}),
                 ...(need.conflicts
                     ? {
@@ -1124,6 +1214,7 @@ export function sourcesPreparationView(
                           ),
                       }
                     : {}),
+                ...(stillMissing ? { stillMissing } : {}),
                 ...(detail ? { detail } : {}),
                 sources: need.sourceIds.flatMap((sourceId) => {
                     const row = rowsById.get(sourceId);
@@ -1511,7 +1602,7 @@ export function sourcesReaderDocument(
         contributionLabel: [
             producerLabel(row),
             sourceTypeLabel(row),
-            dateLabel(row.publishedAt),
+            documentDateLabel(row, dateLabel),
             row.analystSupplied ? addedByAnalystLabel : undefined,
         ]
             .filter(Boolean)

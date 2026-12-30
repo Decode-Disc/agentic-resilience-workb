@@ -14,8 +14,16 @@ import {
 import type { GenericDatabaseReader } from "convex/server";
 import type { Infer } from "convex/values";
 import type { ClaimClassification, EvidenceRelation } from "./claims";
+import {
+    type DocumentTitle,
+    type DocumentTitleSelection,
+    documentTitleApplies,
+    evaluateDocumentTitle,
+    readOpeningPassages,
+    rebuildOpening,
+} from "./documentTitle";
 import { webAddress } from "./producerConfirmation";
-import { producerNameRanges } from "./producerName";
+import { missingProducerNames, producerNames } from "./producerName";
 import type { SourceComparisonDisposition } from "./sourceComparison";
 import { sha256Hex } from "./sourcePassages";
 import type { SourceQualification } from "./sourceQualification";
@@ -355,6 +363,7 @@ const PRODUCER_PASSAGE_HINTS = 5;
  * submission: it says nothing about the contributions sent with it.
  */
 export async function readProducerStatement(
+    db: GenericDatabaseReader<DataModel>,
     reads: SourceReviewReads,
     request: Doc<"agentOperationRequests">,
     data: SourcesPreparation,
@@ -387,24 +396,83 @@ export async function readProducerStatement(
             "producer.evidence",
             "Expected: one passage read from the submission's primary captureId.",
         );
-    if (!producerNameRanges(evidence.quotation, selection.name).length) {
-        const reading = admittedDocumentaryReading(
-            await reads.request(selection.evidence.readRequestId),
-            request,
-            data,
+    const reading = admittedDocumentaryReading(
+        await reads.request(selection.evidence.readRequestId),
+        request,
+        data,
+    );
+    const readingPassages = (reading?.passages ?? []).map((passage) => ({
+        passageOrder: passage.passageOrder,
+        exactQuote: passage.exactQuote,
+        headingPath:
+            "headingPath" in passage && Array.isArray(passage.headingPath)
+                ? passage.headingPath.filter(
+                      (item): item is string => typeof item === "string",
+                  )
+                : [],
+    }));
+    const selectedHeadingPath =
+        readingPassages.find(
+            (passage) => passage.passageOrder === evidence.passageOrder,
+        )?.headingPath ?? [];
+    const writes = (
+        quotation: string,
+        headingPath: readonly string[],
+        name: string,
+    ) =>
+        missingProducerNames(quotation, name).length === 0 ||
+        headingPath.some(
+            (heading) => missingProducerNames(heading, name).length === 0,
         );
-        const naming = (reading?.passages ?? [])
+    const stated = producerNames(selection.name);
+    const writtenBySelected = stated.filter((name) =>
+        writes(evidence.quotation, selectedHeadingPath, name),
+    );
+    let unresolved = stated.filter(
+        (name) =>
+            !writtenBySelected.includes(name) &&
+            !readingPassages.some(
+                (passage) =>
+                    passage.passageOrder !== evidence.passageOrder &&
+                    writes(passage.exactQuote, passage.headingPath, name),
+            ),
+    );
+    if (writtenBySelected.length > 0 && unresolved.length > 0) {
+        const capture = await reads.capture(captureId);
+        const opening = capture
+            ? rebuildOpening(
+                  await readOpeningPassages(
+                      db,
+                      {
+                          runId: capture.runId,
+                          corpusRevisionId: capture.corpusRevisionId,
+                      },
+                      captureId,
+                  ),
+              )
+            : "";
+        unresolved = unresolved.filter(
+            (name) => missingProducerNames(opening, name).length > 0,
+        );
+    }
+    if (writtenBySelected.length === 0 || unresolved.length > 0) {
+        const missing = writtenBySelected.length === 0 ? stated : unresolved;
+        const naming = readingPassages
             .filter(
-                ({ exactQuote }) =>
-                    producerNameRanges(exactQuote, selection.name).length,
+                (passage) =>
+                    passage.passageOrder !== evidence.passageOrder &&
+                    missing.some((name) =>
+                        writes(passage.exactQuote, passage.headingPath, name),
+                    ),
             )
             .slice(0, PRODUCER_PASSAGE_HINTS)
             .map(({ passageOrder }) => passageOrder);
+        const names = missing.join("; ") || "this name";
         return unsaved(
             "producer.name",
             naming.length
-                ? `The selected passage does not write this name. Passages of that reading that write it: ${naming.join(", ")}. If one shows who produced the document, resubmit one observed contribution unchanged with it.`
-                : "No passage of that reading writes it. Resubmit one observed contribution unchanged only if another passage you read shows who produced the document; otherwise nothing more is needed.",
+                ? `The selected passage does not write ${names}. Passages of that reading that write it: ${naming.join(", ")}. If one shows who produced the document, resubmit one observed contribution unchanged with it.`
+                : `The selected passage does not write ${names}. No passage of that reading writes it. Read this document's opening or closing passages and resubmit one observed contribution unchanged with the passage that shows it; the producer stays not established if those passages do not show it either.`,
         );
     }
     // The website stays an unverified proposal: only its form is checked.
@@ -428,6 +496,7 @@ export async function readProducerStatement(
 
 /** The producer a qualification records: the supported statement, or else the recorded one. */
 export async function materializeDocumentProducer(
+    db: GenericDatabaseReader<DataModel>,
     reads: SourceReviewReads,
     request: Doc<"agentOperationRequests">,
     data: SourcesPreparation,
@@ -446,6 +515,7 @@ export async function materializeDocumentProducer(
         ]);
     }
     const { producer, issue } = await readProducerStatement(
+        db,
         reads,
         request,
         data,
@@ -455,6 +525,71 @@ export async function materializeDocumentProducer(
     return {
         producer: producer ?? recorded ?? { state: "not_established" },
         ...(issue ? { issue } : {}),
+    };
+}
+
+/** Checks a submitted PDF title against the opening rebuilt from its indexed passages. */
+export async function readDocumentTitle(
+    db: GenericDatabaseReader<DataModel>,
+    capture: Doc<"sourceCaptures">,
+    source: Doc<"sources"> | null,
+    selection: DocumentTitleSelection,
+): Promise<{ documentTitle?: DocumentTitle; issue?: ProducerIssue }> {
+    if (!documentTitleApplies(capture, source)) return {};
+    const passages = await readOpeningPassages(
+        db,
+        {
+            runId: capture.runId,
+            corpusRevisionId: capture.corpusRevisionId,
+        },
+        capture._id,
+    );
+    return evaluateDocumentTitle(rebuildOpening(passages), selection);
+}
+
+/** The title a qualification records: the accepted statement, or else the one its previous version recorded. */
+export async function materializeDocumentTitle(
+    db: GenericDatabaseReader<DataModel>,
+    capture: Doc<"sourceCaptures">,
+    source: Doc<"sources"> | null,
+    selection: DocumentTitleSelection | undefined,
+    previous: Doc<"aiTaskResults"> | null | undefined,
+): Promise<{ documentTitle?: DocumentTitle; issue?: ProducerIssue }> {
+    const recorded =
+        previous?.output.kind === "documentary_qualification"
+            ? previous.output.documentTitle
+            : undefined;
+    if (!documentTitleApplies(capture, source))
+        return { documentTitle: recorded };
+    if (selection === undefined) {
+        if (previous) return { documentTitle: recorded };
+        throw executionError("qualification_invalid", [
+            {
+                path: "documentTitle",
+                expected:
+                    'State the title the PDF gives itself, copied word for word from its opening: {"title": "<title>", "caseName": null}, {"title": null, "caseName": "X v. Y"}, or null when the opening shows no title.',
+            },
+        ]);
+    }
+    if (selection === null) return {};
+    const accepted = await readDocumentTitle(db, capture, source, selection);
+    // A stated part that was refused leaves the recorded one in place; null withdraws it.
+    const title =
+        accepted.documentTitle?.title ??
+        (selection.title === null ? undefined : recorded?.title);
+    const caseName =
+        accepted.documentTitle?.caseName ??
+        (selection.caseName === null ? undefined : recorded?.caseName);
+    return {
+        ...(title || caseName
+            ? {
+                  documentTitle: {
+                      ...(title ? { title } : {}),
+                      ...(caseName ? { caseName } : {}),
+                  },
+              }
+            : {}),
+        ...(accepted.issue ? { issue: accepted.issue } : {}),
     };
 }
 

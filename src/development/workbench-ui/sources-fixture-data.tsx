@@ -195,9 +195,9 @@ export const preparationView: SourcesPreparationView = {
             outcome: "prepared",
             documents: 5,
             contributions: 9,
-            statedGap: true,
             incomplete: true,
-            detail: "Only the company's own filings describe these steps; no insurer or independent source was found.",
+            stillMissing:
+                "Only the company's own filings describe these steps; no insurer or independent source was found.",
         },
         {
             id: "access",
@@ -212,7 +212,8 @@ export const preparationView: SourcesPreparationView = {
             label: "Switching terms between platforms",
             questions: ["q3"],
             outcome: "gap",
-            detail: "Three searches completed; no public document states these terms.",
+            stillMissing:
+                "Three searches completed; no public document states these terms.",
         },
         {
             id: "deck",

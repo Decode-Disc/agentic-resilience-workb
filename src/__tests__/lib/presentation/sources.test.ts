@@ -127,25 +127,37 @@ const recorded = {
     ...capture,
 };
 
-test("an incomplete capture stays a captured document and says so beside its source", () => {
+test("an incomplete capture stays a captured document and explains what remains to check", () => {
     const saved = row({ sourceId: "saved", reading: "unknown", capture });
     expect(sourcesMatrixRow(saved, overview)).toMatchObject({
         missing: false,
-        meta: expect.stringContaining("May be incomplete"),
+        badges: [],
+        toCheck: {
+            text: "The saved text may be incomplete.",
+            reading: "unknown",
+        },
     });
     expect(
-        sourcesMatrixRow(row({ sourceId: "cut", reading: "partial" }), overview)
-            .meta,
-    ).toContain("Excerpt only");
+        sourcesMatrixRow(
+            row({ sourceId: "cut", reading: "partial" }),
+            overview,
+        ),
+    ).toMatchObject({
+        badges: [{ tone: "dashed", label: "Excerpt only" }],
+        toCheck: {
+            text: "Only an excerpt of the document was saved.",
+            reading: "partial",
+        },
+    });
     expect(
         sourcesMatrixRow(
             row({ sourceId: "busy", reading: "capturing" }),
             overview,
-        ).meta,
+        ).line,
     ).toContain("Capturing");
     expect(
-        sourcesMatrixRow(row({ sourceId: "full", capture }), overview).meta,
-    ).toBe("Published on example.com");
+        sourcesMatrixRow(row({ sourceId: "full", capture }), overview).line,
+    ).toBe("example.com");
     expect(filterRows([saved], { use: "not_read" })).toEqual([]);
 });
 
@@ -231,7 +243,7 @@ test("filters offer only the choices found in the dossier, with their document c
         ["Company statements", 1],
         ["News and other sources", 3],
         ["News", 1],
-        ["Producer not known", 2],
+        ["Source not known", 2],
     ]);
 });
 
@@ -431,8 +443,8 @@ test("a contributions cell leads with what needs attention and one readable stat
         },
     });
     expect(sourcesMatrixRow(contributed, overview).contributions).toEqual({
-        count: 10,
-        kinds: "6 stated as fact · 4 attributed to someone",
+        statement: "Two repair networks skip the intake module.",
+        more: "and 9 more",
         alerts: [
             { id: "conflict", tone: "counter", label: "1 contradicted" },
             {
@@ -447,7 +459,6 @@ test("a contributions cell leads with what needs attention and one readable stat
                 label: "Some limited in use",
             },
         ],
-        statement: "Two repair networks skip the intake module.",
     });
     expect(
         filterRows([contributed], {}, "intake module").map((r) => r.sourceId),
@@ -458,16 +469,33 @@ test("a contributions cell leads with what needs attention and one readable stat
         sourceId: "doc",
         leadStatement: "The check returned invalid_output for passage_3.",
     });
-    expect(
-        sourcesMatrixRow(internal, overview).contributions?.statement,
-    ).toBeUndefined();
+    expect(sourcesMatrixRow(internal, overview).contributions).toEqual({
+        countLabel: "10 contributions",
+        alerts: [
+            { id: "conflict", tone: "counter", label: "1 contradicted" },
+            {
+                id: "not_established",
+                tone: "unknown",
+                label: "2 not confirmed by the text",
+            },
+            { id: "unchecked", tone: "dashed", label: "3 not checked" },
+            {
+                id: "limited_use",
+                tone: "dashed",
+                label: "Some limited in use",
+            },
+        ],
+    });
     expect(filterRows([internal], {}, "invalid_output")).toEqual([]);
 
     const empty = sourcesMatrixRow(
         row({ sourceId: "empty", capture, contributions: tallied(0) }),
         overview,
     );
-    expect(empty.contributions).toEqual({ count: 0, alerts: [] });
+    expect(empty.contributions).toEqual({
+        countLabel: "No contribution",
+        alerts: [],
+    });
     expect(empty.emptyContributionsLabel).toBeUndefined();
 });
 
@@ -735,8 +763,8 @@ test("an agent note shared by two needs stays under both and yields no notice", 
     expect(view.notice).toBeUndefined();
     expect(view.needs.find((need) => need.id === "a")?.detail).toBe(sharedNote);
     expect(view.needs.find((need) => need.id === "b")?.detail).toBe(sharedNote);
-    // The gap stays readable as the need's own detail, without a handoff prefix.
-    expect(view.needs.find((need) => need.id === "gap")?.detail).toBe(
+    // The gap stays readable in the agent's words, without a handoff prefix.
+    expect(view.needs.find((need) => need.id === "gap")?.stillMissing).toBe(
         sharedGap,
     );
 });
@@ -923,33 +951,36 @@ test("only prepared material with unperformed notes carries the incomplete mark"
     expect(byId.get("stopped")?.incomplete).toBeUndefined();
 });
 
-test("only prepared material with a stated gap carries a stated-gap mark", () => {
+test("what is still missing stays apart from work that was not carried out", () => {
     const view = sourcesPreparationView(
         {
             ...overview,
-            materialOutcome: "complete",
+            materialOutcome: "partial",
             needs: [
                 overviewNeed({
-                    id: "prepared",
-                    gap: "Only the issuer's own statements.",
+                    id: "both",
+                    gap: " Only the issuer's own statements. ",
+                    unperformed: ["One document could not be opened."],
                 }),
-                overviewNeed({ id: "blank", gap: "  " }),
-                overviewNeed({ id: "plain" }),
                 overviewNeed({
                     id: "gap",
                     outcome: "gap",
                     gap: "Nothing public was found.",
                 }),
+                overviewNeed({ id: "blank", gap: "  " }),
             ],
         },
         handedOffRun,
         [],
     );
     const byId = new Map(view.needs.map((need) => [need.id, need]));
-    expect(byId.get("prepared")?.statedGap).toBe(true);
-    expect(byId.get("blank")?.statedGap).toBeUndefined();
-    expect(byId.get("plain")?.statedGap).toBeUndefined();
-    expect(byId.get("gap")?.statedGap).toBeUndefined();
+    expect(byId.get("both")).toMatchObject({
+        stillMissing: "Only the issuer's own statements.",
+        detail: "One document could not be opened.",
+    });
+    expect(byId.get("gap")?.stillMissing).toBe("Nothing public was found.");
+    expect(byId.get("gap")?.detail).toBeUndefined();
+    expect(byId.get("blank")?.stillMissing).toBeUndefined();
 });
 
 test("a contribution keeps its kind when contradicted, and any contradiction marks the shared passage", () => {
@@ -1052,4 +1083,404 @@ test("a seen link carries its address, and its label only when the page shows on
             meta: "link seen, not read",
         },
     ]);
+});
+
+test("a filing date says when the document was filed, while a publication date keeps its plain date", () => {
+    const timestamp = Date.UTC(2023, 5, 15);
+    const filing = row({
+        sourceId: "filing-row",
+        publishedAt: timestamp,
+        dateKind: "filing",
+    });
+    const publication = row({
+        sourceId: "publication-row",
+        publishedAt: timestamp,
+        dateKind: "publication",
+    });
+    const undated = row({ sourceId: "undated-row" });
+    expect(sourcesMatrixRow(filing, overview).line).toContain("Filed Jun 2023");
+    expect(sourcesMatrixRow(publication, overview).line).toContain("Jun 2023");
+    expect(sourcesMatrixRow(publication, overview).line).not.toContain("Filed");
+    expect(sourcesMatrixRow(undated, overview).line).toBe("example.com");
+    const readerLabel = (source: SourcesRow) =>
+        sourcesReaderDocument(
+            {
+                source,
+                capture: null,
+                excerpts: "none",
+                sections: [],
+                contributions: [],
+                observedLinks: [],
+                historyStatus: "available",
+            },
+            overview,
+        ).contributionLabel;
+    expect(readerLabel(filing)).toContain("Filed Jun 2023");
+    expect(readerLabel(publication)).toContain("Jun 2023");
+    expect(readerLabel(publication)).not.toContain("Filed");
+    expect(readerLabel(undated)).not.toContain("Jun");
+    const view = sourcesPreparationView(
+        {
+            ...overview,
+            unreadSearchResults: [
+                {
+                    sourceId: filing.sourceId,
+                    title: "Filing",
+                    url: filing.url,
+                    publishedAt: timestamp,
+                    dateKind: "filing",
+                },
+                {
+                    sourceId: publication.sourceId,
+                    title: "Article",
+                    url: publication.url,
+                    publishedAt: timestamp,
+                    dateKind: "publication",
+                },
+                {
+                    sourceId: undated.sourceId,
+                    title: "Undated",
+                    url: undated.url,
+                },
+            ],
+        },
+        handedOffRun,
+        [],
+    );
+    expect(view.unreadDocuments).toEqual([
+        {
+            sourceId: filing.sourceId,
+            title: "Filing",
+            url: filing.url,
+            detail: "Filed Jun 15, 2023",
+        },
+        {
+            sourceId: publication.sourceId,
+            title: "Article",
+            url: publication.url,
+            detail: "Jun 15, 2023",
+        },
+        { sourceId: undated.sourceId, title: "Undated", url: undated.url },
+    ]);
+});
+
+test("a title drops only a trailing separator and the source or site name", () => {
+    const wired = {
+        state: "stated" as const,
+        name: "WIRED",
+        nature: "news_organization" as const,
+        check: {
+            state: "confirmed" as const,
+            check: "address" as const,
+            address: "https://wired.example",
+        },
+    };
+    expect(
+        sourcesMatrixRow(
+            row({
+                sourceId: "wired",
+                title: "AI Comes to Car Repair | WIRED",
+                siteName: "WIRED",
+                producer: wired,
+            }),
+            overview,
+        ),
+    ).toMatchObject({
+        title: "AI Comes to Car Repair | WIRED",
+        displayTitle: "AI Comes to Car Repair",
+    });
+    for (const separator of [" | ", " - ", " – ", " — ", " · "]) {
+        expect(
+            sourcesMatrixRow(
+                row({
+                    sourceId: "site",
+                    title: `A study of claims${separator}Claims Journal`,
+                    siteName: "claims journal",
+                }),
+                overview,
+            ).displayTitle,
+        ).toBe("A study of claims");
+    }
+    expect(
+        sourcesMatrixRow(
+            row({
+                sourceId: "partial",
+                title: "Claims Journal | Daily",
+                siteName: "Claims Journal",
+            }),
+            overview,
+        ).displayTitle,
+    ).toBe("Claims Journal | Daily");
+    expect(
+        sourcesMatrixRow(
+            row({
+                sourceId: "repeat",
+                title: "WIRED | WIRED",
+                siteName: "WIRED",
+            }),
+            overview,
+        ).displayTitle,
+    ).toBe("WIRED");
+});
+
+test("the quiet line names who, when and where without redundant detail", () => {
+    type Stated = Extract<SourcesRow["producer"], { state: "stated" }>;
+    const stated = (
+        name: string,
+        check: Stated["check"],
+    ): SourcesRow["producer"] => ({
+        state: "stated",
+        name,
+        nature: "news_organization",
+        check,
+    });
+    const confirmed = {
+        state: "confirmed" as const,
+        check: "address" as const,
+        address: "https://harbor.example",
+    };
+    const timestamp = Date.UTC(2026, 1, 18);
+    const line = (patch: Partial<SourcesRow>) =>
+        sourcesMatrixRow(row({ sourceId: "doc", ...patch }), overview).line;
+    expect(
+        line({
+            producer: { state: "official", owner: "regulator" },
+            secForm: "10-K",
+            filingKind: "regulatory_annual",
+            publishedAt: timestamp,
+            dateKind: "filing",
+        }),
+    ).toBe("Annual report · filed Feb 2026");
+    expect(
+        line({
+            producer: { state: "official", owner: "regulator" },
+            secForm: "10-K",
+            publishedAt: timestamp,
+            dateKind: "filing",
+        }),
+    ).toBe("SEC filing · filed Feb 2026");
+    expect(
+        line({
+            producer: { state: "official", owner: "company" },
+            publishedAt: timestamp,
+        }),
+    ).toBe("Company statement · Feb 2026");
+    expect(
+        line({
+            host: "www.wired.example",
+            siteName: "WIRED",
+            producer: stated("WIRED", confirmed),
+            publishedAt: timestamp,
+        }),
+    ).toBe("WIRED · Feb 2026");
+    expect(
+        line({
+            producer: stated("ALPHA INC; BETA, INC", confirmed),
+            publishedAt: timestamp,
+        }),
+    ).toBe("ALPHA INC and BETA, INC · Feb 2026");
+    expect(
+        line({
+            host: "www.repairerdrivennews.example",
+            siteName: "Repairer Driven News",
+            producer: stated("LaTrenda Burries; Jane Doe; John Roe", {
+                state: "pending",
+            }),
+            publishedAt: Date.UTC(2026, 9, 5),
+            dateKind: "filing",
+        }),
+    ).toBe(
+        "LaTrenda Burries and 2 others · filed Oct 2026 · on repairerdrivennews.example",
+    );
+    expect(
+        line({
+            producer: stated("Harbor Ledger", {
+                state: "confirmed",
+                check: "title_search",
+                address: "https://harbor.example",
+            }),
+            siteName: "Story Aggregator",
+            publishedAt: timestamp,
+        }),
+    ).toBe("Harbor Ledger · Feb 2026 · on example.com");
+    expect(
+        line({
+            producer: { state: "declared_by_site", name: "Story Aggregator" },
+            siteName: "Story Aggregator",
+            publishedAt: timestamp,
+        }),
+    ).toBe("Story Aggregator · Feb 2026");
+    expect(
+        line({
+            producer: { state: "declared_by_site", name: "Story Aggregator" },
+            publishedAt: timestamp,
+        }),
+    ).toBe("Story Aggregator · Feb 2026 · on example.com");
+    expect(
+        line({
+            producer: { state: "not_examined" },
+            publishedAt: timestamp,
+            dateKind: "filing",
+        }),
+    ).toBe("Filed Feb 2026 · on example.com");
+    expect(line({ producer: { state: "not_established" } })).toBe(
+        "example.com",
+    );
+});
+
+test("only a known problem produces a badge beside the quiet line", () => {
+    const confirmed = {
+        state: "confirmed" as const,
+        check: "address" as const,
+        address: "https://harbor.example",
+    };
+    const matrix = (patch: Partial<SourcesRow>) =>
+        sourcesMatrixRow(row({ sourceId: "doc", ...patch }), overview);
+    expect(
+        matrix({
+            producer: {
+                state: "stated",
+                name: "Harbor Ledger",
+                nature: "news_organization",
+                check: confirmed,
+            },
+        }),
+    ).toMatchObject({
+        leadingBadge: undefined,
+        badges: [],
+        toCheck: undefined,
+    });
+    for (const state of ["not_established", "not_stated"] as const) {
+        expect(matrix({ producer: { state } })).toMatchObject({
+            leadingBadge: { tone: "unknown", label: "Source not established" },
+            badges: [],
+        });
+    }
+    expect(
+        matrix({ producer: { state: "not_examined" } }).leadingBadge,
+    ).toBeUndefined();
+    expect(
+        matrix({
+            secForm: "10-K",
+            producer: { state: "not_established" },
+        }).leadingBadge,
+    ).toBeUndefined();
+    expect(
+        matrix({
+            producer: { state: "official", owner: "company" },
+        }).leadingBadge,
+    ).toBeUndefined();
+    expect(
+        matrix({
+            producer: {
+                state: "stated",
+                name: "Harbor Ledger",
+                nature: "news_organization",
+                check: { state: "not_confirmed", reason: "ambiguous_name" },
+            },
+            reading: "partial",
+        }),
+    ).toMatchObject({
+        badges: [
+            { tone: "unknown", label: "Origin not confirmed" },
+            { tone: "dashed", label: "Excerpt only" },
+        ],
+        toCheck: {
+            text: "Only an excerpt of the document was saved.",
+            reading: "partial",
+        },
+    });
+});
+
+test("one to-check explanation joins only the sentences that apply", () => {
+    const pending: SourcesRow["producer"] = {
+        state: "stated",
+        name: "Harbor Ledger",
+        nature: "news_organization",
+        check: { state: "pending" },
+    };
+    const declared: SourcesRow["producer"] = {
+        state: "declared_by_site",
+        name: "Story Aggregator",
+    };
+    const matrix = (patch: Partial<SourcesRow>) =>
+        sourcesMatrixRow(row({ sourceId: "doc", ...patch }), overview);
+    expect(matrix({ producer: pending }).toCheck).toEqual({
+        text: "The origin has not been checked yet.",
+        reading: "unknown",
+    });
+    expect(matrix({ producer: declared }).toCheck).toEqual({
+        text: "The source's name comes from the site itself.",
+        reading: "unknown",
+    });
+    expect(matrix({ producer: pending, reading: "unknown" }).toCheck).toEqual({
+        text: "The origin has not been checked yet. The saved text may be incomplete.",
+        reading: "unknown",
+    });
+    expect(matrix({ producer: declared, reading: "partial" }).toCheck).toEqual({
+        text: "The source's name comes from the site itself. Only an excerpt of the document was saved.",
+        reading: "partial",
+    });
+    expect(
+        matrix({ producer: { state: "official", owner: "company" } }).toCheck,
+    ).toBeUndefined();
+});
+
+test("contribution cells show one statement, the remainder and any alerts", () => {
+    const one = sourcesMatrixRow(
+        row({
+            sourceId: "one",
+            leadStatement: "A single claim.",
+            contributions: { ...tallied(1), supported: 0 },
+        }),
+        overview,
+    );
+    expect(one.contributions).toEqual({
+        statement: "A single claim.",
+        alerts: [],
+    });
+    expect(
+        sourcesMatrixRow(
+            row({
+                sourceId: "withheld-one",
+                leadStatement: "not_run",
+                contributions: tallied(1),
+            }),
+            overview,
+        ).contributions,
+    ).toEqual({ countLabel: "1 contribution", alerts: [] });
+    expect(
+        sourcesMatrixRow(
+            row({
+                sourceId: "withheld-many",
+                leadStatement:
+                    "The check returned invalid_output for passage_3.",
+                contributions: tallied(4),
+            }),
+            overview,
+        ).contributions,
+    ).toEqual({ countLabel: "4 contributions", alerts: [] });
+});
+
+test("document search still matches titles, source names, site names and statements", () => {
+    const searchable = [
+        row({
+            sourceId: "doc",
+            title: "AI Comes to Car Repair | WIRED",
+            siteName: "WIRED",
+            producer: {
+                state: "stated",
+                name: "WIRED",
+                nature: "news_organization",
+                check: { state: "pending" },
+            },
+            leadStatement:
+                "Body-shop owners say photo-based estimates are often wrong.",
+        }),
+    ];
+    for (const query of ["car repair", "wired", "photo-based estimates"]) {
+        expect(
+            filterRows(searchable, {}, query).map(({ sourceId }) => sourceId),
+        ).toEqual(["doc"]);
+    }
 });

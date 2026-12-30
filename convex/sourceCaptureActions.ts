@@ -7,10 +7,16 @@ import {
     requestPublicationDate,
     sourcesReadingAuthority,
 } from "@convex/documentReading";
+import {
+    courtDecisionDate,
+    courtFilingDate,
+    hasCourtFilingStamp,
+} from "@convex/domain/courtFiling";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
+    type SecReportSource,
     secReportSourceForReading,
     textDateEvidence,
     unionDateEvidence,
@@ -71,6 +77,22 @@ function captureDateEvidence(observed: DateEvidence[], text: DateEvidence[]) {
     if (!captureDateEvidenceFits(evidence))
         throw sourcePreparationError("capture_invalid");
     return evidence;
+}
+
+/** Combines explicit text indications, a court filing stamp and an appellate decision date for one capture. */
+function capturedDocumentDates(
+    observed: DateEvidence[],
+    text: string,
+    url: string,
+    secReportSource?: SecReportSource,
+) {
+    const filing = courtFilingDate(text, url);
+    const decision = courtDecisionDate(text, url);
+    return captureDateEvidence(observed, [
+        ...textDateEvidence(text, secReportSource),
+        ...(filing ? [filing] : []),
+        ...(decision ? [decision] : []),
+    ]);
 }
 
 type AcquiredDocument = Infer<typeof documentMetadataValidator>;
@@ -247,12 +269,11 @@ export async function capturePreparedSource(
         const normalized = normalizeQualificationText(normalizedText);
         if (!normalized.normalizedText)
             throw sourcePreparationError("retrieval_unavailable");
-        const dateEvidence = captureDateEvidence(
+        const dateEvidence = capturedDocumentDates(
             read.evidence,
-            textDateEvidence(
-                normalized.normalizedText,
-                secReportSourceForReading(read.channel, target.entry),
-            ),
+            normalized.normalizedText,
+            read.url,
+            secReportSourceForReading(read.channel, target.entry),
         );
         const storageId = await ctx.storage.store(
             new Blob([normalized.normalizedText], {
@@ -284,6 +305,7 @@ export async function capturePreparedSource(
                     form: source.secForm ?? null,
                 },
                 pageTitle: read.title,
+                documentFormat: read.format,
                 secForm: read.secForm,
                 observedDestinations,
                 pageDeclarations,
@@ -340,8 +362,13 @@ async function dateSavedDocument(
         operationRequestId: Id<"agentOperationRequests">;
     },
 ): Promise<AcquiredDocument> {
-    // The saved source may already hold a date from a search or an earlier reading.
-    if (!webPageUrl || document.dates.publication.status !== "unknown")
+    // A saved source may already hold a date from a search or an earlier reading,
+    // and a stamped court filing knows its filing date without a paid request.
+    if (
+        !webPageUrl ||
+        document.dates.publication.status !== "unknown" ||
+        hasCourtFilingStamp(document.dates)
+    )
         return document;
     try {
         const dateEvidence = await requestPublicationDate(
@@ -550,16 +577,14 @@ export const acquireDocument = internalAction({
                     );
                     if (!normalized.normalizedText)
                         throw executionFailure("source_read_unavailable");
-                    const textEvidence = textDateEvidence(
+                    const observedDateEvidence = capturedDocumentDates(
+                        dateEvidence,
                         normalized.normalizedText,
+                        url,
                         secReportSourceForReading(
                             acquisition.value.channel,
                             acquisition.value.entry,
                         ),
-                    );
-                    const observedDateEvidence = captureDateEvidence(
-                        dateEvidence,
-                        textEvidence,
                     );
                     const representationCompleteness =
                         acquisition.value.representationCompleteness;
@@ -618,6 +643,7 @@ export const acquireDocument = internalAction({
                                     ...owner,
                                     ...recorded,
                                     pageTitle: acquisition.value.title,
+                                    documentFormat: acquisition.value.format,
                                     secForm: acquisition.value.secForm,
                                     dateEvidence: observedDateEvidence,
                                 },

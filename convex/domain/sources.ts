@@ -61,7 +61,7 @@ import {
 import {
     documentMetadata,
     modelSourceDocumentMetadata,
-    sourcePublishedAt,
+    sourceDocumentDate,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import { hasAnalystSourceProvenance } from "./sourceSelectionPolicy";
@@ -1882,7 +1882,7 @@ export async function projectDossierSource(
     latest: ReadonlyMap<Id<"sources">, ControlledSourceQualification>,
 ) {
     const capture = await reads.captureState(source._id);
-    const publishedAt = sourcePublishedAt(source);
+    const { kind, timestamp } = sourceDocumentDate(source);
     const decision = await preparationSourceDecision(
         reads,
         preparation.corpusRevisionId,
@@ -1893,7 +1893,9 @@ export async function projectDossierSource(
         sourceId: source._id,
         title: source.title,
         url: source.canonicalUrl,
-        ...(publishedAt !== undefined ? { publishedAt } : {}),
+        ...(timestamp !== undefined
+            ? { publishedAt: timestamp, dateKind: kind }
+            : {}),
         analystSupplied: hasAnalystSourceProvenance(source),
         reading: captureAvailability(capture),
         // Every controlled qualification contributes: the projection keeps those matching the current capture.

@@ -1,5 +1,5 @@
 import type { api } from "@convex/_generated/api";
-import { producerNameRanges } from "@convex/domain/producerName";
+import { producerNameRanges, producerNames } from "@convex/domain/producerName";
 import type { FunctionReturnType } from "convex/server";
 import type { ReaderProducer } from "@/components/workbench-ui/source-reader";
 import {
@@ -29,8 +29,9 @@ const producerGroups = {
         tag: "RES",
     },
     public_body: { label: "Public bodies", type: "Public body", tag: "GOV" },
-    other: { label: "Other producers", type: "Other producer", tag: "DOC" },
-    unknown: { label: "Producer not known", type: undefined, tag: "DOC" },
+    individual: { label: "Individuals", type: "Individual", tag: "DOC" },
+    other: { label: "Other sources", type: "Other source", tag: "DOC" },
+    unknown: { label: "Source not known", type: undefined, tag: "DOC" },
 } as const;
 type Group = keyof typeof producerGroups;
 const groupOrder = Object.keys(producerGroups) as Group[];
@@ -40,6 +41,7 @@ const natureGroups: Record<Nature, Group> = {
     news_organization: "news",
     research_or_analysis_firm: "research",
     public_body: "public_body",
+    individual: "individual",
     other_organization: "other",
     not_established: "other",
 };
@@ -53,6 +55,8 @@ function producerGroup({ producer, secForm }: Grouped): Group {
             return producer.owner === "regulator" ? "regulatory" : "company";
         case "stated":
             return natureGroups[producer.nature];
+        case "declared_by_site":
+            return "other";
         default:
             return "unknown";
     }
@@ -64,8 +68,9 @@ export function producerTag(row: Grouped) {
 
 /** What kind of document this is; unknown producers add nothing to their label. */
 export function sourceTypeLabel(row: Grouped & Pick<Row, "filingKind">) {
-    return row.filingKind
-        ? secFilingKindLabel(row.filingKind)
+    if (row.filingKind) return secFilingKindLabel(row.filingKind);
+    return row.producer.state === "declared_by_site"
+        ? undefined
         : producerGroups[producerGroup(row)].type;
 }
 
@@ -76,8 +81,17 @@ const checkStates: Record<Check["state"], string> = {
     pending: "origin not checked yet",
 };
 
+/** Several joint sources read as a plain-English list; the stored separator never appears in a sentence. */
+export function proseProducerName(name: string, short = false) {
+    const names = producerNames(name);
+    if (short && names.length > 2)
+        return `${names[0]} and ${names.length - 1} others`;
+    const last = names.pop();
+    return names.length ? `${names.join(", ")} and ${last}` : name;
+}
+
 /** A name opening a text; mid-sentence names stay as stored, so eBay stays eBay. */
-function openingName(name: string) {
+export function openingName(name: string) {
     return name.replace(/^the /, "The ");
 }
 
@@ -88,27 +102,16 @@ export function producerLabel({ producer }: Pick<Row, "producer">) {
                 ? "Regulatory filing"
                 : "Company-authored";
         case "stated":
-            return `Producer: ${openingName(producer.name)} · ${checkStates[producer.check.state]}`;
+            return `Source: ${openingName(proseProducerName(producer.name))} · ${checkStates[producer.check.state]}`;
+        case "declared_by_site":
+            return `Source: ${openingName(producer.name)} · declared by the site`;
         case "not_established":
-            return "Producer not established";
+            return "Source not established";
         case "not_stated":
-            return "Producer not stated";
+            return "Source not stated";
         case "not_examined":
-            return "Producer not known yet";
+            return "Source not known yet";
     }
-}
-
-/**
- * The kind of document, who produced it, and whether its origin was confirmed.
- * An examined document without a producer says so, because the publishing site
- * shown beside it could pass for one; a document nobody examined says nothing.
- */
-export function documentOrigin(row: Grouped) {
-    const type = producerGroups[producerGroup(row)].type;
-    if (type && row.producer.state !== "stated") return type;
-    return row.producer.state === "not_examined"
-        ? undefined
-        : [type, producerLabel(row)].filter(Boolean).join(" · ");
 }
 
 /**
@@ -122,7 +125,8 @@ export function publishedOn({
     producer,
 }: Pick<Row, "host" | "siteName" | "producer">) {
     const repeated =
-        producer.state === "stated" &&
+        (producer.state === "stated" ||
+            producer.state === "declared_by_site") &&
         siteName?.toLowerCase() === producer.name.toLowerCase();
     return siteName && !repeated
         ? `Published on ${siteName} (${host})`
@@ -130,7 +134,9 @@ export function publishedOn({
 }
 
 export function producerName({ producer }: Pick<Row, "producer">) {
-    return producer.state === "stated" ? producer.name : "";
+    return producer.state === "stated" || producer.state === "declared_by_site"
+        ? producer.name
+        : "";
 }
 
 const producerOptions = [
@@ -289,7 +295,8 @@ export function readerProducer(
     passage: string | undefined,
 ): ReaderProducer | undefined {
     if (producer.state !== "stated") return undefined;
-    const { check, name } = producer;
+    const { check, name: stored } = producer;
+    const name = proseProducerName(stored);
     const link =
         check.state === "confirmed" ? supportingLink(check) : undefined;
     const statement: ReaderProducer = {
@@ -301,7 +308,7 @@ export function readerProducer(
             ? {
                   passage: {
                       label: `Where ${name} is named`,
-                      parts: namingExcerpt(passage, name),
+                      parts: namingExcerpt(passage, stored),
                   },
               }
             : {}),

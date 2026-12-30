@@ -4,8 +4,8 @@ import {
     MicroscopeIcon,
     Note01Icon,
 } from "@hugeicons/core-free-icons";
-import type { PlatformIcon } from "@/types/ui";
 import type { WorkspaceSection } from "@/lib/workspace/navigation";
+import type { PlatformIcon } from "@/types/ui";
 
 /**
  * One icon per dossier stage, shared by the workspace dock and the agent that

@@ -1,7 +1,10 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { type QueryCtx, query } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
-import { publishingSiteName } from "@convex/domain/publishingSite";
+import {
+    hasPersonalByline,
+    publishingSiteName,
+} from "@convex/domain/publishingSite";
 import {
     formatResearchSummary,
     readResearchState,
@@ -16,6 +19,7 @@ import {
 } from "@convex/domain/sourceCaptureState";
 import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import {
+    isPdfDocument,
     projectSourceProducer,
     sourceProducerValidator,
 } from "@convex/domain/sourceProducer";
@@ -86,6 +90,12 @@ const preparationStatus =
 const contributionKind = documentaryContributionValidator.fields.kind;
 const conclusion = documentaryFindingValidator.fields.conclusion;
 const permittedUse = documentaryFindingValidator.fields.permittedUse;
+const documentDateFields = {
+    publishedAt: v.optional(v.number()),
+    dateKind: v.optional(
+        v.union(v.literal("filing"), v.literal("publication")),
+    ),
+};
 
 /** Where documentary work on one need stands; never a verdict on the questions it serves. */
 export const needOutcomeValidator = v.union(
@@ -155,7 +165,7 @@ const overviewValidator = v.object({
             sourceId: v.id("sources"),
             title: v.string(),
             url: v.string(),
-            publishedAt: v.optional(v.number()),
+            ...documentDateFields,
         }),
     ),
     /** Documents the analyst supplied that the handoff left unopened or could not read. */
@@ -194,7 +204,7 @@ const sourceRowValidator = v.object({
         v.literal("analyst_url"),
     ),
     analystSupplied: v.boolean(),
-    publishedAt: v.optional(v.number()),
+    ...documentDateFields,
     secForm: v.optional(v.string()),
     /** What an SEC filing's form says it is. */
     filingKind: v.optional(secFilingKindValidator),
@@ -406,19 +416,37 @@ async function sourceRows(
                 qualifications,
             );
             const { committed } = await reads.captureState(source._id);
+            const site = committed
+                ? {
+                      resolvedUrl: committed.resolvedUrl,
+                      declarations: committed.pageDeclarations?.items ?? [],
+                  }
+                : undefined;
             const siteName = publishingSiteName({
                 url: source.canonicalUrl,
                 title: source.title,
-                ...(committed
-                    ? {
-                          capture: {
-                              resolvedUrl: committed.resolvedUrl,
-                              declarations:
-                                  committed.pageDeclarations?.items ?? [],
-                          },
-                      }
-                    : {}),
+                ...(site ? { capture: site } : {}),
             });
+            const isFiling =
+                source.secForm !== undefined || source.origin === "sec";
+            const pdf = isPdfDocument(
+                [
+                    source.canonicalUrl,
+                    ...(committed?.resolvedUrl ? [committed.resolvedUrl] : []),
+                ],
+                committed?.documentFormat,
+            );
+            // The site signs only a personal byline on an article it did not merely host.
+            const signedSiteName =
+                !isFiling &&
+                !pdf &&
+                hasPersonalByline({
+                    url: source.canonicalUrl,
+                    siteName,
+                    ...(site ? { capture: site } : {}),
+                })
+                    ? siteName
+                    : undefined;
             return {
                 ...projected,
                 ...leadStatement(controlled, projected.qualification),
@@ -440,6 +468,7 @@ async function sourceRows(
                               outcome: outcomes.get(taskId),
                           }
                         : undefined,
+                    ...(signedSiteName ? { siteName: signedSiteName } : {}),
                 }),
             };
         }),
@@ -606,8 +635,8 @@ export const overview = query({
                 sourceId: row.sourceId,
                 title: row.title,
                 url: row.url,
-                ...(row.publishedAt !== undefined
-                    ? { publishedAt: row.publishedAt }
+                ...(row.publishedAt !== undefined && row.dateKind !== undefined
+                    ? { publishedAt: row.publishedAt, dateKind: row.dateKind }
                     : {}),
             })),
             contributions: tallyDocumentaryContributions(contributions),
