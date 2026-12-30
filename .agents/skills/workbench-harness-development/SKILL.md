@@ -1,6 +1,6 @@
 ---
 name: workbench-harness-development
-description: Develop and evolve the Workbench shared agent harness, add agent definitions or business operations, and repair execution defects found during qualification. Use when changes affect execution contracts, native tools, history, effect adoption, progress, recovery or publication, so shared corrections reach every applicable agent.
+description: Use when building or evolving the shared agent harness, adding or changing agent definitions, prompts, versions, tool schemas, or business operations, or fixing execution defects from qualification. Do not use for evaluation-only or UI-only work.
 ---
 
 # Workbench Harness Development

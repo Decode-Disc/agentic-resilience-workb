@@ -14,6 +14,12 @@
             "responsibility": "Latency rules for the mutations every agent turn calls."
         },
         {
+            "path": "src/AGENTS.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Non-linted frontend technical invariants and routing to workbench-frontend."
+        },
+        {
             "path": "PRODUCT.md",
             "role": "reference",
             "wordWarning": null,
