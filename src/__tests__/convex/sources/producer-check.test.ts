@@ -1251,3 +1251,185 @@ test("a page read at another site's address does not name the listed one", async
     );
     expect((await producerRow(f)).siteName).toBeUndefined();
 });
+
+const byline = (value: string): PageDeclaration => ({
+    kind: "author",
+    value,
+    origin: "byline",
+});
+const organizationAuthor = (value: string): PageDeclaration => ({
+    kind: "author",
+    value,
+    origin: "JSON-LD organization author",
+});
+const declaredPublisher = (value: string): PageDeclaration => ({
+    kind: "publisher",
+    value,
+    origin: "JSON-LD publisher",
+});
+const signedArticle = [
+    siteDeclared("Story Aggregator"),
+    byline("By Ada Example"),
+];
+
+test("a signed article whose producer is not established is attributed to the site that declares it", async () => {
+    const f = await reported({
+        producer: "not_established",
+        declarations: [
+            siteDeclared("Story  Aggregator"),
+            byline("By Ada Example"),
+        ],
+    });
+    const row = await producerRow(f);
+    expect(row.siteName).toBe("Story Aggregator");
+    expect(row.producer).toEqual({
+        state: "declared_by_site",
+        name: "Story Aggregator",
+    });
+    expect((await reader(f))?.producerPassage).toBeUndefined();
+});
+
+test("a stated producer is never replaced by the site's name", async () => {
+    const f = await reported({ declarations: signedArticle });
+    expect((await producerRow(f)).producer).toMatchObject({
+        state: "stated",
+        name: "Harbor Ledger",
+        check: { state: "pending" },
+    });
+});
+
+test.each([
+    ["no author declaration", [siteDeclared("Story Aggregator")]],
+    [
+        "a single-word desk",
+        [siteDeclared("Story Aggregator"), byline("By Staff")],
+    ],
+    ["an admin name", [siteDeclared("Story Aggregator"), byline("admin")]],
+    [
+        "a host name",
+        [siteDeclared("Story Aggregator"), byline("www.aggregator.example")],
+    ],
+    [
+        "an address",
+        [
+            siteDeclared("Story Aggregator"),
+            byline("https://aggregator.example/story"),
+        ],
+    ],
+    [
+        "the site's own name",
+        [siteDeclared("Story Aggregator"), byline("By Story Aggregator")],
+    ],
+    [
+        "the page's declared publisher",
+        [
+            siteDeclared("Story Aggregator"),
+            byline("Harbor Ledger"),
+            declaredPublisher("Harbor Ledger"),
+        ],
+    ],
+    [
+        "an organization author",
+        [siteDeclared("Story Aggregator"), organizationAuthor("Ada Example")],
+    ],
+] as const)("an article with %s stays not established", async (_, declarations) => {
+    const f = await reported({
+        producer: "not_established",
+        declarations: [...declarations],
+    });
+    const row = await producerRow(f);
+    expect(row.siteName).toBe("Story Aggregator");
+    expect(row.producer).toEqual({ state: "not_established" });
+});
+
+test("a two-word author matching the host brand is not a personal byline", async () => {
+    const f = await reported({
+        producer: "not_established",
+        documentUrl: "https://story-aggregator.example/story",
+        declarations: [
+            siteDeclared("Some Other Name"),
+            byline("By Story Aggregator"),
+        ],
+    });
+    expect((await producerRow(f)).producer).toEqual({
+        state: "not_established",
+    });
+});
+
+test("a signed article with no site name has no site-declared producer", async () => {
+    const f = await reported({
+        producer: "not_established",
+        declarations: [byline("By Ada Example")],
+    });
+    expect((await producerRow(f)).siteName).toBeUndefined();
+    expect((await producerRow(f)).producer).toEqual({
+        state: "not_established",
+    });
+});
+
+test.each([
+    ["a PDF format on the capture", STORY, "pdf" as const],
+    ["a legacy PDF address", "https://aggregator.example/story.pdf", undefined],
+])("a PDF hosted by the newspaper stays not established: %s", async (_, documentUrl, documentFormat) => {
+    const f = await reported({
+        producer: "not_established",
+        documentUrl,
+        declarations: signedArticle,
+    });
+    if (documentFormat)
+        await f.t.run((ctx) => ctx.db.patch(f.captureId, { documentFormat }));
+    const row = await producerRow(f);
+    expect(row.siteName).toBe("Story Aggregator");
+    expect(row.producer).toEqual({ state: "not_established" });
+});
+
+test("an SEC filing hosted by the newspaper stays not established", async () => {
+    const f = await reported({
+        producer: "not_established",
+        declarations: signedArticle,
+    });
+    await f.t.run((ctx) => ctx.db.patch(f.sourceId, { secForm: "10-K" }));
+    const row = await producerRow(f);
+    expect(row.siteName).toBe("Story Aggregator");
+    expect(row.producer).toEqual({ state: "not_established" });
+});
+
+test("a signed article on the company's official host stays the company's", async () => {
+    const documentUrl = "https://news.acme-widgets.example/release";
+    const f = await reported({
+        producer: "not_established",
+        documentUrl,
+        declarations: signedArticle,
+    });
+    await useDocumentUrl(f, documentUrl);
+    expect((await producerRow(f)).producer).toEqual({
+        state: "official",
+        owner: "company",
+    });
+});
+
+test("a document evaluated before producers existed stays not stated", async () => {
+    const f = await reported({
+        producer: "absent",
+        declarations: signedArticle,
+    });
+    expect((await producerRow(f)).producer).toEqual({ state: "not_stated" });
+});
+
+test("a document that was not evaluated has no site-declared producer", async () => {
+    const f = await documentaryControlFixture("context", PASSAGE);
+    await f.t.run((ctx) => ctx.db.patch(f.sourceId, { canonicalUrl: STORY }));
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.captureId, {
+            resolvedUrl: STORY,
+            pageDeclarations: {
+                pageExamined: true,
+                omittedCount: 0,
+                items: signedArticle,
+            },
+        }),
+    );
+    const row = await producerRow(f);
+    expect(row.siteName).toBe("Story Aggregator");
+    expect(row.producer).toEqual({ state: "not_examined" });
+});

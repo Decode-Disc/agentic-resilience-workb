@@ -95,10 +95,17 @@ export function documentMetadata(
     };
 }
 
+/** The source's displayed date and whether it is a filing or a publication date. */
+export function sourceDocumentDate(
+    source: Pick<Doc<"sources">, "dateEvidence">,
+) {
+    return documentDateTime(documentDates(source.dateEvidence));
+}
+
 export function sourcePublishedAt(
     source: Pick<Doc<"sources">, "dateEvidence">,
 ) {
-    return documentDateTime(documentDates(source.dateEvidence)).timestamp;
+    return sourceDocumentDate(source).timestamp;
 }
 
 /** A settled result is a projection of the evidence it displayed at the time. */

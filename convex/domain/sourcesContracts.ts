@@ -14,6 +14,10 @@ import {
 } from "@convex/resourcePolicy";
 import { sourcesEnvelopeValidator } from "@convex/sourcesStartSettings";
 import { getConvexSize, getDocumentSize, type Infer, v } from "convex/values";
+import {
+    documentTitleSelectionValidator,
+    documentTitleValidator,
+} from "./documentTitle";
 import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
 import {
     coveragePresetValidator,
@@ -250,6 +254,7 @@ export const producerNature = v.union(
     v.literal("news_organization"),
     v.literal("research_or_analysis_firm"),
     v.literal("other_organization"),
+    v.literal("individual"),
     v.literal("not_established"),
 );
 const producerStatementFields = {
@@ -295,6 +300,8 @@ export const documentaryQualificationOutput = v.object({
     controlTaskId: v.id("aiTaskResults"),
     // Absent on documents qualified before the producer was stated; absence is not "not_established".
     producer: v.optional(documentProducerValidator),
+    // The PDF's own title, accepted from the opening of its indexed passages.
+    documentTitle: v.optional(documentTitleValidator),
 });
 const documentaryControlIdentity = {
     kind: v.literal("documentary_control"),
@@ -721,6 +728,8 @@ export const qualificationSubmissionInput = v.object({
     ...materializedQualificationInput.fields,
     // Optional so earlier retained requests stay valid and a correction can keep the recorded statement.
     producer: v.optional(documentProducerSelectionValidator),
+    // Optional so earlier retained requests stay valid and a correction can keep the recorded title.
+    documentTitle: v.optional(documentTitleSelectionValidator),
     changes: v.array(
         v.object({
             ...materializedQualificationInput.fields.changes.element.fields,
@@ -835,6 +844,7 @@ export const documentarySubmissionValue = v.object({
     controlVersion: v.literal(3),
     reference: v.id("agentExecutionEvents"),
     producerIssue: v.optional(producerIssueValidator),
+    titleIssue: v.optional(producerIssueValidator),
     restrictionCount: v.number(),
     needOrder: v.array(v.string()),
     effectiveContributions: v.array(

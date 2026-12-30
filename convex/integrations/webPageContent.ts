@@ -564,6 +564,35 @@ function declarationNames(value: unknown): string[] {
     return [];
 }
 
+function isOrganizationType(type: unknown): boolean {
+    if (Array.isArray(type)) return type.some(isOrganizationType);
+    return (
+        typeof type === "string" &&
+        /(?:organization|corporation|business)/i.test(type)
+    );
+}
+
+function authorDeclarations(
+    value: unknown,
+): Array<{ name: string; organization: boolean }> {
+    if (typeof value === "string")
+        return [{ name: value, organization: false }];
+    if (Array.isArray(value)) return value.flatMap(authorDeclarations);
+    if (value && typeof value === "object" && "name" in value) {
+        return typeof value.name === "string"
+            ? [
+                  {
+                      name: value.name,
+                      organization: isOrganizationType(
+                          (value as Record<string, unknown>)["@type"],
+                      ),
+                  },
+              ]
+            : [];
+    }
+    return [];
+}
+
 function declarationUrls(value: unknown): string[] {
     if (typeof value === "string") return [value];
     if (Array.isArray(value)) return value.flatMap(declarationUrls);
@@ -798,8 +827,12 @@ function readDeclarations(
         for (const value of declarationNames(node.publisher)) {
             add("publisher", value, "JSON-LD publisher");
         }
-        for (const value of declarationNames(node.author)) {
-            add("author", value, "JSON-LD author");
+        for (const { name, organization } of authorDeclarations(node.author)) {
+            add(
+                "author",
+                name,
+                organization ? "JSON-LD organization author" : "JSON-LD author",
+            );
         }
     }
 

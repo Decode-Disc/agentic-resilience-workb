@@ -1,8 +1,12 @@
 import type { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
-import { describe, expect, test } from "vitest";
+import { assert, describe, expect, test } from "vitest";
 import { overview, run } from "@/__tests__/setup/sources-workspace-fixtures";
+import {
+    sourceChoices,
+    sourceTypeLabel,
+} from "@/lib/presentation/source-producer";
 import {
     filterSourcesRows,
     type SourcesRow,
@@ -53,9 +57,18 @@ function row(
     };
 }
 
-function stated(check: Check, nature: Nature = "news_organization"): Producer {
-    return { state: "stated", name: "Harbor Ledger", nature, check };
+function stated(
+    check: Check,
+    nature: Nature = "news_organization",
+    name = "Harbor Ledger",
+): Producer {
+    return { state: "stated", name, nature, check };
 }
+
+const declaredBySite = (name = "Story Aggregator"): Producer => ({
+    state: "declared_by_site",
+    name,
+});
 
 function readingOf(source: SourcesRow, producerPassage?: string): Reading {
     return {
@@ -85,60 +98,172 @@ describe("row label", () => {
             { state: "official", owner: "regulator" },
             "Regulatory filing",
             "SEC filing",
+            undefined,
         ],
         [
             { state: "official", owner: "company" },
             "Company-authored",
             "Company statement",
+            undefined,
         ],
         [
             stated(confirmed),
-            "Producer: Harbor Ledger · origin confirmed",
-            "News report · Producer: Harbor Ledger · origin confirmed",
+            "Source: Harbor Ledger · origin confirmed",
+            "Harbor Ledger",
+            undefined,
         ],
         [
             stated({ state: "not_confirmed", reason: "ambiguous_name" }),
-            "Producer: Harbor Ledger · origin not confirmed",
-            "News report · Producer: Harbor Ledger · origin not confirmed",
+            "Source: Harbor Ledger · origin not confirmed",
+            "Harbor Ledger · on aggregator.example",
+            undefined,
         ],
         [
             stated({ state: "pending" }),
-            "Producer: Harbor Ledger · origin not checked yet",
-            "News report · Producer: Harbor Ledger · origin not checked yet",
+            "Source: Harbor Ledger · origin not checked yet",
+            "Harbor Ledger · on aggregator.example",
+            undefined,
+        ],
+        [
+            declaredBySite(),
+            "Source: Story Aggregator · declared by the site",
+            "Story Aggregator · on aggregator.example",
+            undefined,
         ],
         [
             { state: "not_established" },
-            "Producer not established",
-            "Producer not established",
+            "Source not established",
+            "aggregator.example",
+            "Source not established",
         ],
-        [{ state: "not_stated" }, "Producer not stated", "Producer not stated"],
+        [
+            { state: "not_stated" },
+            "Source not stated",
+            "aggregator.example",
+            "Source not established",
+        ],
         // The table says nothing of a document nobody examined; the open document does.
-        [{ state: "not_examined" }, "Producer not known yet", undefined],
+        [
+            { state: "not_examined" },
+            "Source not known yet",
+            "aggregator.example",
+            undefined,
+        ],
     ] satisfies [
         Producer,
         string,
+        string,
         string | undefined,
-    ][])("reads %o", (producer, label, origin) => {
-        expect(matrixRow(row({ producer })).origin).toBe(origin);
+    ][])("reads %o", (producer, label, line, badge) => {
+        const matrix = matrixRow(row({ producer }));
+        expect(matrix.line).toBe(line);
+        expect(matrix.leadingBadge?.label).toBe(badge);
         expect(reader(producer).contributionLabel).toContain(label);
     });
 
-    test("an analyst-added document shows its producer and keeps who added it", () => {
+    test("an analyst-added document leaves the row untagged but keeps who added it in the reader", () => {
         const added = row({
             analystSupplied: true,
             origin: "analyst_url",
             producer: stated(confirmed),
         });
         const matrix = matrixRow(added);
-        expect(matrix.origin).toBe(
-            "News report · Producer: Harbor Ledger · origin confirmed",
-        );
-        expect(matrix.meta).toContain("Added by analyst");
+        expect(matrix.line).toBe("Harbor Ledger");
+        expect(matrix.line).not.toContain("Added by analyst");
+        expect(matrix.leadingBadge).toBeUndefined();
         const open = sourcesReaderDocument(readingOf(added), overview);
         expect(open.contributionLabel).toContain(
-            "Producer: Harbor Ledger · origin confirmed",
+            "Source: Harbor Ledger · origin confirmed",
         );
         expect(open.contributionLabel).toContain("Added by analyst");
+    });
+
+    test("several joint producers are named in plain English, never with the raw separator", () => {
+        const producer: Producer = {
+            state: "stated",
+            name: "ALPHA INC; BETA, INC",
+            nature: "other_organization",
+            check: { state: "not_confirmed", reason: "ambiguous_name" },
+        };
+        const passage = "ALPHA INC and BETA, INC filed this motion.";
+        const matrix = matrixRow(row({ producer }));
+        const open = reader(producer, passage);
+        expect(matrix.line).toBe(
+            "ALPHA INC and BETA, INC · on aggregator.example",
+        );
+        expect(open.producer?.line).toBe(
+            "Several organizations are called ALPHA INC and BETA, INC.",
+        );
+        expect(open.producer?.passage?.label).toBe(
+            "Where ALPHA INC and BETA, INC is named",
+        );
+        expect(open.producer?.passage?.parts).toEqual([
+            { text: "ALPHA INC", named: true },
+            { text: " and ", named: false },
+            { text: "BETA, INC", named: true },
+            { text: " filed this motion.", named: false },
+        ]);
+        expect(JSON.stringify([matrix.line, open.producer])).not.toContain(";");
+    });
+
+    test("three joint producers are shortened in the table and kept whole in the reader", () => {
+        const producer: Producer = {
+            state: "stated",
+            name: "A; B; C",
+            nature: "other_organization",
+            check: { state: "pending" },
+        };
+        expect(matrixRow(row({ producer })).line).toBe(
+            "A and 2 others · on aggregator.example",
+        );
+        expect(reader(producer).contributionLabel).toContain(
+            "Source: A, B and C · origin not checked yet",
+        );
+    });
+});
+
+describe("producer declared by the site", () => {
+    const producer = declaredBySite();
+    const source = row({ siteName: "Story Aggregator", producer });
+
+    test("shows the declaration alone as the source, with no guessed document kind", () => {
+        const matrix = matrixRow(source);
+        expect(matrix.line).toBe("Story Aggregator");
+        expect(matrix.toCheck).toEqual({
+            text: "The source's name comes from the site itself.",
+            reading: "unknown",
+        });
+        expect(matrix.docType).toBe("DOC");
+        expect(sourceTypeLabel(source)).toBeUndefined();
+        const open = sourcesReaderDocument(readingOf(source), overview);
+        expect(open.contributionLabel).toBe(
+            "Source: Story Aggregator · declared by the site",
+        );
+        expect(open.producer).toBeUndefined();
+    });
+
+    test("does not repeat the site name in the publishing line, and finds the name in search", () => {
+        expect(matrixRow(source).line).toBe("Story Aggregator");
+        expect(
+            sourcesReaderDocument(readingOf(source), overview).publication,
+        ).toBe("Published on aggregator.example");
+        expect(
+            filterKind(
+                [source, row({ sourceId: "other" })],
+                undefined,
+                "story aggregator",
+            ).map(({ sourceId }) => sourceId),
+        ).toEqual(["doc"]);
+    });
+
+    test("belongs with other sources, never with unknown sources", () => {
+        expect(filterKind([source], "other")).toEqual([source]);
+        expect(filterKind([source], "unknown")).toEqual([]);
+        expect(
+            sourcesPreparationView(overview, run, [
+                source,
+            ]).collect.families.map((family) => family.label),
+        ).toEqual(["Other sources"]);
     });
 });
 
@@ -147,6 +272,7 @@ describe("publishing site", () => {
         [
             "a site that republishes another producer's story",
             { siteName: "Story Aggregator", producer: stated(confirmed) },
+            "Harbor Ledger",
             "Published on Story Aggregator (aggregator.example)",
         ],
         [
@@ -155,24 +281,32 @@ describe("publishing site", () => {
                 siteName: "Story Aggregator",
                 producer: { state: "not_established" },
             },
+            "aggregator.example",
             "Published on Story Aggregator (aggregator.example)",
         ],
         [
             "a producer publishing on its own site",
             { siteName: "HARBOR LEDGER", producer: stated(confirmed) },
+            "Harbor Ledger",
             "Published on aggregator.example",
         ],
-        ["a site that gives no name", {}, "Published on aggregator.example"],
+        [
+            "a site that gives no name",
+            {},
+            "aggregator.example",
+            "Published on aggregator.example",
+        ],
     ] satisfies [
         string,
         Partial<Omit<SourcesRow, "sourceId">>,
         string,
-    ][])("names %s with its address, in the table and the reader", (_, patch, expected) => {
+        string,
+    ][])("names %s with its address, in the table and the reader", (_, patch, line, publication) => {
         const source = row(patch);
-        expect(matrixRow(source).meta).toBe(expected);
+        expect(matrixRow(source).line).toBe(line);
         expect(
             sourcesReaderDocument(readingOf(source), overview).publication,
-        ).toBe(expected);
+        ).toBe(publication);
     });
 
     test("is found by the document search", () => {
@@ -290,8 +424,8 @@ describe("reader", () => {
             check: { state: "not_confirmed", reason: "ambiguous_name" },
         });
         const article = named("the Harbor Department");
-        expect(matrixRow(row({ producer: article })).origin).toBe(
-            "Public body · Producer: The Harbor Department · origin not confirmed",
+        expect(matrixRow(row({ producer: article })).line).toBe(
+            "The Harbor Department · on aggregator.example",
         );
         const open = reader(article, "Said the Harbor Department.").producer;
         expect(open?.line).toBe(
@@ -308,8 +442,8 @@ describe("reader", () => {
                 check: { state: "not_confirmed", reason: "search_not_run" },
             }).producer?.line,
         ).toBe("The Harbor Department's site was not searched.");
-        expect(matrixRow(row({ producer: named("eHarbor") })).origin).toContain(
-            "Producer: eHarbor ·",
+        expect(matrixRow(row({ producer: named("eHarbor") })).line).toContain(
+            "eHarbor",
         );
     });
 
@@ -455,6 +589,14 @@ describe("groups", () => {
             }),
         ],
         [
+            "individual",
+            "DOC",
+            row({
+                sourceId: "person",
+                producer: stated(confirmed, "individual", "Jane Roe"),
+            }),
+        ],
+        [
             "other",
             "DOC",
             row({
@@ -499,23 +641,38 @@ describe("groups", () => {
             "news",
             "research",
             "public_body",
+            "individual",
             "other",
             "unknown",
         ].map((kind) => filterKind(rows, kind).length);
-        expect(sizes).toEqual([1, 2, 1, 1, 1, 2, 3]);
+        expect(sizes).toEqual([1, 2, 1, 1, 1, 1, 2, 3]);
+    });
+
+    test("individuals form their own group after public bodies", () => {
+        const person = rows.find(({ sourceId }) => sourceId === "person");
+        assert(person);
+        expect(sourceTypeLabel(person)).toBe("Individual");
+        const ids = sourceChoices.map(({ id }) => id);
+        expect(ids.indexOf("individual")).toBeGreaterThan(
+            ids.indexOf("public_body"),
+        );
+        expect(ids.indexOf("individual")).toBeLessThan(ids.indexOf("other"));
+        expect(sourceChoices.find(({ id }) => id === "individual")?.label).toBe(
+            "Individuals",
+        );
     });
 
     test("the three source kinds split a dossier without overlap", () => {
         const kinds = ["regulatory", "company", "news_and_other"];
         expect(kinds.map((kind) => filterKind(rows, kind).length)).toEqual([
-            1, 2, 8,
+            1, 2, 9,
         ]);
         expect(
             sourceKindSummaries(rows).map(({ id, found }) => [id, found]),
         ).toEqual([
             ["regulatory", 1],
             ["company", 2],
-            ["news_and_other", 8],
+            ["news_and_other", 9],
         ]);
     });
 
@@ -530,7 +687,7 @@ describe("groups", () => {
         ]);
         expect(view.collect.families.map((family) => family.label)).toEqual([
             "News",
-            "Producer not known",
+            "Source not known",
             "Added by analyst",
         ]);
     });
@@ -543,7 +700,12 @@ describe("groups", () => {
         const text = JSON.stringify(
             rows.map((entry) => {
                 const matrix = matrixRow(entry);
-                return [matrix.meta, matrix.origin, matrix.docType];
+                return [
+                    matrix.line,
+                    matrix.leadingBadge,
+                    matrix.badges,
+                    matrix.docType,
+                ];
             }),
         );
         expect(text).not.toMatch(/independent/i);

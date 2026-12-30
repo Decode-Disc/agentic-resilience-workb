@@ -1365,3 +1365,146 @@ test.each([
     expect(source).toMatchObject({ title: expected });
     expect(capture).toMatchObject({ document: { title: expected } });
 });
+
+const searchTitle = "Alpha Form 8-K, Ex. 99-2 at 24, at https://sec.example";
+test.each([
+    ["framing", framingPage, host],
+    ["Sources", () => sourcesAcquisition({ title: searchTitle }), searchTitle],
+] as const)("%s keeps the title and dates a stamped court filing as a filing", async (_workflow, arrive, title) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await arrive();
+    const stamp =
+        "Case: 1:18-cv-07246 Document #: 135 Filed: 06/13/23 Page 1 of 14 PageID #:1062";
+    const exa = vi.fn(async () =>
+        Response.json({
+            results: [
+                {
+                    id: url,
+                    url,
+                    title,
+                    text: `# Document 135, Alpha Inc v. Beta Inc.\n\n---\n\n${stamp}\n\n${articleBody}\n\n1 ${title}`,
+                },
+            ],
+            statuses: [{ id: url, status: "success" }],
+            costDollars: { total: 0.001 },
+        }),
+    );
+    simulatePublisher(
+        () =>
+            new Response("PDF", {
+                headers: { "content-type": "application/pdf" },
+            }),
+    );
+    vi.stubGlobal("fetch", exa);
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson).document).toMatchObject({
+        title,
+        dateKind: "filing",
+        dates: {
+            publication: { status: "unknown" },
+            filing: {
+                status: "known",
+                evidence: [
+                    {
+                        value: "2023-06-13",
+                        origin: { label: "Court filing stamp", raw: stamp },
+                    },
+                ],
+            },
+        },
+    });
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(
+        (await providerReceipts(f)).some(
+            ({ operation }) => operation === "read_publication_date",
+        ),
+    ).toBe(false);
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({ documentFormat: "pdf" });
+});
+
+const decisionLine = "ARGUED MAY 16, 2022 — DECIDED JUNE 6, 2022";
+const opinionText = `In the
+
+## United States Court of Appeals For the Seventh Circuit ____________________
+
+No. 19-1997 CCC INTELLIGENT SOLUTIONS INC.,
+
+Plaintiff-Appellee,
+
+v.
+
+TRACTABLE INC.,
+
+Defendant-Appellant.
+
+____________________
+Appeal from the United States District Court for the
+Northern District of Illinois, Eastern Division.
+No. 18 C 7246 — Robert W. Gettleman, Judge.
+____________________
+${decisionLine}
+____________________
+
+Before EASTERBROOK, BRENNAN, and ST.EVE, Circuit Judges. ${articleBody}`;
+test.each([
+    ["framing", framingPage, host],
+    ["Sources", () => sourcesAcquisition({ title: searchTitle }), searchTitle],
+] as const)("%s records a court decision date without a paid date request", async (_workflow, arrive, title) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await arrive();
+    const exa = vi.fn(async () =>
+        Response.json({
+            results: [
+                {
+                    id: url,
+                    url,
+                    title,
+                    text: opinionText,
+                },
+            ],
+            statuses: [{ id: url, status: "success" }],
+            costDollars: { total: 0.001 },
+        }),
+    );
+    simulatePublisher(
+        () =>
+            new Response("PDF", {
+                headers: { "content-type": "application/pdf" },
+            }),
+    );
+    vi.stubGlobal("fetch", exa);
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson).document).toMatchObject({
+        title,
+        dateKind: "publication",
+        dates: {
+            publication: {
+                status: "known",
+                evidence: [
+                    {
+                        value: "2022-06-06",
+                        origin: {
+                            label: "Court decision date",
+                            raw: decisionLine,
+                        },
+                    },
+                ],
+            },
+            filing: { status: "unknown" },
+        },
+    });
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(
+        (await providerReceipts(f)).some(
+            ({ operation }) => operation === "read_publication_date",
+        ),
+    ).toBe(false);
+});

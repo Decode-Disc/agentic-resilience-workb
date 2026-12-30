@@ -97,9 +97,10 @@
 }
 .title {
     all: unset;
-    @apply text-[14px] font-medium leading-[1.4] text-foreground cursor-pointer wrap-anywhere;
+    @apply line-clamp-2 text-[14px] font-medium leading-[1.4] text-foreground cursor-pointer wrap-anywhere;
 }
-.title:focus-visible {
+.title:focus-visible,
+.check:focus-visible {
     outline: 2px solid var(--ring);
     @apply outline-offset-[2px] radius-2;
 }
@@ -112,35 +113,30 @@
 .row[data-quiet] .doc:not([data-missing]) {
     @apply opacity-[0.6];
 }
-.meta {
-    @apply wrap-anywhere;
+.line {
+    @apply flex items-center gap-[8px] min-w-[0] text-[12.5px] leading-[18px] text-muted-foreground;
+}
+.line > :not(.lineText) {
+    @apply shrink-0;
+}
+.lineText {
+    @apply min-w-[0] overflow-hidden text-ellipsis whitespace-nowrap;
+}
+.check {
+    all: unset;
+    @apply inline-flex items-center cursor-help text-muted-foreground;
 }
 .small {
     @apply text-[12.5px] leading-[17px] text-muted-foreground;
 }
-.origin {
-    @apply text-[12.5px] leading-[17px] wrap-anywhere;
-}
-.row[data-quiet] .origin {
-    @apply text-muted-foreground;
-}
 .contributions {
-    @apply flex flex-col gap-[4px] pr-[12px];
+    @apply flex flex-col gap-[3px] pr-[12px];
 }
-.summary {
-    @apply flex flex-wrap items-center gap-x-[8px] gap-y-[2px] text-[13px];
-}
-.count {
-    @apply font-medium;
-}
-.count[data-empty] {
-    @apply text-muted-foreground font-normal;
-}
-.kinds {
-    @apply inline-flex items-center gap-[5px] text-muted-foreground;
+.detail {
+    @apply flex flex-wrap items-center gap-x-[8px] gap-y-[2px];
 }
 .statement {
-    @apply line-clamp-2 text-[12.5px] leading-[18px] text-muted-foreground;
+    @apply line-clamp-2 text-[13px] leading-[19px] text-foreground;
 }
 .questions {
     @apply flex flex-wrap items-baseline gap-x-[8px] gap-y-[4px] text-[12.5px];
@@ -200,6 +196,18 @@
     }
     .doc {
         @apply hidden;
+    }
+    .line {
+        @apply block;
+    }
+    .line > * {
+        @apply align-middle;
+    }
+    .line > :not(:last-child) {
+        @apply mr-[8px];
+    }
+    .lineText {
+        @apply whitespace-normal;
     }
     .contributions {
         @apply pr-[0];

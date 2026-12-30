@@ -210,7 +210,7 @@ function ProducerStatement({ producer }: { producer: ReaderProducer }) {
             {passage && (
                 <ResponsivePopover
                     title={passage.label}
-                    description="The document's own words naming its producer."
+                    description="The document's own words naming its source."
                     trigger={
                         <Button variant="link" className={styles.producerNamed}>
                             {passage.label}

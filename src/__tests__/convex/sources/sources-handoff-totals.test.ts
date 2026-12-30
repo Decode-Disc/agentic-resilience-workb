@@ -135,6 +135,7 @@ test("the Research partner context carries the same unread search results as the
             title: "Unread interim report",
             url: "https://example.com/aa-unread",
             publishedAt: Date.UTC(2026, 4, 7),
+            dateKind: "filing",
         },
         {
             sourceId: seeded.unreadWithoutOriginId,

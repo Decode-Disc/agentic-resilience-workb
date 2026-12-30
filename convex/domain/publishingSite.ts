@@ -67,3 +67,47 @@ export function publishingSiteName(source: {
                 compact(new URL(url).hostname.replace(/^www\./, "")));
     return declared && !isAddress ? declared : titleSignature(title, url);
 }
+
+const HOST_SHAPE =
+    /^(?:www\.)?[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[a-z]{2,}$/iu;
+
+function bylineWords(value: string): string[] {
+    return value
+        .trim()
+        .replace(/^By\s+/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .split(" ")
+        .filter(Boolean);
+}
+
+/**
+ * Whether the page's declarations sign the article with a personal byline.
+ * A site, host, desk, organization or one-word label does not sign it; these are
+ * untrusted statements by the page, never a confirmed producer.
+ */
+export function hasPersonalByline(source: {
+    url: string;
+    siteName: string | undefined;
+    capture?: {
+        resolvedUrl?: string;
+        declarations: readonly PageDeclaration[];
+    };
+}): boolean {
+    const { siteName, capture } = source;
+    if (!siteName || !capture) return false;
+    const excluded = new Set<string>([compact(siteName)]);
+    const identity = siteIdentity(capture.resolvedUrl ?? source.url);
+    if (identity) excluded.add(compact(identity.brand));
+    for (const { kind, value } of capture.declarations) {
+        if (kind === "publisher") excluded.add(compact(value));
+    }
+    return capture.declarations.some(({ kind, origin, value }) => {
+        if (kind !== "author" || origin === "JSON-LD organization author")
+            return false;
+        if (/^https?:\/\//i.test(value) || HOST_SHAPE.test(value.trim()))
+            return false;
+        const words = bylineWords(value);
+        return words.length >= 2 && !excluded.has(compact(words.join(" ")));
+    });
+}

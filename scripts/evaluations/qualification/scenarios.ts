@@ -889,7 +889,7 @@ export async function runCampaignScenarios(
                 if (page)
                     await expect(
                         page.getByRole("button", {
-                            name: question.shortLabel,
+                            name: `Q1 ${question.text}`,
                             exact: true,
                         }),
                     ).toBeVisible({
@@ -1371,7 +1371,7 @@ export async function runCampaignScenarios(
                                 // The section first renders a loading skeleton; capture the loaded matrix.
                                 await expect(
                                     page.getByRole("searchbox", {
-                                        name: "Search sources",
+                                        name: "Search documents",
                                     }),
                                 ).toBeVisible({
                                     timeout:

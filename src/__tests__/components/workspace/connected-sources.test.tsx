@@ -556,7 +556,7 @@ test("the matrix keeps the producer, documentary contributions, questions and se
         .closest("tr");
     expect(annual).not.toBeNull();
     const row = within(annual as HTMLElement);
-    expect(row.getByText("SEC filing")).toBeTruthy();
+    expect(row.getByText("Annual report")).toBeTruthy();
     expect(row.getByText("2 contributions")).toBeTruthy();
     expect(row.getByText("1 contradicted")).toBeTruthy();
     expect(row.getByText("Not decided yet")).toBeTruthy();
@@ -593,7 +593,11 @@ test.each([
 
     renderSources({ search: { sourcesView, source: sourceId } });
 
-    expect(screen.getAllByText(/Added by analyst/).length).toBeGreaterThan(0);
+    // The matrix row stays short; its Source filter and the reader say who added it.
+    expect(screen.queryAllByText(/Added by analyst/)).toHaveLength(
+        sourcesView === "reader" ? 1 : 0,
+    );
+    expect(screen.getAllByText(/Annual report/).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(
         /analyst_supplied|regulatory_annual/,
     );

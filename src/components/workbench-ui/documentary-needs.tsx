@@ -1,6 +1,13 @@
 import { File01Icon } from "@hugeicons/core-free-icons";
 import { MotionConfig, motion } from "motion/react";
-import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import {
+    type ReactNode,
+    type RefObject,
+    useCallback,
+    useId,
+    useRef,
+    useState,
+} from "react";
 import Icon from "@/components/icon";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import {
@@ -40,12 +47,12 @@ export interface DocumentaryNeed {
     outcome: NeedOutcome;
     documents?: number;
     contributions?: number;
-    /** Prepared material exists, but the Source researcher stated what it does not establish. */
-    statedGap?: boolean;
     /** Prepared material exists, but some work on the need was not carried out. */
     incomplete?: boolean;
     /** A restriction or control result attached to the prepared material. */
     flag?: ReactNode;
+    /** The documentary gap in the agent's words: information still missing after it was sought. */
+    stillMissing?: string;
     /** Why the need ended this way, in the analyst's terms. */
     detail?: ReactNode;
     action?: ReactNode;
@@ -153,7 +160,9 @@ function MarkTip({
     ].filter(Boolean);
     const outcome = [
         outcomes[need.outcome].legend,
-        need.statedGap ? "gap stated" : undefined,
+        need.outcome === "prepared" && need.stillMissing
+            ? "gap stated"
+            : undefined,
         need.incomplete ? "research not finished" : undefined,
         ...counts,
     ]
@@ -184,18 +193,57 @@ function MarkTip({
     );
 }
 
-/** The need clamps to two lines; an explicit control shows the rest. */
+/** What the search did not find, in a small window under the need so the table keeps its place. */
+function StillMissing({ need }: { need: DocumentaryNeed }) {
+    if (!need.stillMissing) return null;
+    return (
+        <Popover>
+            <PopoverTrigger
+                className={styles.stillMissing}
+                aria-label={`Still missing: ${need.label}`}>
+                <Badge tone="unknown">
+                    Still missing
+                    <WorkbenchIcon name="chevron" size={11} strokeWidth={2} />
+                </Badge>
+            </PopoverTrigger>
+            <PopoverContent
+                align="start"
+                sideOffset={6}
+                className={styles.stillMissingWindow}
+                aria-label={`Still missing: ${need.label}`}>
+                <p>{need.stillMissing}</p>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+/** The need clamps to two lines; an explicit control shows the rest when it is cut. */
 function NeedLabel({ need }: { need: DocumentaryNeed }) {
     const [full, setFull] = useState(false);
-    const long = need.label.length > 110;
+    const [clipped, setClipped] = useState(false);
+    const labelRef = useCallback(
+        (element: HTMLSpanElement | null) => {
+            if (!element) return;
+            const measure = () =>
+                setClipped(element.scrollHeight > element.clientHeight);
+            if (!full) measure();
+            const observer = new ResizeObserver(() => {
+                if (!full) measure();
+            });
+            observer.observe(element);
+            return () => observer.disconnect();
+        },
+        [full],
+    );
     return (
         <>
             <span
+                ref={labelRef}
                 className={styles.needLabel}
-                data-clamp={(long && !full) || undefined}>
+                data-clamp={!full || undefined}>
                 {need.label}
             </span>
-            {long && (
+            {clipped && (
                 <button
                     type="button"
                     className={styles.moreToggle}
@@ -204,6 +252,7 @@ function NeedLabel({ need }: { need: DocumentaryNeed }) {
                     {full ? "Show less" : "Show full need"}
                 </button>
             )}
+            <StillMissing need={need} />
             {need.detail && (
                 <span className={styles.detail}>{need.detail}</span>
             )}
@@ -290,12 +339,7 @@ function NeedOutcomeSummary({
     const anchor = useRef<HTMLSpanElement>(null);
     const { label, tone } = outcomes[need.outcome];
     const badge =
-        need.outcome !== "prepared" ? (
-            <Badge tone={tone}>{label}</Badge>
-        ) : need.statedGap ? (
-            // The not-established tone: dashed stays reserved for work not done.
-            <Badge tone="unknown">Gap</Badge>
-        ) : null;
+        need.outcome !== "prepared" ? <Badge tone={tone}>{label}</Badge> : null;
     if (need.outcome === "gap") return badge;
     // Contributions stay in each mark's explanation and the document list; the cell keeps one count.
     const count =

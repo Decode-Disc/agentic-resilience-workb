@@ -282,9 +282,9 @@ test("every document field stays readable as a table on a phone", async ({
     await expect(row.getByRole("cell")).toHaveCount(4);
     for (const field of [
         row.getByRole("button", { name: "Investor day 2025" }),
-        row.getByText("Company statement"),
+        row.getByText(/Company statement/),
         row.getByText(/Excerpt only/),
-        row.getByText("3 contributions"),
+        row.getByText("and 2 more"),
         row.getByRole("button", { name: /^Q2:/ }),
         row.getByText("Retained", { exact: true }),
     ]) {
@@ -342,7 +342,7 @@ test.describe("on a touch screen", () => {
             .getByRole("menuitem", { name: /^News and other sources/ })
             .tap();
         const unknown = page.getByRole("menuitemradio", {
-            name: /^Producer not known/,
+            name: /^Source not known/,
         });
         await expect(unknown).toBeInViewport({ ratio: 1 });
         await unknown.tap();

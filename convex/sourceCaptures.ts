@@ -788,6 +788,7 @@ export const finalize = internalMutation({
         document: v.optional(storedCaptureDocumentValidator),
         /** The title the read page states, replacing only an address title. */
         pageTitle: v.optional(v.string()),
+        documentFormat: v.optional(v.literal("pdf")),
         /** The form of the filing whose primary document was read. */
         secForm: v.optional(v.string()),
         dateEvidence: v.array(dateEvidenceValidator),

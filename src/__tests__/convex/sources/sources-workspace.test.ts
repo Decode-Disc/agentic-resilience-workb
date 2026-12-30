@@ -1220,6 +1220,7 @@ test("the overview lists documents found but never read, separately from every n
             title: "Unread annual report",
             url: "https://example.com/aa-unread",
             publishedAt: Date.UTC(2026, 4, 7),
+            dateKind: "filing",
         },
     ]);
     // notCaptured counts every never-captured document: the unread, analyst-supplied and excluded ones.
@@ -1439,6 +1440,7 @@ test("source rows expose the reconciled timestamp without SEC fetch or capture p
     const undated = await row();
     assert(undated);
     expect(undated).not.toHaveProperty("publishedAt");
+    expect(undated).not.toHaveProperty("dateKind");
     const first = {
         kind: "filing",
         value: "2026-05-07",
@@ -1459,6 +1461,38 @@ test("source rows expose the reconciled timestamp without SEC fetch or capture p
     expect(await row()).toEqual({
         ...undated,
         publishedAt: Date.UTC(2026, 4, 7),
+        dateKind: "filing",
+    });
+    const publicationId = await f.t.run((ctx) =>
+        ctx.db.insert("sources", {
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "2023-06-15",
+                    precision: "day",
+                    origin: {
+                        kind: "metadata",
+                        label: "article:published_time",
+                        raw: "2023-06-15",
+                    },
+                },
+            ],
+            runId: f.runId,
+            canonicalUrl: "https://example.com/published-article",
+            title: "Published article",
+            origin: "exa",
+            category: "news",
+            createdAt: 2,
+        }),
+    );
+    const published = (
+        await owner.query(api.sourcesWorkspace.listSources, {
+            runId: f.runId,
+        })
+    )?.find((entry) => entry.sourceId === publicationId);
+    expect(published).toMatchObject({
+        publishedAt: Date.UTC(2023, 5, 15),
+        dateKind: "publication",
     });
     await f.t.run((ctx) =>
         ctx.db.patch(f.sourceId, {

@@ -565,6 +565,37 @@ describe("readWebPage declarations", () => {
         ]);
     });
 
+    test("marks a JSON-LD organization author so it is not read as a personal byline", () => {
+        const html = htmlPage(
+            "",
+            jsonLdScript({
+                "@type": "NewsArticle",
+                headline: "Story",
+                author: [
+                    { "@type": "Person", name: "Ada Example" },
+                    { "@type": "Organization", name: "Example Media" },
+                    { "@type": "NewsMediaOrganization", name: "Example Desk" },
+                    "Bo Example",
+                ],
+            }),
+        );
+
+        expect(readWebPage(html).declarations).toEqual([
+            { kind: "author", value: "Ada Example", origin: "JSON-LD author" },
+            {
+                kind: "author",
+                value: "Example Media",
+                origin: "JSON-LD organization author",
+            },
+            {
+                kind: "author",
+                value: "Example Desk",
+                origin: "JSON-LD organization author",
+            },
+            { kind: "author", value: "Bo Example", origin: "JSON-LD author" },
+        ]);
+    });
+
     test("reports meta author and removes exact duplicates", () => {
         const html = htmlPage(
             "",

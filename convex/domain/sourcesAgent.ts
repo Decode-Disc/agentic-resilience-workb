@@ -243,7 +243,7 @@ const sourcesNativeCompletionContract = `When done, call ${SUBMIT_COMPLETION_TOO
 /** The agent alone decides how many controls share a turn, so it reads the limit the executor applies. */
 const simultaneousControls = `Each control takes time, and calls sent in the same turn are controlled at the same time for up to ${MAX_CONCURRENT_DOCUMENTARY_CONTROLS} different documents; a control sent alone makes every other document wait for it. When several documents have their passages ready, send one call for each of them in the same turn, without other operations.`;
 const qualificationDescription = (versionBinding: string) =>
-    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture; add further contributions of the same document in another submission. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. Mandatory documentary control governs use. ${simultaneousControls}`;
+    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture; add further contributions of the same document in another submission. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. For a PDF, state the title the document gives itself, as the documentTitle field describes. Mandatory documentary control governs use. ${simultaneousControls}`;
 const observedQualificationDescription = qualificationDescription(
     "The harness binds versions from this invocation's observed qualification. ",
 );
@@ -324,15 +324,23 @@ const qualificationGuidance = {
     producer:
         "Who produced this document, read from the document itself. Required for its first qualification; omit on a correction to keep the recorded statement. To change only this statement, resubmit one observed contribution unchanged.",
     "producer|0.name":
-        "The producer's name as the selected passage writes it. Never infer it from the web address or the site name. On a republished story it is the organization that wrote it, such as the one the dateline or byline names, not the hosting site. For a press release on a newswire it is the organization issuing the release.",
+        "The producer's name as the selected passage writes it. Never infer it from the web address or the site name. On a republished story it is the organization that wrote it, such as the one the dateline or byline names, not the hosting site. For a press release on a newswire it is the organization issuing the release. For a court document it is the party in whose name it is filed, by its name and not only its role, never its lawyer or law firm; when several parties file it together, all of them, separated by `; `, each as the passage writes it; for an order, opinion or judgment written by the judge, the court.",
     "producer|0.nature":
-        "What the producer is: company only for the company under research; public_body; news_organization; research_or_analysis_firm; other_organization for any other organization, including another company; not_established when the passages do not show it.",
+        "What the producer is: company only for the company under research; public_body; news_organization; research_or_analysis_firm; other_organization for any other organization, including another company; individual for a person; not_established when the passages do not show it.",
     "producer|0.officialWebsite":
         "The producer's own website if you know it, as a public http or https address; null when unknown. It is a proposal that nothing has verified, not the address of this document.",
     "producer|0.evidence":
-        "One passage of the primary capture that shows the producer's name, such as a byline, dateline, release attribution or copyright line; these are usually in the opening or closing passages.",
+        "One passage of the primary capture that shows the producer's name, such as a byline, dateline, release attribution or copyright line; these are usually in the opening or closing passages. When you name several parties, it must show at least one; the others must be written elsewhere in the passages read or in the document's opening.",
     "producer|0.evidence.passageOrder": EVIDENCE_PASSAGE_ORDER_GUIDANCE,
     "producer|1": "Choose this when no passage read shows who produced it.",
+    documentTitle:
+        "For a PDF only, the title the document gives itself, copied exactly from its opening; read its first passages before stating it. Required for the first qualification of a PDF; omit it on a correction to keep the recorded title, and for any other document.",
+    "documentTitle|0.title":
+        "A court, a case name, a docket number, an author, a firm, a confidentiality notice or a line added by the hosting site is not the title; join a title that runs over several lines with a space. Use null when the document gives itself no title, for example a court opinion headed only by the court's name; state caseName in that case.",
+    "documentTitle|0.caseName":
+        "For a court document, the first party on each side as `X v. Y`, each written as the document writes it; null for any other document.",
+    "documentTitle|1":
+        "Choose this when the opening of the PDF shows no title.",
 } satisfies Record<string, ToolParameterGuidance>;
 const modelQualificationZodSchema = guideToolParameters(
     boundQualificationChanges(modelQualificationInput),

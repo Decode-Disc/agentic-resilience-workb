@@ -89,6 +89,7 @@ import {
 } from "@convex/integrations/webPageContent";
 import { htmlPublicationEvidence } from "@convex/integrations/webPageDates";
 import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
+import { registrableIdentity } from "@convex/integrations/websiteResolver";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_FIRECRAWL_SCRAPE_TIMEOUT_MS,
@@ -344,6 +345,8 @@ export type DocumentReading = {
     title?: string;
     /** The filing's form, set only when the file read is its primary document. */
     secForm?: string;
+    /** Set when the publisher served a PDF, or never served the document and its address names one. */
+    format?: "pdf";
     url: string;
     text: string;
     channel: "sec" | "exa" | "direct" | "firecrawl" | "frozen";
@@ -351,11 +354,21 @@ export type DocumentReading = {
     retrievalVersion: string;
     representationCompleteness: "complete" | "partial" | "unknown";
     observedDestinations?: ReturnType<typeof extractObservedDestinations>;
-    pageDeclarations?: { pageExamined: boolean; items: PageDeclaration[] };
+    pageDeclarations?: PageDeclarations;
     evidence: DateEvidence[];
     /** Set for a read web page: the URL whose publication date may be requested. */
     webPageUrl?: string;
 };
+
+type PageDeclarations = { pageExamined: boolean; items: PageDeclaration[] };
+type ObservedDeclarations = PageDeclarations & { url: string };
+
+/** Media types the direct reader can turn into text itself. */
+const READABLE_MEDIA_TYPES = new Set([
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+]);
 
 export function framingReadingAuthority(
     ctx: ActionCtx,
@@ -715,6 +728,7 @@ async function readPinnedPublisher(
     signal: AbortSignal,
     observeDispatch: ObserveProviderDispatch,
     telemetry: AdapterTelemetry,
+    observeMediaType: (mediaType: string) => void,
 ) {
     let current = url;
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
@@ -768,11 +782,9 @@ async function readPinnedPublisher(
                     : "source_read_unavailable",
             );
         }
-        if (
-            !["text/html", "application/xhtml+xml", "text/plain"].includes(
-                mediaType,
-            )
-        ) {
+        // A refusal's own type says nothing about the document, so only a success is observed.
+        observeMediaType(mediaType.toLowerCase());
+        if (!READABLE_MEDIA_TYPES.has(mediaType)) {
             telemetry.httpStatus = response.status;
             await response.body?.cancel();
             throw executionError("unsupported_representation");
@@ -798,7 +810,7 @@ function exaDocumentReading(
         textLimitReached?: boolean;
         title?: string | null;
     },
-): DocumentReading {
+): DocumentReading & { pageDeclarations: PageDeclarations } {
     const publication = exaPublicationDate(contents.publishedDate, "contents");
     const author = contents.author?.trim();
     const title = contents.title?.replace(/[\s\p{Cc}]+/gu, " ").trim();
@@ -840,11 +852,17 @@ function htmlPageReading(
     html: string,
     url: string,
     channel: "direct" | "firecrawl",
+    observeDeclarations: (declarations: PageDeclarations) => void,
     reportedPartial?: boolean,
 ): DocumentReading {
     const webPage = readWebPage(html);
+    const pageDeclarations = {
+        pageExamined: webPage.pageExamined,
+        items: webPage.declarations,
+    };
+    observeDeclarations(pageDeclarations);
     // A page without its article, or with a title and no text, is a failed
-    // read, so the next reader is tried.
+    // read, so the next reader is tried; its declarations still describe the page.
     if (
         webPage.articleText === "absent" ||
         (webPage.title && webPage.text === "")
@@ -869,12 +887,41 @@ function htmlPageReading(
                       reportedPartial,
                   ),
         observedDestinations: extractObservedDestinations(html, url),
-        pageDeclarations: {
-            pageExamined: webPage.pageExamined,
-            items: webPage.declarations,
-        },
+        pageDeclarations,
         evidence: htmlPublicationEvidence(html),
     };
+}
+
+function registrableDomainOf(url: string) {
+    try {
+        return registrableIdentity(new URL(url).hostname)?.domain;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Carries every same-site reading's declarations, the kept reading's own first. */
+function mergeReadingDeclarations(
+    kept: DocumentReading,
+    readings: readonly ObservedDeclarations[],
+): PageDeclarations {
+    const domain = registrableDomainOf(kept.url);
+    const items: PageDeclaration[] = [];
+    const seen = new Set<string>();
+    let pageExamined = kept.pageDeclarations?.pageExamined ?? false;
+    const add = (item: PageDeclaration) => {
+        const key = `${item.kind}\u0000${item.value}\u0000${item.origin}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        items.push(item);
+    };
+    for (const item of kept.pageDeclarations?.items ?? []) add(item);
+    for (const reading of readings) {
+        if (reading.pageExamined) pageExamined = true;
+        if (registrableDomainOf(reading.url) !== domain) continue;
+        for (const item of reading.items) add(item);
+    }
+    return { pageExamined, items };
 }
 
 /**
@@ -1191,11 +1238,31 @@ export async function readDocument(
     if (!plan.includes("reading_direct"))
         return documentaryRefusals.unavailable("source_read_unavailable");
 
-    const complete = (
-        reading: DocumentReading,
-    ): ReadingOutcome<DocumentReading> => ({
-        kind: "observed",
-        value: { ...reading, webPageUrl: url },
+    const observedDeclarations: ObservedDeclarations[] = [];
+    let servedMediaType: string | undefined;
+    const noteDeclarations = (
+        readingUrl: string,
+        declarations: PageDeclarations,
+    ) => {
+        observedDeclarations.push({ url: readingUrl, ...declarations });
+    };
+    const isPdf = (reading: DocumentReading) =>
+        reading.channel === "exa" &&
+        (servedMediaType === "application/pdf" ||
+            (!READABLE_MEDIA_TYPES.has(servedMediaType ?? "") &&
+                /\.pdf$/i.test(new URL(url).pathname)));
+    const complete = (reading: DocumentReading): DocumentReading => ({
+        ...reading,
+        ...(isPdf(reading) ? { format: "pdf" as const } : {}),
+        ...(reading.pageDeclarations || observedDeclarations.length > 0
+            ? {
+                  pageDeclarations: mergeReadingDeclarations(
+                      reading,
+                      observedDeclarations,
+                  ),
+              }
+            : {}),
+        webPageUrl: url,
     });
 
     // Read at the next page read, so an administrator change applies to it.
@@ -1230,12 +1297,20 @@ export async function readDocument(
                 signal,
                 observeDispatch,
                 telemetry,
+                (mediaType) => {
+                    servedMediaType = mediaType;
+                },
             );
             if (
                 page.mediaType === "text/html" ||
                 page.mediaType === "application/xhtml+xml"
             ) {
-                const reading = htmlPageReading(page.text, page.url, "direct");
+                const reading = htmlPageReading(
+                    page.text,
+                    page.url,
+                    "direct",
+                    (declarations) => noteDeclarations(page.url, declarations),
+                );
                 if (reading.representationCompleteness === "partial")
                     telemetry.textCut = true;
                 return reading;
@@ -1263,7 +1338,7 @@ export async function readDocument(
     );
     if (initial.kind === "observed") {
         if (initial.value.representationCompleteness !== "partial")
-            return complete(initial.value);
+            return { kind: "observed", value: complete(initial.value) };
         // A cut direct text is worth keeping even when the next reader is unavailable.
         bestReading = initial.value;
     } else {
@@ -1276,7 +1351,7 @@ export async function readDocument(
     }
     if (Date.now() >= authority.deadlineAt)
         return bestReading
-            ? { kind: "observed", value: bestReading }
+            ? { kind: "observed", value: complete(bestReading) }
             : commonRefusals.unavailable("execution_deadline");
     if (!bestReading) await authority.check();
 
@@ -1374,6 +1449,8 @@ export async function readDocument(
                         page.rawHtml,
                         readingUrl,
                         "firecrawl",
+                        (declarations) =>
+                            noteDeclarations(readingUrl, declarations),
                         page.partial,
                     );
                     if (reading.representationCompleteness === "partial")
@@ -1417,7 +1494,9 @@ export async function readDocument(
                         return { shouldExecute: true };
                     },
                 }).retrieveText(url);
-                return exaDocumentReading(url, contents);
+                const reading = exaDocumentReading(url, contents);
+                noteDeclarations(reading.url, reading.pageDeclarations);
+                return reading;
             },
         );
     };
@@ -1455,7 +1534,7 @@ export async function readDocument(
         bestReading = keepLongestReading(bestReading, outcome.value);
         if (outcome.value.representationCompleteness !== "partial") break;
     }
-    if (bestReading) return complete(bestReading);
+    if (bestReading) return { kind: "observed", value: complete(bestReading) };
     return (
         lastFailure ??
         documentaryRefusals.unavailable("source_read_unavailable")

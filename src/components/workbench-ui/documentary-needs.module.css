@@ -119,6 +119,29 @@
 .needLabel[data-clamp] {
     @apply line-clamp-2;
 }
+.stillMissing {
+    all: unset;
+    @apply block w-fit mt-[6px] cursor-pointer radius-6;
+}
+.stillMissing svg {
+    rotate: 90deg;
+    transition: rotate 0.15s;
+}
+.stillMissing[aria-expanded="true"] svg {
+    rotate: -90deg;
+}
+.stillMissing:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[1px];
+}
+/* Never wider than a phone nor taller than the room beside the need; a long paragraph scrolls. */
+.stillMissingWindow {
+    @apply w-[440px] max-w-(--available-width) gap-0 px-[16px] py-[14px] overflow-y-auto overscroll-contain text-[13px] leading-[20px];
+    max-height: min(420px, var(--available-height));
+}
+.stillMissingWindow p {
+    @apply m-[0];
+}
 .documentsToggle {
     all: unset;
     @apply inline-flex items-center gap-x-[6px] radius-6 py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] whitespace-nowrap text-muted-foreground cursor-pointer;

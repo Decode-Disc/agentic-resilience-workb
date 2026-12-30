@@ -140,9 +140,11 @@ test("Sources does not dispatch Exa fallback when paid work is disabled after th
     expect(exa).not.toHaveBeenCalled();
 });
 
-test("a Sources qualification lot admits and retains a direct publisher reading", async () => {
-    vi.useFakeTimers();
-    const f = await sourceReading("analyst_url");
+/** Places the reading's dossier in an authorized Sources qualification lot. */
+async function qualifySourcesLot(
+    f: Awaited<ReturnType<typeof sourceReading>>,
+    contextKey: string,
+) {
     const { catalogId } = await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
@@ -157,7 +159,7 @@ test("a Sources qualification lot admits and retains a direct publisher reading"
         internal.runWorkspace.openBrowserTestContext,
         {
             slotKey: "analyst-4",
-            contextKey: "sources-direct-reading",
+            contextKey,
             durationMs: 60_000,
         },
     );
@@ -190,6 +192,12 @@ test("a Sources qualification lot admits and retains a direct publisher reading"
             },
         });
     });
+}
+
+test("a Sources qualification lot admits and retains a direct publisher reading", async () => {
+    vi.useFakeTimers();
+    const f = await sourceReading("analyst_url");
+    await qualifySourcesLot(f, "sources-direct-reading");
     const content = "The issuer adopted the policy.";
     simulatePublisher(
         () =>
@@ -223,6 +231,59 @@ test("a Sources qualification lot admits and retains a direct publisher reading"
             dispatchOutcome: "response_received",
         },
     ]);
+});
+
+test("a Sources qualification lot asks for the date of an undated page like an ordinary run", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await sourceReading("analyst_url");
+    await qualifySourcesLot(f, "sources-date-request");
+    simulatePublisher(
+        () =>
+            new Response(
+                "<html><body>The issuer adopted the policy.</body></html>",
+                { headers: { "content-type": "text/html" } },
+            ),
+    );
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [
+                    {
+                        id: url,
+                        url,
+                        text: "A newer copy.",
+                        publishedDate: "2026-11-23T00:00:00.000Z",
+                    },
+                ],
+                statuses: [{ id: url, status: "success", source: "crawled" }],
+                costDollars: { total: 0.001 },
+            }),
+        ),
+    );
+
+    const result = await f.execute();
+
+    assert(result.kind === "success", JSON.stringify(result));
+    expect(
+        JSON.parse(result.valueJson).document.dates.publication,
+    ).toMatchObject({ status: "known", evidence: [{ value: "2026-11-23" }] });
+    expect(await providerReceipts(f)).toMatchObject([
+        { stepKey: "reading_direct", status: "succeeded" },
+        {
+            stepKey: "reading_publication_date",
+            status: "succeeded",
+            qualificationReservationUsd: 0.001,
+            reportedCost: 0.001,
+        },
+    ]);
+    // The request is charged to the dollar ceiling, not to the document allowance.
+    const usage = await f.t.run(({ db }) =>
+        db.query("qualificationUsage").collect(),
+    );
+    for (const row of usage.filter(({ runId }) => !runId || runId === f.runId))
+        expect(row.usage).toMatchObject({ acquisition: 1, costUsd: 0.001 });
 });
 
 test("Sources keeps a cut publisher text when paid work is disabled before the Exa fallback", async () => {

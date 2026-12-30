@@ -9,7 +9,8 @@ import {
 } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { ClaimGlyph, WorkbenchIcon } from "./glyphs";
+import { ClaimGlyph, ReadingGlyph, WorkbenchIcon } from "./glyphs";
+import { HelpTip } from "./help-tip";
 import { QuestionTag } from "./question-tag";
 import styles from "./source-matrix.module.css";
 
@@ -19,24 +20,37 @@ export interface SourceMatrixAlert {
     label: string;
 }
 
+export type SourceMatrixBadge = Pick<SourceMatrixAlert, "tone" | "label">;
+
 export interface SourceMatrixRow {
     id: string;
     /** Short document tag such as 10-K or NEWS. */
     docType: string;
+    /** Full stored title, kept as the button's accessible name and tooltip. */
     title: string;
-    /** Host, document type, date, who added it, and an incomplete capture when there is one. */
-    meta: string;
-    /** The kind of document, its source and whether its origin was confirmed; absent while unknown. */
-    origin?: string;
+    /** Visible title, without a redundant trailing source or site name. */
+    displayTitle: string;
+    /** One quiet line: who, date, where and, while under way, Capturing. */
+    line: string;
+    /** Badge for a missing source, before the line. */
+    leadingBadge?: SourceMatrixBadge;
+    /** Badges for known problems, on the same line. */
+    badges: readonly SourceMatrixBadge[];
+    /** Explanation for the small mark at the end of the line when something remains to check. */
+    toCheck?: {
+        text: string;
+        /** Half-filled for an excerpt, open for anything else left to check. */
+        reading: "partial" | "unknown";
+    };
     /** Absent when the document was not evaluated. */
     contributions?: {
-        count: number;
-        /** Counted documentary kinds, such as "6 asserted facts · 4 attributed arguments"; shown only without alerts. */
-        kinds?: string;
+        /** The lead statement in the foreground, or the count when it is withheld or absent. */
+        statement?: string;
+        countLabel?: string;
+        /** Small muted remainder under the lead statement. */
+        more?: string;
         /** Conflict, not established, unchecked or limited use; empty when there is none. */
         alerts: readonly SourceMatrixAlert[];
-        /** One contribution in the agent's wording: never a quotation, never shown with quotation marks. */
-        statement?: string;
     };
     /** Why there is no contribution, such as "Text saved, not evaluated." */
     emptyContributionsLabel?: string;
@@ -155,25 +169,63 @@ export function SourceMatrix({
                                             <button
                                                 type="button"
                                                 className={styles.title}
+                                                title={row.title}
+                                                aria-label={row.title}
                                                 aria-current={
                                                     row.id === currentId
                                                         ? "true"
                                                         : undefined
                                                 }
                                                 onClick={() => onOpen(row.id)}>
-                                                {row.title}
+                                                {row.displayTitle}
                                             </button>
-                                            {row.origin && (
-                                                <span className={styles.origin}>
-                                                    {row.origin}
+                                            <span className={styles.line}>
+                                                {row.leadingBadge && (
+                                                    <Badge
+                                                        tone={
+                                                            row.leadingBadge
+                                                                .tone
+                                                        }>
+                                                        {row.leadingBadge.label}
+                                                    </Badge>
+                                                )}
+                                                <span
+                                                    title={row.line}
+                                                    className={styles.lineText}>
+                                                    {row.line}
                                                 </span>
-                                            )}
-                                            <span
-                                                className={cn(
-                                                    "wb-meta",
-                                                    styles.meta,
-                                                )}>
-                                                {row.meta}
+                                                {row.badges.map((badge) => (
+                                                    <Badge
+                                                        key={badge.label}
+                                                        tone={badge.tone}>
+                                                        {badge.label}
+                                                    </Badge>
+                                                ))}
+                                                {row.toCheck && (
+                                                    <HelpTip
+                                                        trigger={
+                                                            <button
+                                                                type="button"
+                                                                className={
+                                                                    styles.check
+                                                                }
+                                                                aria-label={
+                                                                    row.toCheck
+                                                                        .text
+                                                                }>
+                                                                <ReadingGlyph
+                                                                    state={
+                                                                        row
+                                                                            .toCheck
+                                                                            .reading
+                                                                    }
+                                                                    size={12}
+                                                                />
+                                                            </button>
+                                                        }>
+                                                        {row.toCheck.text}
+                                                    </HelpTip>
+                                                )}
                                             </span>
                                         </span>
                                     </span>
@@ -227,31 +279,25 @@ function Contributions({
         return <span className={styles.small}>{emptyLabel ?? dash}</span>;
     return (
         <span className={styles.contributions}>
-            <span className={styles.summary}>
-                <span
-                    className={styles.count}
-                    data-empty={!value.count || undefined}>
-                    {value.count
-                        ? `${value.count} ${value.count === 1 ? "contribution" : "contributions"}`
-                        : "No contribution"}
-                </span>
-                {value.alerts.map((alert) => (
-                    <Badge key={alert.id} tone={alert.tone}>
-                        {alert.tone === "counter" && (
-                            <ClaimGlyph kind="counter" />
-                        )}
-                        {alert.label}
-                    </Badge>
-                ))}
-                {!value.alerts.length && value.kinds && (
-                    <span className={styles.kinds}>
-                        <WorkbenchIcon name="check" size={11} strokeWidth={2} />
-                        {value.kinds}
-                    </span>
-                )}
-            </span>
-            {value.statement && (
+            {value.statement ? (
                 <span className={styles.statement}>{value.statement}</span>
+            ) : value.countLabel ? (
+                <span className={styles.small}>{value.countLabel}</span>
+            ) : null}
+            {(value.more || value.alerts.length > 0) && (
+                <span className={styles.detail}>
+                    {value.more && (
+                        <span className={styles.small}>{value.more}</span>
+                    )}
+                    {value.alerts.map((alert) => (
+                        <Badge key={alert.id} tone={alert.tone}>
+                            {alert.tone === "counter" && (
+                                <ClaimGlyph kind="counter" />
+                            )}
+                            {alert.label}
+                        </Badge>
+                    ))}
+                </span>
             )}
         </span>
     );
