@@ -125,6 +125,7 @@ import type * as domain_sourcesRefusals from "../domain/sourcesRefusals.js";
 import type * as domain_sourcesScope from "../domain/sourcesScope.js";
 import type * as domain_sourcesSettlement from "../domain/sourcesSettlement.js";
 import type * as domain_sourcesSimulation from "../domain/sourcesSimulation.js";
+import type * as domain_sourcesSteps from "../domain/sourcesSteps.js";
 import type * as domain_suppliedLinks from "../domain/suppliedLinks.js";
 import type * as domain_transitions from "../domain/transitions.js";
 import type * as domain_validationRefusals from "../domain/validationRefusals.js";
@@ -470,6 +471,7 @@ declare const fullApi: ApiFromModules<{
   "domain/sourcesScope": typeof domain_sourcesScope;
   "domain/sourcesSettlement": typeof domain_sourcesSettlement;
   "domain/sourcesSimulation": typeof domain_sourcesSimulation;
+  "domain/sourcesSteps": typeof domain_sourcesSteps;
   "domain/suppliedLinks": typeof domain_suppliedLinks;
   "domain/transitions": typeof domain_transitions;
   "domain/validationRefusals": typeof domain_validationRefusals;

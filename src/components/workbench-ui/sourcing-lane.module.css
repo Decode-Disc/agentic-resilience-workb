@@ -13,9 +13,29 @@
 .header [class~="wb-meta"] {
     @apply ml-auto;
 }
+/* Four and a half cards: the cut card shows that the lane scrolls. */
+.documents {
+    @apply relative flex flex-col gap-[8px] min-h-[0] max-h-[270px] overflow-y-auto overscroll-contain;
+    list-style: none;
+    /* The scrolling edge meets the lane's own, leaving room for the cards' shadow. */
+    margin: 0 -14px -14px;
+    padding: 2px 14px 14px;
+    border-radius: 0 0 var(--radius-2xl) var(--radius-2xl);
+}
+.documents > li {
+    @apply shrink-0;
+}
 .source {
-    @apply relative overflow-hidden flex items-center gap-[10px] py-[10px] px-[12px] rounded-(--radius-item) bg-card bg-none;
+    @apply relative overflow-hidden box-border w-[100%] min-h-[52px] flex items-center gap-[10px] py-[8px] px-[12px] rounded-(--radius-item) bg-card bg-none text-left text-foreground no-underline cursor-pointer;
     box-shadow: var(--shadow-raised);
+    transition: background-color 0.15s ease-out;
+}
+.source:hover {
+    background: color-mix(in oklab, var(--foreground) 3%, var(--card));
+}
+.source:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
 }
 .sourceText {
     @apply flex-[1] min-w-[0] flex flex-col gap-[1px];
@@ -31,7 +51,7 @@
 }
 
 .runningHeader {
-    @apply text-accent-foreground;
+    @apply text-brand-purple;
 }
 
 .liveDot {
@@ -42,10 +62,17 @@
     @apply p-[4px];
 }
 
-.freshDocument {
-    box-shadow:
-        0 0 0 1px color-mix(in oklab, var(--brand-purple) 35%, transparent),
-        var(--shadow-raised);
+.step {
+    @apply flex items-baseline justify-between gap-[8px] text-[12px] leading-[16px] text-brand-purple tabular-nums;
+}
+.step[data-waiting="true"] {
+    @apply text-muted-foreground;
+}
+.note {
+    @apply text-[12px] leading-[16px] text-muted-foreground;
+}
+.external {
+    @apply inline-flex shrink-0 text-muted-foreground;
 }
 
 .captureSweep {

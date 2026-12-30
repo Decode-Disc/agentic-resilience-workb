@@ -139,12 +139,6 @@
 .progress > .summaryPanel {
     @apply min-h-[0] p-[0] gap-[0];
 }
-.summaryOverview {
-    @apply flex items-center gap-[36px] py-[18px] px-[22px];
-}
-.stages {
-    @apply flex-[1] min-w-[0];
-}
 .lanes,
 .completed {
     @apply grid grid-cols-3 gap-[14px] flex-[0_0_auto];
@@ -289,52 +283,6 @@
     .mandate {
         @apply gap-[8px];
     }
-}
-.counts {
-    @apply flex gap-[36px] shrink-0;
-}
-.counts > div {
-    @apply flex flex-col gap-[2px];
-}
-.counts b {
-    @apply block text-[44px] leading-[44px] font-medium tracking-[-0.04em];
-}
-/* Clips the rolling digits to their own line. */
-.countValue {
-    @apply relative overflow-hidden;
-}
-.counts span {
-    font: 400 11px / 1.5 var(--font-mono);
-    @apply text-muted-foreground;
-}
-.highlight {
-    @apply text-brand-purple;
-}
-.stageProgress {
-    @apply flex flex-col gap-[8px];
-}
-.stageTrack {
-    @apply flex h-[8px] radius-4 overflow-hidden bg-fill-quiet bg-none;
-}
-.stageTrack > span {
-    @apply shrink-0;
-}
-.stageTrack > span:first-child {
-    @apply bg-brand-purple bg-none;
-}
-.stageTrack > span:nth-child(2) {
-    @apply bg-foreground;
-}
-.stageTrack > .stageSweep {
-    background-image: linear-gradient(
-        90deg,
-        transparent,
-        color-mix(in oklab, var(--background) 50%, transparent),
-        transparent
-    );
-}
-.stageLabels {
-    @apply flex justify-between gap-[8px] text-[12.5px] text-muted-foreground;
 }
 /* The title takes every column the actions leave, so it wraps only where the row ends. */
 .sourceHeading {
@@ -487,11 +435,9 @@
 .framingVersions > li > span {
     @apply text-foreground;
 }
-.sourceDescription {
-    @apply m-[0] max-w-[64ch] text-[14.5px] leading-[22px] text-muted-foreground;
-}
+/* As tall as the stage action, so title, state and action share one line. */
 .sourceTitleRow {
-    @apply flex flex-wrap items-center gap-x-[12px] gap-y-[6px];
+    @apply flex flex-wrap items-center gap-x-[12px] gap-y-[6px] min-h-[40px];
 }
 .liveDot {
     @apply w-[8px] h-[8px] rounded-[50%] bg-brand-purple bg-none;
@@ -519,7 +465,7 @@
 }
 .openProgress {
     /* Several decisions wrap within half the row instead of squeezing the title. */
-    @apply flex flex-col items-end gap-[8px] min-w-[0] max-w-[24rem] pt-[4px];
+    @apply flex flex-col items-end gap-[8px] min-w-[0] max-w-[24rem];
 }
 .sourceActions {
     @apply flex flex-wrap items-center justify-end gap-[8px];
@@ -588,40 +534,19 @@
     .completed {
         @apply grid-cols-[minmax(0,_1fr)];
     }
-    .summaryOverview {
-        @apply flex-wrap gap-[16px] p-[16px];
-    }
-    .stages {
-        @apply basis-[100%];
-    }
     .sourceHeading {
         @apply grid-cols-[minmax(0,1fr)];
     }
     .openProgress {
-        @apply items-start pt-[0] w-[100%] max-w-none;
+        @apply items-start w-[100%] max-w-none;
     }
     .sourceActions {
         @apply justify-start;
-    }
-    .counts {
-        @apply gap-[26px];
-    }
-    .counts b {
-        @apply text-[36px] leading-[40px];
-    }
-    .stageLabels {
-        @apply flex-wrap;
     }
 }
 @container research-progress (max-width: 26rem) {
     .sourceHeading h2 {
         @apply text-[20px] leading-[26px];
-    }
-    .counts {
-        @apply w-[100%] justify-between gap-[16px];
-    }
-    .counts b {
-        @apply text-[28px] leading-[32px];
     }
     .sourceActions {
         @apply w-[100%];

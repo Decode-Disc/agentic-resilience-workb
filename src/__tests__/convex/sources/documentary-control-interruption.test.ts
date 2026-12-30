@@ -257,6 +257,41 @@ test(
 );
 
 test(
+    "a check suspended on its provider is shown waiting, with no running time, once research resumes",
+    async () => {
+        const f = await controlsInFlight();
+        const step = async () => {
+            const { sourcesWork } = await client(f).query(
+                api.workbench.snapshot,
+                { runId: f.runId },
+            );
+            return sourcesWork?.operations.find(
+                ({ id }) => id === f.requestIds[0],
+            )?.documentStep;
+        };
+        const [request] = await f.requests();
+        assert(request?.scheduledExecution?.phase === "running");
+        const working = {
+            sourceId: f.documents[0]?.sourceId,
+            step: "checking",
+        };
+        expect(await step()).toEqual({
+            ...working,
+            startedAt: request.scheduledExecution.startedAt,
+        });
+        await f.interrupt();
+        vi.setSystemTime(Date.now() + 600_000);
+        await f.answer(unusableReply);
+        await f.resume();
+        expect((await f.requests())[0]?.scheduledExecution?.phase).toBe(
+            "waiting_provider",
+        );
+        expect(await step()).toEqual(working);
+    },
+    TIMEOUT_MS,
+);
+
+test(
     "an answer arriving after the resumed generation rebound the control is adopted",
     async () => {
         const f = await controlsInFlight();

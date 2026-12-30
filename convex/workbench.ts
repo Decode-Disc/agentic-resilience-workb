@@ -39,6 +39,10 @@ import {
     sourcesPreparationPhase,
 } from "@convex/domain/sources";
 import {
+    documentStepValidator,
+    engagedDocumentStep,
+} from "@convex/domain/sourcesSteps";
+import {
     isResumableResearchPause,
     supportsResearchControl,
 } from "@convex/domain/transitions";
@@ -424,10 +428,15 @@ const operationView = v.object({
     summary: v.string(),
     sourceId: v.optional(v.id("sources")),
     subject: v.optional(v.string()),
+    /** Present while a Source preparation step works on a document of the dossier. */
+    documentStep: v.optional(documentStepValidator),
+    /** The need a Source preparation search looks for. */
+    needId: v.optional(v.string()),
     /** Present for the steps that build the research program. */
     framingStep: v.optional(framingStepValidator),
     approvalRequestId: v.optional(v.id("approvalRequests")),
     createdAt: v.number(),
+    completedAt: v.optional(v.number()),
 });
 const turnView = v.object({
     turn: analystConversationTurn,
@@ -572,6 +581,7 @@ async function readMissionOperations(
                 const source = sourceId ? await ctx.db.get(sourceId) : null;
                 const approvalRequestId = approvalRequestIdFromOperation(r);
                 const step = framingStep(r, requests);
+                const documentStep = await engagedDocumentStep(ctx, r);
                 const success =
                     r.outcome?.kind === "success" && !r.adoptionRefusalCode
                         ? r.outcome
@@ -601,6 +611,13 @@ async function readMissionOperations(
                     succeeded: success !== undefined,
                     summary,
                     createdAt: r.createdAt,
+                    ...(r.completedAt !== undefined
+                        ? { completedAt: r.completedAt }
+                        : {}),
+                    ...(documentStep ? { documentStep } : {}),
+                    ...(r.input.kind === "discover_sources_for_need"
+                        ? { needId: r.input.needId }
+                        : {}),
                     ...(sourceId ? { sourceId, subject: source?.title } : {}),
                     ...(step ? { framingStep: step } : {}),
                     ...(approvalRequestId ? { approvalRequestId } : {}),
@@ -760,6 +777,8 @@ export const snapshot = query({
                 startedAt: v.number(),
                 finishedAt: v.optional(v.number()),
                 pausedMs: v.number(),
+                /** When work last continued after a stop. */
+                resumedAt: v.optional(v.number()),
                 operations: v.array(operationView),
                 operationsLimited: v.boolean(),
             }),

@@ -170,9 +170,9 @@ export const preparationView: SourcesPreparationView = {
                 },
                 {
                     id: "q2-call",
-                    title: "Q2 2025 earnings call",
+                    title: "CCC Intelligent Solutions second quarter 2025 earnings call: prepared remarks and analyst questions on claims routing",
                     meta: "1 contribution",
-                    reading: "full",
+                    reading: "partial",
                 },
                 {
                     id: "10-q",

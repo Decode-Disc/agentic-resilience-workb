@@ -2,8 +2,6 @@ import { ArrowRight01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import type { ComponentProps } from "react";
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AgentByline } from "@/components/chat/agent-identity";
-import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import { ConversationHistory } from "@/components/chat/conversation-history";
 import type { ConversationMissionSnapshot } from "@/components/chat/conversation-mission";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
@@ -38,7 +36,6 @@ import { WorkbenchShellSurface } from "@/components/workbench-shell/workbench-sh
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
 import { OutcomeCard } from "@/components/workbench-ui/outcome-card";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
-import { SourcingLane } from "@/components/workbench-ui/sourcing-lane";
 import { AddSourceDialog } from "@/components/workspace/add-source-dialog";
 import {
     type CoveragePreset,
@@ -55,6 +52,10 @@ import {
     FramingSourceDocument,
     type FramingUncertainty,
 } from "@/components/workspace/start/framing-citations";
+import {
+    PreparationActivityBar,
+    PreparationLanes,
+} from "@/components/workspace/start/preparation-progress";
 import { programLabels } from "@/components/workspace/start/program-slots";
 import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import { StartDossierHeading } from "@/components/workspace/start/start-dossier-heading";
@@ -69,8 +70,6 @@ import {
     StartFramingScreen,
     StartResearchScreen,
     StartShowcaseCard,
-    StartSourceCounts,
-    StartSourceStages,
     StartSourcesHeader,
 } from "@/components/workspace/start/start-screens";
 import { useCompanySearch } from "@/components/workspace/start/use-company-search";
@@ -80,6 +79,7 @@ import {
     dossierStages,
     sourcesPhasePresentation,
 } from "@/lib/presentation/sources";
+import { preparationProgressExample } from "./preparation-progress-example";
 import { preparationView } from "./sources-fixture-data";
 import {
     activityClarification,
@@ -848,73 +848,6 @@ function FramingExample({
         </>
     );
 }
-const found = [
-    {
-        id: "press",
-        format: "PRESS",
-        title: "Repair networks and claims",
-        meta: "trade press · just found",
-        fresh: true,
-    },
-    {
-        id: "8k",
-        format: "8-K",
-        title: "Form 8-K · partnership",
-        meta: "sec.gov",
-    },
-    {
-        id: "web",
-        format: "WEB",
-        title: "Insurer integrations index",
-        meta: "company site",
-    },
-    {
-        id: "call1",
-        format: "CALL",
-        title: "Q1 2025 earnings call",
-        meta: "investor relations",
-    },
-];
-const capturing = [
-    {
-        id: "call2",
-        format: "CALL",
-        title: "Q2 2025 earnings call",
-        meta: "transcript · 62%",
-    },
-    {
-        id: "10q1",
-        format: "10-Q",
-        title: "Form 10-Q · Q1 2025",
-        meta: "sec.gov · 30%",
-    },
-] as const;
-const captured = [
-    {
-        id: "10k",
-        format: "10-K",
-        title: "Form 10-K · FY2025",
-        meta: "sec.gov · 142 pages",
-    },
-    {
-        id: "10q2",
-        format: "10-Q",
-        title: "Form 10-Q · Q2 2025",
-        meta: "sec.gov",
-    },
-    {
-        id: "deck",
-        format: "DECK",
-        title: "Investor day 2025 deck",
-        meta: "your reference",
-    },
-    {
-        id: "pr",
-        format: "PR",
-        title: "Q2 2025 results release",
-        meta: "investor relations",
-    },
-] as const;
 function ResearchExample({
     trialControls,
     controller,
@@ -938,6 +871,7 @@ function ResearchExample({
     const workState = preparation.state;
     const interrupted = workState === "interrupted";
     const step = preparation.step;
+    const progress = preparationProgressExample(workState, step);
     const activities =
         state.turns?.flatMap((turn) =>
             turn.entries.flatMap((entry) =>
@@ -1102,9 +1036,6 @@ function ResearchExample({
                         ) : undefined
                     }
                     title="Source preparation"
-                    attribution={
-                        done ? undefined : <AgentByline agent={SOURCES_AGENT} />
-                    }
                 />
             }
             notice={
@@ -1130,68 +1061,19 @@ function ResearchExample({
                     </div>
                 )
             }
-            summary={
-                <StartSourceCounts
-                    counts={
-                        done
-                            ? [
-                                  { value: 47, label: "found" },
-                                  { value: 38, label: "captured" },
-                                  { value: 29, label: "selected" },
-                              ]
-                            : [
-                                  { value: 14, label: "found" },
-                                  {
-                                      value: 2,
-                                      label: interrupted
-                                          ? "waiting"
-                                          : "capturing",
-                                      highlight: !interrupted,
-                                  },
-                                  { value: 6, label: "captured" },
-                              ]
+            resting={workState !== "running"}
+            summary={<PreparationActivityBar activity={progress.activity} />}
+            lanes={
+                <PreparationLanes
+                    documents={progress.lanes}
+                    openDocument={() =>
+                        window.dispatchEvent(
+                            new CustomEvent("workbench-example-action", {
+                                detail: "Illustrative · opens the document in Documents",
+                            }),
+                        )
                     }
                 />
-            }
-            stages={
-                <StartSourceStages
-                    running={workState === "running"}
-                    completedPercent={done ? 100 : 32}
-                    activePercent={workState === "running" ? 10 : 0}
-                />
-            }
-            lanes={
-                <>
-                    <SourcingLane
-                        state="found"
-                        label="Found"
-                        count={done ? 0 : 6}
-                        documents={done ? [] : found}
-                        emptyMessage="No documents awaiting capture."
-                        remainingLabel={done ? undefined : "+2 more"}
-                    />
-                    <SourcingLane
-                        state="capturing"
-                        active={workState === "running"}
-                        label={interrupted ? "Waiting" : "Capturing"}
-                        count={done ? 0 : 2}
-                        documents={done ? [] : capturing}
-                        emptyMessage="No captures in progress."
-                    />
-                    <SourcingLane
-                        state="captured"
-                        label="Captured"
-                        count={done ? 38 : 6}
-                        documents={
-                            done
-                                ? captured
-                                      .slice(0, 3)
-                                      .map((doc) => ({ ...doc, meta: "" }))
-                                : captured
-                        }
-                        remainingLabel={done ? "+35 more" : "+2 more"}
-                    />
-                </>
             }
             limitations={
                 <Collapsible

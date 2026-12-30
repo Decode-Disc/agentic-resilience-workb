@@ -1,0 +1,41 @@
+@reference "../../../styles.css";
+.activity {
+    @apply relative overflow-hidden flex flex-wrap items-center gap-x-[10px] gap-y-[2px] min-h-[52px] py-[10px] px-[18px] rounded-(--radius-item) text-[14px] leading-[20px];
+    background: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+    box-shadow: inset 0 0 0 1px
+        color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.activity[data-working="true"] {
+    background: color-mix(in oklab, var(--brand-purple) 6%, transparent);
+    box-shadow: inset 0 0 0 1px
+        color-mix(in oklab, var(--brand-purple) 22%, transparent);
+}
+.text {
+    @apply flex-[1] min-w-[0];
+}
+.text p {
+    @apply m-[0] text-pretty;
+}
+.elapsed {
+    @apply shrink-0 text-[13px] text-muted-foreground tabular-nums;
+}
+.sweep {
+    @apply absolute inset-x-0 bottom-0 h-[2px] pointer-events-none;
+}
+.lanes {
+    @apply grid grid-cols-3 gap-[14px];
+}
+@container research-progress (max-width: 42rem) {
+    .lanes {
+        @apply grid-cols-[minmax(0,_1fr)];
+    }
+}
+/* The step takes its own line under the agent, whose time stays beside its name. */
+@container research-progress (max-width: 30rem) {
+    .text {
+        @apply order-1 basis-full;
+    }
+    .elapsed {
+        @apply ml-auto;
+    }
+}

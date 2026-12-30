@@ -69,20 +69,22 @@
 .processLabel {
     @apply shrink-0 font-medium;
 }
-.flow {
-    @apply min-w-[0] truncate text-muted-foreground tabular-nums;
+/* The dialog keeps its title in view; its details scroll. */
+.runDialog {
+    @apply grid-rows-[auto_minmax(0,1fr)] max-h-[calc(100dvh-3rem)];
 }
-/* On narrow panels the figures move under the label, aligned with it. */
-@container research-progress (max-width: 30rem) {
-    .flow {
-        @apply basis-full pl-[20px];
-    }
+.runBody {
+    @apply flex flex-col gap-[16px] min-h-[0] overflow-y-auto overscroll-contain -mx-[24px] -mb-[24px] px-[24px] pb-[24px] bg-transparent bg-none;
 }
-.process .stages {
-    @apply pt-[8px] px-0 pb-[12px];
+.coverage {
+    @apply flex flex-col gap-[8px] text-[13.5px] leading-[20px];
 }
-.preparationNote {
-    @apply m-[0];
+.coverage p,
+.coverage ul {
+    @apply m-[0] p-[0] list-none;
+}
+.coverage ul {
+    @apply flex flex-col gap-[4px];
 }
 /* Documents found but never read: a bounded list that never stretches the stage panel. */
 .unreadList {
@@ -122,13 +124,13 @@
 }
 /* The handed-off outcome in one statement directly under the stage title. */
 .stageSummary {
-    @apply -mt-[10px] flex flex-col gap-[4px] max-w-[68ch];
+    @apply -mt-[10px] flex flex-col gap-[8px];
 }
-.stageSummary > p {
-    @apply m-[0] text-[14.5px] leading-[22px] text-muted-foreground;
+.stageSummary p {
+    @apply m-[0] max-w-[68ch] text-pretty text-[14.5px] leading-[22px] text-muted-foreground;
 }
-.stopNotice {
-    @apply mt-[10px];
+.byline {
+    @apply flex flex-wrap items-center gap-x-[12px] gap-y-[6px];
 }
 .pageControls {
     @apply m-[0] w-auto;
@@ -186,20 +188,10 @@
     .stageArrow {
         @apply hidden;
     }
-    .processLine {
-        @apply flex-wrap;
-    }
-    .flow {
-        @apply basis-[100%];
-        order: 1;
-    }
 }
 @media (max-width: 760px) {
     .matrixActions,
     .search {
         @apply w-[100%];
-    }
-    .flow .stageArrow {
-        @apply hidden;
     }
 }

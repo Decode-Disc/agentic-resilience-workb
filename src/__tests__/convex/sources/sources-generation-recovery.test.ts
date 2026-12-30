@@ -366,9 +366,10 @@ async function reportedWork(
         runId: f.runId,
     });
     assert(sourcesWork);
-    const { startedAt, finishedAt, pausedMs } = sourcesWork;
+    const { startedAt, finishedAt, pausedMs, resumedAt } = sourcesWork;
     return {
         finishedAt,
+        resumedAt,
         pausedMs,
         workedMs: (finishedAt ?? Date.now()) - startedAt - pausedMs,
     };
@@ -395,6 +396,7 @@ test("time spent paused never counts as Source researcher work, during the pause
     const paused = await reportedWork(s.f);
     expect(paused.finishedAt).toBeDefined();
     expect(paused.pausedMs).toBe(0);
+    expect(paused.resumedAt).toBeUndefined();
 
     vi.advanceTimersByTime(HOUR);
     await recordLateEvent(s.f);
@@ -406,6 +408,9 @@ test("time spent paused never counts as Source researcher work, during the pause
     });
     const resumed = await reportedWork(s.f);
     expect(resumed.finishedAt).toBeUndefined();
+    expect(resumed.resumedAt).toBeGreaterThanOrEqual(
+        (paused.finishedAt ?? Number.NaN) + HOUR,
+    );
     expect(resumed.pausedMs).toBeGreaterThanOrEqual(HOUR);
     expect(resumed.workedMs).toBe(paused.workedMs);
 

@@ -20,6 +20,7 @@ import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
 import { openFirstQuestion } from "@/__tests__/helpers/research-questions";
 import { ConnectedStartWorkspace } from "@/components/workspace/start/connected-start-workspace";
 
+const NAVIGATE = vi.hoisted(() => vi.fn());
 vi.mock(
     "convex/react",
     async () =>
@@ -28,7 +29,7 @@ vi.mock(
 );
 vi.mock("@tanstack/react-router", async (original) => ({
     ...(await original<typeof import("@tanstack/react-router")>()),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => NAVIGATE,
     // Launched dossiers show the section navigation; its links need no router here.
     Link: ({
         children,
@@ -1869,10 +1870,9 @@ test("after Sources hands off, the stage panel shows its result instead of colle
     );
     const stage = screen.getByRole("region", { name: "Documentary progress" });
     expect(within(stage).getByText("Documentary needs result")).toBeTruthy();
-    expect(within(stage).queryByText("No documents at this stage.")).toBeNull();
-    expect(within(stage).queryByText("Captured")).toBeNull();
-    // The result states the outcome once: one state pill, no collection counts or generic phase sentence.
-    expect(within(stage).queryByText("found")).toBeNull();
+    // The result states the outcome once: one state pill, no lanes or generic phase sentence.
+    for (const lane of ["Found", "In progress", "Captured"])
+        expect(within(stage).queryByText(lane)).toBeNull();
     expect(within(stage).getAllByText("Partly prepared")).toHaveLength(1);
     expect(
         within(stage).queryByText(/Investigation is not available yet/),
@@ -1918,6 +1918,162 @@ test("while Sources collects, the stage panel keeps its lanes even when a result
     const stage = screen.getByRole("region", { name: "Documentary progress" });
     expect(within(stage).queryByText("Documentary needs result")).toBeNull();
     expect(within(stage).getByText("Annual filing")).toBeTruthy();
+});
+
+const preparing = {
+    ...readySnapshot,
+    run: {
+        ...readySnapshot.run,
+        fixedFramingRevisionId: "framing-1",
+        lifecycleState: "discovering_sources",
+        executionStatus: "running",
+    },
+    sourcesPhase: "collecting",
+};
+const preparationSource = (
+    id: string,
+    title: string,
+    state: "found" | "capturing" | "captured",
+) => ({
+    id,
+    title,
+    state,
+    format: "HTML",
+    url: `https://example.test/${id}`,
+    unavailable: false,
+    passagesAvailable: state === "captured",
+});
+const preparationWork = (...operations: object[]) => ({
+    missionId: "mission-1",
+    startedAt: Date.now() - 60_000,
+    pausedMs: 0,
+    operationsLimited: false,
+    operations: operations.map((operation, index) => ({
+        id: `operation-${index}`,
+        title: "Check a documentary statement",
+        status: "running",
+        succeeded: false,
+        summary: "Work in progress.",
+        createdAt: 1,
+        ...operation,
+    })),
+});
+const checking = (sourceId: string) => ({
+    documentStep: {
+        sourceId,
+        step: "checking",
+        startedAt: Date.now() - 43_000,
+    },
+});
+
+test("preparation shows a captured document return to In progress while it is checked, then settle", async () => {
+    const sources = [
+        preparationSource("source-a", "Annual filing", "captured"),
+        preparationSource("source-b", "Partner guide", "captured"),
+    ];
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...preparing,
+        sources,
+        sourcesWork: preparationWork(checking("source-a")),
+    });
+    const view = render(<ConnectedStartWorkspace runId={runId} />);
+    const stage = screen.getByRole("region", { name: "Documentary progress" });
+    const lane = (name: string) => within(stage).getByRole("region", { name });
+    expect(within(lane("In progress")).getByText("Annual filing")).toBeTruthy();
+    expect(within(lane("In progress")).getByText("Checking")).toBeTruthy();
+    expect(within(lane("Captured")).getByText("Partner guide")).toBeTruthy();
+    // The card and the bar both count, and both move.
+    expect(within(stage).getAllByText(/^4\ds$/)).toHaveLength(2);
+    expect(stage.querySelectorAll(".wb-sweep")).toHaveLength(2);
+    expect(
+        within(stage).getByText("Checking a document against its text"),
+    ).toBeTruthy();
+
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...preparing,
+        sources,
+        sourcesWork: preparationWork({
+            status: "completed",
+            succeeded: true,
+            completedAt: Date.now(),
+        }),
+    });
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(within(lane("Captured")).getByText("Annual filing")).toBeTruthy();
+    expect(
+        await within(stage).findByText("Choosing the next step"),
+    ).toBeTruthy();
+
+    // Paused with that check still recorded as engaged: nothing moves or counts any more.
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...preparing,
+        sourcesPhase: "paused",
+        sources,
+        sourcesWork: preparationWork(checking("source-a")),
+    });
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(within(lane("Captured")).getByText("Annual filing")).toBeTruthy();
+    expect(
+        await within(stage).findByText(/^Research is paused\./),
+    ).toBeTruthy();
+    await waitFor(() => expect(within(stage).queryByText(/^\d+s$/)).toBeNull());
+    expect(stage.querySelector(".wb-sweep")).toBeNull();
+});
+
+test("keyboard focus follows a document into the lane it moves to", () => {
+    const show = (state: "found" | "capturing") =>
+        convexReactHarness.query(api.workbench.snapshot).returns({
+            ...preparing,
+            sources: [
+                preparationSource("source-a", "Annual filing", state),
+                preparationSource("source-b", "Partner guide", "found"),
+            ],
+        });
+    show("found");
+    const view = render(<ConnectedStartWorkspace runId={runId} />);
+    const card = (lane: string, name: RegExp) =>
+        within(screen.getByRole("region", { name: lane })).getByRole("link", {
+            name,
+        });
+    card("Found", /Annual filing/).focus();
+    show("capturing");
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(document.activeElement).toBe(card("In progress", /Annual filing/));
+
+    // Focus elsewhere is left alone.
+    card("Found", /Partner guide/).focus();
+    show("found");
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(document.activeElement).toBe(card("Found", /Partner guide/));
+});
+
+test("every found document stays reachable, in the application when it can be read there and at its source otherwise", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...preparing,
+        sources: [
+            ...Array.from({ length: 12 }, (_, index) =>
+                preparationSource(`found-${index}`, `Found ${index}`, "found"),
+            ),
+            preparationSource("source-a", "Annual filing", "captured"),
+        ],
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const found = within(screen.getByRole("region", { name: "Found" }));
+    expect(found.getAllByRole("link")).toHaveLength(12);
+    expect(
+        found.getByRole("link", { name: /Found 11/ }).getAttribute("href"),
+    ).toBe("https://example.test/found-11");
+    const captured = within(screen.getByRole("region", { name: "Captured" }));
+    fireEvent.click(captured.getByRole("button", { name: /Annual filing/ }));
+    expect(NAVIGATE).toHaveBeenCalledWith(
+        expect.objectContaining({
+            search: {
+                section: "sources",
+                sourcesView: "reader",
+                source: "source-a",
+            },
+        }),
+    );
 });
 
 const launchedSnapshot = {
