@@ -13,6 +13,7 @@ import {
 import {
     type AgentDefinition,
     agentMethodInstructions,
+    analystWritingInstructions,
     SUBMIT_COMPLETION_TOOL,
     separatedContextInstructions,
 } from "./agentDefinition";
@@ -134,6 +135,9 @@ export function bindAgentDefinition(
         ...definition,
         instructions: [
             agentMethodInstructions,
+            ...(definition.analystReading.kind === "read"
+                ? [analystWritingInstructions, definition.analystReading.where]
+                : []),
             ...(definition.contextRendering === "separated_v1"
                 ? [separatedContextInstructions]
                 : []),

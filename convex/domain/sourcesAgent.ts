@@ -310,7 +310,7 @@ const qualificationGuidance = {
     "changes[].contribution.needIds":
         "Identities of the existing documentary needs this statement serves.",
     "changes[].contribution.statement":
-        "The proposition contributed for those needs, faithful to the selected passages.",
+        "The proposition contributed for those needs, faithful to the selected passages. The documents table shows it beside the document's title, source and, when known, date, and may show only its beginning. The documentary control also reads it, so it must be understandable on its own. State one fact in about 40 words. When the passages hold several facts that matter, submit one contribution for each: never leave a fact out, or merge two, to stay short.",
     "changes[].contribution.period":
         "The period the statement concerns, as the source gives it, or undated.",
     "changes[].contribution.modality":
@@ -390,13 +390,13 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].gap":
             "Required declaration for this need: a stated gap or none_identified after examination, or not_examined when no search or reading examined it.",
         "needs[].gap|0.statement":
-            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
+            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open. The analyst opens it from this need and also reads it elsewhere without the need, so name its subject. Begin with what is missing, because the Research partner first receives only the beginning. Use one short sentence for each missing point, about 80 words in all, and mention what was found only when it explains what is missing.",
         "needs[].gap|1":
             "Only after this need was examined, when the examined material leaves no documentary gap you can identify.",
         "needs[].gap|2":
             "Only when no search or reading examined this need; record why in unperformed.",
         "needs[].unperformed":
-            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Each item is shown directly under the need: say in one sentence what was not done and why.",
         "needs[].readRequestIds": `Requests of ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} that actually examined this need and help substantiate a stated gap; never discovery, acquisition or control requests.`,
         workingNotes: `${WORKING_NOTES_GUIDANCE} Never shown to the analyst; never record documentary gaps or unperformed work here.`,
     },
@@ -521,6 +521,10 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
     executionScope: "research",
     authority: "prepare_shared_documentary_material",
     completionTransport: "native_tool",
+    analystReading: {
+        kind: "read",
+        where: "The analyst reads the contribution statements, the stated gaps and the unperformed work you submit. The guidance of each of these fields says where it appears and what is shown beside it.",
+    },
     instructions: [
         ...sourcesAuthorityInstructions.map((line, index) =>
             index === 4

@@ -12,6 +12,7 @@ import type {
 import {
     agentMethodInstructions,
     agentToolSchemas,
+    analystWritingInstructions,
     separatedContextInstructions,
 } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
@@ -450,6 +451,30 @@ test("all current bindings install one autonomous recovery method and one render
             definition.operations.consult_mission_state?.inputValidator,
         ).toHaveProperty("fields.reference");
     }
+});
+
+test("every agent that writes for the analyst installs the shared writing rule and its reading place", () => {
+    const technicalIds: string[] = [];
+    for (const definition of registeredAgentDefinitions()) {
+        if (definition.analystReading.kind === "read") {
+            expect(
+                definition.instructions.split(analystWritingInstructions),
+            ).toHaveLength(2);
+            expect(
+                definition.instructions.split(definition.analystReading.where),
+            ).toHaveLength(2);
+        } else {
+            technicalIds.push(definition.id);
+            expect(
+                definition.instructions.split(analystWritingInstructions),
+            ).toHaveLength(1);
+        }
+    }
+    expect(technicalIds.sort()).toEqual([
+        "conversation_validation_v1",
+        "execution_validation_v1",
+        "saved_material_inspection_v1",
+    ]);
 });
 
 test("current documentary definitions preserve native completion and referenced material", async () => {

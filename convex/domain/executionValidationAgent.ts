@@ -35,6 +35,7 @@ export const executionValidationDefinition: AgentDefinition & {
     contextRendering: "separated_v1",
     executionScope: "research",
     authority: "local_fixture_validation_only",
+    analystReading: { kind: "technical" },
     instructions: `Simulation only. Check each supplied fixture value, then call ${SUBMIT_COMPLETION_TOOL} alone with their total.`,
     scopeValidator: validationScopeValidator,
     stateValidator: validationStateValidator,

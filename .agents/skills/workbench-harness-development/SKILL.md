@@ -44,6 +44,17 @@ For instruction or context changes, use the definition's current composition and
 
 When relocating existing operations, move their bodies mechanically and establish preservation before rewriting behavior. Respect pinned records and versions; do not introduce an implicit migration or an extra compatibility layer.
 
+### Writing for the Analyst
+
+**Goal.** The analyst should grasp each text quickly and lose nothing that could change their judgment. Agents write long because they do not know where their text is read: from what they know, repeating the document, the date and the context is reasonable. So give an agent the facts about its reader before asking it to be brief. Shorter text that loses a speaker, a figure, a condition or a doubt is a failure, not a success.
+
+- **Say where each text is read.** The definition states where the analyst reads it and what is already shown beside it, or that the agent is technical and writes nothing the analyst reads. Never ask an agent to avoid repeating something it was not told about.
+- **Keep one writing rule.** The catalogue adds the shared rule to every agent the analyst reads, so all of them write the same way and one correction reaches them all. Do not copy or reword it in an agent.
+- **Put length guides at the field.** The model decides there, and a concrete length works where "be concise" does not. Never cut or refuse a text for its length: that would hide information instead of improving the writing.
+- **Protect what the agent leaves out.** When an agent is told that the screen shows an item, a test must fail if that item is removed. Otherwise the analyst would find it neither in the text nor on the screen.
+
+These fixed descriptions are a first step. The direction is for agents to know what the analyst actually sees from recorded state. Keep them short and do not build a larger mechanism around them.
+
 ### Hot-Path Execution and Isolation Invariants
 
 `convex-local-backend` reuses warm V8 isolates for queries but evaluates the full transitive module closure on every mutation and V8 action. Keep Tier 1 execution modules (`piStore`, `piControl`, `piControlReads`, `providerCallReceipts`) restricted to the `check-execution-boundaries.ts` external allowlist (`convex/server`, `convex/values`, `convex-helpers/validators`) and within the loaded-size ceiling of `check-hot-path-bundles.ts`; route pure `ctx.db` local operations through `operations.executeLocal` instead of adding a V8 `internalAction` hop.
