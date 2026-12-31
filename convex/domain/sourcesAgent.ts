@@ -389,8 +389,12 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].needId": NEED_ID_GUIDANCE,
         "needs[].gap":
             "Required declaration for this need: a stated gap or none_identified after examination, or not_examined when no search or reading examined it.",
-        "needs[].gap|0.statement":
-            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open. The analyst opens it from this need and also reads it elsewhere without the need, so name its subject. Begin with what is missing, because the Research partner first receives only the beginning. Use one short sentence for each missing point, about 80 words in all, and mention what was found only when it explains what is missing.",
+        "needs[].gap|0.points":
+            "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
+        "needs[].gap|0.points[].missing":
+            "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer. It opens its entry in the list of what is still missing.",
+        "needs[].gap|0.points[].detail":
+            "What the examined material shows instead and why it is not enough. Null when it shows nothing on this point.",
         "needs[].gap|1":
             "Only after this need was examined, when the examined material leaves no documentary gap you can identify.",
         "needs[].gap|2":

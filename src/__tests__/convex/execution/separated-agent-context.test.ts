@@ -299,7 +299,7 @@ test("Sources reports all detectable accounting defects in one bounded correctio
     expect(result.feedback.issues.map((issue) => issue.path)).toEqual(
         expect.arrayContaining([
             "needs[0].unperformed",
-            "needs[0].gap.statement",
+            "needs[0].gap.points[0].missing",
         ]),
     );
     expect(
@@ -536,7 +536,9 @@ test("all maximum-need accounting defects fit one correction without omitting af
         );
         for (let index = 0; index < needs.length; index++) {
             expect(paths.has(`needs[${index}].workRequestIds`)).toBe(true);
-            expect(paths.has(`needs[${index}].gap.statement`)).toBe(true);
+            expect(paths.has(`needs[${index}].gap.points[0].missing`)).toBe(
+                true,
+            );
             expect(paths.has(`needs[${index}]`)).toBe(true);
         }
     }

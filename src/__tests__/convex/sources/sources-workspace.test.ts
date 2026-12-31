@@ -466,8 +466,16 @@ test("an issuer-only coordination gap on a prepared need reaches the workspace a
         ["supported"],
         "context_only",
     );
-    const statement =
-        "Only the issuer's own statements are available for this coordination need.";
+    const gap = {
+        kind: "stated" as const,
+        points: [
+            {
+                missing: "An account independent of the issuer",
+                detail: "Only the issuer's own statements are available.",
+            },
+            { missing: "Recent renewal figures", detail: null },
+        ],
+    };
     const material = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
@@ -475,7 +483,7 @@ test("an issuer-only coordination gap on a prepared need reaches the workspace a
             needs: [
                 {
                     needId: "common-context",
-                    gap: gapDeclaration(statement),
+                    gap,
                     unperformed: [],
                     workRequestIds: [requestId, f.readRequestId],
                 },
@@ -484,15 +492,40 @@ test("an issuer-only coordination gap on a prepared need reaches the workspace a
     );
     expect(material.outcome).toBe("complete");
     expect(material.needs[0]).toMatchObject({
-        gap: { kind: "stated", statement },
+        gap,
         contributions: [expect.anything()],
     });
-    const overview = await f.t
-        .withIdentity({ subject: f.userId })
-        .query(api.sourcesWorkspace.overview, { runId: f.runId });
-    expect(
-        overview?.needs.find((need) => need.id === "common-context"),
-    ).toMatchObject({ outcome: "prepared", gap: statement });
+    const readNeed = async () =>
+        (
+            await f.t
+                .withIdentity({ subject: f.userId })
+                .query(api.sourcesWorkspace.overview, { runId: f.runId })
+        )?.needs.find((need) => need.id === "common-context");
+    expect(await readNeed()).toMatchObject({
+        outcome: "prepared",
+        gap: { points: gap.points },
+    });
+
+    // A dossier prepared before points existed keeps its paragraph.
+    const statement = "Only the issuer's own statements are available.";
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission?.result);
+        const { result } = preparation.sourcesMission;
+        await ctx.db.patch(preparation._id, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                result: {
+                    ...result,
+                    needs: result.needs.map((need) => ({
+                        ...need,
+                        gap: { kind: "stated" as const, statement },
+                    })),
+                },
+            },
+        });
+    });
+    expect((await readNeed())?.gap).toEqual({ statement });
 });
 
 test("a stored contradictory finding keeps its reported permission inspectable and its effective use blocked", async () => {

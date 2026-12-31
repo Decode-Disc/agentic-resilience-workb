@@ -36,6 +36,12 @@ import { getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
 import {
+    blankGapFields,
+    gapPreview,
+    gapText,
+    statedGap,
+} from "./documentaryGap";
+import {
     controlledDocumentaryUses,
     documentaryFindingFor,
 } from "./documentaryUsePolicy";
@@ -670,10 +676,6 @@ export function summarizeSourcesPreparation(
         needsPreviewComplete: data.needs.length <= 8,
         needs: data.needs.slice(0, 8).map((need) => {
             const result = data.result?.needs.find((n) => n.needId === need.id);
-            const statedGap =
-                result?.gap?.kind === "stated"
-                    ? result.gap.statement
-                    : undefined;
             return {
                 id: need.id,
                 version: need.version,
@@ -682,9 +684,7 @@ export function summarizeSourcesPreparation(
                     contributionsForNeed(controlled, need.id, data.result),
                 ),
                 unperformedCount: result?.unperformed.length ?? 0,
-                gapPreview: preview(statedGap, 160),
-                gapPreviewComplete:
-                    !statedGap || Array.from(statedGap).length <= 160,
+                ...gapPreview(statedGap(result?.gap), 160),
                 detailOperation: CONSULT_PREPARED_MATERIAL,
             };
         }),
@@ -785,19 +785,19 @@ export async function readSourcesCoverage(
         policy,
         assessments:
             author?.type === "agent"
-                ? (data.result?.needs ?? []).flatMap((need) =>
-                      need.gap?.kind === "stated" &&
-                      need.coverageReadings?.length
+                ? (data.result?.needs ?? []).flatMap((need) => {
+                      const gap = statedGap(need.gap);
+                      return gap && need.coverageReadings?.length
                           ? [
                                 {
                                     needId: need.needId,
-                                    statement: need.gap.statement,
+                                    statement: gapText(gap),
                                     author,
                                     readings: need.coverageReadings,
                                 },
                             ]
-                          : [],
-                  )
+                          : [];
+                  })
                 : [],
         searches: observations.flatMap((observation) => {
             const work = searches.get(observation.requestId);
@@ -1168,10 +1168,10 @@ export function sourcesCompletionAccounting(
                 "Nonempty explanations of work not completed; omit blank entries.",
                 "sources_need_invalid",
             );
-        if (outcome.gap?.kind === "stated" && !outcome.gap.statement.trim())
+        for (const blank of blankGapFields(outcome.gap))
             add(
-                `${path}.gap.statement`,
-                "A nonempty examined documentary gap statement, or declare none_identified.",
+                `${path}.gap.${blank.path}`,
+                blank.expected,
                 "sources_need_invalid",
             );
         if (!outcome.unperformed.length && outcome.gap === undefined)

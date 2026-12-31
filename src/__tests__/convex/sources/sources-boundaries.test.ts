@@ -908,9 +908,9 @@ test("controlled material is handed off partially with exact contribution versio
         response: {
             kind: "complete",
 
-            needs: material.needs.map(({ needId, gap, unperformed }) => ({
+            needs: material.needs.map(({ needId, unperformed }) => ({
                 needId,
-                gap: gap ?? gapDeclaration(),
+                gap: gapDeclaration(),
                 unperformed,
             })),
         },

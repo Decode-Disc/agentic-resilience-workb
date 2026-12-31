@@ -38,6 +38,11 @@ export type NeedOutcome =
     | "gap"
     | "unperformed";
 
+/** Points noted one by one, or the single paragraph of an earlier preparation, which cannot be counted. */
+export type StillMissingInformation =
+    | { points: readonly { missing: string; detail: string | null }[] }
+    | { statement: string };
+
 export interface DocumentaryNeed {
     id: string;
     /** The information sought. */
@@ -52,7 +57,7 @@ export interface DocumentaryNeed {
     /** A restriction or control result attached to the prepared material. */
     flag?: ReactNode;
     /** The documentary gap in the agent's words: information still missing after it was sought. */
-    stillMissing?: string;
+    stillMissing?: StillMissingInformation;
     /** Why the need ended this way, in the analyst's terms. */
     detail?: ReactNode;
     action?: ReactNode;
@@ -195,14 +200,18 @@ function MarkTip({
 
 /** What the search did not find, in a small window under the need so the table keeps its place. */
 function StillMissing({ need }: { need: DocumentaryNeed }) {
-    if (!need.stillMissing) return null;
+    const missing = need.stillMissing;
+    if (!missing) return null;
+    const label =
+        "points" in missing
+            ? `${countLabel(missing.points.length, "point")} still missing`
+            : "Still missing";
+    const name = `${label}: ${need.label}`;
     return (
         <Popover>
-            <PopoverTrigger
-                className={styles.stillMissing}
-                aria-label={`Still missing: ${need.label}`}>
+            <PopoverTrigger className={styles.stillMissing} aria-label={name}>
                 <Badge tone="unknown">
-                    Still missing
+                    {label}
                     <WorkbenchIcon name="chevron" size={11} strokeWidth={2} />
                 </Badge>
             </PopoverTrigger>
@@ -210,8 +219,22 @@ function StillMissing({ need }: { need: DocumentaryNeed }) {
                 align="start"
                 sideOffset={6}
                 className={styles.stillMissingWindow}
-                aria-label={`Still missing: ${need.label}`}>
-                <p>{need.stillMissing}</p>
+                aria-label={name}>
+                {"points" in missing ? (
+                    <ul className={styles.missingPoints}>
+                        {missing.points.map(({ missing: what, detail }) => (
+                            <li key={`${what} ${detail}`}>
+                                <strong>{what}</strong>
+                                {detail && ` ${detail}`}
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p>{missing.statement}</p>
+                )}
+                <p className={styles.missingNote}>
+                    Noted during preparation. Other gaps may remain.
+                </p>
             </PopoverContent>
         </Popover>
     );

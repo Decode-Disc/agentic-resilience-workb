@@ -1005,11 +1005,9 @@ test.each([
             documents: [],
             needs: [
                 {
-                    gap: {
-                        kind: "stated",
-                        statement:
-                            "The examined passage does not establish the requested economics.",
-                    },
+                    gap: gapDeclaration(
+                        "The examined passage does not establish the requested economics.",
+                    ),
                     workRequestIds: [f.readRequestId],
                 },
             ],
@@ -1117,7 +1115,8 @@ test.each([
             });
         });
     const gap = gapDeclaration(
-        "The examined passage does not establish the requested economics.",
+        "The requested economics.",
+        "The examined passage does not establish them",
     );
     const outcome = await f.t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
@@ -1155,7 +1154,7 @@ test.each([
             expect.objectContaining({
                 needId: "common-context",
                 statement:
-                    "The examined passage does not establish the requested economics.",
+                    "The requested economics. The examined passage does not establish them.",
                 readings: [
                     expect.objectContaining({ passageOrder: f.passage.order }),
                 ],
@@ -1255,19 +1254,34 @@ test("a stated gap persists from the proposal and projects to the Sources worksp
         }),
     ).toMatchObject({ kind: "completed" });
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.result?.needs[0]?.gap).toEqual({
-        kind: "stated",
-        statement,
-    });
+    expect(preparation?.sourcesMission?.result?.needs[0]?.gap).toEqual(
+        gapDeclaration(statement),
+    );
     const overview = await f.t
         .withIdentity({ subject: f.userId })
         .query(api.sourcesWorkspace.overview, { runId: f.runId });
     expect(
         overview?.needs.find((need) => need.id === "common-context")?.gap,
-    ).toBe(statement);
+    ).toEqual({ points: [{ missing: statement, detail: null }] });
 });
 
-test("a stated gap with a blank statement is refused at the statement path", async () => {
+test.each([
+    { points: [], path: "needs[0].gap.points" },
+    {
+        points: [{ missing: "  ", detail: null }],
+        path: "needs[0].gap.points[0].missing",
+    },
+    {
+        points: [
+            { missing: "Renewal figures", detail: null },
+            { missing: "Contract terms", detail: " " },
+        ],
+        path: "needs[0].gap.points[1].detail",
+    },
+])("a stated gap without a usable point is refused at $path", async ({
+    points,
+    path,
+}) => {
     const f = await seedCapturedSources();
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
@@ -1284,7 +1298,7 @@ test("a stated gap with a blank statement is refused at the statement path", asy
             needs: [
                 {
                     needId: "common-context",
-                    gap: gapDeclaration("   "),
+                    gap: { kind: "stated", points },
                     unperformed: [],
                     readRequestIds: [f.readRequestId],
                 },
@@ -1296,9 +1310,7 @@ test("a stated gap with a blank statement is refused at the statement path", asy
         code: "completion_correction_required",
         correction: {
             code: "sources_need_invalid",
-            issues: expect.arrayContaining([
-                expect.objectContaining({ path: "needs[0].gap.statement" }),
-            ]),
+            issues: expect.arrayContaining([expect.objectContaining({ path })]),
         },
     });
     expect(

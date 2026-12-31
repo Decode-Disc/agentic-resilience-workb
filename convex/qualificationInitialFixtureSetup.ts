@@ -462,7 +462,13 @@ export const settle = internalMutation({
                                   needId: need.id,
                                   gap: {
                                       kind: "stated" as const,
-                                      statement: initialDocumentaryMaterial.gap,
+                                      points: [
+                                          {
+                                              missing:
+                                                  initialDocumentaryMaterial.gap,
+                                              detail: null,
+                                          },
+                                      ],
                                   },
                                   unperformed: [
                                       initialDocumentaryMaterial.unperformed,

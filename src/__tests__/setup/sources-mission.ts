@@ -34,13 +34,13 @@ import {
 export const longestLinkLabel = "🦉".repeat(OBSERVED_LINK_LABEL_MAX_CHARACTERS);
 
 /**
- * The declaration a Sources completion carries for one need: a stated limitation, or an explicit
+ * The declaration a Sources completion carries for one need: one point still missing, or an explicit
  * none identified when examined material leaves no documentary gap.
  */
-export function gapDeclaration(statement?: string) {
-    return statement === undefined
+export function gapDeclaration(missing?: string, detail: string | null = null) {
+    return missing === undefined
         ? ({ kind: "none_identified" } as const)
-        : { kind: "stated" as const, statement };
+        : { kind: "stated" as const, points: [{ missing, detail }] };
 }
 
 /** The declaration for a need no search or reading examined; its unperformed work explains why. */

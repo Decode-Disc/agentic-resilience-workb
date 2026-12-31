@@ -29,14 +29,35 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                       "const": "stated",
                       "type": "string",
                     },
-                    "statement": {
-                      "description": "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open. The analyst opens it from this need and also reads it elsewhere without the need, so name its subject. Begin with what is missing, because the Research partner first receives only the beginning. Use one short sentence for each missing point, about 80 words in all, and mention what was found only when it explains what is missing.",
-                      "type": "string",
+                    "points": {
+                      "description": "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "detail": {
+                            "description": "What the examined material shows instead and why it is not enough. Null when it shows nothing on this point.",
+                            "type": [
+                              "string",
+                              "null",
+                            ],
+                          },
+                          "missing": {
+                            "description": "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer. It opens its entry in the list of what is still missing.",
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "missing",
+                          "detail",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
                     },
                   },
                   "required": [
                     "kind",
-                    "statement",
+                    "points",
                   ],
                   "type": "object",
                 },

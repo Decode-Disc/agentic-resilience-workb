@@ -196,8 +196,19 @@ export const preparationView: SourcesPreparationView = {
             documents: 5,
             contributions: 9,
             incomplete: true,
-            stillMissing:
-                "Only the company's own filings describe these steps; no insurer or independent source was found.",
+            stillMissing: {
+                points: [
+                    {
+                        missing: "An account from an insurer.",
+                        detail: "Only the company's own filings describe these steps.",
+                    },
+                    {
+                        missing:
+                            "The share of claims that never leaves the platform.",
+                        detail: null,
+                    },
+                ],
+            },
         },
         {
             id: "access",
@@ -212,8 +223,10 @@ export const preparationView: SourcesPreparationView = {
             label: "Switching terms between platforms",
             questions: ["q3"],
             outcome: "gap",
-            stillMissing:
-                "Three searches completed; no public document states these terms.",
+            stillMissing: {
+                statement:
+                    "Three searches completed; no public document states these terms.",
+            },
         },
         {
             id: "deck",

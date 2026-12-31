@@ -176,8 +176,10 @@ test("a prepared need with unperformed notes says so in its mark without a secon
             needs={[
                 {
                     ...need,
-                    stillMissing:
-                        "Only the company's own filings describe these steps; no insurer or independent source was found.",
+                    stillMissing: {
+                        statement:
+                            "Only the company's own filings describe these steps; no insurer or independent source was found.",
+                    },
                     incomplete: true,
                     sources: [
                         {
@@ -228,7 +230,9 @@ test("a prepared need with a stated gap has a still-missing window while a searc
             needs={[
                 {
                     ...need,
-                    stillMissing: "Only the issuer's own statements.",
+                    stillMissing: {
+                        statement: "Only the issuer's own statements.",
+                    },
                 },
                 {
                     ...need,
@@ -236,7 +240,7 @@ test("a prepared need with a stated gap has a still-missing window while a searc
                     label: "Switching terms between platforms",
                     outcome: "gap" as const,
                     documents: 0,
-                    stillMissing: "Nothing public was found.",
+                    stillMissing: { statement: "Nothing public was found." },
                 },
             ]}
         />,
@@ -280,7 +284,7 @@ test("a prepared need with a stated gap has a still-missing window while a searc
     ).toBeGreaterThan(0);
 });
 
-test("still-missing text stays closed until its button is opened, then shows the whole paragraph", async () => {
+test("an earlier gap keeps its whole paragraph, closed until its button is opened", async () => {
     const label = "How far insurers depend on platform-run steps";
     const text =
         "Only the company's own filings describe these steps; no insurer or independent source was found.";
@@ -294,7 +298,7 @@ test("still-missing text stays closed until its button is opened, then shows the
                     questions: ["q1"],
                     outcome: "prepared",
                     documents: 3,
-                    stillMissing: text,
+                    stillMissing: { statement: text },
                 },
             ]}
         />,
@@ -309,8 +313,72 @@ test("still-missing text stays closed until its button is opened, then shows the
     const dialog = await screen.findByRole("dialog", {
         name: `Still missing: ${label}`,
     });
-    expect(dialog.textContent).toBe(text);
+    expect(within(dialog).getByText(text)).toBeTruthy();
+    expect(within(dialog).queryByRole("listitem")).toBeNull();
     expect(button.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("missing points are counted on the button and listed with what the material shows instead", async () => {
+    const need = {
+        questions: ["q1"],
+        outcome: "prepared" as const,
+        documents: 3,
+    };
+    render(
+        <DocumentaryNeeds
+            questions={[{ id: "q1", label: "Q1", question: "Position" }]}
+            needs={[
+                {
+                    ...need,
+                    id: "access",
+                    label: "Access to claims data",
+                    stillMissing: {
+                        points: [
+                            {
+                                missing: "An independent account.",
+                                detail: "Only the issuer describes access.",
+                            },
+                            { missing: "Contract terms.", detail: null },
+                        ],
+                    },
+                },
+                {
+                    ...need,
+                    id: "pricing",
+                    label: "Pricing terms",
+                    stillMissing: {
+                        points: [{ missing: "A price list.", detail: null }],
+                    },
+                },
+            ]}
+        />,
+    );
+    expect(
+        screen.getByRole("button", {
+            name: "1 point still missing: Pricing terms",
+        }).textContent,
+    ).toBe("1 point still missing");
+    const button = screen.getByRole("button", {
+        name: "2 points still missing: Access to claims data",
+    });
+    expect(button.textContent).toBe("2 points still missing");
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", {
+        name: "2 points still missing: Access to claims data",
+    });
+    expect(
+        within(dialog)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+    ).toEqual([
+        "An independent account. Only the issuer describes access.",
+        "Contract terms.",
+    ]);
+    expect(
+        within(dialog).getByText(
+            "Noted during preparation. Other gaps may remain.",
+        ),
+    ).toBeTruthy();
 });
 
 test("each need's still-missing window names and shows only its own text", async () => {
@@ -327,7 +395,7 @@ test("each need's still-missing window names and shows only its own text", async
                     label: first,
                     questions: ["q1"],
                     outcome: "gap",
-                    stillMissing: firstText,
+                    stillMissing: { statement: firstText },
                 },
                 {
                     id: "access",
@@ -335,7 +403,7 @@ test("each need's still-missing window names and shows only its own text", async
                     questions: ["q1"],
                     outcome: "prepared",
                     documents: 2,
-                    stillMissing: secondText,
+                    stillMissing: { statement: secondText },
                 },
             ]}
         />,
@@ -350,7 +418,7 @@ test("each need's still-missing window names and shows only its own text", async
     const dialog = await screen.findByRole("dialog", {
         name: `Still missing: ${second}`,
     });
-    expect(dialog.textContent).toBe(secondText);
+    expect(within(dialog).getByText(secondText)).toBeTruthy();
     expect(firstButton.getAttribute("aria-expanded")).toBe("false");
     expect(secondButton.getAttribute("aria-expanded")).toBe("true");
     expect(document.body.textContent).not.toContain(firstText);
@@ -369,7 +437,7 @@ test("still-missing buttons appear for every outcome without removing other outc
                     outcome: "prepared",
                     documents: 3,
                     flag: "1 contradicted",
-                    stillMissing: "No insurer source was found.",
+                    stillMissing: { statement: "No insurer source was found." },
                     sources: [
                         {
                             id: "annual",
@@ -384,14 +452,18 @@ test("still-missing buttons appear for every outcome without removing other outc
                     label: "Switching terms",
                     questions: ["q1"],
                     outcome: "gap",
-                    stillMissing: "No public document states these terms.",
+                    stillMissing: {
+                        statement: "No public document states these terms.",
+                    },
                 },
                 {
                     id: "unperformed",
                     label: "Patent coverage",
                     questions: ["q1"],
                     outcome: "unperformed",
-                    stillMissing: "The register was unreachable.",
+                    stillMissing: {
+                        statement: "The register was unreachable.",
+                    },
                 },
             ]}
         />,
@@ -432,7 +504,7 @@ test("work not carried out stays visible as detail beside its still-missing wind
                     outcome: "prepared",
                     documents: 1,
                     detail,
-                    stillMissing: text,
+                    stillMissing: { statement: text },
                 },
             ]}
         />,
@@ -504,7 +576,7 @@ test("Escape in a still-missing window closes it and keeps the selected question
                     label,
                     questions: ["q1"],
                     outcome: "gap",
-                    stillMissing: "No insurer source was found.",
+                    stillMissing: { statement: "No insurer source was found." },
                 },
             ]}
         />,

@@ -134,13 +134,26 @@
     outline: 2px solid var(--ring);
     @apply outline-offset-[1px];
 }
-/* Never wider than a phone nor taller than the room beside the need; a long paragraph scrolls. */
+/* Never wider than a phone nor taller than the room beside the need; a long list scrolls. */
 .stillMissingWindow {
     @apply w-[440px] max-w-(--available-width) gap-0 px-[16px] py-[14px] overflow-y-auto overscroll-contain text-[13px] leading-[20px];
     max-height: min(420px, var(--available-height));
 }
 .stillMissingWindow p {
     @apply m-[0];
+    overflow-wrap: anywhere;
+}
+.missingPoints {
+    @apply m-[0] pl-[14px] grid gap-[10px] text-muted-foreground;
+    list-style: disc;
+    overflow-wrap: anywhere;
+}
+.missingPoints strong {
+    @apply font-medium text-foreground;
+}
+.stillMissingWindow .missingNote {
+    @apply mt-[10px] pt-[10px] text-[12px] text-muted-foreground;
+    border-top: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 .documentsToggle {
     all: unset;

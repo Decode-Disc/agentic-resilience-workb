@@ -175,7 +175,7 @@ test("Workbench can read a full prepared need and unperformed-work reasons beyon
         preparationId: f.preparationId,
         need: { id: "common-context" },
         outcome: {
-            gap: gapDeclaration(fullGap),
+            gap: { ...gapDeclaration(fullGap), pointsTotal: 1 },
             unperformed: [unperformed],
         },
         nextCapability: "investigation_unavailable",
@@ -1090,7 +1090,10 @@ test("a need above one result is read in bounded parts holding each contribution
             restrictionsTotal: 2,
             controlledDocuments: [{ contributionsTotal: 40 }],
         });
-        expect(part.outcome.gap).toEqual(gapDeclaration(fullGap));
+        expect(part.outcome.gap).toEqual({
+            ...gapDeclaration(fullGap),
+            pointsTotal: 1,
+        });
         expect(part.outcome.unperformed).toEqual([unperformed]);
         expect(part.restrictions.map((entry) => entry.contributionId)).toEqual(
             shown.filter((id) =>

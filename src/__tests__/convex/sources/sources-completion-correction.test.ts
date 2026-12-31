@@ -5,7 +5,6 @@ import type { SourcesPreparation } from "@convex/domain/sourcesContracts";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
-    gapDeclaration,
     seedCapturedSources,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
@@ -502,13 +501,13 @@ test("native completion refuses feedback that only fits before its tool wrapper"
     );
     // A nondefault admitted envelope exercises feedback capacity independently of normal preparation size.
     // One invalid need shape drives both the derived feedback and the submitted response:
-    // unknown identity, a blank unperformed entry and a blank stated gap yield four issue groups
-    // (identity, unperformed, gap.statement, gap not examined). Its 73 response bytes per need
+    // unknown identity, a blank unperformed entry and a stated gap without points yield four issue groups
+    // (identity, unperformed, gap.points, gap not examined). Its 69 response bytes per need
     // produce ~81 feedback bytes per need, so the rendered wrapper exceeds at a count whose
     // proposal still fits the 65,536-byte response bound.
     const invalidNeed = {
         needId: "",
-        gap: gapDeclaration(" "),
+        gap: { kind: "stated" as const, points: [] },
         unperformed: [" "],
     };
     const feedbackFor = async (count: number) => {
