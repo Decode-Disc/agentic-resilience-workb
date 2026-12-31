@@ -2,11 +2,11 @@
 
 ## Mission
 
-Build the Agentic Resilience Workbench as an unsolicited application prototype to join Decoding Discontinuity, helping Raphaëlle d'Ornano and analysts investigate the economic position and architectural resilience of a US-listed technology company. This is not a generic AI chat application, an autonomous investment analyst, or a reproduction of Decoding Discontinuity's proprietary methodology; the system accelerates research and structures judgment while the analyst remains the final authority.
+Build the Agentic Resilience Workbench as an unsolicited application prototype to join Decoding Discontinuity: a question-led analysis workbench for Raphaëlle d'Ornano and analysts (Decoding Discontinuity and D'Ornano + Co.) examining how generative and agentic AI reshapes companies' economic position, workflow control, and value capture. Starting with US-listed technology companies from public sources, it turns a research question into an evidence-backed, inspectable economic assessment while the analyst remains the final authority.
 
-Make the economic question, useful interpretation, and inspectable evidence immediately understandable. Because this prototype represents a real candidature, the author's credibility follows from usefulness to Raphaëlle and her analysts; work that does not improve that usefulness or preserve its integrity must not delay the prototype.
+Make the economic question, useful interpretation, and inspectable evidence immediately understandable. This is not a generic AI chat application, an autonomous investment analyst, a production SaaS platform, or a reproduction of Decoding Discontinuity's proprietary methodology (such as ARAF™ or Durable Growth Moat™). Because this prototype represents a real candidature, the author's credibility follows from usefulness to Raphaëlle and her analysts rather than showcasing AI tooling breadth; work that does not improve that usefulness or preserve its integrity must not delay the prototype.
 
-Preserve the [product invariants and scope](PRODUCT.md#capabilities-and-constraints) and [technical contract](context/TECH.md). Never present cached, seeded, or precomputed output as live, hide failures behind optimistic wording, or substitute hidden chain-of-thought for inspectable evidence.
+Preserve the [product invariants and scope](PRODUCT.md#capabilities-and-constraints) and [technical contract](context/TECH.md). Never present cached, seeded, or precomputed output as live, hide failures behind optimistic wording, substitute hidden chain-of-thought for inspectable evidence, or replace useful analysis with an infrastructure display.
 
 ## Skill Routing
 
