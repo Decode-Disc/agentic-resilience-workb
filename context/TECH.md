@@ -47,7 +47,7 @@ Model assistance serves explicitly defined phases (including pre-acquisition fra
 
 ## Agentic Missions and Shared Operations
 
-The Research partner is the analyst's conversational teammate coordinating dossier requests through [its conversation contract](#research-partner-conversation-steering-and-instructions); the Source researcher conducts documentary inquiry; Investigation contributes assertions and investigates framed questions; Synthesis connects retained appraisals. Agents act from mission start without a risk-trigger prerequisite and use the shared harness over domain-owned operations (input/result schemas, validation, policy, versions, persistence, effects, reuse, and dependencies). Server context grants authority; model arguments cannot.
+The Research partner is the analyst's conversational teammate coordinating dossier requests through [its conversation contract](#research-partner-conversation-steering-and-instructions); the Source researcher conducts documentary inquiry; Investigation contributes assertions and investigates framed questions; Synthesis connects retained appraisals. Each agent is told its own duty in full, and the system carries results between phases: no agent instruction or input says that a later phase will reread, complete or correct its work, because that would invite it to do less. Agents act from mission start without a risk-trigger prerequisite and use the shared harness over domain-owned operations (input/result schemas, validation, policy, versions, persistence, effects, reuse, and dependencies). Server context grants authority; model arguments cannot.
 
 | Business operation | Domain responsibility | Agent exposure |
 | --- | --- | --- |
