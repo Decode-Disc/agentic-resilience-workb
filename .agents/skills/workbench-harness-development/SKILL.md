@@ -50,7 +50,7 @@ When relocating existing operations, move their bodies mechanically and establis
 
 - **Say where each text is read.** The definition states where the analyst reads it and what is already shown beside it, or that the agent is technical and writes nothing the analyst reads. Never ask an agent to avoid repeating something it was not told about.
 - **Keep one writing rule.** The catalogue adds the shared rule to every agent the analyst reads, so all of them write the same way and one correction reaches them all. Do not copy or reword it in an agent.
-- **Put length guides at the field.** The model decides there, and a concrete length works where "be concise" does not. Never cut or refuse a text for its length: that would hide information instead of improving the writing.
+- **Do not set a word count.** A 40-word guide on contributions and an 80-word total on gaps were tried and removed: the first came with fewer facts that limit a claim, the second was not followed. Never cut or refuse a text for its length: that would hide information instead of improving the writing.
 - **Protect what the agent leaves out.** When an agent is told that the screen shows an item, a test must fail if that item is removed. Otherwise the analyst would find it neither in the text nor on the screen.
 
 These fixed descriptions are a first step. The direction is for agents to know what the analyst actually sees from recorded state. Keep them short and do not build a larger mechanism around them.

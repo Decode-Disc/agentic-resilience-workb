@@ -310,7 +310,7 @@ const qualificationGuidance = {
     "changes[].contribution.needIds":
         "Identities of the existing documentary needs this statement serves.",
     "changes[].contribution.statement":
-        "The proposition contributed for those needs, faithful to the selected passages. The documents table shows it beside the document's title, source and, when known, date, and may show only its beginning. The documentary control also reads it, so it must be understandable on its own. State one fact in about 40 words. When the passages hold several facts that matter, submit one contribution for each: never leave a fact out, or merge two, to stay short.",
+        "The proposition contributed for those needs, faithful to the selected passages. The documents table shows it beside the document's title, source and, when known, date, and may show only its beginning. The documentary control also reads it, so it must be understandable on its own.",
     "changes[].contribution.period":
         "The period the statement concerns, as the source gives it, or undated.",
     "changes[].contribution.modality":

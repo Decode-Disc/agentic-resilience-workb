@@ -1,5 +1,5 @@
 {
-    "profileCatalog": "a8cf587dce065a124599e3bf1115038658619002cc0d1d66da2649862df32596",
+    "profileCatalog": "430d786e777bbb9c46a3eaa5594050188c119bdc9d1a1e9213a8ca7c052cf819",
     "generatedBy": "UPDATE_PI_INPUT_PROFILES=1 pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1",
     "versions": {
         "pi-ai": "1.6.1",
@@ -7,10 +7,10 @@
         "chord": "1.6.1"
     },
     "profiles": {
-        "5e90c467c9cd6de72878f33b497e9008c7fb13a4b883b123553c1eb71732441d": 26416,
-        "82ee64e50233e39fb8b05c10e3f507156db2b56008eb4a255785213d2eab1d25": 26964,
-        "d1997086b2608e95e14b134ed2f90aaabe3f2c52aeb79ad50aeb3f0093fba95a": 26791,
-        "9d1cc1d0248905cf1c02120b35e1d629a2bba06988942fef07b8a6869da24983": 27339,
+        "12789ef26ac299bd0e84d859c6ace99431c1cacbb3937b1b15ecdd3732187f40": 26245,
+        "adc45cf49adfe728b0f32d97786177a6c62b984b771119d71445c8c7c071ed20": 26793,
+        "b08da27f1afc4d359c93ea35acb6ca184ee73b7a3cc5c9c311d039dacf9ba840": 26620,
+        "b9ffede4cbd2d865259070a0c0a9146bb9ff965b2a8746e86320dac8f7cd599b": 27168,
         "8ce612e2a87ec847b8c21ae80181a3beab36bc995c76aeb03a13d97a4a1e8334": 13833,
         "65fa75491ba2d4adbeef6a3f5086cb0779c20da76b8d94ddc389169fca822fcd": 14105,
         "40107cc09019c4ea00fa086ebe2511b6537a81914f9d162aabd8be126002557a": 14038,
