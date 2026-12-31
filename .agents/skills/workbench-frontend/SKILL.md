@@ -1,6 +1,6 @@
 ---
 name: workbench-frontend
-description: Plan, build, change, or review Agentic Resilience Workbench interfaces around the analyst's economic question, inspectable reasoning, and useful next action. Distinguish delivered behavior from the approved target, reuse existing owners, and verify the affected surface. Use for frontend composition, copy, controls, navigation, and styling, including small fixes. Excludes backend-only work.
+description: Use when planning, building, changing, or reviewing UI screens, components, analyst copy, controls, navigation, or styling, including small fixes. Do not use for backend-only or evaluation work.
 ---
 
 # Workbench Frontend

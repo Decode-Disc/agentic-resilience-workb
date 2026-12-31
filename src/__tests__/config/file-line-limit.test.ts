@@ -79,7 +79,7 @@ test("reports only maintained JS/TS files over the inclusive ceiling", async () 
             lines(3000),
         );
         write(
-            join(directory, ".agents/skills/vercel-optimize/lib/x.mjs"),
+            join(directory, ".agents/skills/impeccable/lib/x.mjs"),
             lines(3000),
         );
         write(join(directory, "generated/synthetic.ts"), lines(3000));

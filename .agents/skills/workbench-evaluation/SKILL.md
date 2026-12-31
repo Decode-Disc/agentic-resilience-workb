@@ -1,6 +1,6 @@
 ---
 name: workbench-evaluation
-description: Evaluate Workbench harness reliability, model usefulness and actual workflow outcomes separately. Use to interpret qualifications, diagnose failures or prepare bounded model and evidence comparisons, including paid browser qualification when authorized. Close with evidence-backed failure attribution and concrete next actions. Preserve recorded evidence and distinguish implemented runners from planned evaluation needs.
+description: Use when qualifying the harness or model-backed paths, comparing models, prompts, retrieval, or analytical approaches (replays or paid runs), interpreting results, or diagnosing evidence or reasoning failures. Not for unit tests or UI-only checks.
 ---
 
 # Workbench Evaluation

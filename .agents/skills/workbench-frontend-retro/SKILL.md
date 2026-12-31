@@ -1,6 +1,7 @@
 ---
 name: workbench-frontend-retro
 description: Review frontend improvement sessions to draft evidence-backed improvements to workbench-frontend and its resources. Use only on explicit user invocation. Always present the exact proposed changes and wait for approval before writing.
+disable-model-invocation: true
 ---
 
 # Workbench Frontend Retro

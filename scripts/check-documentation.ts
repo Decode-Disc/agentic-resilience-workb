@@ -421,6 +421,7 @@ function checkLink(path: string, content: string, link: Link) {
 try {
     const rules = readPolicy();
     collect("", rules, true);
+    if (existsSync(resolve(root, "src"))) collect("src", rules, true);
     checkArchive();
     for (const directory of [
         "context",

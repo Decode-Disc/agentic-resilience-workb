@@ -29,7 +29,6 @@ const EXCLUDED_DIRECTORIES = [
     ".agents/skills/ai-elements/",
     ".agents/skills/impeccable/",
     ".agents/skills/openrouter-models/",
-    ".agents/skills/vercel-optimize/",
 ];
 const EXCLUDED_FILES = new Set(["src/routeTree.gen.ts"]);
 

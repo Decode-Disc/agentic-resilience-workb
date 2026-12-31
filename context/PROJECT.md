@@ -12,7 +12,7 @@ The application should be framed around the value brought to Raphaëlle and her 
 
 The primary audience is Raphaëlle d'Ornano as a potential user of the analytical contribution.
 
-Analysts working around Decoding Discontinuity and D'Ornano + Co. are also intended users. The system should take responsibility for preparatory research so they can concentrate on economic interpretation and judgment. Its usefulness and any acceleration require demonstration; it does not reproduce their proprietary methodology.
+Analysts working around Decoding Discontinuity and D'Ornano + Co. are also intended users. The system handles source preparation, question investigation, and synthesis drafting under explicit controls so analysts can concentrate on economic interpretation, challenging conclusions, and final judgment. Its usefulness and any acceleration require demonstration; it does not reproduce their proprietary methodology.
 
 ## What Decoding Discontinuity Means
 
@@ -55,7 +55,7 @@ Primary public references:
 
 The prototype is an independent, evidence-first technical contribution to the public research problem described above. It does not claim to calculate ARAF™, reproduce Durable Growth Moat™, predict an investment outcome, or automate Raphaëlle's judgment.
 
-Its purpose is narrower and directly useful: situate a company, investigate an economically relevant activity or workflow, and prepare reasoned appraisals of the framed questions using public evidence. The analyst should be able to understand where intent originates, who owns operational context, who controls execution, what could be abstracted, and how those observations may affect value capture. Findings remain attached to the investigated scope.
+Its purpose is narrower and directly useful: operate as a question-led analysis workbench that frames focused economic questions on a company's relevant scope, investigates them against public evidence, proposes reasoned appraisals for grouped analyst review, and synthesizes retained judgments into an economic mechanism diagram and reasoned note (or explains why no defensible synthesis can be established). The analyst should be able to understand where intent originates, who owns operational context, who controls execution, what could be abstracted, and how those observations may affect value capture. Findings remain attached to the investigated scope.
 
 The product therefore demonstrates two different capabilities:
 
@@ -66,7 +66,7 @@ The first capability is what the author builds. The second is the value offered 
 
 ## What It Must Demonstrate
 
-The application must demonstrate that public information can be transformed into an evidence-backed architectural assessment that concretely accelerates analysts' preparation work.
+The application must demonstrate that public information can be transformed into an evidence-backed, inspectable economic assessment that concretely accelerates analysts' work.
 
 More specifically, it must show that the system can:
 
@@ -80,15 +80,15 @@ More specifically, it must show that the system can:
 
 The intended first-minute conclusion is:
 
-> “This tool could help our analysts prepare a rigorous architectural assessment faster, while keeping the evidence and judgment under their control.”
+> “This tool could help our analysts produce a rigorous, evidence-backed economic assessment faster, while keeping the evidence and judgment under their control.”
 
 The prototype does not encode or claim to reproduce Decoding Discontinuity's proprietary methodology. It demonstrates a technical extension of the publicly observable research problem.
 
 ## What The Prototype Does
 
-The prototype helps prepare an architectural assessment of a US-listed technology company from public sources.
+The prototype is a question-led analysis workbench that turns a research question on a US-listed technology company into an evidence-backed economic assessment from public sources.
 
-The analyst supplies an intention and can refine a proposed framing. The system then prepares shared documentary material, investigates the framed questions and proposes reasoned appraisals for grouped human review. Retained judgments support an autonomous synthesis of the investigated scope. The current product and technical references own the precise workflow and its transition from the earlier corpus-approval model.
+The analyst supplies an intention and can refine a proposed framing. The system then prepares shared documentary material, investigates the framed questions in a common inquiry, and proposes reasoned appraisals for grouped human review. Retained judgments support an autonomous synthesis of the investigated scope, while a conversational Research partner lets the analyst explore, challenge, and orient the dossier without coordinating internal agents. Current product and technical references own the exact workflow contract.
 
 The evidence matrix is the inspectable foundation. For a supported synthesis, the economic mechanism diagram is the reference result and the note develops its argumentation. A justified absence of support remains a useful finding rather than a reason to force a diagram.
 
@@ -98,9 +98,9 @@ The strongest moment in the demonstration should not be “the AI produced an an
 
 ## Definition Of Success
 
-Within the first minute, Raphaëlle should recognize a tool relevant to her research: it makes an economic interpretation understandable, exposes its supporting evidence and objections, and prepares useful work without requiring her to coordinate internal execution.
+Within the first minute, Raphaëlle should recognize a tool relevant to her research: it makes an economic interpretation understandable, exposes its supporting evidence and objections, and conducts useful research and analysis without requiring her to coordinate internal execution.
 
-The prototype succeeds if it produces a credible, inspectable research dossier faster than manual preparation while preserving uncertainty and human control.
+The prototype succeeds if it produces a credible, inspectable analysis dossier faster than manual work while preserving uncertainty and human control.
 
 It fails if it produces generic cited narrative, obscures uncertainty or economic meaning, makes the analyst manage routine research, or substitutes infrastructure display for useful analysis.
 
