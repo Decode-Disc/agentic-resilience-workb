@@ -97,6 +97,7 @@ import {
 import {
     discoverSourcesInput,
     documentaryCheckInput,
+    documentFactsGivenToAnalyst,
     qualificationObservations,
     qualificationSubmissionInput,
     sourcesCompletionAdmission,
@@ -310,7 +311,7 @@ const qualificationGuidance = {
     "changes[].contribution.needIds":
         "Identities of the existing documentary needs this statement serves.",
     "changes[].contribution.statement":
-        "The proposition contributed for those needs, faithful to the selected passages. The documents table shows it beside the document's title, source and, when known, date, and may show only its beginning. The documentary control also reads it, so it must be understandable on its own.",
+        "One piece of information the document brings to those needs, faithful to the selected passages. Open with the information itself. Include who says it when it is someone's own claim, and any condition or doubt that changes what it claims.",
     "changes[].contribution.period":
         "The period the statement concerns, as the source gives it, or undated.",
     "changes[].contribution.modality":
@@ -392,7 +393,7 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].gap|0.points":
             "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
         "needs[].gap|0.points[].missing":
-            "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer. It opens its entry in the list of what is still missing.",
+            "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer.",
         "needs[].gap|0.points[].detail":
             "What the examined material shows instead and why it is not enough. Null when it shows nothing on this point.",
         "needs[].gap|1":
@@ -400,7 +401,7 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].gap|2":
             "Only when no search or reading examined this need; record why in unperformed.",
         "needs[].unperformed":
-            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Each item is shown directly under the need: say in one sentence what was not done and why.",
+            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Say in one sentence what was not done and why.",
         "needs[].readRequestIds": `Requests of ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} that actually examined this need and help substantiate a stated gap; never discovery, acquisition or control requests.`,
         workingNotes: `${WORKING_NOTES_GUIDANCE} Never shown to the analyst; never record documentary gaps or unperformed work here.`,
     },
@@ -527,7 +528,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
     completionTransport: "native_tool",
     analystReading: {
         kind: "read",
-        where: "The analyst reads the contribution statements, the stated gaps and the unperformed work you submit. The guidance of each of these fields says where it appears and what is shown beside it.",
+        where: `The analyst reads the contribution statements, the stated gaps and the unperformed work you submit. The dossier already gives the analyst, for each document: ${documentFactsGivenToAnalyst.join(", ")}.`,
     },
     instructions: [
         ...sourcesAuthorityInstructions.map((line, index) =>

@@ -1,20 +1,17 @@
 import { api } from "@convex/_generated/api";
-import { render, screen, within } from "@testing-library/react";
+import { documentFactsGivenToAnalyst } from "@convex/domain/sourcesContracts";
+import { render } from "@testing-library/react";
 import type { FunctionReturnType } from "convex/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
 import {
     overview,
-    overviewNeed,
     run,
     runId,
     sourceId,
     tally,
 } from "@/__tests__/setup/sources-workspace-fixtures";
-import {
-    ConnectedSources,
-    ProgressSourcesResult,
-} from "@/components/workspace/sources/connected-sources";
+import { ConnectedSources } from "@/components/workspace/sources/connected-sources";
 
 vi.mock(
     "convex/react",
@@ -29,13 +26,8 @@ type Row = NonNullable<
 
 const title = "How claims coordination platforms are changing repair networks";
 const producerName = "Harbor Ledger";
-const publishedMonth = "Mar 2031";
 const statement =
     "Regional repair networks report that the intake module leaves claim handoffs uncoordinated.";
-const needWording = "Where the platform sits in the claims workflow";
-const unperformedNote =
-    "Independent confirmation from repair networks was not carried out.";
-
 const sourceRow: Row = {
     preparationId: overview.preparationId,
     capture: null,
@@ -63,21 +55,6 @@ const sourceRow: Row = {
     leadStatement: statement,
 };
 
-const preparedOverview = {
-    ...overview,
-    materialOutcome: "partial" as const,
-    needs: [
-        overviewNeed({
-            id: "workflow",
-            information: needWording,
-            questionIds: ["q1"],
-            sourceIds: [sourceId],
-            outcome: "prepared",
-            unperformed: [unperformedNote],
-        }),
-    ],
-};
-
 beforeEach(() => {
     convexReactHarness.reset();
     convexReactHarness.query(api.sourcesWorkspace.overview).returns(overview);
@@ -86,16 +63,14 @@ beforeEach(() => {
         .returns([sourceRow]);
 });
 
-/** A row is found through the agent's own text, then checked for what the analyst still needs beside it. */
-function rowContaining(text: string, label: string) {
-    const cell = screen.queryByText(text);
-    expect(cell, `The ${label} is missing from the screen.`).not.toBeNull();
-    const row = cell?.closest("tr");
-    expect(row, `The ${label} is not inside a table row.`).not.toBeNull();
-    return within(row as HTMLElement);
-}
+/** Every item the agent is told the dossier gives needs its proof here; a new item without one fails the type check. */
+const shownFor: Record<(typeof documentFactsGivenToAnalyst)[number], RegExp> = {
+    title: new RegExp(title),
+    source: new RegExp(producerName),
+    "date when known": /Mar 2031/,
+};
 
-test("a matrix row with the agent's contribution statement also identifies the document by title, producer and date", () => {
+test("the dossier gives the analyst every document fact the Source researcher is told it gives, wherever it is placed", () => {
     render(
         <ConnectedSources
             runId={runId}
@@ -106,39 +81,11 @@ test("a matrix row with the agent's contribution statement also identifies the d
             fallback={<p>Corpus review</p>}
         />,
     );
-    const row = rowContaining(statement, "agent's contribution statement");
-    const guidance =
-        "update the guidance of that field in convex/domain/sourcesAgent.ts, or show the item again.";
+    expect(document.body.textContent).toContain(statement);
 
-    expect(
-        row.queryByText(title),
-        `The document title "${title}" is missing beside the agent's contribution statement: ${guidance}`,
-    ).not.toBeNull();
-    expect(
-        row.queryByText(new RegExp(producerName)),
-        `The producer name "${producerName}" is missing beside the agent's contribution statement: ${guidance}`,
-    ).not.toBeNull();
-    expect(
-        row.queryByText(new RegExp(publishedMonth)),
-        `The document date "${publishedMonth}" is missing beside the agent's contribution statement: ${guidance}`,
-    ).not.toBeNull();
-});
-
-test("a prepared need's row with the agent's unperformed-work note also shows the need's wording", () => {
-    convexReactHarness
-        .query(api.sourcesWorkspace.overview)
-        .returns(preparedOverview);
-    render(
-        <ProgressSourcesResult
-            runId={runId}
-            run={{ ...run, sourcesPhase: "completed" }}
-            onOpenSource={vi.fn()}
-        />,
-    );
-    const row = rowContaining(unperformedNote, "agent's unperformed-work note");
-
-    expect(
-        row.queryByText(needWording),
-        `The need wording "${needWording}" is missing beside the agent's unperformed-work note: update the guidance of that field in convex/domain/sourcesAgent.ts, or show the item again.`,
-    ).not.toBeNull();
+    for (const fact of documentFactsGivenToAnalyst)
+        expect(
+            document.body.textContent,
+            `The document's ${fact} is no longer on the screen: show it again, or remove it from documentFactsGivenToAnalyst so the agent writes it.`,
+        ).toMatch(shownFor[fact]);
 });

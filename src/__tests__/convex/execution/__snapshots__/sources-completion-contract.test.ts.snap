@@ -42,7 +42,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                             ],
                           },
                           "missing": {
-                            "description": "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer. It opens its entry in the list of what is still missing.",
+                            "description": "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer.",
                             "type": "string",
                           },
                         },
@@ -105,7 +105,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
               "type": "array",
             },
             "unperformed": {
-              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Each item is shown directly under the need: say in one sentence what was not done and why.",
+              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Say in one sentence what was not done and why.",
               "items": {
                 "type": "string",
               },

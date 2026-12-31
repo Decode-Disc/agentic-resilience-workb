@@ -136,7 +136,7 @@ export type AgentDefinition = {
         mission: Doc<"agentMissions">,
     ): Promise<boolean>;
     conversationReply?(result: AgentResult): string;
-    /** Where the analyst reads this agent's texts and what is shown beside them; a technical agent writes nothing the analyst reads. */
+    /** What the analyst reads from this agent and which information the dossier already gives, never how the screen lays it out; a technical agent writes nothing the analyst reads. */
     analystReading: { kind: "read"; where: string } | { kind: "technical" };
     instructions: string;
     /** Domain distinctions the native summarizer must preserve across compaction. */

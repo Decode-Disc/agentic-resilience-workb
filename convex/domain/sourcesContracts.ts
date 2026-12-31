@@ -26,6 +26,13 @@ import {
     type sourcesPreparationProgressValidator,
 } from "./validators";
 
+/** What the dossier gives with every document, whatever its layout. The agent is told exactly this list, and a screen test proves each item. */
+export const documentFactsGivenToAnalyst = [
+    "title",
+    "source",
+    "date when known",
+] as const;
+
 export { sourcesEnvelopeValidator };
 
 export const observedDestinationValidator = v.object({
