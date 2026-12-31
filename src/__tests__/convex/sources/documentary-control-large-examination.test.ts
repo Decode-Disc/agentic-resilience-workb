@@ -24,7 +24,7 @@ afterEach(() => {
 
 /**
  * Six contributions over 48 passages sit between the former 128 KiB cutoff and one Convex document;
- * the domain maximum of 15 contributions citing 8 distinct 3,900-character passages each exceeds one document.
+ * 15 contributions citing 8 distinct 3,900-character passages each exceeds one document.
  */
 test.each([
     { contributions: 6, blockCharacters: 3400, aboveOneDocument: false },

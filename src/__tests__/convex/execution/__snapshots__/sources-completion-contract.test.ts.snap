@@ -35,7 +35,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                         "additionalProperties": false,
                         "properties": {
                           "detail": {
-                            "description": "What the examined material shows instead and why it is not enough. Null when it shows nothing on this point.",
+                            "description": "Why the examined material is not enough, naming only what makes it insufficient, such as its producer, period or scope. Do not summarize what was found: the contributions already give it. Null when nothing examined bears on this point.",
                             "type": [
                               "string",
                               "null",

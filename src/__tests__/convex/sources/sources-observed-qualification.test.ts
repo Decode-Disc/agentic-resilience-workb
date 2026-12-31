@@ -61,23 +61,28 @@ test("Sources selects the retained model contract from the admitted snapshot and
     ).toThrow(/qualification_input_version_unavailable/);
 });
 
-test("the offered Sources tool bounds one submission and announces further submissions for the same document", () => {
+test("the offered Sources tool states the submission limit it enforces where contributions are chosen, and how to add more", async () => {
     for (const snapshot of [
         undefined,
         { activeWork: { qualificationInputVersion: "observed_v1" } },
         { activeWork: {} },
     ]) {
-        const description = agentToolSchemas(sourcesDefinition, snapshot)
-            .submit_documentary_qualification?.description;
-        expect(description).toMatch(
-            new RegExp(
-                `1[–-]${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS}\\b.*contributions or corrections`,
-            ),
+        const tool = agentToolSchemas(
+            sourcesDefinition,
+            snapshot,
+        ).submit_documentary_qualification;
+        assert(tool);
+        const { properties } = (await agentOperationInputSchema(tool)
+            .jsonSchema) as {
+            properties: { changes: { description: string; maxItems: number } };
+        };
+        const { description, maxItems } = properties.changes;
+        expect(description.match(/\d+/g)).toEqual([String(maxItems)]);
+        expect(description).toMatch(/refused whole/);
+        expect(description).toMatch(/later turn/);
+        expect(tool.description).toMatch(
+            /second one for the same document in that turn is refused/,
         );
-        expect(description).toContain(
-            "add further contributions of the same document in another submission",
-        );
-        expect(description).not.toContain("resulting qualification");
     }
 });
 

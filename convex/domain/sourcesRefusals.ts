@@ -63,12 +63,12 @@ export const sourcesRefusals = defineRefusalCatalog({
     qualification_version_conflict: {
         defaultKind: "refused",
         nature: "permanent",
-        diagnostic: `No correction was adopted. Continue with fresh qualification observations in a new invocation, selecting the contribution by its observed identity and following the version-field contract exposed by ${SUBMIT_DOCUMENTARY_QUALIFICATION}. Preserve independent contributions.`,
+        diagnostic: `Nothing from this submission was recorded: this document's qualification changed after the state you were shown, for example through another submission sent in the same turn. Contributions recorded earlier stay. In your next turn, compare with the contributions now recorded for this document and submit only what is still missing, selecting a contribution to correct by its observed identity and following the version-field contract exposed by ${SUBMIT_DOCUMENTARY_QUALIFICATION}.`,
     },
     qualification_invalid: {
         defaultKind: "refused",
         nature: "permanent",
-        diagnostic: `No qualification was adopted. Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} complete contributions per submission (add others of the same document in another submission) with known need IDs, a statement, attribution, period, modality and 1–${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references. Use a declared kind value; modality describes how the statement is expressed, not its kind.`,
+        diagnostic: `No qualification was adopted. Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} complete contributions per submission (add others of the same document in a later turn) with known need IDs, a statement, attribution, period, modality and 1–${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references. Use a declared kind value; modality describes how the statement is expressed, not its kind.`,
     },
     documentary_quote_invalid: {
         defaultKind: "refused",

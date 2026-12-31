@@ -592,6 +592,85 @@ test("Sources adds to and corrects an observed qualification without model-suppl
     );
 });
 
+test("a second submission for one document in the same turn is refused, and a later turn adds to what the first recorded", async () => {
+    const f = await qualifyObservedPassage();
+    assert(f.qualification.output.kind === "documentary_qualification");
+    const first = f.qualification.output.contributions[0];
+    assert(first);
+    const { id: _id, version: _version, evidence: _e, ...content } = first;
+    const turn = async (taskKey: string, statements: string[]) => {
+        const begun = await beginFixtureInvocation(f.t, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            taskKey,
+            provenance: "simulation",
+        });
+        assert(begun.kind === "ready");
+        const { requestIds } = await f.t.mutation(
+            internal.execution.invocations.finish,
+            {
+                invocationId: begun.invocationId,
+                expectedGeneration: 4,
+                response: {
+                    kind: "operations",
+                    requests: statements.map((statement) => ({
+                        callId: statement,
+                        name: "submit_documentary_qualification",
+                        inputJson: JSON.stringify({
+                            sourceId: f.sourceId,
+                            captureId: f.captureId,
+                            changes: [
+                                {
+                                    contribution: {
+                                        ...content,
+                                        statement,
+                                        evidence: [
+                                            {
+                                                readRequestId: f.readRequestId,
+                                                passageOrder: f.passage.order,
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        }),
+                    })),
+                },
+            },
+        );
+        const results = [];
+        for (const requestId of requestIds)
+            results.push(
+                await dispatchSourcesOperation(f.t, {
+                    requestId,
+                    expectedGeneration: 4,
+                }),
+            );
+        return results;
+    };
+    expect(
+        await turn("same-turn", ["First addition.", "Second addition."]),
+    ).toMatchObject([
+        { kind: "success" },
+        { kind: "unavailable", code: "qualification_version_conflict" },
+    ]);
+    expect(await turn("later-turn", ["Second addition."])).toMatchObject([
+        { kind: "success" },
+    ]);
+    const current = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const taskId = preparation?.sourcesMission?.qualifications[0];
+        assert(taskId);
+        return ctx.db.get(taskId);
+    });
+    assert(current?.output.kind === "documentary_qualification");
+    expect(current.output.contributions.map((c) => c.statement)).toEqual([
+        first.statement,
+        "First addition.",
+        "Second addition.",
+    ]);
+});
+
 test("Sources preserves the invocation's observed qualification when another writer commits a newer one", async () => {
     const f = await qualifyObservedPassage();
     const begun = await beginFixtureInvocation(f.t, {

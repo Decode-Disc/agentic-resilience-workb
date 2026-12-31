@@ -492,7 +492,7 @@ export function reconstructQualification(
         throw executionError("qualification_invalid", [
             {
                 path: "changes",
-                expected: `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes in one submission and add the others of this capture in another; no contribution from this submission was adopted.`,
+                expected: `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes in one submission and add the others of this capture in a later turn; no contribution from this submission was adopted.`,
             },
         ]);
     if (previous?.captureId && previous.captureId !== input.captureId)

@@ -92,7 +92,7 @@ export function blankGapFields(gap: RecordedGap | undefined) {
                   {
                       path: `points[${index}].detail`,
                       expected:
-                          "What the examined material shows instead, or null.",
+                          "Why the examined material is not enough, or null.",
                   },
               ]),
     ]);

@@ -18,6 +18,7 @@ import { completeSources } from "@convex/domain/sources";
 import { executePreparationModel } from "@convex/sources/preparationModel";
 import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
+import { SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS } from "@convex/resourcePolicy";
 import {
     initializeQualificationUsage,
     readQualificationUsage,
@@ -463,7 +464,10 @@ test("an oversized Sources submission returns the capacity field and its correct
             cause: "oversized-documentary-submission",
             input: {
                 ...input,
-                changes: Array.from({ length: 16 }, () => change),
+                changes: Array.from(
+                    { length: SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS + 1 },
+                    () => change,
+                ),
             },
         },
     );
@@ -477,7 +481,9 @@ test("an oversized Sources submission returns the capacity field and its correct
         issues: [
             {
                 path: "changes",
-                expected: expect.stringContaining("15"),
+                expected: expect.stringContaining(
+                    String(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS),
+                ),
             },
         ],
     });
@@ -498,7 +504,10 @@ test("an oversized Sources submission returns the capacity field and its correct
             cause: "corrected-documentary-submission",
             input: {
                 ...input,
-                changes: Array.from({ length: 15 }, () => change),
+                changes: Array.from(
+                    { length: SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS },
+                    () => change,
+                ),
             },
         },
     );
@@ -515,7 +524,9 @@ test("an oversized Sources submission returns the capacity field and its correct
         return ctx.db.get(taskId);
     });
     assert(retained?.output.kind === "documentary_qualification");
-    expect(retained.output.contributions).toHaveLength(15);
+    expect(retained.output.contributions).toHaveLength(
+        SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
+    );
 });
 
 test("Sources refresh reserves one new provider attempt and preserves the earlier captured bytes", async () => {
