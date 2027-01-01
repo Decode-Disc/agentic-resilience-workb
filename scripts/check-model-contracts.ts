@@ -34,6 +34,7 @@ export const MODEL_VISIBLE_FILES = [
     "convex/domain/sourcesAgent.ts",
     "convex/domain/sourcesRefusals.ts",
     "convex/domain/sources.ts",
+    "convex/domain/qualificationOverlap.ts",
     "convex/domain/validationRefusals.ts",
     "convex/domain/conversationValidationOperations.ts",
     "convex/domain/executionValidationOperations.ts",

@@ -745,6 +745,7 @@ export const materializedQualificationInput = v.object({
         v.object({
             contributionId: v.optional(v.string()),
             expectedVersion: v.optional(v.number()),
+            distinctFromExisting: v.optional(v.boolean()),
             contribution: v.object({
                 needIds: v.array(v.string()),
                 statement: v.string(),
