@@ -689,3 +689,13 @@ export function formatAdminCost(value: number) {
         maximumFractionDigits: 4,
     });
 }
+
+/** Dollars per million tokens, at the nine decimals the server keeps. */
+export function formatModelPrice(value: number) {
+    return value.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 9,
+    });
+}

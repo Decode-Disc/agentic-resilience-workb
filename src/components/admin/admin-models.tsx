@@ -1,4 +1,5 @@
 import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import {
     Add01Icon,
     FloppyDiskIcon,
@@ -56,6 +57,7 @@ import {
 } from "@/components/ui/tooltip";
 import { HelpTip } from "@/components/workbench-ui/help-tip";
 
+import { formatModelPrice } from "@/lib/presentation/admin";
 import { reasoningEffortLabel } from "@/lib/presentation/model-choices";
 import {
     MODEL_REFRESH_FAILURE_COPY,
@@ -117,6 +119,11 @@ export function AdminModels() {
     );
 }
 
+type ModelQuote = FunctionReturnType<
+    typeof api.modelConfigurationActions.quote
+>;
+type Refusal = { catalogId: Id<"modelCatalog">; revision: number };
+
 function ModelEditorDialog({
     editor,
     onClose,
@@ -124,12 +131,15 @@ function ModelEditorDialog({
     editor: { mode: "add" } | { mode: "edit"; model: CatalogModel } | null;
     onClose: () => void;
 }) {
+    const quote = useAction(api.modelConfigurationActions.quote);
     const prepare = useAction(api.modelConfigurationActions.prepare);
     const editing = editor?.mode === "edit" ? editor.model : null;
     const [model, setModel] = useState("");
     const [label, setLabel] = useState("");
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [shownQuote, setShownQuote] = useState<ModelQuote | null>(null);
+    const [refusal, setRefusal] = useState<Refusal | null>(null);
     const identity = useRef<{ signature: string; key: string } | null>(null);
     const [opened, setOpened] = useState<typeof editor>(null);
     if (editor !== opened) {
@@ -137,36 +147,59 @@ function ModelEditorDialog({
         setModel(editing?.model ?? "");
         setLabel(editing?.label ?? "");
         setError(null);
+        setShownQuote(null);
+        setRefusal(null);
         identity.current = null;
     }
-    const submit = async () => {
-        if (pending) return;
+    const readPrices = async () => {
+        try {
+            return await quote({ model: model.trim() });
+        } catch {
+            setShownQuote(null);
+            setError(
+                "The prices could not be read from OpenRouter. Review the model ID and try again.",
+            );
+            return null;
+        }
+    };
+    const save = async (approvedPrices?: ModelQuote["approval"]) => {
+        const catalogId = refusal?.catalogId ?? editing?._id;
+        const expectedRevision = refusal?.revision ?? editing?.revision;
         const signature = JSON.stringify({
             model,
             label,
-            revision: editing?.revision,
+            expectedRevision,
+            approvedPrices,
         });
         if (identity.current?.signature !== signature)
             identity.current = { signature, key: crypto.randomUUID() };
-        setPending(true);
-        setError(null);
         try {
             const result = await prepare({
                 model: model.trim(),
                 label: label.trim(),
                 requestKey: identity.current.key,
-                ...(editing
-                    ? {
-                          catalogId: editing._id,
-                          expectedRevision: editing.revision,
-                      }
-                    : {}),
+                ...(catalogId ? { catalogId } : {}),
+                ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+                ...(approvedPrices ? { approvedPrices } : {}),
             });
             if (!result.ready) {
-                setError(
-                    "The model did not pass its check. Review its OpenRouter ID; it must support tools and stay within the price limits.",
-                );
+                setRefusal({
+                    catalogId: result.catalogId,
+                    revision: result.revision,
+                });
                 identity.current = null;
+                if (result.failure === "price_approval_required") {
+                    const updated = await readPrices();
+                    if (!updated) return;
+                    setShownQuote(updated);
+                    setError(
+                        "The prices changed since you checked them. Review the new prices before saving.",
+                    );
+                } else {
+                    setError(
+                        "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
+                    );
+                }
                 return;
             }
             toast.success(`${label.trim()} is saved and ready.`);
@@ -175,6 +208,22 @@ function ModelEditorDialog({
             setError(
                 "The save could not be confirmed. Your entries are still here; review the catalogue before trying again.",
             );
+        }
+    };
+    const submit = async () => {
+        if (pending) return;
+        setPending(true);
+        setError(null);
+        try {
+            if (shownQuote) {
+                await save(shownQuote.approval);
+                return;
+            }
+            const answer = await readPrices();
+            if (!answer) return;
+            // Saving makes the entry unavailable, so an edit needing approval stops here first.
+            if (!editing || answer.approvalRequired) setShownQuote(answer);
+            else await save();
         } finally {
             setPending(false);
         }
@@ -209,7 +258,12 @@ function ModelEditorDialog({
                         <Input
                             id="catalog-model"
                             value={model}
-                            onChange={(e) => setModel(e.target.value)}
+                            onChange={(e) => {
+                                setModel(e.target.value);
+                                setShownQuote(null);
+                                setRefusal(null);
+                                setError(null);
+                            }}
                             required
                             maxLength={200}
                             disabled={pending || !!editing}
@@ -227,6 +281,7 @@ function ModelEditorDialog({
                             disabled={pending}
                         />
                     </div>
+                    {shownQuote ? <PriceBreakdown quote={shownQuote} /> : null}
                     {error && (
                         <p role="alert" className="text-sm text-destructive">
                             {error}
@@ -241,12 +296,78 @@ function ModelEditorDialog({
                             Cancel
                         </Button>
                         <Button type="submit" disabled={pending}>
-                            {pending ? "Checking with OpenRouter…" : "Save"}
+                            {pending
+                                ? "Checking with OpenRouter…"
+                                : shownQuote
+                                  ? "Approve prices and save"
+                                  : editing
+                                    ? "Save"
+                                    : "Check prices"}
                         </Button>
                     </DialogFooter>
                 </form>
             </DialogContent>
         </Dialog>
+    );
+}
+
+function PriceRows({
+    inputPrice,
+    outputPrice,
+    cacheReadPrice,
+    cacheWritePrice,
+}: Pick<
+    ModelQuote,
+    "inputPrice" | "outputPrice" | "cacheReadPrice" | "cacheWritePrice"
+>) {
+    const rows = [
+        { label: "Input", value: inputPrice },
+        { label: "Output", value: outputPrice },
+        { label: "Cache read", value: cacheReadPrice },
+        ...(cacheWritePrice !== undefined
+            ? [{ label: "Cache write", value: cacheWritePrice }]
+            : []),
+    ];
+    return (
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1">
+            {rows.map((row) => (
+                <Fragment key={row.label}>
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                        {formatModelPrice(row.value)}
+                    </dd>
+                </Fragment>
+            ))}
+        </dl>
+    );
+}
+
+function PriceBreakdown({ quote }: { quote: ModelQuote }) {
+    return (
+        <div
+            role="status"
+            aria-label="Prices per million tokens"
+            className="space-y-2 rounded-lg bg-accent px-3 py-2.5 text-sm">
+            <p className="font-medium">Prices per million tokens</p>
+            {quote.provider === "anthropic" ? (
+                <p className="text-xs text-muted-foreground">
+                    Served only by Anthropic
+                </p>
+            ) : null}
+            <PriceRows {...quote} />
+            {quote.longRequestPrices?.map((tier) => (
+                <div
+                    key={tier.inputTokensAbove}
+                    className="space-y-1 border-t border-divider pt-2">
+                    <p className="text-xs text-muted-foreground">
+                        Requests of{" "}
+                        {(tier.inputTokensAbove + 1).toLocaleString("en-US")}{" "}
+                        tokens or more
+                    </p>
+                    <PriceRows {...tier} />
+                </div>
+            ))}
+        </div>
     );
 }
 

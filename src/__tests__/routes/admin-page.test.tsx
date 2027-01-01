@@ -277,6 +277,15 @@ beforeEach(() => {
         .query(api.modelConfiguration.list)
         .returns(healthyModels as never);
     convexReactHarness
+        .action(api.modelConfigurationActions.quote)
+        .uses(async () => ({
+            approvalRequired: false,
+            inputPrice: 0.1,
+            outputPrice: 0.5,
+            cacheReadPrice: 0.01,
+            approval: { input: 0.1, output: 0.5 },
+        }));
+    convexReactHarness
         .action(api.modelConfigurationActions.refreshProfiles)
         .uses(refreshProfiles);
     convexReactHarness.query(api.adminOperations.get).returns(operations);
