@@ -2,15 +2,11 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
-import { pinMissionModel } from "@convex/execution/modelConfigurationCore";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { installModel } from "@/__tests__/setup/model-configuration";
+import { documentaryControlFixture } from "@/__tests__/setup/documentary-control";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
-import {
-    dispatchSourcesOperation,
-    seedCapturedSources,
-} from "@/__tests__/setup/sources-mission";
+import { dispatchSourcesOperation } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const PASSAGE =
@@ -55,19 +51,7 @@ function supportingExaminer() {
 }
 
 async function seedMission() {
-    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    const f = await seedCapturedSources({ text: PASSAGE });
-    await installModel(f.t, { model: "z-ai/glm-5.3-flash" }, "sources");
-    await f.t.run(async (ctx) => {
-        const mission = await ctx.db.get(f.missionId);
-        assert(mission);
-        await pinMissionModel(ctx, mission);
-    });
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.preparationId, {
-            executionPlanVersion: "source_actions_v4",
-        }),
-    );
+    const f = await documentaryControlFixture("context", PASSAGE);
     supportingExaminer();
     return f;
 }
@@ -162,6 +146,33 @@ async function storedQualification(f: Fixture) {
     });
 }
 
+async function qualifyOnce(f: Fixture, taskKey: string) {
+    const first = await submitInTurn(f, taskKey, {
+        sourceId: f.sourceId,
+        captureId: f.captureId,
+        producer: { state: "not_established" },
+        changes: [{ contribution: contribution(f, ORIGINAL_STATEMENT) }],
+    });
+    expect(first.outcome.kind).toBe("success");
+    const stored = await storedQualification(f);
+    const original = stored.output.contributions[0];
+    assert(original);
+    return { first, stored, original };
+}
+
+async function expectUnchangedQualification(
+    f: Fixture,
+    stored: Awaited<ReturnType<typeof storedQualification>>,
+    calls: number,
+) {
+    expect(examiner).toHaveBeenCalledTimes(calls);
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.controls,
+    ).toBe(calls);
+    expect(await storedQualification(f)).toEqual(stored);
+}
+
 function refusalIssues(outcome: Outcome) {
     // The mission forwards non-domain refusals as unavailable outcomes so their issues reach the model.
     assert(outcome.kind === "unavailable", JSON.stringify(outcome));
@@ -234,26 +245,12 @@ test("a replayed first qualification with a stated producer is refused before an
     expect(rendered.code).toBe("qualification_overlap_refused");
     expect(rendered.diagnostic).toContain("Skip");
     expect(rendered.diagnostic).toContain("Example Co described workflow");
-    expect(examiner).toHaveBeenCalledTimes(1);
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.controls,
-    ).toBe(1);
-    expect(await storedQualification(f)).toEqual(stored);
+    await expectUnchangedQualification(f, stored, 1);
 });
 
 test("reworded and normalized resubmissions on the same passage are refused without a distinctFromExisting mention", async () => {
     const f = await seedMission();
-    const first = await submitInTurn(f, "initial-qualification", {
-        sourceId: f.sourceId,
-        captureId: f.captureId,
-        producer: { state: "not_established" },
-        changes: [{ contribution: contribution(f, ORIGINAL_STATEMENT) }],
-    });
-    expect(first.outcome.kind).toBe("success");
-    const stored = await storedQualification(f);
-    const original = stored.output.contributions[0];
-    assert(original);
+    const { stored, original } = await qualifyOnce(f, "initial-qualification");
 
     const reworded = await submitInTurn(f, "reworded-resubmission", {
         sourceId: f.sourceId,
@@ -296,12 +293,7 @@ test("reworded and normalized resubmissions on the same passage are refused with
     expect(normalizedIssues[0].expected).toContain(original.id);
     expect(normalizedIssues[0].expected).not.toContain("distinctFromExisting");
 
-    expect(examiner).toHaveBeenCalledTimes(1);
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.controls,
-    ).toBe(1);
-    expect(await storedQualification(f)).toEqual(stored);
+    await expectUnchangedQualification(f, stored, 1);
 });
 
 test("two distinct facts on one passage persist together and a later explicitly distinct fact is added", async () => {
@@ -360,16 +352,7 @@ test("two distinct facts on one passage persist together and a later explicitly 
 
 test("a correction naming the observed contributionId on the same passage succeeds with version 2", async () => {
     const f = await seedMission();
-    const first = await submitInTurn(f, "correction-base", {
-        sourceId: f.sourceId,
-        captureId: f.captureId,
-        producer: { state: "not_established" },
-        changes: [{ contribution: contribution(f, ORIGINAL_STATEMENT) }],
-    });
-    expect(first.outcome.kind).toBe("success");
-    const stored = await storedQualification(f);
-    const original = stored.output.contributions[0];
-    assert(original);
+    const { original } = await qualifyOnce(f, "correction-base");
 
     const correction = await submitInTurn(f, "observed-correction", {
         sourceId: f.sourceId,

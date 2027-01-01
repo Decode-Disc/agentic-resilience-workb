@@ -3,6 +3,7 @@ import { reconstructQualification } from "@convex/domain/sources";
 import type {
     DocumentaryContribution,
     documentaryQualificationOutput,
+    documentProducerSelectionValidator,
     materializedQualificationInput,
     SourcesPreparation,
 } from "@convex/domain/sourcesContracts";
@@ -18,6 +19,7 @@ type PreviousQualification = Infer<typeof documentaryQualificationOutput>;
 type Producer = Infer<
     (typeof documentaryQualificationOutput)["fields"]["producer"]
 >;
+type ProducerSelection = Infer<typeof documentProducerSelectionValidator>;
 
 const SECONDARY_CAPTURE =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Id<"sourceCaptures">;
@@ -31,6 +33,17 @@ const STATED_PRODUCER: Producer = {
         captureId: "cccccccccccccccccccccccccccccccc" as Id<"sourceCaptures">,
         passageOrder: 0,
         quotation: "Example Wire reported it.",
+    },
+};
+const STATED_SELECTION: ProducerSelection = {
+    state: "stated",
+    name: "example wire",
+    nature: "news_organization",
+    officialWebsite: null,
+    evidence: {
+        readRequestId:
+            "dddddddddddddddddddddddddddddddd" as Id<"agentOperationRequests">,
+        passageOrder: 0,
     },
 };
 
@@ -114,7 +127,7 @@ function submit(
     f: Awaited<ReturnType<typeof fixture>>,
     changes: MaterializedChange[],
     prior: PreviousQualification | null,
-    producer?: Producer,
+    producer?: ProducerSelection,
     requestKey = "qualification-overlap-test",
 ) {
     return reconstructQualification(
@@ -146,6 +159,15 @@ async function refusal(run: () => unknown) {
     throw new Error("Expected a qualification_overlap_refused ConvexError");
 }
 
+function expectSingleChangeIssue(
+    issues: { path: string; expected: string }[],
+    existingId: string,
+) {
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.path).toBe("changes[0]");
+    expect(issues[0]?.expected).toContain(existingId);
+}
+
 test("Rule A refuses a stated producer re-sent with only anonymous additions on non-overlapping passages", async () => {
     const f = await fixture();
     const firstId = id("a".repeat(8));
@@ -174,7 +196,7 @@ test("Rule A refuses a stated producer re-sent with only anonymous additions on 
             f,
             [change(f, "A new non-overlapping fact.", [90])],
             prior,
-            STATED_PRODUCER,
+            STATED_SELECTION,
         ),
     );
     expect(issues).toHaveLength(1);
@@ -209,7 +231,7 @@ test("Rule A with overlapping passages returns both producer and changes[0] issu
             f,
             [change(f, "Another fact on the same passage.", [10])],
             prior,
-            STATED_PRODUCER,
+            STATED_SELECTION,
         ),
     );
     expect(issues.map((issue) => issue.path)).toEqual([
@@ -234,9 +256,9 @@ test("Rule A allows upgrading an unestablished or absent producer to stated", as
         { state: "not_established" },
     );
     const added = change(f, "A new distinct fact.", [90]);
-    expect(submit(f, [added], prior, STATED_PRODUCER)).toHaveLength(2);
+    expect(submit(f, [added], prior, STATED_SELECTION)).toHaveLength(2);
     const { producer: _producer, ...legacy } = prior;
-    expect(submit(f, [added], legacy, STATED_PRODUCER)).toHaveLength(2);
+    expect(submit(f, [added], legacy, STATED_SELECTION)).toHaveLength(2);
 });
 
 test("Rule A refuses re-sending an unestablished producer", async () => {
@@ -282,7 +304,7 @@ test("Rule A allows a producer on a correction naming an existing contribution",
         contributionId: existingId,
         expectedVersion: 1,
     });
-    const result = submit(f, [corrected], prior, STATED_PRODUCER);
+    const result = submit(f, [corrected], prior, STATED_SELECTION);
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
         id: existingId,
@@ -321,9 +343,7 @@ test("Normalized statement duplicate is refused even with distinctFromExisting t
             prior,
         ),
     );
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.path).toBe("changes[0]");
-    expect(issues[0]?.expected).toContain(existingId);
+    expectSingleChangeIssue(issues, existingId);
     expect(issues[0]?.expected).toContain("same statement is already recorded");
     expect(issues[0]?.expected).toContain(
         "Nothing from this submission was recorded",
@@ -361,9 +381,7 @@ test("Rule B formats a passage overlap with full id, statement preview, passages
             prior,
         ),
     );
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.path).toBe("changes[0]");
-    expect(issues[0]?.expected).toContain(existingId);
+    expectSingleChangeIssue(issues, existingId);
     expect(issues[0]?.expected).toContain(statement.slice(0, 40));
     expect(issues[0]?.expected).toContain("...");
     expect(issues[0]?.expected).toContain("66, 67");
