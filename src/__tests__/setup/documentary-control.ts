@@ -464,7 +464,7 @@ export async function twoRevisionFixture(
                     expectedVersion: firstContribution.version,
                     contribution: base,
                 },
-                { contribution: extra },
+                { contribution: extra, distinctFromExisting: true },
             ],
         },
         (contributions) => {

@@ -65,6 +65,11 @@ export const sourcesRefusals = defineRefusalCatalog({
         nature: "permanent",
         diagnostic: `Nothing from this submission was recorded: this document's qualification changed after the state you were shown, for example through another submission sent in the same turn. Contributions recorded earlier stay. In your next turn, compare with the contributions now recorded for this document and submit only what is still missing, selecting a contribution to correct by its observed identity and following the version-field contract exposed by ${SUBMIT_DOCUMENTARY_QUALIFICATION}.`,
     },
+    qualification_overlap_refused: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic: `Nothing from this submission was recorded because this document already has recorded contributions that overlap it. Skip entries already covered in activeWork.contributionObservations, omit producer on follow-up additions, pass contributionId to correct an existing contribution, or set distinctFromExisting: true only for a genuinely different fact on an already-cited passage.`,
+    },
     qualification_invalid: {
         defaultKind: "refused",
         nature: "permanent",

@@ -222,6 +222,86 @@ function toolResponse(name: string, cost = 0.002): Response {
     });
 }
 
+function fragmentedToolResponse(cost = 0.002): Response {
+    const body = `${sseFrames([
+        {
+            id: "gen-1",
+            choices: [
+                {
+                    index: 0,
+                    delta: {
+                        tool_calls: [
+                            {
+                                index: 0,
+                                id: "call-a",
+                                type: "function",
+                                function: {
+                                    name: "request_approval",
+                                    arguments: '{"re',
+                                },
+                            },
+                        ],
+                    },
+                    finish_reason: null,
+                },
+            ],
+        },
+        {
+            choices: [
+                {
+                    index: 0,
+                    delta: {
+                        tool_calls: [
+                            {
+                                index: 0,
+                                function: { arguments: 'ason":"first"}' },
+                            },
+                            {
+                                index: 1,
+                                id: "call-b",
+                                type: "function",
+                                function: {
+                                    name: "request_approval",
+                                    arguments: '{"rea',
+                                },
+                            },
+                        ],
+                    },
+                    finish_reason: null,
+                },
+            ],
+        },
+        {
+            choices: [
+                {
+                    index: 0,
+                    delta: {
+                        tool_calls: [
+                            {
+                                index: 1,
+                                function: { arguments: 'son":"second"}' },
+                            },
+                        ],
+                    },
+                    finish_reason: null,
+                },
+            ],
+        },
+        {
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            usage: {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+                cost,
+            },
+        },
+    ])}data: [DONE]\n\n`;
+    return new Response(body, {
+        headers: { "content-type": "text/event-stream" },
+    });
+}
+
 function truncatedResponse(): Response {
     const body = sseFrames([
         {
@@ -275,6 +355,17 @@ function queueFetch(queue: Array<Response | Error>) {
         return next;
     };
     return { calls, fetchFn };
+}
+
+async function runQueuedReplay(fixture: Fixture, responses: Response[]) {
+    const { calls, fetchFn } = queueFetch(responses);
+    const result = await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+    return { calls, result };
 }
 
 afterEach(() => {
@@ -533,6 +624,238 @@ const refusalCases: RefusalCase[] = [
             }),
         match: /exactly once|absent|not found/i,
     },
+    {
+        name: "appended tool exchange naming an unknown tool",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "unknown_tool",
+                                            arguments: "{}",
+                                        },
+                                    ],
+                                    results: [
+                                        {
+                                            callId: "call-1",
+                                            content: "refused",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /Replay edit target missing: tool unknown_tool/,
+    },
+    {
+        name: "appended tool exchange with invalid JSON arguments",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{bad",
+                                        },
+                                    ],
+                                    results: [
+                                        {
+                                            callId: "call-1",
+                                            content: "refused",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /arguments must be a JSON object/i,
+        cause: SyntaxError,
+    },
+    {
+        name: "appended tool exchange with non-object JSON arguments",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "[]",
+                                        },
+                                    ],
+                                    results: [
+                                        {
+                                            callId: "call-1",
+                                            content: "refused",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /arguments must be a JSON object/i,
+    },
+    {
+        name: "appended tool exchange with unmatched result call id",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                    ],
+                                    results: [
+                                        {
+                                            callId: "call-other",
+                                            content: "refused",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /result call ids must match call ids/i,
+    },
+    {
+        name: "appended tool exchange with duplicate result call ids",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                        {
+                                            id: "call-2",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                    ],
+                                    results: [
+                                        { callId: "call-1", content: "first" },
+                                        { callId: "call-1", content: "second" },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /result call ids must be unique/i,
+    },
+    {
+        name: "appended tool exchange with duplicate call ids",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                    ],
+                                    results: [
+                                        { callId: "call-1", content: "first" },
+                                        { callId: "call-1", content: "second" },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /call ids must be unique/i,
+    },
+    {
+        name: "appended tool exchange before a non-system last message",
+        spec: (fixture: Fixture) =>
+            baseSpec(fixture, {
+                variants: [
+                    { id: "original", edits: [] },
+                    {
+                        id: "edited",
+                        edits: [
+                            {
+                                appendToolExchange: {
+                                    beforeLastMessage: true,
+                                    calls: [
+                                        {
+                                            id: "call-1",
+                                            name: "request_approval",
+                                            arguments: "{}",
+                                        },
+                                    ],
+                                    results: [
+                                        {
+                                            callId: "call-1",
+                                            content: "refused",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        match: /last message.*system/i,
+    },
 ];
 
 test.each(
@@ -750,4 +1073,342 @@ test("resume keeps finished samples, reports a begun-unfinished sample uncertain
         }),
     ).rejects.toThrow(/Protocol changed/);
     expect(changed.calls).toHaveLength(0);
+});
+
+test("appends the assistant tool-call message and ordered tool results after other edits", async () => {
+    const fixture = makeFixture();
+    const exchange = {
+        calls: [
+            {
+                id: "call-refusal-1",
+                name: "request_approval",
+                arguments: '{"reason":"blocked by application"}',
+            },
+            {
+                id: "call-refusal-2",
+                name: "request_approval",
+                arguments: '{"reason":"retry"}',
+            },
+        ],
+        results: [
+            { callId: "call-refusal-2", content: "second refusal" },
+            { callId: "call-refusal-1", content: "first refusal" },
+        ],
+    };
+    writeSpec(
+        fixture,
+        baseSpec(fixture, {
+            samples: 1,
+            variants: [
+                { id: "original", edits: [] },
+                {
+                    id: "after-refusal",
+                    edits: [
+                        {
+                            appendUser:
+                                "The application refused the tool call.",
+                        },
+                        {
+                            appendToolExchange: {
+                                ...exchange,
+                                content:
+                                    "Retrying with the application's refusal attached.",
+                            },
+                        },
+                    ],
+                },
+                {
+                    id: "after-refusal-no-content",
+                    edits: [{ appendToolExchange: exchange }],
+                },
+            ],
+        }),
+    );
+    const { calls, fetchFn } = queueFetch([
+        textResponse("All good."),
+        textResponse("Proceeding."),
+        textResponse("Proceeding."),
+    ]);
+    await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+
+    expect(calls).toHaveLength(3);
+    const expectedAssistant = {
+        role: "assistant",
+        content: "Retrying with the application's refusal attached.",
+        tool_calls: [
+            {
+                id: "call-refusal-1",
+                type: "function",
+                function: {
+                    name: "request_approval",
+                    arguments: '{"reason":"blocked by application"}',
+                },
+            },
+            {
+                id: "call-refusal-2",
+                type: "function",
+                function: {
+                    name: "request_approval",
+                    arguments: '{"reason":"retry"}',
+                },
+            },
+        ],
+    };
+    const expectedResults = [
+        {
+            role: "tool",
+            tool_call_id: "call-refusal-2",
+            content: "second refusal",
+        },
+        {
+            role: "tool",
+            tool_call_id: "call-refusal-1",
+            content: "first refusal",
+        },
+    ];
+    const withContent = calls[1]?.body.messages as unknown[];
+    expect(withContent.slice(-4)).toEqual([
+        { role: "user", content: "The application refused the tool call." },
+        expectedAssistant,
+        ...expectedResults,
+    ]);
+    expect(calls[1]?.body.tools).toEqual(fixture.retained.tools);
+    const withoutContent = calls[2]?.body.messages as unknown[];
+    expect(withoutContent.slice(-3)).toEqual([
+        { ...expectedAssistant, content: null },
+        ...expectedResults,
+    ]);
+});
+
+test("retains concatenated streamed tool-call arguments per call in the result", async () => {
+    const fixture = makeFixture();
+    writeSpec(
+        fixture,
+        baseSpec(fixture, {
+            samples: 1,
+            variants: [
+                { id: "original", edits: [] },
+                {
+                    id: "after-refusal",
+                    edits: [
+                        {
+                            appendToolExchange: {
+                                calls: [
+                                    {
+                                        id: "call-1",
+                                        name: "request_approval",
+                                        arguments: "{}",
+                                    },
+                                ],
+                                results: [
+                                    { callId: "call-1", content: "refused" },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            ],
+        }),
+    );
+    const { calls, fetchFn } = queueFetch([
+        textResponse("All good."),
+        fragmentedToolResponse(),
+    ]);
+    const result = await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(result.variants.original?.toolCalls).toEqual([]);
+    expect(result.variants["after-refusal"]?.toolCalls).toEqual([
+        {
+            sample: 0,
+            tools: ["request_approval"],
+            calls: [
+                { name: "request_approval", arguments: '{"reason":"first"}' },
+                { name: "request_approval", arguments: '{"reason":"second"}' },
+            ],
+        },
+    ]);
+    const persisted = JSON.parse(
+        readFileSync(
+            join(fixture.lot, "replays", "spec", "result.json"),
+            "utf8",
+        ),
+    ) as typeof result;
+    expect(persisted.variants["after-refusal"]?.toolCalls).toEqual(
+        result.variants["after-refusal"]?.toolCalls,
+    );
+});
+
+test("carries recorded reasoning_details verbatim on the appended assistant message", async () => {
+    const fixture = makeFixture();
+    const reasoningDetails = [
+        {
+            type: "reasoning.text",
+            text: "The application refused the call, so I will record that refusal.",
+        },
+        { type: "summary", text: "Retry after refusal" },
+    ];
+    writeSpec(
+        fixture,
+        baseSpec(fixture, {
+            samples: 1,
+            variants: [
+                { id: "original", edits: [] },
+                {
+                    id: "with-reasoning",
+                    edits: [
+                        {
+                            appendToolExchange: {
+                                reasoningDetails,
+                                content: "Retrying.",
+                                calls: [
+                                    {
+                                        id: "call-1",
+                                        name: "request_approval",
+                                        arguments: '{"reason":"retry"}',
+                                    },
+                                ],
+                                results: [
+                                    { callId: "call-1", content: "refused" },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            ],
+        }),
+    );
+    const { calls } = await runQueuedReplay(fixture, [
+        textResponse("All good."),
+        textResponse("Proceeding."),
+    ]);
+
+    expect(calls).toHaveLength(2);
+    const messages = calls[1]?.body.messages as unknown[];
+    expect(messages.slice(-2)).toEqual([
+        {
+            role: "assistant",
+            content: "Retrying.",
+            reasoning_details: reasoningDetails,
+            tool_calls: [
+                {
+                    id: "call-1",
+                    type: "function",
+                    function: {
+                        name: "request_approval",
+                        arguments: '{"reason":"retry"}',
+                    },
+                },
+            ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "refused" },
+    ]);
+});
+
+test("inserts the tool exchange before the trailing system state message when requested", async () => {
+    const fixture = makeFixture();
+    const stateMessage = {
+        role: "system",
+        content:
+            'Updated system prompt section "workbench_current_state":\nThe application refused the last tool call.',
+    };
+    (fixture.retained.messages as unknown[]).push(stateMessage);
+    const invocationPath = join(fixture.lot, "framing", "invocations-1.json");
+    const exported = JSON.parse(readFileSync(invocationPath, "utf8")) as {
+        payloads: Array<{ part?: string; json: string }>;
+    };
+    const requestPayload = exported.payloads.find(
+        (payload) => payload.part === "request",
+    );
+    if (!requestPayload) throw new Error("request payload missing");
+    requestPayload.json = JSON.stringify({
+        backend: "pi-durable",
+        version: 1,
+        input: fixture.retained,
+    });
+    writeFileSync(invocationPath, JSON.stringify(exported));
+
+    writeSpec(
+        fixture,
+        baseSpec(fixture, {
+            samples: 1,
+            variants: [
+                { id: "original", edits: [] },
+                {
+                    id: "before-state",
+                    edits: [
+                        {
+                            appendToolExchange: {
+                                beforeLastMessage: true,
+                                calls: [
+                                    {
+                                        id: "call-1",
+                                        name: "request_approval",
+                                        arguments: "{}",
+                                    },
+                                    {
+                                        id: "call-2",
+                                        name: "request_approval",
+                                        arguments: '{"retry":true}',
+                                    },
+                                ],
+                                results: [
+                                    {
+                                        callId: "call-1",
+                                        content: "first refusal",
+                                    },
+                                    {
+                                        callId: "call-2",
+                                        content: "second refusal",
+                                    },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            ],
+        }),
+    );
+    const { calls } = await runQueuedReplay(fixture, [
+        textResponse("All good."),
+        textResponse("Proceeding."),
+    ]);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.body.messages).toEqual(fixture.retained.messages);
+    const messages = calls[1]?.body.messages as unknown[];
+    expect(messages.slice(-4)).toEqual([
+        {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+                {
+                    id: "call-1",
+                    type: "function",
+                    function: { name: "request_approval", arguments: "{}" },
+                },
+                {
+                    id: "call-2",
+                    type: "function",
+                    function: {
+                        name: "request_approval",
+                        arguments: '{"retry":true}',
+                    },
+                },
+            ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "first refusal" },
+        { role: "tool", tool_call_id: "call-2", content: "second refusal" },
+        stateMessage,
+    ]);
 });

@@ -46,6 +46,7 @@ import {
     documentaryFindingFor,
 } from "./documentaryUsePolicy";
 import { filingDocumentIdentity } from "./framingUrls";
+import { assertNoUnconfirmedQualificationOverlap } from "./qualificationOverlap";
 import { readResearchContext } from "./researchContext";
 import {
     type CoveragePreset,
@@ -79,6 +80,7 @@ import {
     documentaryExplanation,
     type materializedQualificationInput,
     type preparedMaterialValidator,
+    type qualificationSubmissionInput,
     retainedDocumentaryControl,
     SOURCES_PROTOCOL,
     type SourceCaptureIdentity,
@@ -475,9 +477,10 @@ ${discoveryOrientation[focus]}`
     return { query, ...(focus ? { focus } : {}) };
 }
 
-/** Reconstruct an entire qualification while preserving independently identified contributions. */
+/** Reconstruct an entire qualification while preserving independently identified contributions; callers pass producer when the submission carries it. */
 export function reconstructQualification(
-    input: Infer<typeof materializedQualificationInput>,
+    input: Infer<typeof materializedQualificationInput> &
+        Pick<Infer<typeof qualificationSubmissionInput>, "producer">,
     previous: Extract<
         Doc<"aiTaskResults">["output"],
         { kind: "documentary_qualification" }
@@ -497,6 +500,7 @@ export function reconstructQualification(
         ]);
     if (previous?.captureId && previous.captureId !== input.captureId)
         throw executionError("qualification_invalid");
+    assertNoUnconfirmedQualificationOverlap(input, previous);
     const contributions: DocumentaryContribution[] = previous
         ? previous.contributions.map((c) => ({ ...c }))
         : [];
