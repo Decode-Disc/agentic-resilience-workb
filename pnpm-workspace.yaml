@@ -29,3 +29,4 @@ patchedDependencies:
 overrides:
   ws@8.21.0: 8.23.0
   minimatch@11.0.3: 11.0.8
+  cross-spawn@7.0.6: 7.1.2
