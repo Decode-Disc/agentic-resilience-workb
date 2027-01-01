@@ -241,6 +241,33 @@ test("uncited text folds so the citations come first, and Full text restores it"
     expect(second.getByText("An uncited opening passage.")).toBeTruthy();
 });
 
+test("a passage cited after a contribution's first one stays visible", () => {
+    renderReader({
+        pages: [
+            {
+                id: "s1",
+                label: "Excerpt 1",
+                section: "Business",
+                passages: [
+                    { id: "a", text: "Insurers configure workflows." },
+                    {
+                        id: "b",
+                        text: "Rules are set by insurers.",
+                        highlight: "cited",
+                    },
+                    { id: "plain", text: "An uncited closing passage." },
+                ],
+            },
+        ],
+        contributions: contributions.slice(0, 1),
+    });
+    expect(screen.getByText("Rules are set by insurers.")).toBeTruthy();
+    expect(screen.queryByText("An uncited closing passage.")).toBeNull();
+    expect(
+        screen.getByRole("button", { name: "1 paragraph not cited" }),
+    ).toBeTruthy();
+});
+
 test("a document without any citation shows its passages unfolded", () => {
     renderReader({ contributions: [] });
     expect(screen.getByText("An uncited opening passage.")).toBeTruthy();

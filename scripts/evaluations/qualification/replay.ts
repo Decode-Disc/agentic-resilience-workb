@@ -17,6 +17,7 @@ import type {
 } from "../../../convex/modelConfigurationSchema.ts";
 import { openQualificationJournal } from "./journal.ts";
 import { sseFacts, validateAndReserveRelayRequest } from "./relay.mjs";
+import { writeReplayReading } from "./replay-reading.ts";
 
 export type ReplayModelDescriptor = Infer<typeof modelDescriptor>;
 
@@ -817,6 +818,15 @@ export async function runReplay(
         `${JSON.stringify(result, null, 2)}\n`,
         { mode: 0o600 },
     );
+    writeReplayReading({
+        replayRoot: root,
+        request: retained,
+        variants: spec.variants.map(({ id, edits }) => ({
+            id,
+            edits,
+            replies: variants[id]?.replies ?? [],
+        })),
+    });
     for (const variant of spec.variants) {
         const summary = variants[variant.id];
         assert(summary);

@@ -29,14 +29,35 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                       "const": "stated",
                       "type": "string",
                     },
-                    "statement": {
-                      "description": "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
-                      "type": "string",
+                    "points": {
+                      "description": "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open; still state what the examined material fails to establish even when unopened search results remain, without naming those unopened documents.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "detail": {
+                            "description": "Why the examined material is not enough, naming only what makes it insufficient, such as its producer, period or scope. Do not summarize what was found: the contributions already give it. Null when nothing examined bears on this point.",
+                            "type": [
+                              "string",
+                              "null",
+                            ],
+                          },
+                          "missing": {
+                            "description": "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer.",
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "missing",
+                          "detail",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
                     },
                   },
                   "required": [
                     "kind",
-                    "statement",
+                    "points",
                   ],
                   "type": "object",
                 },
@@ -84,7 +105,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
               "type": "array",
             },
             "unperformed": {
-              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+              "description": "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Say in one sentence what was not done and why.",
               "items": {
                 "type": "string",
               },

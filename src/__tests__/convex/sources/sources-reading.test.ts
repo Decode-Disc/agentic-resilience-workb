@@ -198,7 +198,12 @@ test("the conversational summary bounds need previews while retaining their tota
     });
 });
 
-test("the conversational summary previews only a stated gap, never a none_identified declaration", async () => {
+test.each([
+    { detail: null },
+    { detail: "Only the issuer describes them." },
+])("the conversational summary previews what is missing and says when a detail is left out: $detail", async ({
+    detail,
+}) => {
     const f = await seedCapturedSources();
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     assert(preparation?.sourcesMission);
@@ -209,7 +214,6 @@ test("the conversational summary previews only a stated gap, never a none_identi
         first,
         { ...first, id: "second", information: "Second need" },
     ];
-    const statement = "Only the issuer describes these steps.";
     const summary = summarizeSourcesPreparation(
         {
             ...preparation,
@@ -224,7 +228,13 @@ test("the conversational summary previews only a stated gap, never a none_identi
                     needs: [
                         {
                             needId: first.id,
-                            gap: gapDeclaration(statement),
+                            gap: {
+                                kind: "stated",
+                                points: [
+                                    { missing: "Contract terms", detail },
+                                    { missing: "Renewals.", detail: null },
+                                ],
+                            },
                             unperformed: [],
                             contributions: [],
                             workRequestIds: [],
@@ -247,8 +257,9 @@ test("the conversational summary previews only a stated gap, never a none_identi
     assert(summary);
     const byId = new Map(summary.needs.map((need) => [need.id, need]));
     expect(byId.get(first.id)).toMatchObject({
-        gapPreview: statement,
-        gapPreviewComplete: true,
+        gapPreview: "Contract terms; Renewals",
+        gapPointsTotal: 2,
+        gapPreviewComplete: detail === null,
     });
     expect(byId.get("second")?.gapPreview).toBeNull();
     expect(JSON.stringify(summary)).not.toContain("none_identified");

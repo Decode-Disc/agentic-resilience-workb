@@ -32,6 +32,7 @@ export const conversationValidationDefinition: AgentDefinition & {
     contextRendering: "separated_v1",
     executionScope: "conversation",
     authority: "local_fixture_conversation_only",
+    analystReading: { kind: "technical" },
     instructions: `Simulation only. Reply to the explicitly supplied active messages by calling ${SUBMIT_COMPLETION_TOOL} alone; queued messages are excluded.`,
     scopeValidator: schemas.scope,
     stateValidator: schemas.state,

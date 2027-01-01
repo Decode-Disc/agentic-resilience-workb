@@ -1,5 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import { agentName, phaseName } from "@convex/domain/agentIdentities";
+import { readableGap } from "@convex/domain/documentaryGap";
 import { documentaryExplanation } from "@convex/domain/sourcesContracts";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
@@ -900,7 +901,7 @@ function questionLabels(overview: Overview | null | undefined) {
 
 /** Prepared material can still state what it does not establish; that is a limit, never a stop. */
 function hasStatedGap(need: Overview["needs"][number]) {
-    return need.outcome === "prepared" && Boolean(need.gap?.trim());
+    return need.outcome === "prepared" && Boolean(readableGap(need.gap));
 }
 
 /** A prepared need with unperformed notes left some work unperformed, even though material exists. */
@@ -1195,7 +1196,7 @@ export function sourcesPreparationView(
         }),
         needs: overview.needs.map((need): DocumentaryNeed => {
             const detail = needDetail(need, settlementNotes);
-            const stillMissing = need.gap?.trim();
+            const stillMissing = readableGap(need.gap);
             return {
                 id: need.id,
                 label: need.information,

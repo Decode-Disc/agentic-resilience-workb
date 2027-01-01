@@ -245,7 +245,7 @@ export async function readPreparedNeed(
             ),
     );
     // Listed once, with their use for this need, in the controlled documents.
-    const { contributions: _handedOff, ...needOutcome } = outcome;
+    const { contributions: _handedOff, gap, ...needOutcome } = outcome;
     const complete: CompleteNeed = {
         preparationId: prepared.preparationId,
         needListRevision: prepared.material.needListRevision,
@@ -255,6 +255,14 @@ export async function readPreparedNeed(
         need: { ...need, questionIdsTotal: need.questionIds.length },
         outcome: {
             ...needOutcome,
+            ...(gap
+                ? {
+                      gap:
+                          "points" in gap
+                              ? { ...gap, pointsTotal: gap.points.length }
+                              : gap,
+                  }
+                : {}),
             unperformedTotal: outcome.unperformed.length,
             workRequestIdsTotal: outcome.workRequestIds.length,
             ...(outcome.coverageReadings

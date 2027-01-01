@@ -546,13 +546,14 @@ export const DOSSIER_PURGE_PARENT_SCAN_BYTES = 2 * 1024 * 1024;
 /**
  * Domain/anti-runaway bound: caps the contribution changes of one `submit_documentary_qualification` call
  * so a runaway array emission fails cleanly.
- * Source: live submissions (2026-12-09 to 2026-12-13) range 1–10 contributions per capture,
- * while a runaway `glm-5.3-flash` generation emitted 126 despite planning 7 (issue #37).
+ * Source: a runaway `glm-5.3-flash` generation emitted 126 despite planning 7 (issue #37). At 15, two of
+ * twelve recorded replies (2026-12-31) reached the bound, one by regrouping contributions only to fit it, so it stands
+ * above the submissions observed. The model reads it as what one call accepts, not as a number to reach.
  * Exhaustion: enforced in the tool JSON Schema (`minItems`/`maxItems`) and domain validation (`qualification_invalid`).
  * It is not a total per capture (issue #156): later submissions add to the same qualification, whose growth is bounded by the
  * approved `controls` allowance and by the retention, completion, read and model capacities checked where they apply.
  */
-export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
+export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 30;
 
 /** Maximum authored documentary search length before provider dispatch. */
 export const DOCUMENTARY_SEARCH_QUERY_MAX_CHARS = 512;

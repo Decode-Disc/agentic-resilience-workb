@@ -1,6 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { type QueryCtx, query } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { statedGap } from "@convex/domain/documentaryGap";
 import {
     hasPersonalByline,
     publishingSiteName,
@@ -61,8 +62,10 @@ import {
     documentaryExaminationValidator,
     documentaryFindingValidator,
     documentaryRestrictionPreviewValidator,
+    earlierStatedGapValidator,
     sourceDocumentStateValidator,
     sourcesCoverage,
+    statedGapValidator,
 } from "@convex/domain/sourcesContracts";
 import {
     projectUnopenedSuppliedDocuments,
@@ -135,7 +138,12 @@ const overviewValidator = v.object({
             information: v.string(),
             questionIds: v.array(v.string()),
             outcome: needOutcomeValidator,
-            gap: v.optional(v.string()),
+            gap: v.optional(
+                v.union(
+                    statedGapValidator.pick("points"),
+                    earlierStatedGapValidator.pick("statement"),
+                ),
+            ),
             unperformed: v.array(v.string()),
             /** Documents and contributions usable for this need, counted the same way before and after the handoff. */
             documents: v.number(),
@@ -564,6 +572,7 @@ export const overview = query({
             const outcome = result?.needs.find(
                 (entry) => entry.needId === need.id,
             );
+            const gap = statedGap(outcome?.gap);
             return {
                 id: need.id,
                 information: need.information,
@@ -575,9 +584,7 @@ export const overview = query({
                       : outcome.unperformed.length
                         ? ("unperformed" as const)
                         : ("gap" as const),
-                ...(outcome?.gap?.kind === "stated"
-                    ? { gap: outcome.gap.statement }
-                    : {}),
+                ...(gap ? { gap } : {}),
                 unperformed: outcome?.unperformed ?? [],
                 documents: sourceIds.length,
                 sourceIds,

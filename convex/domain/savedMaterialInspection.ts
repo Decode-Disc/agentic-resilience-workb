@@ -52,6 +52,7 @@ export const savedMaterialInspectionDefinition: AgentDefinition & {
     executionScope: "research",
     authority: "inspect_approved_saved_material_only",
     operationDiagnostic: documentaryRefusals.diagnostic,
+    analystReading: { kind: "technical" },
     instructions: [
         "Inspect only source captures already approved for this mission's frozen corpus revision.",
         `Use ${CONSULT_MISSION_STATE} to read persisted mission state and prior observable history.`,

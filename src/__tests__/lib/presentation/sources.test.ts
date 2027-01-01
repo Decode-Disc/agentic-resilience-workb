@@ -677,7 +677,7 @@ test("the preparation summary counts prepared needs that state a gap", () => {
             needs: [
                 overviewNeed({
                     id: "insurer",
-                    gap: "Only the issuer's own statements.",
+                    gap: { statement: "Only the issuer's own statements." },
                 }),
             ],
         },
@@ -693,11 +693,11 @@ test("the preparation summary counts prepared needs that state a gap", () => {
             needs: [
                 overviewNeed({
                     id: "insurer",
-                    gap: "Only the issuer's own statements.",
+                    gap: { statement: "Only the issuer's own statements." },
                 }),
                 overviewNeed({
                     id: "producer",
-                    gap: "No independent producer was found.",
+                    gap: { statement: "No independent producer was found." },
                 }),
                 overviewNeed({ id: "plain" }),
                 overviewNeed({ id: "empty", outcome: "gap" }),
@@ -754,7 +754,7 @@ test("an agent note shared by two needs stays under both and yields no notice", 
                     contributions: 0,
                     unperformed: [sharedNote],
                 }),
-                overviewNeed({ id: "gap", gap: sharedGap }),
+                overviewNeed({ id: "gap", gap: { statement: sharedGap } }),
             ],
         },
         handedOffRun,
@@ -764,9 +764,9 @@ test("an agent note shared by two needs stays under both and yields no notice", 
     expect(view.needs.find((need) => need.id === "a")?.detail).toBe(sharedNote);
     expect(view.needs.find((need) => need.id === "b")?.detail).toBe(sharedNote);
     // The gap stays readable in the agent's words, without a handoff prefix.
-    expect(view.needs.find((need) => need.id === "gap")?.stillMissing).toBe(
-        sharedGap,
-    );
+    expect(view.needs.find((need) => need.id === "gap")?.stillMissing).toEqual({
+        statement: sharedGap,
+    });
 });
 
 test("the stop notice states the reasons and counts captured documents not evaluated", () => {
@@ -959,15 +959,23 @@ test("what is still missing stays apart from work that was not carried out", () 
             needs: [
                 overviewNeed({
                     id: "both",
-                    gap: " Only the issuer's own statements. ",
+                    gap: {
+                        points: [
+                            {
+                                missing: " An independent account ",
+                                detail: "Only the issuer describes it",
+                            },
+                            { missing: "Contract terms.", detail: null },
+                        ],
+                    },
                     unperformed: ["One document could not be opened."],
                 }),
                 overviewNeed({
                     id: "gap",
                     outcome: "gap",
-                    gap: "Nothing public was found.",
+                    gap: { statement: " Nothing public was found. " },
                 }),
-                overviewNeed({ id: "blank", gap: "  " }),
+                overviewNeed({ id: "blank", gap: { statement: "  " } }),
             ],
         },
         handedOffRun,
@@ -975,10 +983,20 @@ test("what is still missing stays apart from work that was not carried out", () 
     );
     const byId = new Map(view.needs.map((need) => [need.id, need]));
     expect(byId.get("both")).toMatchObject({
-        stillMissing: "Only the issuer's own statements.",
+        stillMissing: {
+            points: [
+                {
+                    missing: "An independent account.",
+                    detail: "Only the issuer describes it.",
+                },
+                { missing: "Contract terms.", detail: null },
+            ],
+        },
         detail: "One document could not be opened.",
     });
-    expect(byId.get("gap")?.stillMissing).toBe("Nothing public was found.");
+    expect(byId.get("gap")?.stillMissing).toEqual({
+        statement: "Nothing public was found.",
+    });
     expect(byId.get("gap")?.detail).toBeUndefined();
     expect(byId.get("blank")?.stillMissing).toBeUndefined();
 });

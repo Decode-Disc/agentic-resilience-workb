@@ -1,7 +1,10 @@
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { assertSourcesCompletionCapacity } from "@convex/domain/sourcesCompletionCapacity";
-import { sourcesCompletionValidator } from "@convex/domain/sourcesContracts";
+import {
+    sourcesCompletionValidator,
+    sourcesSchemas,
+} from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { validate } from "convex-helpers/validators";
@@ -60,14 +63,18 @@ test("the completion proposal requires a gap declaration while the stored outcom
     expect(
         validate(proposal, {
             kind: "complete",
-            needs: [
-                {
-                    ...need,
-                    gap: { kind: "stated", statement: "Issuer only." },
-                },
-            ],
+            needs: [{ ...need, gap: gapDeclaration("Issuer only.") }],
         }),
     ).toBe(true);
+    // A proposal recorded before points existed stays readable, but no agent can submit it again.
+    const earlier = {
+        kind: "complete",
+        needs: [
+            { ...need, gap: { kind: "stated", statement: "Issuer only." } },
+        ],
+    };
+    expect(validate(proposal, earlier)).toBe(false);
+    expect(validate(sourcesSchemas.completion, earlier)).toBe(true);
     expect(
         validate(proposal, {
             kind: "complete",
@@ -344,37 +351,6 @@ test("a fully treated need must declare its gap while unperformed work may omit 
         unperformed: ["The capture was not qualified."],
     });
     expect(material.needs[0]).not.toHaveProperty("gap");
-});
-
-test("a stated gap with a blank statement is refused at the statement path", async () => {
-    const f = await seedCapturedSources();
-    await expect(
-        f.t.run((ctx) =>
-            completeSources(ctx, f.preparationId, {
-                kind: "complete",
-                needListRevision: 1,
-                needs: [
-                    {
-                        needId: "common-context",
-                        gap: gapDeclaration("   "),
-                        unperformed: [],
-                        workRequestIds: [f.readRequestId],
-                    },
-                ],
-            }),
-        ),
-    ).rejects.toMatchObject({
-        data: {
-            code: "sources_need_invalid",
-            issues: expect.arrayContaining([
-                expect.objectContaining({ path: "needs[0].gap.statement" }),
-            ]),
-        },
-    });
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.result,
-    ).toBeUndefined();
 });
 
 test("a later adverse check restricts an exact contribution version while independent versions remain usable", () => {

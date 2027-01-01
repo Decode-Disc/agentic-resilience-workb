@@ -97,6 +97,7 @@ import {
 import {
     discoverSourcesInput,
     documentaryCheckInput,
+    documentFactsGivenToAnalyst,
     qualificationObservations,
     qualificationSubmissionInput,
     sourcesCompletionAdmission,
@@ -243,7 +244,7 @@ const sourcesNativeCompletionContract = `When done, call ${SUBMIT_COMPLETION_TOO
 /** The agent alone decides how many controls share a turn, so it reads the limit the executor applies. */
 const simultaneousControls = `Each control takes time, and calls sent in the same turn are controlled at the same time for up to ${MAX_CONCURRENT_DOCUMENTARY_CONTROLS} different documents; a control sent alone makes every other document wait for it. When several documents have their passages ready, send one call for each of them in the same turn, without other operations.`;
 const qualificationDescription = (versionBinding: string) =>
-    `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture; add further contributions of the same document in another submission. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. For a PDF, state the title the document gives itself, as the documentTitle field describes. Mandatory documentary control governs use. ${simultaneousControls}`;
+    `Submit new contributions, corrections or both for one primary capture. Send one submission for a document in a turn: a second one for the same document in that turn is refused, because it was written before the first was recorded. To add to a document, read the result, then submit only the new contributions in a later turn; those already recorded stay. Select each evidence passage using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. ${versionBinding}State the document's producer from a passage of the primary capture, as the producer field describes. For a PDF, state the title the document gives itself, as the documentTitle field describes. Mandatory documentary control governs use. ${simultaneousControls}`;
 const observedQualificationDescription = qualificationDescription(
     "The harness binds versions from this invocation's observed qualification. ",
 );
@@ -257,7 +258,7 @@ const sourcesAuthorityInstructions = [
     "Select a contribution to correct by its observed identity. The harness binds qualification and contribution versions from this invocation's observed state. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap.",
     `Use ${CONSULT_MISSION_STATE} for retained history. Required state and current documentary requests are in activeWork. Complete with one semantic outcome for every need, preserving unperformed work explicitly. The system supplies the admitted need-list revision and mandatory work accounting.`,
     `Your gap and unperformed-work explanations are documentary assessments, not verified execution facts. Use activeWork.allowance and recorded operation outcomes for technical limits. The searches allowance applies to ${DISCOVER_SOURCES_FOR_NEED}, not saved-material reading. Distinguish an operation's success from the effective permitted uses of its contributions; inspection-only material cannot support another proposition.`,
-    "activeWork.searchResults states for each document the needs whose search first found it (foundForNeedIds, empty when no search of this preparation found it) and whether it was opened (capture). Use these facts instead of inferring them from counts. Open the search results useful to a need while the recorded allowance permits, and check every document the analyst supplied or asked for, even if it may prove unhelpful. documentaryRequests[].links names the sourceId of each document the analyst linked. The system reports the search results and supplied documents left unopened; do not report or justify them.",
+    "activeWork.searchResults states for each document the needs whose search first found it (foundForNeedIds, empty when no search of this preparation found it) and whether it was opened (capture). Use these facts instead of inferring them from counts. Open the search results useful to a need while the recorded allowance permits, and check every document the analyst supplied or asked for, even if it may prove unhelpful. documentaryRequests[].links names the sourceId of each document the analyst linked. The system reports the search results and supplied documents left unopened; do not list or justify unopened documents, but still state what the examined material fails to establish.",
 ];
 const modelQualificationInput = qualificationSubmissionInput
     .omit("expectedTaskId")
@@ -305,12 +306,13 @@ const NEED_ID_GUIDANCE =
 const EVIDENCE_PASSAGE_ORDER_GUIDANCE =
     "passageOrder returned for the selected passage by the read that readRequestId identifies.";
 const qualificationGuidance = {
+    changes: `What this document brings to the needs. Choose what supports, limits or contradicts a possible answer, and the context needed to understand it. Leave out what serves no need, even when it would complete the description of the document. Group in one contribution what makes the same point, with its conditions and limits. When another document from the same producer already gives the same information, contribute only what this one adds or changes; the account of an independent producer remains a separate contribution. The document and the needs decide how many contributions there are. One call accepts at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS}: a larger call is refused whole and records nothing, so submit the others in a later turn.`,
     "changes[].contributionId":
         "Omit for a new contribution. To correct one, copy its observed contribution identity.",
     "changes[].contribution.needIds":
         "Identities of the existing documentary needs this statement serves.",
     "changes[].contribution.statement":
-        "The proposition contributed for those needs, faithful to the selected passages.",
+        "What the document says on one point that serves those needs, faithful to the selected passages. Open with the information itself. Include who says it when it is someone's own claim, and any condition or doubt that changes what it claims.",
     "changes[].contribution.period":
         "The period the statement concerns, as the source gives it, or undated.",
     "changes[].contribution.modality":
@@ -389,14 +391,18 @@ const sourcesCompletionZodSchema = guideToolParameters(
         "needs[].needId": NEED_ID_GUIDANCE,
         "needs[].gap":
             "Required declaration for this need: a stated gap or none_identified after examination, or not_examined when no search or reading examined it.",
-        "needs[].gap|0.statement":
-            "What the examined material does not establish for this need, scoped to the searches and readings actually performed: for example only the issuer's own statements, no producer independent of the issuer, or no recent data. Substantiate it with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
+        "needs[].gap|0.points":
+            "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open; still state what the examined material fails to establish even when unopened search results remain, without naming those unopened documents.",
+        "needs[].gap|0.points[].missing":
+            "The missing information itself, in a few words understood without reading the need, for example figures for the latest period or an account independent of the issuer.",
+        "needs[].gap|0.points[].detail":
+            "Why the examined material is not enough, naming only what makes it insufficient, such as its producer, period or scope. Do not summarize what was found: the contributions already give it. Null when nothing examined bears on this point.",
         "needs[].gap|1":
             "Only after this need was examined, when the examined material leaves no documentary gap you can identify.",
         "needs[].gap|2":
             "Only when no search or reading examined this need; record why in unperformed.",
         "needs[].unperformed":
-            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence.",
+            "Work for this need that was not carried out, one item each with its recorded reason: a failed, refused or unknown operation, an unavailable or unsupported capture, or a limit that activeWork.allowance or an operation outcome shows as reached. Also include every document the analyst asked for by name, without a link, that was not opened, saying only that it was not opened. Never include another document you did not open: the system lists those. Required when the need has neither controlled material nor a stated gap, and always with not_examined; an exhausted or refused search is unperformed work, not evidence of absence. Say in one sentence what was not done and why.",
         "needs[].readRequestIds": `Requests of ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} that actually examined this need and help substantiate a stated gap; never discovery, acquisition or control requests.`,
         workingNotes: `${WORKING_NOTES_GUIDANCE} Never shown to the analyst; never record documentary gaps or unperformed work here.`,
     },
@@ -521,6 +527,10 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
     executionScope: "research",
     authority: "prepare_shared_documentary_material",
     completionTransport: "native_tool",
+    analystReading: {
+        kind: "read",
+        where: `The analyst reads the contribution statements, the stated gaps and the unperformed work you submit. The dossier already gives the analyst, for each document: ${documentFactsGivenToAnalyst.join(", ")}.`,
+    },
     instructions: [
         ...sourcesAuthorityInstructions.map((line, index) =>
             index === 4

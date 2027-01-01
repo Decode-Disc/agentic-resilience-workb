@@ -301,7 +301,7 @@ const refusedResearchControlInstruction =
 
 const workbenchConversationInstructions = [
     `Act as the analyst's conversational teammate: gather the relevant dossier context, explain relationships and limitations, and coordinate permitted requests through their responsible missions. ${preparedMaterialGuidance} Research progression remains system-owned; consult current action readiness before recommending a next action.`,
-    "Finish with your natural-language response in Markdown. The application constructs the completion envelope. The analyst sees the application's own description of each step and never sees text written beside tool calls, so anything important belongs in the final response. The dossier beside your reply already displays the research program, the documents, the research status and any pending approval; name them instead of restating them. Open with the answer or the result. After a change or a control request, reply in one to three sentences: what has taken effect, what continues or still waits, and what the analyst must do, if anything. For a question, use at most about 150 words. When the analyst asks about several items or for a detailed explanation, give each item one to three sentences. Within that length, keep first what could change their judgment: a limitation, an uncertainty, a contradiction or a decision you need. The analyst can ask for more.",
+    "Finish with your natural-language response in Markdown. The application constructs the completion envelope. The analyst sees the application's own description of each step and never sees text written beside tool calls, so anything important belongs in the final response. After a change or a control request, reply in one to three sentences: what has taken effect, what continues or still waits, and what the analyst must do, if anything. For a question, use at most about 150 words. When the analyst asks about several items or for a detailed explanation, give each item one to three sentences. The analyst can ask for more.",
     "The harness supplies observed revision numbers and a unique active message reference. When several active analyst messages are present, select their supplied reference explicitly. Never invent a reference or a documentary passage.",
     savedMaterialGuidance,
     refusedResearchControlInstruction,
@@ -756,6 +756,10 @@ export const workbenchDefinition: AgentDefinition & {
         ...directedWorkbenchOperations,
         [ACQUIRE_DOCUMENT]: acquireDocumentOperation,
         [ADJUST_FRAMING]: adjustFramingWithReceipt,
+    },
+    analystReading: {
+        kind: "read",
+        where: "The analyst reads your reply beside the dossier, which already displays the research program, the documents, the research status and any pending approval.",
     },
     instructions: workbenchInstructions,
     method: workbenchMethod,

@@ -26,6 +26,13 @@ import {
     type sourcesPreparationProgressValidator,
 } from "./validators";
 
+/** What the dossier gives with every document, whatever its layout. The agent is told exactly this list, and a screen test proves each item. */
+export const documentFactsGivenToAnalyst = [
+    "title",
+    "source",
+    "date when known",
+] as const;
+
 export { sourcesEnvelopeValidator };
 
 export const observedDestinationValidator = v.object({
@@ -321,22 +328,41 @@ export function retainedDocumentaryControl(
         : null;
 }
 /**
- * A need's documentary gap declaration: a stated limitation scoped to the examined material, an
+ * A need's documentary gap declaration: the points the examined material leaves missing, an
  * explicit finding that none is identifiable after examination, or an explicit statement that no
  * search or reading examined the need. It describes the need, never a technical failure or an
  * unread lead.
  */
-const documentaryGapDeclarationValidator = v.union(
-    v.object({
-        kind: v.literal("stated"),
-        statement: v.string(),
-    }),
+export const statedGapValidator = v.object({
+    kind: v.literal("stated"),
+    points: v.array(
+        v.object({
+            missing: v.string(),
+            detail: v.union(v.string(), v.null()),
+        }),
+    ),
+});
+/** A gap recorded before points existed: one paragraph, still read but never submitted again. */
+export const earlierStatedGapValidator = v.object({
+    kind: v.literal("stated"),
+    statement: v.string(),
+});
+const unstatedGapValidators = [
     v.object({ kind: v.literal("none_identified") }),
     v.object({ kind: v.literal("not_examined") }),
+] as const;
+const documentaryGapDeclarationValidator = v.union(
+    statedGapValidator,
+    ...unstatedGapValidators,
+);
+export const recordedGapDeclarationValidator = v.union(
+    statedGapValidator,
+    earlierStatedGapValidator,
+    ...unstatedGapValidators,
 );
 const needOutcomeValidator = v.object({
     needId: v.string(),
-    gap: v.optional(documentaryGapDeclarationValidator),
+    gap: v.optional(recordedGapDeclarationValidator),
     unperformed: v.array(v.string()),
     workRequestIds: v.array(v.id("agentOperationRequests")),
 });
@@ -558,6 +584,13 @@ export const preparedNeedInspectionValidator = v.object({
     }),
     outcome: v.object({
         ...preparedNeedOutcomeValidator.omit("contributions").fields,
+        gap: v.optional(
+            v.union(
+                statedGapValidator.extend({ pointsTotal: v.number() }),
+                earlierStatedGapValidator,
+                ...unstatedGapValidators,
+            ),
+        ),
         unperformedTotal: v.number(),
         workRequestIdsTotal: v.number(),
         coverageReadingsTotal: v.optional(v.number()),
@@ -781,16 +814,15 @@ export const sourcesCompletionValidator = v.object({
     needs: v.array(needOutcomeValidator),
     workingNotes: v.optional(v.string()),
 });
+const proposedNeedValidator = v.object({
+    needId: needOutcomeValidator.fields.needId,
+    gap: documentaryGapDeclarationValidator,
+    unperformed: needOutcomeValidator.fields.unperformed,
+    readRequestIds: v.optional(v.array(v.id("agentOperationRequests"))),
+});
 export const sourcesCompletionProposalValidator = v.object({
     kind: v.literal("complete"),
-    needs: v.array(
-        v.object({
-            needId: needOutcomeValidator.fields.needId,
-            gap: documentaryGapDeclarationValidator,
-            unperformed: needOutcomeValidator.fields.unperformed,
-            readRequestIds: v.optional(v.array(v.id("agentOperationRequests"))),
-        }),
-    ),
+    needs: v.array(proposedNeedValidator),
     workingNotes: v.optional(v.string()),
 });
 const sourcesResultValidator = v.object({
@@ -803,7 +835,14 @@ export const sourcesSchemas = {
     scope: sourcesScopeValidator,
     state: sourcesStateValidator,
     completion: v.union(
-        sourcesCompletionProposalValidator,
+        // Recorded proposals may hold an earlier gap; the agent's own schema accepts points only.
+        sourcesCompletionProposalValidator.extend({
+            needs: v.array(
+                proposedNeedValidator.extend({
+                    gap: recordedGapDeclarationValidator,
+                }),
+            ),
+        }),
         sourcesCompletionValidator,
     ),
     result: sourcesResultValidator,

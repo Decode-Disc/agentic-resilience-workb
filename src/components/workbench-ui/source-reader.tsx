@@ -856,10 +856,14 @@ function ReaderDocument({
                                         {page.heading}
                                     </h3>
                                 )}
-                                {foldPassages(page.passages, (passage) =>
-                                    citationByKey.has(
-                                        passageKey(page.id, passage.id),
-                                    ),
+                                {foldPassages(
+                                    page.passages,
+                                    // A note sits on its first passage only; the highlight marks every passage it cites.
+                                    (passage) =>
+                                        passage.highlight !== undefined ||
+                                        citationByKey.has(
+                                            passageKey(page.id, passage.id),
+                                        ),
                                 ).map((segment) => {
                                     if (segment.kind === "run") {
                                         const runKey = `${page.id}/${segment.passages[0]?.id}`;
