@@ -1,0 +1,15 @@
+# Writing for the Analyst
+
+Read this reference when writing or changing analyst-facing agent prompts, shared writing rules, length or tool-limit guidance, or declarations of what the dossier already shows.
+
+**Goal.** The analyst should grasp each text quickly and lose nothing that could change their judgment. Agents write long because they do not know where their text is read: from what they know, repeating the document, the date and the context is reasonable. So give an agent the facts about its reader before asking it to be brief. Shorter text that loses a speaker, a figure, a condition or a doubt is a failure, not a success.
+
+- **Say what the dossier already gives, not how it looks.** The definition states which texts the analyst reads and which information the dossier already gives, or that the agent is technical and writes nothing the analyst reads. Never describe a table, a position or a cut text: the instruction becomes false when the screen changes, and describing the layout showed no benefit in recorded replies. Never ask an agent to avoid repeating something it was not told about.
+- **Keep one writing rule.** The catalogue adds the shared rule to every agent the analyst reads, so all of them write the same way and one correction reaches them all. Do not copy or reword it in an agent.
+- **State the agent's own duty.** Say what the text must contain, such as who makes a claim or the condition that changes it. Do not justify it by naming a control or another reader of the text.
+- **Never give one length to a text that holds a variable number of facts.** A 40-word guide on contributions and an 80-word total on gaps were tried and removed: the first shortened the texts but came with fewer facts that limit a claim, the second was not followed. A length can fit one defined part, such as one sentence for one item. Never cut or refuse a text for its length: that would hide information instead of improving the writing.
+- **Shorten by selection.** Recorded reasoning showed contributions kept as "useful context" right after the agent asked itself whether they were needed. Tell the agent what deserves a place, which is what serves the question, before how to write it.
+- **State a tool limit as what the tool refuses.** An agent that is not told a limit learns it from a refusal; one that is told only a range sizes its work against the maximum instead of the need. State the enforced value once, at the field it bounds, with what happens beyond it and how to continue, and say what decides the number instead.
+- **Protect what the agent leaves out.** When an agent is told that the dossier gives an item, the instruction and the test read the same list, and the test fails if the item leaves the screen, not if it moves. Otherwise the analyst would find it neither in the text nor on the screen.
+
+These fixed descriptions are a first step. The direction is for agents to know what the analyst actually sees from recorded state. Keep them short and do not build a larger mechanism around them.

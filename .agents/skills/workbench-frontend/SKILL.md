@@ -5,34 +5,32 @@ description: Use when planning, building, changing, or reviewing UI screens, com
 
 # Workbench Frontend
 
-Make the economic question, interpretation, evidence and next useful action understandable to the analyst. Keep the procedure proportional to the change.
+Make the economic question, interpretation, evidence, and next useful action understandable to the analyst. Keep the procedure proportional to the change.
 
 ## When to Use
 
-Use for frontend planning, implementation, or review in this project, including small corrections and confusing labels or states. Start with the analyst's task so component reuse and verification support a useful result. For a local fix, inspect the affected owners and callers; for recomposition or workflow changes, inspect the broader interaction.
+Use for frontend planning, implementation, or review in this project, including small fixes and confusing labels or states. For a local fix, inspect the affected owners and callers; for recomposition or workflow changes, inspect the broader interaction.
 
 ## When Not to Use
 
-Skip for backend-only work, dependency management alone, or unrelated documentation. If a narrower specialist procedure already owns the task, use this skill only for relevant project integration checks; do not restart discovery, request new mockups, or impose a redesign.
+Skip for backend-only work, dependency management alone, or unrelated documentation. If a narrower specialist procedure already owns the task, use this skill only for project integration checks without restarting discovery or imposing a redesign.
 
-## Establish the reference
+## 1. Establish the Reference
 
-Changes can preserve the code's behavior while losing the intended analyst experience. Establish the current task and accepted baseline first so the proposed change addresses the actual difficulty. For an existing surface, reconstruct its behavior; for a new one, use the product contract and closest relevant pattern without inventing a baseline.
+Establish the analyst's task and accepted baseline first so code changes do not regress the experience.
 
-- Inspect the working diff, affected route/view, and closest existing pattern. State what the analyst needs to understand, inspect, or decide after the change. A technical score or a larger number of passing tests does not establish that outcome.
-- Separate **delivered behavior**, established by the working tree, runtime and [roadmap](../../../docs/ROADMAP.md), from the **approved target** in [PRODUCT.md](../../../PRODUCT.md) and relevant [technical contracts](../../../context/TECH.md), and from the **change authorized** by the request and repository instructions. Reuse context already gathered. A target requirement does not certify delivery or authorize its implementation.
-- For research-journey changes, use the current product document to locate the affected framing, inventory, appraisal-review or synthesis responsibility. Source-review examples below locate existing code; they do not prescribe the target workflow or its main result.
-- For an existing surface, identify what is preserved and what the request changes. Compare the running surface with the accepted reference, including interactions, disclosures, mobile behavior, and failure states. Preserve unaffected affordances without turning every installed behavior into a future requirement. An approved mockup authorizes the composition it shows; truncation, disclosure, navigation targets and control placement it does not show stay as installed unless the change is named and accepted. Apply the repository's surface classification for substantial changes and explain conflicts before choosing a new composition.
-- When feedback describes a symptom, such as an awkward wrap or a gap, locate its cause and correct it in place before moving or removing elements; if the requested change is ambiguous, restate it first. Recheck the underlying behavior when feedback changes the diagnosis or recommendation.
-- Within an approved direction, resolve the choices the product rules already settle — lower analyst load, consequences readable before acting, analyst authority — and state the choice with its reason instead of offering it as a question. Ask only when those rules leave a genuine trade-off or the choice changes the approved direction itself.
+- **Inspect the baseline:** Read the working diff, affected route/view, and closest existing pattern, and state what the analyst needs to understand, inspect, or decide after the change (passing tests or scores alone do not establish that).
+- **Separate three states:** Keep **delivered behavior** (working tree, runtime, [ROADMAP.md](../../../docs/ROADMAP.md)), **approved target** ([PRODUCT.md](../../../PRODUCT.md), [TECH.md](../../../context/TECH.md)), and **authorized change** distinct. A target requirement never certifies delivery or authorizes implementation.
+- **Preserve unaffected affordances:** Compare the running surface with the accepted baseline across interactions, disclosures, mobile behavior, and failure states. An approved mockup authorizes only the composition it shows; truncation, disclosure, navigation targets, and control placement stay as installed unless explicitly changed.
+- **Fix symptoms at their cause:** When feedback names a symptom (such as awkward wrapping or a gap), locate its cause and fix it in place before moving or removing elements; restate ambiguous requests first and recheck underlying behavior when feedback changes the diagnosis.
+- **Resolve settled product choices:** Within an approved direction, apply settled product rules (lower analyst load, readable consequences before acting, analyst authority) and state the choice with its reason; ask only on genuine trade-offs or direction changes.
+- **Respect active workflow guards:** Consult [TECH.md](../../../context/TECH.md) when current guards differ from the target. Never reintroduce retired corpus-approval stops, and never remove an enforced prerequisite in the UI before its replacement is implemented and verified.
 
-Consult [TECH.md](../../../context/TECH.md) for the transition when current guards differ from the target. Source-set approval was retired with the corpus-review interface; Sources preparation follows the mission contract in [PRODUCT.md](../../../PRODUCT.md), so do not reintroduce that stop. A UI edit cannot remove an enforced prerequisite before its replacement is implemented and verified.
+## 2. Find Existing Owners and Load Only Needed References
 
-## Find the existing owners
+Locate the owning shared module before editing so one rule keeps one maintenance path, while leaving consumer-specific geometry or placement local.
 
-Independent implementations make labels, state handling, and appearance drift across surfaces. Locate the owner before extending it so one shared rule has one maintenance path. Share behavior that must evolve together, while leaving consumer-specific composition local.
-
-Read only the local reference matching the task:
+Read only the local reference matching your task:
 
 | Concern | Reference |
 | --- | --- |
@@ -40,11 +38,9 @@ Read only the local reference matching the task:
 | Labels, counts, evidence states, action wording, or redundant metadata | [Analyst language and meaning](references/analyst-language.md) |
 | Async work, recovery, approval, navigation, or verification scope | [Workflow and verification](references/workflow-and-verification.md) |
 
-For styling changes, use the [style ownership procedure](references/components-and-ownership.md#maintain-style-ownership) before general-purpose implementation examples: a utility-first example does not select this project's stylesheet architecture or justify normalizing approved measurements.
-
-Inspect the real owner's API, a relevant caller, and existing tests before adding logic. For substantial work, summarize **analyst need → owner and callers → scoped change → observable check** in the conversation; a small correction needs no separate artifact. Extend the owner when the same rule must change together. Keep a consumer's geometry or placement in that consumer.
-
-For question-led presentation, inspect the reusable `src/components/workbench-ui` library, shared `src/components/ui` primitives and the affected workflow owners. Reuse an adequate installed component first. For additional AI conversation and agentic presentation capabilities, prefer assistant-ui from the configured `@assistant-ui` registry, adapted to the project's visual system and approved composition. Use the [shadcn](../shadcn/SKILL.md) procedure and its MCP for registry discovery and source inspection when available. Follow the [component reference](references/components-and-ownership.md) to inspect runtime integration, introduced styles, dependencies and primitive changes before adoption.
+- **Style ownership first:** For styling edits, follow [maintain style ownership](references/components-and-ownership.md#maintain-style-ownership) before general-purpose examples; utility examples never override this project's stylesheet architecture or approved measurements.
+- **Reuse before adding:** Inspect the real owner's API, a caller, and tests first. Reuse `src/components/workbench-ui` and `src/components/ui` primitives first; for additional AI conversation/agentic UI, prefer `@assistant-ui` adapted to the project's visual system via [shadcn](../shadcn/SKILL.md) and its MCP, inspecting styles/dependencies per [components-and-ownership.md](references/components-and-ownership.md).
+- **Summarize substantial work:** For non-trivial changes, state **analyst need → owner and callers → scoped change → observable check** in chat (no extra artifact for small fixes).
 
 Load specialist procedures only for their responsibility:
 
@@ -56,24 +52,21 @@ Load specialist procedures only for their responsibility:
 | Installed primitives and component APIs | [shadcn](../shadcn/SKILL.md) |
 | Motion behavior | [Motion React](../motion-react/SKILL.md) |
 
-## Check meaning and composition together
+## 3. Check Meaning and Composition Together
 
-Individually accurate labels can still form a confusing screen. The intended result is a coherent explanation of what is available and what the analyst can decide, because understanding depends on the combined text, hierarchy, and actions. Apply the semantic checks when meaning changes and the composition checks when visibility or layout changes.
+Apply semantic checks whenever meaning changes and composition checks whenever visibility or layout changes:
 
-- Review the actual English text the analyst will encounter, including accessible names, alerts, disabled reasons, and terminal outcomes. Use the language reference whenever that meaning changes.
-- When presenting an appraisal or synthesis, make the question and current interpretation understandable before the supporting taxonomy. Check how the analyst reaches support, objections, decisive unknowns and economic implications without reconstructing the argument from a list of assertions. Follow the owning product section rather than inventing a fixed layout or a new assessment scale.
-- For each visible badge, count, or status, identify its input, what it establishes, and the decision it helps. Compare adjacent information and the same concept on other surfaces. Remove or disclose redundant detail before adding explanatory paragraphs. When merging or relocating surfaces, or changing how one surface groups or counts a concept, list every statement of the same fact (state, cause, availability, count) across surfaces and keep one derivation; two owners producing different wording for one fact is a centralization defect to fix at the owner, not to arbitrate in the screen.
-- Check that label, color, icon, placement, and action tell the same story. Distinguish evidence availability, analytical support, proposed judgment and human adoption using their authoritative contracts; apply source-category and selection distinctions where those are the affected concepts.
-- Make every action and interactive element recognizable before it is needed. A card's or row's actions use visible button variants with meaningful icons rather than ghost text; expandable rows show a disclosure affordance whose chevron follows [DESIGN.md's chevron rule](../../../DESIGN.md#motion-and-state) — it points where the content appears and turns with its state; action labels name their effect ("Update model", not "Update"). Where a control's consequence or a state's meaning is not self-evident, attach short contextual help (tooltip or tap-friendly help) instead of leaving the analyst to guess.
-- Check every state an element passes through — pending, chosen, running, decided, superseded — in its real surrounding context, not only the initial one. A state that records a decision stays recognizable as that decision next to thread prose and neighboring cards, and its wording follows the decisions applied to the pending state (a term retired from the choices is retired from the receipt too).
-- Keep long collections from stretching the page: give each list a bounded region with its own scroll and one footer stating what is shown out of the real total, with Load more when more remain. Prefer focused sub-views or a list beside its detail over stacking every collection on one page.
-- Put the information needed for a decision where the analyst can inspect it before acting. Keep reusable help separate from a source's specific limitation. Preserve useful detail through disclosure rather than making every category equally prominent.
-- Use realistic long titles, missing metadata, partial readings, and unavailable states when checking composition. Approved mockups establish intended design; inspect the delivered behavior separately.
+- **Read actual analyst copy:** Review the real English text, accessible names, alerts, disabled reasons, and terminal outcomes using [analyst-language.md](references/analyst-language.md).
+- **Lead with question and interpretation:** On appraisal or synthesis views, make the economic question and current interpretation understandable before supporting taxonomy, keeping support, objections, decisive unknowns, and economic implications reachable without reconstructing the argument from raw assertions. Follow the owning product section rather than inventing a fixed layout or a new assessment scale.
+- **One derivation per fact:** For every visible badge, count, or status, verify its input, what it establishes, and the decision it supports. When merging or relocating surfaces, list every statement of the same fact across surfaces and keep one shared derivation (two owners producing different wording is an ownership defect to fix at the owner).
+- **Consistent signals and contracts:** Verify label, color, icon, placement, and action tell the same story, preserving authoritative distinctions between evidence availability, analytical support, proposed judgment, and human adoption.
+- **Recognizable controls and help:** Use visible button variants with meaningful icons (not ghost text) for card/row actions, follow [DESIGN.md's chevron rule](../../../DESIGN.md#motion-and-state) on expandable rows, name each action's concrete effect ("Update model", not "Update"), and attach short contextual help where a consequence or state is not self-evident.
+- **Full lifecycle states:** Check every state an element passes through (pending, chosen, running, decided, superseded) in its real surrounding context. Keep a recorded decision visually recognizable as that decision next to thread prose and neighboring cards, and keep retired terms out of receipts as well as choices.
+- **Bounded collections and decision placement:** Keep long lists inside a bounded scrollable region with one footer stating shown count out of real total (plus `Load more` when more remain), prefer focused sub-views or list-beside-detail over stacking every collection, and place decision-relevant information where the analyst sees it before acting (using disclosure for secondary detail).
+- **Stress realistic edge data:** Check composition with long titles, missing metadata, partial readings, and unavailable states; inspect delivered behavior separately from mockups.
 
-## Verify and report the result
+## 4. Verify and Report
 
-Code checks, rendered examples, and real preparation establish different facts. Use the workflow reference to select checks that can expose the affected failure. Verify the affected protected path when its behavior changes; identify unavailable access or data as an incomplete check.
-
-For library changes, distinguish gallery fidelity from integration into an actual screen. The gallery's illustrative callbacks do not establish saved judgments or workflow transitions. When connecting a component, verify the consumer's real data and operation boundary as well as its rendered composition.
-
-Review the diff for duplicated rules and unrelated changes. A remaining gap that contradicts an accepted decision, such as a value that still bypasses the shared owner the change was meant to route it through, is unfinished work: complete it or report it as incomplete, never as an acceptable limitation. Report the user-visible outcome, owners changed, exact checks run, browser states inspected, and remaining uncertainty. Keep fixture, protected-runtime, and live-provider evidence distinct. Do not claim visual acceptance or analytical quality from automated checks.
+- **Match checks to the failure mode:** Use [workflow-and-verification.md](references/workflow-and-verification.md) to pick checks that can expose the affected failure. Verify the real protected path when its behavior changes, or report unavailable access/data as an incomplete check.
+- **Gallery vs live integration:** Keep gallery fidelity distinct from live screen integration; verify the consumer's real data and operation boundary, not just illustrative callbacks.
+- **Diff hygiene and honest handoff:** Audit the diff for duplicated rules, unrelated edits, or values still bypassing the shared owner (unfinished work is reported as incomplete, never as an acceptable limitation). Report user-visible outcome, owners changed, exact checks run, browser states inspected, and remaining uncertainty without claiming visual acceptance from automated checks.
