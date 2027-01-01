@@ -370,7 +370,8 @@ test("runner reconciles an api_cost google-generative-ai review", async () => {
             api: "google-generative-ai",
             contextWindow: 1048576,
             maxTokens: 65536,
-            cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+            cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+            maxRequestCostMicros: 6000000,
         }) as never,
         runtimeProvider: "opencode-go",
         fetchImpl: async (_input, _init) => {
@@ -407,7 +408,7 @@ test("runner reconciles an api_cost google-generative-ai review", async () => {
     await runDiagnosticReviewStage(harness, "high");
     expect(requests).toBeGreaterThanOrEqual(3);
     const attempts = await settledAttemptsFor(harness, requests);
-    // 800*2 + 60*10 + 200*0.1 = 2220 micros.
+    // 800*4 + 60*20 + 200*0.2 = 4440 micros.
     expectSettledAttempts(
         attempts,
         {
@@ -417,8 +418,8 @@ test("runner reconciles an api_cost google-generative-ai review", async () => {
             cacheRead: 200,
             cacheWrite: 0,
         },
-        2219,
-        2221,
+        4439,
+        4441,
     );
 }, 60000);
 

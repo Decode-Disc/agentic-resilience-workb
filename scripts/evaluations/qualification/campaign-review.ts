@@ -1976,7 +1976,7 @@ export async function runPiCampaignReview(options: {
                     : context;
             const response = await original(selected, requestContext, {
                 ...streamOptions,
-                // Pi 1.6.1 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                // Pi 1.11.0 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
                 ...(options.serviceTier
                     ? {
                           onPayload: async (payload: unknown, model: Model) => {

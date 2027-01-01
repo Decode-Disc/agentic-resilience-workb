@@ -2,9 +2,9 @@
     "profileCatalog": "78e677a75833398afd1b0e9397117ddf3dd66adfb0cf06a61a2a7880ef2f17f4",
     "generatedBy": "UPDATE_PI_INPUT_PROFILES=1 pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1",
     "versions": {
-        "pi-ai": "1.6.1",
-        "pi-durable": "1.6.1",
-        "chord": "1.6.1"
+        "pi-ai": "1.11.0",
+        "pi-durable": "1.11.0",
+        "chord": "1.11.0"
     },
     "profiles": {
         "5df9222f40e0aaff579fa5e8cf09cc0af48a08c1877877222aecef718b11d8d9": 28011,
