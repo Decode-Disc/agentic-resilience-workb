@@ -1,4 +1,5 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
 import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
@@ -322,6 +323,17 @@ type PreparationRetry = Pick<
         >
     >;
 
+/** Rank of an attempt among those that use an input's retry allowance; reached-budget refusals use none of it. */
+export function countedPreparationAttempt(
+    attempt: number,
+    calls: readonly Pick<Doc<"providerCalls">, "errorCode">[],
+) {
+    return (
+        attempt -
+        calls.filter((call) => call.errorCode === SPENDING_LIMIT_REACHED).length
+    );
+}
+
 /** A call without an observed result is only known to be over once its dispatch lease has expired. */
 function mayStillAnswer(call: Doc<"providerCalls">, now: number) {
     return call.status === "started" && (call.leaseExpiresAt ?? 0) > now;
@@ -393,9 +405,16 @@ export function nextPreparationAttempt(
     }
     if (calls.some((call) => call.billing?.state === "conflict"))
         return { errorCode: "billing_conflict" };
+    // A reached budget is resolved by the analyst resuming, not by spending again in the same generation.
+    if (last.errorCode === SPENDING_LIMIT_REACHED)
+        return preparation.executionGeneration !== undefined &&
+            preparation.executionGeneration > (last.executionGeneration ?? 0)
+            ? { attempt: last.attempt + 1 }
+            : { errorCode: SPENDING_LIMIT_REACHED };
     if (kind === "terminal")
         return { errorCode: last.errorCode ?? "terminal_failure" };
-    if (last.attempt >= INITIAL_PREPARATION_ATTEMPTS + 1)
+    const counted = countedPreparationAttempt(last.attempt, calls);
+    if (counted >= INITIAL_PREPARATION_ATTEMPTS + 1)
         return { errorCode: "recovery_attempt_exhausted" };
     if ((last.retryAfterAt ?? 0) > now)
         return { errorCode: "recovery_cooldown", retryAt: last.retryAfterAt };
@@ -406,7 +425,7 @@ export function nextPreparationAttempt(
               (last.completedAt ?? Infinity) <= preparation.createdAt);
     if (
         !recovered &&
-        (!samePreparation || last.attempt >= INITIAL_PREPARATION_ATTEMPTS)
+        (!samePreparation || counted >= INITIAL_PREPARATION_ATTEMPTS)
     )
         return { errorCode: "explicit_recovery_required" };
     if (recovered || (last.service === "sec" && kind === "transient")) {

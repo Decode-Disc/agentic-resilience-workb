@@ -2,12 +2,14 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/agentDefinition";
 import { assert, expect, test, vi } from "vitest";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
+import { providerRefusal } from "@/__tests__/setup/pi-native-transport-refusals";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
@@ -285,6 +287,85 @@ test("Continue replaces a history summary cut off by the Sources window", async 
             (call) =>
                 call.operation === "agent_compaction" &&
                 call.status === "succeeded",
+        ),
+    ).toHaveLength(1);
+}, 60_000);
+
+/** Seeds a long history whose first model request is a history summary refused for a reached budget. */
+async function budgetRefusedSummary() {
+    const f = await seedWorkflowOwnedSources(WINDOW_ENDS.windowMs);
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56_000);
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation?.sourcesMission);
+    const completion = JSON.stringify({
+        kind: "complete",
+        needs: preparation.sourcesMission.needs.map((need) => ({
+            needId: need.id,
+            gap: unexaminedGapDeclaration(),
+            unperformed: ["Preparation remains unfinished."],
+        })),
+    });
+    const network = vi.fn(async (_url: unknown, init?: RequestInit) =>
+        network.mock.calls.length === 1
+            ? providerRefusal(403, undefined, {
+                  limit_source: "openrouter_workspace_budget",
+                  limit_usd: 30,
+                  spend_usd: 30.02,
+                  resets_at: "2027-01-04T00:00:00Z",
+              })
+            : String(init?.body).includes(SUBMIT_COMPLETION_TOOL)
+              ? nativeToolReply(SUBMIT_COMPLETION_TOOL, completion)
+              : reply(completion),
+    );
+    vi.stubGlobal("fetch", network);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    return { ...f, network };
+}
+
+test("Continue replaces a history summary refused for budget", async () => {
+    const f = await budgetRefusedSummary();
+    const [call] = (await f.read()).calls;
+    assert(call);
+    expect(call.operation).toBe("agent_compaction");
+    expect(call.errorCode).toBe(SPENDING_LIMIT_REACHED);
+    expect(f.network).toHaveBeenCalledTimes(1);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: SPENDING_LIMIT_REACHED,
+    });
+    vi.advanceTimersByTime(WINDOW_ENDS.cutAfterMs);
+    const { run } = await f.read();
+    assert(run);
+    await client(f).mutation(api.execution.researchControl.resume, {
+        runId: f.runId,
+        expectedGeneration: run.executionGeneration,
+    });
+    await f.settle(300);
+    expect((await f.read()).run).toMatchObject({
+        executionStatus: "paused",
+        pauseReason: "sources_time_limit",
+    });
+    await decideTimeLimit(f, "once");
+    await f.settle(300);
+    const { run: settled, calls } = await f.read();
+    expect(settled).toMatchObject({
+        lifecycleState: "sources_prepared",
+        executionStatus: "idle",
+    });
+    expect(calls.find((item) => item._id === call._id)).toEqual(call);
+    expect(
+        calls.filter(
+            (item) =>
+                item.operation === "agent_compaction" &&
+                item.status === "succeeded",
         ),
     ).toHaveLength(1);
 }, 60_000);

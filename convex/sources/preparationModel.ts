@@ -74,7 +74,6 @@ export async function executePreparationModel(
     const { preparation } = input;
     let providerCallId: Id<"providerCalls"> | undefined;
     let receipt: PreparationModelReceipt | undefined;
-    let firstAttempt: number | undefined;
     while (true) {
         const execution = resolveGenerationAuthority(
             preparation,
@@ -107,7 +106,6 @@ export async function executePreparationModel(
                 providerCallId,
                 receipt,
             };
-        firstAttempt ??= plan.attempt;
         await input.validate?.();
         let configured: Doc<"modelRevisions">;
         try {
@@ -399,9 +397,8 @@ export async function executePreparationModel(
                 receipt,
             };
         if (
-            firstAttempt !== 1 ||
-            plan.attempt !== 1 ||
             !result.retryable ||
+            plan.countedAttempt !== 1 ||
             preparationBudgetOutcome({
                 ...attempt,
                 ...result,

@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import {
     executionError,
@@ -354,10 +355,13 @@ export function createPiModelRequest({
             onProgress: (event: AssistantMessageEvent) => void;
         },
     ): Promise<Answer | { message: AssistantMessage }> {
+        const resumableStop =
+            generationInterruption(retained.blockCode) !== undefined ||
+            retained.blockCode === SPENDING_LIMIT_REACHED;
         if (
             !auxiliary &&
             ["blocked", "returned"].includes(retained.status) &&
-            generationInterruption(retained.blockCode) !== undefined &&
+            resumableStop &&
             retainedResponseJson &&
             retained.receivedWhileAuthorized === true &&
             retained.generation !== args.expectedGeneration &&
@@ -365,7 +369,9 @@ export function createPiModelRequest({
         ) {
             // Resume authorizes a new continuation, not adoption or dispatch of the refused generation.
             turn.requireContinuation(
-                "The preceding response was refused and remains recorded. Correct the response from the current required state and do not repeat completed operations.",
+                retained.blockCode === SPENDING_LIMIT_REACHED
+                    ? "Work has resumed after the spending budget was reached. Operations refused for that reason can be requested again."
+                    : "The preceding response was refused and remains recorded. Correct the response from the current required state and do not repeat completed operations.",
             );
             return { answer: fauxAssistantMessage([]) };
         }

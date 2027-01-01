@@ -1,18 +1,30 @@
 import { api, internal } from "@convex/_generated/api";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { recordMissionEvent } from "@convex/execution/authority";
 import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import { documentaryReply } from "@/__tests__/setup/model-stream";
 import {
     nativePiFixtureRoute,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
+import { providerRefusal } from "@/__tests__/setup/pi-native-transport-refusals";
 import {
+    gapDeclaration,
     seedCapturedSources,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
-import { client } from "@/__tests__/setup/sources-time-limit";
+import { client, decideTimeLimit } from "@/__tests__/setup/sources-time-limit";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+
+const workspaceMetadata = {
+    limit_source: "openrouter_workspace_budget",
+    limit_usd: 30,
+    spend_usd: 30.02,
+    resets_at: "2027-01-04T00:00:00Z",
+};
+const budgetRefusal = () => providerRefusal(403, undefined, workspaceMetadata);
 
 restoreTestGlobalsAfterEach();
 
@@ -438,4 +450,272 @@ test("a time limit recorded while research is already stopped does not add the w
     expect(await s.run()).toMatchObject({ pauseReason: "sources_time_limit" });
 
     expect(await reportedWork(s.f)).toEqual(paused);
+});
+
+test("the Source researcher continues from its saved state after a reached budget", async () => {
+    const { f, completion } = await seedFramedSources();
+    const search = await f.t.run((ctx) => ctx.db.get(f.readRequestId));
+    assert(search?.outcome?.kind === "success");
+    const [passage] = JSON.parse(search.outcome.valueJson).passages;
+    let resumed = false;
+    const resumedBodies: string[] = [];
+    const readOperations = () =>
+        f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .filter((q) => q.eq(q.field("input.kind"), "read_in_context"))
+                .collect(),
+        );
+    const network = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (resumed && init?.body) resumedBodies.push(String(init.body));
+        if (resumed) return nativeToolReply("submit_completion", completion);
+        if (network.mock.calls.length === 1)
+            return nativeToolReply("read_in_context", {
+                reference: passage.reference,
+            });
+        return budgetRefusal();
+    });
+    vi.stubGlobal("fetch", network);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: SPENDING_LIMIT_REACHED,
+    });
+    expect(await readOperations()).toHaveLength(1);
+    await f.t.mutation(internal.execution.handoffs.finishChild, {
+        missionId: f.missionId,
+    });
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(run?.executionStatus === "paused");
+    resumed = true;
+    const generation = await client(f).mutation(
+        api.execution.researchControl.resume,
+        { runId: f.runId, expectedGeneration: run.executionGeneration },
+    );
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+        generation,
+    });
+    expect(resumedBodies).toHaveLength(1);
+    expect(resumedBodies[0]).toContain(
+        "Work has resumed after the spending budget was reached",
+    );
+    expect(resumedBodies[0]).not.toContain("Correct the response");
+    expect(await readOperations()).toHaveLength(1);
+});
+
+test.each([
+    {
+        tool: "submit_documentary_qualification",
+        outage: false,
+        attempts: [1, 1],
+    },
+    // The same proposition keeps one attempt history, so its budget refusal must not use up the outage retry.
+    { tool: "request_documentary_check", outage: true, attempts: [1, 2, 3] },
+] as const)("a document check refused for budget runs once more after research resumes ($tool)", async ({
+    tool,
+    outage,
+    attempts,
+}) => {
+    let outagePending = outage;
+    const { f, completion: nothingRetained } = await seedFramedSources();
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation?.sourcesMission);
+    const completion = {
+        kind: "complete",
+        needs: preparation.sourcesMission.needs.map((need) =>
+            need.id === "common-context"
+                ? {
+                      needId: need.id,
+                      gap: gapDeclaration(),
+                      unperformed: [],
+                  }
+                : {
+                      needId: need.id,
+                      gap: unexaminedGapDeclaration(),
+                      unperformed: ["Preparation remains unfinished."],
+                  },
+        ),
+    };
+    const evidence = [
+        { readRequestId: f.readRequestId, passageOrder: f.passage.order },
+    ];
+    const statement = "The source describes workflow software.";
+    const submission = {
+        sourceId: f.sourceId,
+        captureId: f.captureId,
+        producer: { state: "not_established" as const },
+        changes: [
+            {
+                contribution: {
+                    needIds: ["common-context"],
+                    statement,
+                    period: "undated",
+                    modality: "description",
+                    attribution: "Publisher",
+                    kind: "context" as const,
+                    evidence,
+                },
+            },
+        ],
+    };
+    const toolInput =
+        tool === "request_documentary_check"
+            ? {
+                  needId: "common-context",
+                  sourceId: f.sourceId,
+                  proposition: statement,
+                  evidence,
+              }
+            : submission;
+    let resumed = false;
+    let agentTurns = 0;
+    let resumedTurns = 0;
+    const network = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = String(init?.body);
+        if (body.includes('"tools"')) {
+            if (resumed) {
+                resumedTurns += 1;
+                return resumedTurns === 1
+                    ? nativeToolReply(tool, toolInput)
+                    : nativeToolReply(
+                          "submit_completion",
+                          tool === "request_documentary_check"
+                              ? nothingRetained
+                              : completion,
+                      );
+            }
+            agentTurns += 1;
+            return agentTurns <= 2
+                ? nativeToolReply(tool, toolInput)
+                : budgetRefusal();
+        }
+        if (!resumed) return budgetRefusal();
+        if (outagePending) {
+            outagePending = false;
+            return providerRefusal(503);
+        }
+        return documentaryReply(init);
+    });
+    vi.stubGlobal("fetch", network);
+    const controlCalls = () =>
+        f.t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .filter((q) =>
+                    q.eq(q.field("operation"), "source_documentary_control"),
+                )
+                .collect(),
+        );
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: SPENDING_LIMIT_REACHED,
+    });
+    expect(await controlCalls()).toHaveLength(1);
+    expect(
+        (
+            await f.t.run((ctx) =>
+                ctx.db
+                    .query("agentOperationRequests")
+                    .filter((q) => q.eq(q.field("input.kind"), tool))
+                    .collect(),
+            )
+        ).map((request) => request.outcome),
+    ).toEqual([{ kind: "unavailable", code: SPENDING_LIMIT_REACHED }]);
+    await f.t.mutation(internal.execution.handoffs.finishChild, {
+        missionId: f.missionId,
+    });
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(run?.executionStatus === "paused");
+    resumed = true;
+    await client(f).mutation(api.execution.researchControl.resume, {
+        runId: f.runId,
+        expectedGeneration: run.executionGeneration,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    expect((await controlCalls()).map((call) => call.attempt)).toEqual(
+        attempts,
+    );
+    const [, renewed] = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .filter((q) => q.eq(q.field("input.kind"), tool))
+            .collect(),
+    );
+    expect(renewed?.outcome?.kind).toBe("success");
+});
+
+test("a budget that resets after the Sources window can still be continued", async () => {
+    const { f, completion } = await seedFramedSources();
+    let resumed = false;
+    const resumedBodies: string[] = [];
+    const network = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (resumed && init?.body) resumedBodies.push(String(init.body));
+        return resumed
+            ? nativeToolReply("submit_completion", completion)
+            : budgetRefusal();
+    });
+    vi.stubGlobal("fetch", network);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: SPENDING_LIMIT_REACHED,
+    });
+    expect(network).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(61_000);
+    await f.t.mutation(internal.execution.handoffs.finishChild, {
+        missionId: f.missionId,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
+        executionStatus: "paused",
+        pauseReason: "sources_time_limit",
+    });
+    resumed = true;
+    await decideTimeLimit(f, "once");
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(resumedBodies[0]).toContain(
+        "Work has resumed after the spending budget was reached",
+    );
 });

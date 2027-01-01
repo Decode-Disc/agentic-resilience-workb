@@ -23,6 +23,7 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { isSourcesHandoffDue } from "@convex/domain/sourcesSettlement";
+import { refusedForBudgetBefore } from "@convex/domain/spendingLimit";
 import { isResumableResearchPause } from "@convex/domain/transitions";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
@@ -631,6 +632,9 @@ export async function persistOperationRequest(
     let previous = await requestByKey(logicalKey);
     // Earlier observations stay immutable: asking again issues a new request instead of reopening them.
     while (!outcome && previous?.status === "completed") {
+        const askedAfterBudget =
+            args.actor === "agent" &&
+            refusedForBudgetBefore(previous, expectedGeneration);
         const unavailable =
             !!operation?.retryUnavailable &&
             previous.outcome?.kind === "unavailable";
@@ -643,13 +647,14 @@ export async function persistOperationRequest(
             // Provider call identifiers repeat between invocations, so neither one names a call alone.
             (previous.invocationId !== args.invocationId ||
                 previous.cause !== args.cause);
-        if (!unavailable && !refusedToAnotherCall) break;
+        if (!unavailable && !refusedToAnotherCall && !askedAfterBudget) break;
         const retryKey = sha256Hex(
             stableStringify({ identity, retryOf: previous._id }),
         );
         const retry = await requestByKey(retryKey);
         if (
             unavailable &&
+            !askedAfterBudget &&
             !retry &&
             previous._id !== args.retryOf &&
             !(

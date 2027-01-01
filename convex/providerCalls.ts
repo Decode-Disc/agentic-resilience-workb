@@ -93,6 +93,7 @@ import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
     ACCOUNTED_UNKNOWN_OUTCOME,
     assertPreparationExecutionFence,
+    countedPreparationAttempt,
     earliestRetryAt,
     INITIAL_PREPARATION_ATTEMPTS,
     MAX_PREPARATION_ATTEMPT_HISTORY,
@@ -405,6 +406,8 @@ export const reserveSourceMetadataRateLimit = internalMutation({
 
 const preparationAttemptPlanValidator = v.object({
     attempt: v.optional(v.number()),
+    /** Rank of this attempt once reached-budget refusals are left out. */
+    countedAttempt: v.optional(v.number()),
     errorCode: v.optional(v.string()),
     retryAt: v.optional(v.number()),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
@@ -441,7 +444,16 @@ export const nextPreparationAttemptForInput = internalQuery({
             ...args,
             runId: preparation.runId,
         });
-        const plan = nextPreparationAttempt(calls, preparation, args.now);
+        const next = nextPreparationAttempt(calls, preparation, args.now);
+        const plan = next.attempt
+            ? {
+                  ...next,
+                  countedAttempt: countedPreparationAttempt(
+                      next.attempt,
+                      calls,
+                  ),
+              }
+            : next;
         if (
             !plan.attempt ||
             !["source_documentary_control"].includes(args.operation)
