@@ -45,6 +45,7 @@ import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     seedWorkbench,
+    startWorkbenchTurn,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
@@ -81,16 +82,7 @@ async function initialFraming(
             }),
         );
     }
-    const turn = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation,
-        },
-    );
-    assert(turn);
+    const turn = await startWorkbenchTurn(f, simulation);
     expect(
         (await f.t.run((ctx) => ctx.db.get(turn.missionId)))?.definitionVersion,
     ).toBe(version);

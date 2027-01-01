@@ -55,7 +55,7 @@ import {
     sourcesTestEnvelope,
     unexaminedGapDeclaration,
 } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -368,16 +368,7 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         runId: f.runId,
         fixtureKey: f.args.fixtureKey,
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     const message = await f.t.run((ctx) =>
         ctx.db
             .query("agentMessageDeliveries")
@@ -1214,16 +1205,7 @@ test.each([
         runId: f.runId,
         fixtureKey: f.args.fixtureKey,
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     const message = await f.t.run((ctx) =>
         ctx.db
             .query("agentMessageDeliveries")

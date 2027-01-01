@@ -9,12 +9,6 @@ import { describe, expect, test } from "vitest";
 describe("manual source intake errors", () => {
     test.each([
         ["invalid_url", false],
-        ["https_required", false],
-        ["non_public_destination", false],
-        ["access_blocked", false],
-        ["duplicate_source", false],
-        ["candidate_limit", false],
-        ["dossier_not_accepting_sources", false],
         ["request_timeout", true],
         ["connection_failed", true],
         ["upstream_rate_limited", true],

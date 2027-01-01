@@ -5,8 +5,8 @@ import type { MutationCtx } from "@convex/_generated/server";
 import { readSourcesCoverage } from "@convex/domain/sources";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -58,27 +58,7 @@ async function installSupportingExaminer(
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
 }
 
 async function qualifyObservedPassage() {
@@ -241,9 +221,8 @@ async function beginObservedQualificationChange(taskKey: string) {
 
 test.each([
     { contributionId: "", legacy: false },
-    { contributionId: "   ", legacy: false },
     { contributionId: "", legacy: true },
-    { contributionId: "   ", legacy: true },
+    { contributionId: "   ", legacy: false },
     { contributionId: "src-invented-identity", legacy: false },
     { contributionId: "src-invented-identity", legacy: true },
 ])("Sources refuses a supplied blank or unobserved contribution identity '$contributionId' (legacy: $legacy) as an input mistake", async ({

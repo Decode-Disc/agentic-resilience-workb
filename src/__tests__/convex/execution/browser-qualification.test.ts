@@ -105,16 +105,7 @@ test("mission authority cannot outlive its approved qualification context", asyn
         assert(run?.browserTestContextId);
         await ctx.db.patch(run.browserTestContextId, { expiresAt: deadlineAt });
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     expect(
         (await f.t.run((ctx) => ctx.db.get(active.missionId)))?.deadlineAt,
     ).toBe(deadlineAt);
@@ -242,16 +233,7 @@ test("a Sources lot pins independent agent models and refuses swapped or renewed
         internal.execution.fixtures.authorizeWorkbenchQualification,
         args,
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         const mission = await ctx.db.get(active.missionId);
@@ -368,16 +350,7 @@ test("a frozen lot checks the dossier effort at authorization and rejects later 
         expectedRevision: 2,
         requestKey: "low-after-grant",
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission);
     expect(mission.reasoningEffort).toBe("low");
@@ -715,16 +688,7 @@ test("the relay lookup checks mission generation and revokes transport when the 
             relayOrigin: "http://127.0.0.1:49176",
         },
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission);
     const input = {
@@ -763,16 +727,7 @@ test("Workbench qualification distinguishes refused inputs, applied effects and 
             )
         ).operationReceipts,
     ).toEqual([]);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     const authority = { missionId: active.missionId, expectedGeneration: 1 };
     const begun = await beginFixtureInvocation(f.t, {
         ...authority,

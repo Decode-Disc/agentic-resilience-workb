@@ -13,7 +13,7 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -2380,16 +2380,7 @@ test("native restoration after compaction preserves dated analyst fragments", as
         delivery: "queue",
         text: "Read the original exchange without changing the program.",
     });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId });
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
     await seedPiHistory(t, active.missionId, 1, 8, 56000);
     stage = "compacting";

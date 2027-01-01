@@ -14,6 +14,7 @@ import {
     updateQualificationUsage,
 } from "@convex/qualificationUsage";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
@@ -181,27 +182,7 @@ test("overlapping qualifications cannot admit material that exceeds final handof
         });
     });
 
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
 
     const enqueueHeavy = (
         doc: {
@@ -343,33 +324,18 @@ test("two independent captures overlap concurrently, finish out of order, and ar
     let inFlight = 0;
     let maxInFlight = 0;
     let calls = 0;
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        const callIndex = ++calls;
-        inFlight += 1;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        if (calls === 2) bothEntered();
-        await (callIndex === 1 ? firstGate : secondGate);
-        inFlight -= 1;
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(
+        supportingExaminer({
+            beforeReply: async () => {
+                const callIndex = ++calls;
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                if (calls === 2) bothEntered();
+                await (callIndex === 1 ? firstGate : secondGate);
+                inFlight -= 1;
+            },
+        }),
+    );
 
     const firstId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
@@ -521,29 +487,14 @@ test("cancelling a run while two independent controls are in flight prevents lat
         bothEntered = r;
     });
     let calls = 0;
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        if (++calls === 2) bothEntered();
-        await gate;
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Late controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(
+        supportingExaminer({
+            beforeReply: async () => {
+                if (++calls === 2) bothEntered();
+                await gate;
+            },
+        }),
+    );
 
     const [firstId, secondId] = await enqueueIndependentControls(f, secondDoc);
     assert(firstId && secondId);

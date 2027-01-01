@@ -14,7 +14,7 @@ import { computePassageKey, sha256Hex } from "@convex/domain/sourcePassages";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { seedEvidenceRun } from "@/__tests__/setup/evidence-run";
 
 import {
     buildCccShowcaseManifest,
@@ -54,53 +54,8 @@ async function createShowcaseClaimScenario(
     } = {},
 ) {
     return await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-phase-5-claims",
-            role: "analyst",
-            codeDigest: "digest-claims",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-
-        const companyId = await ctx.db.insert("companies", {
-            cik: "1818201",
-            legalName: "CCC Intelligent Solutions Holdings Inc.",
-            ticker: "CCCS",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
+        const { visitorId, runId, corpusRevisionId } =
+            await seedEvidenceRun(ctx);
 
         // Seed research plan and questions
         const planId = await ctx.db.insert("researchPlans", {
@@ -310,6 +265,20 @@ async function createShowcaseClaimScenario(
     });
 }
 
+/** Opens a showcase run and the normalized input its claims are generated from. */
+async function showcaseClaimInput() {
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    workflowTest.register(t);
+    const scenario = await createShowcaseClaimScenario(t);
+    const inputData = await t.query(getNormalizedClaimInput, {
+        runId: scenario.runId,
+        executionGeneration: 1,
+    });
+    if (!inputData) throw new Error("Missing inputData");
+    return { t, scenario, inputData };
+}
+
 describe("Claim Generation Tracer", () => {
     beforeEach(() => {
         clearShowcaseManifests();
@@ -320,17 +289,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("exact showcase hash succeeds, persists immutable AITaskResult, claims, evidence, and proposed links with zero fake ProviderCall", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
         registerCccShowcaseFixture(inputData.normalizedInput);
 
         const result = await t.mutation(generateClaimsForRun, {
@@ -421,17 +380,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("foreign or rejected passage creates zero claims and refuses", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
 
         const manifest = buildCccShowcaseManifest(inputData.normalizedInput);
         // Point claim evidence to a foreign/non-existent quotation hash
@@ -457,17 +406,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("claim with zero evidence passages creates zero claims and refuses", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
 
         const manifest = buildCccShowcaseManifest(inputData.normalizedInput);
         // Corrupt claim 0 to have empty evidence array
@@ -492,17 +431,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("replays idempotently with identical IDs and counts", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
         registerCccShowcaseFixture(inputData.normalizedInput);
 
         const firstResult = await t.mutation(generateClaimsForRun, {
@@ -623,17 +552,7 @@ describe("Claim Generation Tracer", () => {
         "question",
         "passage",
     ] as const)("one-byte %s change invalidates the registered showcase input without persistence", async (field) => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
 
         // Register fixture with original input
         registerCccShowcaseFixture(inputData.normalizedInput);
@@ -683,17 +602,7 @@ describe("Claim Generation Tracer", () => {
         "dimensionKey",
         "classification",
     ] as const)("invalid manifest %s is refused before persisting claims, links or tasks", async (field) => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
 
         const manifest = buildCccShowcaseManifest(inputData.normalizedInput);
         const claim = manifest.claims[0];
@@ -722,16 +631,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("claims include inputHash and different input creates distinct claims", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
         registerCccShowcaseFixture(inputData.normalizedInput);
 
         const result = await t.mutation(generateClaimsForRun, {
@@ -845,16 +745,7 @@ describe("Claim Generation Tracer", () => {
     });
 
     test("deep-frozen manifest cannot be mutated after registration", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createShowcaseClaimScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
+        const { t, scenario, inputData } = await showcaseClaimInput();
 
         const entry = registerCccShowcaseFixture(inputData.normalizedInput);
 

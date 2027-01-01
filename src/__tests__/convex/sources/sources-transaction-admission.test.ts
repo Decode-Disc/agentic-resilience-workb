@@ -1,8 +1,8 @@
 import { internal } from "@convex/_generated/api";
 import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
@@ -29,27 +29,7 @@ test("admission stops before control I/O while every previously admitted qualifi
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     const documents = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         const original = await ctx.db.get(f.captureId);

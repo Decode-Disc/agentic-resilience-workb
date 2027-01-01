@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
+    themeViewports,
 } from "@/__tests__/helpers/browser-observations";
 import {
     editFirstQuestion,
@@ -14,108 +15,106 @@ import {
 const liveStatus = (page: Page) =>
     page.getByRole("status", { name: "Research partner response status" });
 
-for (const width of [1440, 390])
-    for (const theme of ["light", "dark"]) {
-        test(`turn composition ${theme} ${width}`, async ({ page }) => {
-            const errors = collectPageErrors(page);
-            await page.setViewportSize({ width, height: 1000 });
-            await page.emulateMedia({
-                reducedMotion: width === 1440 ? "no-preference" : "reduce",
-            });
-            // Keep native animation and JavaScript time on the same browser clock.
-            await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
-            await page
-                .getByRole("button", { name: "Preview tools", exact: true })
-                .click();
-            await page
-                .getByRole("button", { name: "Work then reply", exact: true })
-                .click();
-            await page.keyboard.press("Escape");
-            await expect(liveStatus(page)).toHaveText(
-                "Read the retained investor presentation",
-            );
-            await expect(
-                page.getByRole("heading", {
-                    name: "Replacing software is not replacing coordination",
-                    exact: true,
-                }),
-            ).toBeVisible({ timeout: test.info().timeout });
-            const group = page.getByRole("button", {
-                name: "Inspect work for this reply",
-            });
-            // The work folds when the answer is complete, not when it starts.
-            await expect(group).toBeVisible({ timeout: test.info().timeout });
-            await expect(group).toHaveAttribute("aria-expanded", "false");
-            await expect(
-                page.getByRole("columnheader", { name: "What to test" }),
-            ).toBeVisible();
-            await group.click();
-            await expect(
-                page.getByText(
-                    "I'll compare the retained material on integrations and coordination.",
-                    { exact: true },
-                ),
-            ).toBeVisible();
-            await expect(
-                page.getByRole("columnheader", { name: "What to test" }),
-            ).toBeVisible();
-            const note = page.getByRole("note", {
-                name: "Research partner progress note",
-            });
-            await expect(note).toBeVisible();
-            await expect(note.getByRole("button")).toHaveCount(0);
-            const answer = page.getByRole("heading", {
+for (const { width, theme } of themeViewports) {
+    test(`turn composition ${theme} ${width}`, async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await page.setViewportSize({ width, height: 1000 });
+        await page.emulateMedia({
+            reducedMotion: width === 1440 ? "no-preference" : "reduce",
+        });
+        // Keep native animation and JavaScript time on the same browser clock.
+        await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
+        await page
+            .getByRole("button", { name: "Preview tools", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Work then reply", exact: true })
+            .click();
+        await page.keyboard.press("Escape");
+        await expect(liveStatus(page)).toHaveText(
+            "Read the retained investor presentation",
+        );
+        await expect(
+            page.getByRole("heading", {
                 name: "Replacing software is not replacing coordination",
                 exact: true,
-            });
-            await expect
-                .poll(() =>
-                    note.evaluate((element) => {
-                        let opacity = 1;
-                        for (
-                            let node: HTMLElement | null =
-                                element as HTMLElement;
-                            node;
-                            node = node.parentElement
-                        )
-                            opacity *= Number(getComputedStyle(node).opacity);
-                        return opacity;
-                    }),
-                )
-                .toBeGreaterThan(0);
-            await page.screenshot({
-                path: join(tmpdir(), `work-log-after-${theme}-${width}.png`),
-            });
-            await group.click();
-            await expect(group).toHaveAttribute("aria-expanded", "false");
-            await expect(note).toBeHidden();
-            await answer.scrollIntoViewIfNeeded();
-            await expect(answer).toBeInViewport({ ratio: 1 });
-            const answerTable = page.getByRole("columnheader", {
-                name: "What to test",
-            });
-            await answerTable.scrollIntoViewIfNeeded();
-            await expect(answerTable).toBeInViewport({ ratio: 1 });
-            await page.screenshot({
-                path: join(tmpdir(), `work-log-folded-${theme}-${width}.png`),
-            });
-            await group.click();
-            const operation = page.getByRole("button", {
-                name: "Inspect Read the retained investor presentation",
-                exact: true,
-            });
-            await operation.focus();
-            await page.keyboard.press("Enter");
-            await expect(
-                page.getByText(
-                    "Illustrative reading: coordination and network participation.",
-                    { exact: true },
-                ),
-            ).toBeVisible();
-            expect(await page.evaluate(documentFitsViewport)).toBe(true);
-            expect(errors).toEqual([]);
+            }),
+        ).toBeVisible({ timeout: test.info().timeout });
+        const group = page.getByRole("button", {
+            name: "Inspect work for this reply",
         });
-    }
+        // The work folds when the answer is complete, not when it starts.
+        await expect(group).toBeVisible({ timeout: test.info().timeout });
+        await expect(group).toHaveAttribute("aria-expanded", "false");
+        await expect(
+            page.getByRole("columnheader", { name: "What to test" }),
+        ).toBeVisible();
+        await group.click();
+        await expect(
+            page.getByText(
+                "I'll compare the retained material on integrations and coordination.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("columnheader", { name: "What to test" }),
+        ).toBeVisible();
+        const note = page.getByRole("note", {
+            name: "Research partner progress note",
+        });
+        await expect(note).toBeVisible();
+        await expect(note.getByRole("button")).toHaveCount(0);
+        const answer = page.getByRole("heading", {
+            name: "Replacing software is not replacing coordination",
+            exact: true,
+        });
+        await expect
+            .poll(() =>
+                note.evaluate((element) => {
+                    let opacity = 1;
+                    for (
+                        let node: HTMLElement | null = element as HTMLElement;
+                        node;
+                        node = node.parentElement
+                    )
+                        opacity *= Number(getComputedStyle(node).opacity);
+                    return opacity;
+                }),
+            )
+            .toBeGreaterThan(0);
+        await page.screenshot({
+            path: join(tmpdir(), `work-log-after-${theme}-${width}.png`),
+        });
+        await group.click();
+        await expect(group).toHaveAttribute("aria-expanded", "false");
+        await expect(note).toBeHidden();
+        await answer.scrollIntoViewIfNeeded();
+        await expect(answer).toBeInViewport({ ratio: 1 });
+        const answerTable = page.getByRole("columnheader", {
+            name: "What to test",
+        });
+        await answerTable.scrollIntoViewIfNeeded();
+        await expect(answerTable).toBeInViewport({ ratio: 1 });
+        await page.screenshot({
+            path: join(tmpdir(), `work-log-folded-${theme}-${width}.png`),
+        });
+        await group.click();
+        const operation = page.getByRole("button", {
+            name: "Inspect Read the retained investor presentation",
+            exact: true,
+        });
+        await operation.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+            page.getByText(
+                "Illustrative reading: coordination and network participation.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
+        expect(errors).toEqual([]);
+    });
+}
 test("question actions stay in the program and keep the ordinary draft", async ({
     page,
 }) => {

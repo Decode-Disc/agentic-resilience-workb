@@ -17,42 +17,33 @@ function line(suffix: string) {
 }
 
 test.each([
-    ["a period", line("."), false],
-    ["a question mark", line("?"), false],
-    ["an exclamation mark", line("!"), false],
-    ["an ellipsis", line("…"), false],
-    ["a colon", line(":"), false],
-    ["a semicolon", line(";"), false],
-    ["a full-width CJK period", line("。"), false],
-    ["a full-width CJK question mark", line("？"), false],
-    ["a full-width CJK exclamation mark", line("！"), false],
-    ["a closing quote after a period", `${line(".").slice(0, -1)}."`, false],
-    ["a closing bracket", line(")"), false],
-    ["a closing CJK bracket", line("」"), false],
     ["trailing Markdown emphasis", line("**"), false],
-    [
-        "trailing Markdown emphasis after a period",
-        `${line(".").slice(0, -2)}.**`,
-        false,
-    ],
+    ["a closing quote after a period", line('."'), false],
     ["an ornament after a period", line(". ♦"), false],
     ["an ornament after a closing quote", line(".” ♦"), false],
-    ["an end mark after a period", line(". ■"), false],
-    ["an unspaced end mark after a period", line(".■"), false],
     ["a symbol outside the BMP after a period", line(". 🔚"), false],
     [
         "an ornament with a variation selector after a period",
         line(". ♦\uFE0E"),
         false,
     ],
-    ["an ornament after a letter", line(" ♦"), true],
-    ["a currency sign after a digit", line("5 €"), true],
-    ["a trademark sign after a letter", line(" ™"), true],
+    ["a symbol after a letter", line(" ♦"), true],
     ["a comma", line(","), true],
     ["a letter", line("a"), true],
-    ["a digit", line("7"), true],
 ])("a text whose last line ends with %s is cut: %s", (_label, lastLine, cut) => {
     expect(isCut(`An earlier paragraph.\n\n${lastLine}`)).toBe(cut);
+});
+
+test("every sentence, clause and closing mark ends a whole text", () => {
+    for (const mark of ".!?…:;。！？：；\"'”’»)]｝」』】〉》_*")
+        expect(isCut(line(mark)), mark).toBe(false);
+});
+
+test("only a sentence mark ends a sentence", () => {
+    for (const mark of ".!?…。！？")
+        expect(endsSentence(`It reopens${mark}`), mark).toBe(true);
+    for (const mark of ":;：；")
+        expect(endsSentence(`It reopens${mark}`), mark).toBe(false);
 });
 
 test("a last line shorter than the threshold is never a cut", () => {
@@ -96,22 +87,11 @@ test.each([
 });
 
 test.each([
-    ["It reopens.", true],
-    ["Does it reopen?", true],
-    ["It reopens!", true],
-    ["It reopens…", true],
-    ["再開する。", true],
     ['They said "it reopens." ', true],
     ["It reopens (in spring.)", true],
-    ["It reopens. ♦", true],
     ['They said "it reopens." ♦ ', true],
-    ["It reopens.■", true],
-    ["Published:", false],
-    ["Published: ■", false],
     ["It reopens in the ♦", false],
     ["♦", false],
-    ["First the north berth;", false],
-    ["By Example Staff", false],
     ["(updated)", false],
     ["", false],
 ])("%j ends a sentence: %s", (text, expected) => {

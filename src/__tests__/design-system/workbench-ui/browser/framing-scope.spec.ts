@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { themeViewports } from "@/__tests__/helpers/browser-observations";
 import {
     addResearchQuestion,
     changeResearchScope,
@@ -10,10 +11,7 @@ import {
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
-for (const { width, theme } of [
-    { width: 1440, theme: "light" },
-    { width: 390, theme: "dark" },
-]) {
+for (const { width, theme } of themeViewports) {
     test(`scope clarification stays separate from framed questions ${width}`, async ({
         page,
     }) => {

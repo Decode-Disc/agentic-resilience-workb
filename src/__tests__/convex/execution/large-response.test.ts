@@ -22,6 +22,7 @@ import {
     retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
+import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 const responseProbeBytes = Number(
     process.env.LARGE_RESPONSE_PROBE_BYTES ?? 175_000,
@@ -837,16 +838,7 @@ test("Workbench completes with its admitted policy and facts when the original c
             ],
         },
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     const invocation = await beginFixtureInvocation(f.t, {
         missionId: active.missionId,
         expectedGeneration: 1,

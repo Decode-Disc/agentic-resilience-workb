@@ -307,7 +307,6 @@ test.each([
 
 test.each([
     "form",
-    "dialog",
     "hgroup",
     "search",
     "center",

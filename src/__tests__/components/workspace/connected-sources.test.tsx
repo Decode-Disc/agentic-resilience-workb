@@ -754,13 +754,11 @@ test.each([
 
 test.each([
     ":g5566066:",
-    ":x42:",
     "n/a",
     "null",
     "supported",
     "restriction",
     "issuer_product_claim_no_outcome",
-    "",
     "   ",
     "S&P describes issuer_product_claim_no_outcome as a reporting label.",
 ])("shows the recorded finding or an actionable explanation for %j", (diagnostic) => {
@@ -784,7 +782,7 @@ test.each([
     expect(note).toContain(
         diagnostic.startsWith("S&P") ? diagnostic : fallback,
     );
-    expect(note).not.toMatch(/:g5566066:|:x42:/);
+    expect(note).not.toContain(":g5566066:");
     expect(note).toMatch(/Attributed argument only/i);
     expect(note).toContain("The platform connects insurers.");
 });

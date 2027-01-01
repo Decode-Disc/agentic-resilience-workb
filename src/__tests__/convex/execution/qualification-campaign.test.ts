@@ -102,6 +102,59 @@ const manifest = (): CampaignManifest =>
         perLot: emptyCampaignLimits(),
         total: emptyCampaignLimits(),
     });
+/** The same campaign authorized for real Workbench calls within a bounded allowance. */
+const liveManifest = (): CampaignManifest => ({
+    ...manifest(),
+    mode: "live",
+    configurations: [
+        {
+            id: "current",
+            purpose: "harness_stress",
+            models: {
+                workbench: {
+                    model: WORKBENCH_MODEL_ROUTE.model,
+                    reasoning: "recommended",
+                },
+            },
+        },
+    ],
+    perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
+    total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
+});
+/** Admits a lot whose execution is over and whose evidence review may spend two requests. */
+async function lotAwaitingAnalysis(
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
+    analysis: { maxRequestCostMicros?: number } = {},
+) {
+    const campaignId = await t.mutation(authorize, {
+        manifest: campaignManifestSchema.parse({
+            ...configurableCampaign(),
+            version: 3,
+            mode: "deterministic",
+            batteryHash: "a".repeat(64),
+            perLot: emptyCampaignLimits(),
+            total: emptyCampaignLimits(),
+            analysis: {
+                scope: "evidence_review",
+                routes: [{ provider: "openai", model: "fixture" }],
+                perLot: { requests: 2, costMicros: 200 },
+                total: { requests: 2, costMicros: 200 },
+                maxInputTokens: 1000,
+                maxOutputTokens: 100,
+                timeoutMs: 10000,
+                ...analysis,
+            },
+        }),
+    });
+    const lotId = await t.mutation(admit, {
+        campaignId,
+        key: "first",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
+    return lotId;
+}
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -560,18 +613,6 @@ for (const provider of ["openai", "openai-codex"] as const)
         await t.mutation(internal.qualificationCampaigns.beginCleanup, {
             lotId,
         });
-        const reserve = makeFunctionReference<
-            "mutation",
-            {
-                lotId: Id<"qualificationLots">;
-                attemptKey: string;
-                evidenceHash: string;
-                provider: typeof provider;
-                model: string;
-                reservationMicros: number;
-            },
-            null
-        >("qualificationCampaigns:reserveAnalysis");
         const args = {
             lotId,
             attemptKey: "attempt-1",
@@ -580,7 +621,7 @@ for (const provider of ["openai", "openai-codex"] as const)
             model: "fixture",
             reservationMicros: 100,
         };
-        await t.mutation(reserve, args);
+        await t.mutation(reserveAnalysis, args);
         const settle = makeFunctionReference<
             "mutation",
             {
@@ -613,11 +654,11 @@ for (const provider of ["openai", "openai-codex"] as const)
                 costMicros: 41,
             }),
         ).rejects.toThrow("conflict");
-        await expect(t.mutation(reserve, args)).rejects.toThrow(
+        await expect(t.mutation(reserveAnalysis, args)).rejects.toThrow(
             "already reserved",
         );
         await expect(
-            t.mutation(reserve, { ...args, attemptKey: "attempt-2" }),
+            t.mutation(reserveAnalysis, { ...args, attemptKey: "attempt-2" }),
         ).rejects.toThrow("allowance");
     });
 
@@ -719,44 +760,7 @@ test("native subscription review records usage without a dollar settlement and c
 
 test("analysis allowance supports multiple bounded requests without releasing unverified costs", async () => {
     const { t } = await seedWorkbench(true);
-    const m = campaignManifestSchema.parse({
-        ...configurableCampaign(),
-        version: 3,
-        mode: "deterministic",
-        batteryHash: "a".repeat(64),
-        perLot: emptyCampaignLimits(),
-        total: emptyCampaignLimits(),
-        analysis: {
-            scope: "evidence_review",
-            routes: [{ provider: "openai", model: "fixture" }],
-            perLot: { requests: 2, costMicros: 200 },
-            total: { requests: 2, costMicros: 200 },
-            maxRequestCostMicros: 100,
-            maxInputTokens: 1000,
-            maxOutputTokens: 100,
-            timeoutMs: 10000,
-        },
-    });
-    const campaignId = await t.mutation(authorize, { manifest: m });
-    const lotId = await t.mutation(admit, {
-        campaignId,
-        key: "first",
-        candidateHash: "b".repeat(64),
-        changedPaths: [],
-    });
-    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const reserve = makeFunctionReference<
-        "mutation",
-        {
-            lotId: Id<"qualificationLots">;
-            attemptKey: string;
-            evidenceHash: string;
-            provider: "openai";
-            model: string;
-            reservationMicros: number;
-        },
-        null
-    >("qualificationCampaigns:reserveAnalysis");
+    const lotId = await lotAwaitingAnalysis(t, { maxRequestCostMicros: 100 });
     const settle = makeFunctionReference<
         "mutation",
         {
@@ -774,54 +778,18 @@ test("analysis allowance supports multiple bounded requests without releasing un
         model: "fixture",
         reservationMicros: 100,
     };
-    await t.mutation(reserve, args);
+    await t.mutation(reserveAnalysis, args);
     await t.mutation(settle, { lotId, attemptKey: "first", costMicros: 40 });
-    await t.mutation(reserve, { ...args, attemptKey: "second" });
+    await t.mutation(reserveAnalysis, { ...args, attemptKey: "second" });
     const lot = await t.run(async (ctx) => ctx.db.get(lotId));
     expect(lot?.analysisAllocated).toEqual({ requests: 2, costMicros: 200 });
 });
 
 test("analysis reservation cannot understate worst-case authorized request cost", async () => {
     const { t } = await seedWorkbench(true);
-    const m = campaignManifestSchema.parse({
-        ...configurableCampaign(),
-        version: 3,
-        mode: "deterministic",
-        batteryHash: "a".repeat(64),
-        perLot: emptyCampaignLimits(),
-        total: emptyCampaignLimits(),
-        analysis: {
-            scope: "evidence_review",
-            routes: [{ provider: "openai", model: "fixture" }],
-            perLot: { requests: 2, costMicros: 200 },
-            total: { requests: 2, costMicros: 200 },
-            maxInputTokens: 1000,
-            maxOutputTokens: 100,
-            timeoutMs: 10000,
-        },
-    });
-    const campaignId = await t.mutation(authorize, { manifest: m });
-    const lotId = await t.mutation(admit, {
-        campaignId,
-        key: "first",
-        candidateHash: "b".repeat(64),
-        changedPaths: [],
-    });
-    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const reserve = makeFunctionReference<
-        "mutation",
-        {
-            lotId: Id<"qualificationLots">;
-            attemptKey: string;
-            evidenceHash: string;
-            provider: "openai";
-            model: string;
-            reservationMicros: number;
-        },
-        null
-    >("qualificationCampaigns:reserveAnalysis");
+    const lotId = await lotAwaitingAnalysis(t);
     await expect(
-        t.mutation(reserve, {
+        t.mutation(reserveAnalysis, {
             lotId,
             attemptKey: "first",
             evidenceHash: "c".repeat(64),
@@ -834,43 +802,7 @@ test("analysis reservation cannot understate worst-case authorized request cost"
 
 test("analysis does not repeat a route while its prior dispatch outcome is unknown", async () => {
     const { t } = await seedWorkbench(true);
-    const m = campaignManifestSchema.parse({
-        ...configurableCampaign(),
-        version: 3,
-        mode: "deterministic",
-        batteryHash: "a".repeat(64),
-        perLot: emptyCampaignLimits(),
-        total: emptyCampaignLimits(),
-        analysis: {
-            scope: "evidence_review",
-            routes: [{ provider: "openai", model: "fixture" }],
-            perLot: { requests: 2, costMicros: 200 },
-            total: { requests: 2, costMicros: 200 },
-            maxInputTokens: 1000,
-            maxOutputTokens: 100,
-            timeoutMs: 10000,
-        },
-    });
-    const campaignId = await t.mutation(authorize, { manifest: m });
-    const lotId = await t.mutation(admit, {
-        campaignId,
-        key: "first",
-        candidateHash: "b".repeat(64),
-        changedPaths: [],
-    });
-    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const reserve = makeFunctionReference<
-        "mutation",
-        {
-            lotId: Id<"qualificationLots">;
-            attemptKey: string;
-            evidenceHash: string;
-            provider: "openai";
-            model: string;
-            reservationMicros: number;
-        },
-        null
-    >("qualificationCampaigns:reserveAnalysis");
+    const lotId = await lotAwaitingAnalysis(t);
     const args = {
         lotId,
         attemptKey: "first",
@@ -879,9 +811,9 @@ test("analysis does not repeat a route while its prior dispatch outcome is unkno
         model: "fixture",
         reservationMicros: 200,
     };
-    await t.mutation(reserve, args);
+    await t.mutation(reserveAnalysis, args);
     await expect(
-        t.mutation(reserve, { ...args, attemptKey: "second" }),
+        t.mutation(reserveAnalysis, { ...args, attemptKey: "second" }),
     ).rejects.toThrow("unknown");
 });
 
@@ -1073,24 +1005,7 @@ test("closing the campaign revokes an otherwise valid paid grant before further 
         ctx.db.patch(f.runId, { reservationKey: "browser:qualification" }),
     );
     const campaignId = await f.t.mutation(authorize, {
-        manifest: {
-            ...manifest(),
-            mode: "live",
-            configurations: [
-                {
-                    id: "current",
-                    purpose: "harness_stress",
-                    models: {
-                        workbench: {
-                            model: WORKBENCH_MODEL_ROUTE.model,
-                            reasoning: "recommended",
-                        },
-                    },
-                },
-            ],
-            perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
-            total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
-        },
+        manifest: liveManifest(),
     });
     const lotId = await f.t.mutation(admit, {
         campaignId,
@@ -1311,24 +1226,7 @@ test.each([
     const f = await seedWorkbench(true);
     const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
     const campaignId = await f.t.mutation(authorize, {
-        manifest: {
-            ...manifest(),
-            mode: "live",
-            configurations: [
-                {
-                    id: "current",
-                    purpose: "harness_stress",
-                    models: {
-                        workbench: {
-                            model: WORKBENCH_MODEL_ROUTE.model,
-                            reasoning: "recommended",
-                        },
-                    },
-                },
-            ],
-            perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
-            total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
-        },
+        manifest: liveManifest(),
     });
     const lotId = await f.t.mutation(admit, {
         campaignId,
@@ -1495,24 +1393,7 @@ test("route pricing cannot change between campaign authorization and its first l
         ctx.db.patch(f.runId, { reservationKey: "browser:qualification" }),
     );
     const campaignId = await f.t.mutation(authorize, {
-        manifest: {
-            ...manifest(),
-            mode: "live",
-            configurations: [
-                {
-                    id: "current",
-                    purpose: "harness_stress",
-                    models: {
-                        workbench: {
-                            model: WORKBENCH_MODEL_ROUTE.model,
-                            reasoning: "recommended",
-                        },
-                    },
-                },
-            ],
-            perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
-            total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
-        },
+        manifest: liveManifest(),
     });
     const lotId = await f.t.mutation(admit, {
         campaignId,

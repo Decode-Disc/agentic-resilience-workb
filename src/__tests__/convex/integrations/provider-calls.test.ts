@@ -1,6 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import type { ActionCtx } from "@convex/_generated/server";
+import type { ActionCtx, MutationCtx } from "@convex/_generated/server";
 import {
     filingIndexInputHash,
     readingStepIdentity,
@@ -21,7 +21,7 @@ import {
 } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { seedEvidenceRun } from "@/__tests__/setup/evidence-run";
 import {
     enqueueLookup,
     providerReceipts,
@@ -35,7 +35,7 @@ import {
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import rateLimiterTest from "./rate-limiter-test-register.js";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -85,6 +85,52 @@ const recordAttempt = makeFunctionReference<
         status: "started" | "succeeded" | "failed";
     }
 >("providerCalls:recordAttempt");
+
+/** Seeds one accepted source queued for retrieval in a running evidence extraction. */
+async function seedAcceptedEvidenceSource(ctx: MutationCtx) {
+    const { runId, corpusRevisionId } = await seedEvidenceRun(ctx);
+    const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
+        runId,
+        canonicalUrl: "https://example.com/item",
+        title: "Test Item",
+        category: "analyst_research",
+        origin: "exa",
+        createdAt: 100,
+    });
+
+    const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
+        runId,
+        corpusRevisionId,
+        sourceId,
+        decision: "accepted",
+        decisionKey: `dec-${sourceId}-1`,
+        occurredAt: 100,
+    });
+
+    await ctx.db.insert("sourceReviewItems", {
+        runId,
+        corpusRevisionId,
+        sourceId,
+        decision: "accepted",
+        latestDecisionId: acceptedDecisionId,
+        decisionRank: 1,
+        decisionOccurredAt: 100,
+        sourceCreatedAt: 100,
+    });
+
+    await ctx.db.insert("evidenceSourceStatuses", {
+        runId,
+        corpusRevisionId,
+        sourceId,
+        acceptedDecisionId,
+        executionGeneration: 1,
+        status: "queued",
+        createdAt: 100,
+        updatedAt: 100,
+    });
+    return { runId, corpusRevisionId, sourceId, acceptedDecisionId };
+}
 
 test("reserves SEC call slots through the rate-limiter component", async () => {
     const t = convexTest(schema, modules);
@@ -638,94 +684,7 @@ test("H2: exa get_contents attempt lease duration is at least 150 seconds and ca
 
 test("H1: recordAttempt atomically enforces execution fence for extracting_evidence attempts", async () => {
     const t = convexTest(schema, modules);
-    const seed = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-phase-5-h1",
-            role: "analyst",
-            codeDigest: "digest-h1",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-        const companyId = await ctx.db.insert("companies", {
-            legalName: "Test Co",
-            ticker: "TEST",
-            cik: "1234567",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-
-        const sourceId = await ctx.db.insert("sources", {
-            dateEvidence: [],
-            runId,
-            canonicalUrl: "https://example.com/item",
-            title: "Test Item",
-            category: "analyst_research",
-            origin: "exa",
-            createdAt: 100,
-        });
-
-        const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            decisionKey: `dec-${sourceId}-1`,
-            occurredAt: 100,
-        });
-
-        await ctx.db.insert("sourceReviewItems", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            latestDecisionId: acceptedDecisionId,
-            decisionRank: 1,
-            decisionOccurredAt: 100,
-            sourceCreatedAt: 100,
-        });
-
-        await ctx.db.insert("evidenceSourceStatuses", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            acceptedDecisionId,
-            executionGeneration: 1,
-            status: "queued",
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        return { runId, corpusRevisionId, sourceId, acceptedDecisionId };
-    });
+    const seed = await t.run(seedAcceptedEvidenceSource);
 
     // Valid fence call succeeds
     const validAttempt = await t.mutation(recordAttempt, {
@@ -773,90 +732,8 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
             enabled: false,
             updatedAt: 100,
         });
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-task5-pwc",
-            role: "analyst",
-            codeDigest: "digest-task5-pwc",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-        const companyId = await ctx.db.insert("companies", {
-            legalName: "Test Co",
-            ticker: "TEST",
-            cik: "1234567",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-
-        const sourceId = await ctx.db.insert("sources", {
-            dateEvidence: [],
-            runId,
-            canonicalUrl: "https://example.com/item",
-            title: "Test Item",
-            category: "analyst_research",
-            origin: "exa",
-            createdAt: 100,
-        });
-
-        const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            decisionKey: `dec-${sourceId}-1`,
-            occurredAt: 100,
-        });
-
-        await ctx.db.insert("sourceReviewItems", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            latestDecisionId: acceptedDecisionId,
-            decisionRank: 1,
-            decisionOccurredAt: 100,
-            sourceCreatedAt: 100,
-        });
-
-        await ctx.db.insert("evidenceSourceStatuses", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            acceptedDecisionId,
-            executionGeneration: 1,
-            status: "queued",
-            createdAt: 100,
-            updatedAt: 100,
-        });
+        const { runId, corpusRevisionId, sourceId, acceptedDecisionId } =
+            await seedAcceptedEvidenceSource(ctx);
 
         // An unauthorized / rejected source
         const rejectedSourceId = await ctx.db.insert("sources", {
@@ -958,90 +835,8 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
 test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or revoked sources", async () => {
     const t = convexTest(schema, modules);
     const seed = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-task5-reclaim",
-            role: "analyst",
-            codeDigest: "digest-task5-reclaim",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-        const companyId = await ctx.db.insert("companies", {
-            legalName: "Test Co",
-            ticker: "TEST",
-            cik: "1234567",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-
-        const sourceId = await ctx.db.insert("sources", {
-            dateEvidence: [],
-            runId,
-            canonicalUrl: "https://example.com/reclaim-item",
-            title: "Reclaim Item",
-            category: "analyst_research",
-            origin: "exa",
-            createdAt: 100,
-        });
-
-        const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            decisionKey: `dec-${sourceId}-1`,
-            occurredAt: 100,
-        });
-
-        await ctx.db.insert("sourceReviewItems", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            latestDecisionId: acceptedDecisionId,
-            decisionRank: 1,
-            decisionOccurredAt: 100,
-            sourceCreatedAt: 100,
-        });
-
-        await ctx.db.insert("evidenceSourceStatuses", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            acceptedDecisionId,
-            executionGeneration: 1,
-            status: "queued",
-            createdAt: 100,
-            updatedAt: 100,
-        });
+        const { runId, corpusRevisionId, sourceId, acceptedDecisionId } =
+            await seedAcceptedEvidenceSource(ctx);
 
         // Insert an expired started call
         const expiredCallId = await ctx.db.insert("providerCalls", {
@@ -1120,94 +915,7 @@ test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or rev
 
 test("Task5 defect 1: terminal telemetry unchanged after run cancellation", async () => {
     const t = convexTest(schema, modules);
-    const seed = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-task5-cancel-term",
-            role: "analyst",
-            codeDigest: "digest-task5-cancel-term",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-        const companyId = await ctx.db.insert("companies", {
-            legalName: "Test Co",
-            ticker: "TEST",
-            cik: "1234567",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-
-        const sourceId = await ctx.db.insert("sources", {
-            dateEvidence: [],
-            runId,
-            canonicalUrl: "https://example.com/cancel-item",
-            title: "Cancel Item",
-            category: "analyst_research",
-            origin: "exa",
-            createdAt: 100,
-        });
-
-        const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            decisionKey: `dec-${sourceId}-1`,
-            occurredAt: 100,
-        });
-
-        await ctx.db.insert("sourceReviewItems", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            latestDecisionId: acceptedDecisionId,
-            decisionRank: 1,
-            decisionOccurredAt: 100,
-            sourceCreatedAt: 100,
-        });
-
-        await ctx.db.insert("evidenceSourceStatuses", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            acceptedDecisionId,
-            executionGeneration: 1,
-            status: "queued",
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        return { runId, corpusRevisionId, sourceId, acceptedDecisionId };
-    });
+    const seed = await t.run(seedAcceptedEvidenceSource);
 
     // 1. Start provider attempt while running
     const startResult = await t.mutation(recordAttempt, {
@@ -1267,94 +975,7 @@ test("Task5 defect 1: terminal telemetry unchanged after run cancellation", asyn
 
 test("Task5 defect 1: terminal telemetry unchanged after decision revocation", async () => {
     const t = convexTest(schema, modules);
-    const seed = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-task5-revoke-term",
-            role: "analyst",
-            codeDigest: "digest-task5-revoke-term",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-        const companyId = await ctx.db.insert("companies", {
-            legalName: "Test Co",
-            ticker: "TEST",
-            cik: "1234567",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-
-        const sourceId = await ctx.db.insert("sources", {
-            dateEvidence: [],
-            runId,
-            canonicalUrl: "https://example.com/revoke-item",
-            title: "Revoke Item",
-            category: "analyst_research",
-            origin: "exa",
-            createdAt: 100,
-        });
-
-        const acceptedDecisionId = await ctx.db.insert("sourceDecisions", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            decisionKey: `dec-${sourceId}-1`,
-            occurredAt: 100,
-        });
-
-        await ctx.db.insert("sourceReviewItems", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            decision: "accepted",
-            latestDecisionId: acceptedDecisionId,
-            decisionRank: 1,
-            decisionOccurredAt: 100,
-            sourceCreatedAt: 100,
-        });
-
-        await ctx.db.insert("evidenceSourceStatuses", {
-            runId,
-            corpusRevisionId,
-            sourceId,
-            acceptedDecisionId,
-            executionGeneration: 1,
-            status: "queued",
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        return { runId, corpusRevisionId, sourceId, acceptedDecisionId };
-    });
+    const seed = await t.run(seedAcceptedEvidenceSource);
 
     // 1. Start provider attempt while valid
     const startResult = await t.mutation(recordAttempt, {
@@ -1452,16 +1073,7 @@ test("search_public_context with a settled receipt and lost acknowledgement does
         false,
         { publicContextBudget: { searches: 1, readings: 1 } },
     );
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId });
     const message = await t.run((ctx) =>
         ctx.db
             .query("agentMessageDeliveries")

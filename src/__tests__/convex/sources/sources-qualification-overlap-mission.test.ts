@@ -5,7 +5,7 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { documentaryControlFixture } from "@/__tests__/setup/documentary-control";
-import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import { dispatchSourcesOperation } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
@@ -30,34 +30,9 @@ afterEach(() => {
 type Fixture = Awaited<ReturnType<typeof seedMission>>;
 type Outcome = Awaited<ReturnType<typeof dispatchSourcesOperation>>;
 
-/** Supplies a controlled examiner so no paid provider is reached on the qualification path. */
-function supportingExaminer() {
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported excerpt.",
-                })),
-            ),
-        };
-    });
-}
-
 async function seedMission() {
     const f = await documentaryControlFixture("context", PASSAGE);
-    supportingExaminer();
+    examiner.mockImplementation(supportingExaminer());
     return f;
 }
 
@@ -66,7 +41,7 @@ async function seedTwoPassageMission() {
         "context",
         `${PASSAGE}\n\n# Workflow approvals\n\n${SECOND_PASSAGE}`,
     );
-    supportingExaminer();
+    examiner.mockImplementation(supportingExaminer());
     const secondPassage = await f.t.run(async (ctx) => {
         const passage = await ctx.db
             .query("sourceSearchPassages")

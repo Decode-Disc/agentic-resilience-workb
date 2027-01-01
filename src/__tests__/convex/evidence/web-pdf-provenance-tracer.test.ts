@@ -1,4 +1,3 @@
-import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
 
 import { lookup } from "node:dns/promises";
@@ -12,6 +11,7 @@ import "@convex/evidenceActions";
 import { makeFunctionReference } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { seedEvidenceRun } from "@/__tests__/setup/evidence-run";
 
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
@@ -131,53 +131,17 @@ async function createApprovedCorpusScenario(
     } = {},
 ) {
     const data = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-phase-5-web-pdf",
-            role: "analyst",
-            codeDigest: "digest-web-pdf",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
+        const {
+            userId,
             invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-
-        const companyId = await ctx.db.insert("companies", {
-            cik: options.companyCik ?? "1818201",
-            legalName: "CCC Intelligent Solutions Holdings Inc.",
-            ticker: "CCCS",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
+            visitorId,
             companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "corpus_approved",
-            executionStatus: "idle",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
             runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
+            corpusRevisionId,
+        } = await seedEvidenceRun(ctx, {
+            companyCik: options.companyCik,
+            run: { lifecycleState: "corpus_approved", executionStatus: "idle" },
         });
-
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourcesConfig: ScenarioSourceInput[] = options.sources ?? [
             {

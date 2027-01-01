@@ -16,6 +16,7 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
@@ -50,16 +51,7 @@ async function workbenchFacts(f: Fixture) {
             definitionVersion: getAgentDefinition("workbench_v1").version,
         });
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const facts = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId),
             mission = await ctx.db.get(active.missionId);

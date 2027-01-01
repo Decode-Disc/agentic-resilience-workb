@@ -40,7 +40,7 @@ import {
     gapDeclaration,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 
@@ -99,16 +99,7 @@ test.each([
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.action((ctx) =>
         runPiMission(
             ctx,
@@ -239,16 +230,7 @@ test.each([
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     let interrupted = false;
     await f.t.action((ctx) =>
         runPiMission(
@@ -365,16 +347,7 @@ test("repeated state reads can complete beyond the former stop without context-c
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
         500,
@@ -411,16 +384,7 @@ test("a reopened current worker completes a retained read with its admitted mode
         60000,
         "Investigate claims coordination after the recent announcement.",
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.run(async (ctx) => {
         const { getAgentDefinition } = await import(
             "@convex/execution/agentCatalog"
@@ -577,16 +541,7 @@ test("an analyst edit during read continuation is delivered before the next prov
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     let edited = false;
     let rejectedPreparation = false;
     await f.t.action((ctx) =>
@@ -789,16 +744,7 @@ test("delivers and acknowledges a context observation larger than one transactio
         undefined,
         { bytesRead: 128 * 1024 },
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     await nativeSession(f, active.missionId, async () => null);
     const value = {
         excerpt: `${"x".repeat(70_000)}${"界".repeat(2_000)}${"y".repeat(120_000)} 😀`,
@@ -983,16 +929,7 @@ ${JSON.stringify({
 
 test("an observation acknowledgement loss reopens the same durable entry without replaying the effect", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     await nativeSession(f, active.missionId, async () => null);
     await f.client.mutation(api.framing.save, {
         runId: f.runId,
@@ -1054,16 +991,7 @@ test("an observation acknowledgement loss reopens the same durable entry without
 
 test("an observation queued behind an active Pi generation is not acknowledged or proven delivered", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     await nativeSession(f, active.missionId, async (ctx, root, storage) => {
         const delivery = createNativeInputDelivery(
             ctx,
@@ -1167,16 +1095,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
         text: "Inspect the existing material.",
         delivery: "queue",
     });
-    const first = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(first);
+    const first = await startWorkbenchTurn(f);
     await f.t.action((ctx) =>
         runPiMission(
             ctx,
@@ -1224,16 +1143,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
         text: "Explain what Sources returned and its limits.",
         delivery: "queue",
     });
-    const next = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(next);
+    const next = await startWorkbenchTurn(f);
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
     await seedPiHistory(f.t, next.missionId, 1, 8, 56000);
     await f.t.action((ctx) =>
@@ -1318,16 +1228,7 @@ test("a saved observation remains available after native compaction and conversa
         text: "Keep the current saved program unchanged.",
         delivery: "queue",
     });
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
     await seedPiHistory(f.t, active.missionId, 1, 8, 56000);
     await f.t.mutation(internal.execution.missions.resume, {
@@ -1373,16 +1274,7 @@ test("a saved observation remains available after native compaction and conversa
 
 test("one observation synchronization freezes its frontier while later changes remain pending", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     await nativeSession(f, active.missionId, async () => null);
     await f.client.mutation(api.framing.save, {
         runId: f.runId,
@@ -1523,16 +1415,7 @@ test("a native input batch excludes messages and effects admitted after its comm
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     let injected = false;
     await f.t.action((ctx) =>
         runPiMission(
@@ -1968,16 +1851,7 @@ test("a tool round reads new input in grouped calls", async () => {
         ),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.action((ctx) => {
         const count = (name: string) => {
             const [module, fn] = name.split(":");
@@ -2065,16 +1939,7 @@ test.each(
             ),
         );
         const f = await seedWorkbench(false, nativePiFixtureRoute);
-        const active = await f.t.mutation(
-            internal.execution.conversations.startTurn,
-            {
-                runId: f.runId,
-                definitionId: "workbench_v1",
-                scope: { kind: "workbench_v1" },
-                simulation: false,
-            },
-        );
-        assert(active);
+        const active = await startWorkbenchTurn(f);
         const arrive = async () => {
             if (kind === "message")
                 await f.client.mutation(api.execution.conversations.submit, {
@@ -2168,16 +2033,7 @@ test.each(
 
 test("a delivery reads each long retained text once and keeps different texts apart", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     await nativeSession(f, active.missionId, async () => null);
     const value = { detail: "界".repeat(TEXT_FRAGMENT_CHARACTERS + 10) };
     await f.t.run((ctx) =>
@@ -2224,16 +2080,7 @@ test("a delivery reads each long retained text once and keeps different texts ap
 
 test("grouped input reads refuse a superseded writer", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f, true);
     const lease = await f.t.mutation(internal.execution.piStore.claim, {
         missionId: active.missionId,
         expectedGeneration: 1,

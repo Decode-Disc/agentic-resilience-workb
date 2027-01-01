@@ -35,7 +35,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
 
@@ -319,16 +319,7 @@ test("replay renews its fenced writer lease while loading multiple pages", async
 
 test("permanent native-tail failure preserves published work without scheduling another writer", async () => {
     const { t, runId, client } = await seedWorkbench(true);
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId }, true);
     const lease = await t.mutation(internal.execution.piStore.claim, {
         missionId: active.missionId,
         expectedGeneration: 1,
