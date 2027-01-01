@@ -53,6 +53,8 @@ export type ReplayCounts = {
     not_run: number;
 };
 
+export type ExtractedToolCall = { name: string; arguments: string };
+
 export type ReplayVariantResult = {
     samples: number;
     counts: ReplayCounts;
@@ -60,7 +62,11 @@ export type ReplayVariantResult = {
     costUsd: number;
     failures: Array<{ sample: number; term: string; sentence: string }>;
     replies: string[];
-    toolCalls: Array<{ sample: number; tools: string[] }>;
+    toolCalls: Array<{
+        sample: number;
+        tools: string[];
+        calls: ExtractedToolCall[];
+    }>;
 };
 
 export type ReplayResult = {
@@ -79,6 +85,7 @@ type FinishedRecord = {
     term?: string;
     sentence?: string;
     tools?: string[];
+    calls?: ExtractedToolCall[];
     text?: string;
 };
 
@@ -105,6 +112,38 @@ const editSchema = z.union([
         })
         .strict(),
     z.object({ appendUser: z.string().min(1) }).strict(),
+    z
+        .object({
+            appendToolExchange: z
+                .object({
+                    calls: z
+                        .array(
+                            z
+                                .object({
+                                    id: z.string().min(1),
+                                    name: z.string().min(1),
+                                    arguments: z.string(),
+                                })
+                                .strict(),
+                        )
+                        .min(1),
+                    results: z
+                        .array(
+                            z
+                                .object({
+                                    callId: z.string().min(1),
+                                    content: z.string(),
+                                })
+                                .strict(),
+                        )
+                        .min(1),
+                    content: z.string().optional(),
+                    reasoningDetails: z.array(z.unknown()).optional(),
+                    beforeLastMessage: z.boolean().optional(),
+                })
+                .strict(),
+        })
+        .strict(),
 ]);
 
 const variantSchema = z
@@ -280,13 +319,90 @@ function applyEdits(
                 edit.with,
                 `message ${edit.message} content`,
             );
-        } else {
+        } else if ("appendUser" in edit) {
             const messages = body.messages;
             assert(
                 Array.isArray(messages),
                 "Replay edit target missing: messages",
             );
             messages.push({ role: "user", content: edit.appendUser });
+        } else {
+            const messages = body.messages;
+            assert(
+                Array.isArray(messages),
+                "Replay edit target missing: messages",
+            );
+            const {
+                calls,
+                results,
+                content,
+                reasoningDetails,
+                beforeLastMessage,
+            } = edit.appendToolExchange;
+            const callIds = new Set(calls.map((call) => call.id));
+            assert(
+                callIds.size === calls.length,
+                "Replay appendToolExchange call ids must be unique",
+            );
+            for (const call of calls) {
+                toolFunction(body, call.name);
+                let parsed: unknown;
+                try {
+                    parsed = JSON.parse(call.arguments);
+                } catch (error) {
+                    if (!(error instanceof SyntaxError)) throw error;
+                    throw new Error(
+                        `Replay appendToolExchange call ${call.id} arguments must be a JSON object: ${error.message}`,
+                        { cause: error },
+                    );
+                }
+                assert(
+                    isRecord(parsed),
+                    `Replay appendToolExchange call ${call.id} arguments must be a JSON object`,
+                );
+            }
+            const resultIds = results.map((result) => result.callId);
+            assert(
+                new Set(resultIds).size === resultIds.length,
+                "Replay appendToolExchange result call ids must be unique",
+            );
+            assert(
+                resultIds.length === callIds.size &&
+                    resultIds.every((id) => callIds.has(id)),
+                "Replay appendToolExchange result call ids must match call ids exactly",
+            );
+            const inserted: unknown[] = [
+                {
+                    role: "assistant",
+                    content: content ?? null,
+                    ...(reasoningDetails !== undefined
+                        ? { reasoning_details: reasoningDetails }
+                        : {}),
+                    tool_calls: calls.map((call) => ({
+                        id: call.id,
+                        type: "function",
+                        function: {
+                            name: call.name,
+                            arguments: call.arguments,
+                        },
+                    })),
+                },
+                ...results.map((result) => ({
+                    role: "tool",
+                    tool_call_id: result.callId,
+                    content: result.content,
+                })),
+            ];
+            if (beforeLastMessage) {
+                const last: unknown = messages.at(-1);
+                assert(
+                    isRecord(last) && last.role === "system",
+                    "Replay appendToolExchange beforeLastMessage requires the last message to have role system",
+                );
+                messages.splice(messages.length - 1, 0, ...inserted);
+            } else {
+                messages.push(...inserted);
+            }
         }
     }
     for (const field of ["model", "reasoning", "provider"] as const) {
@@ -326,20 +442,28 @@ function sentenceContaining(text: string, term: string): string {
     return text.slice(start, end).trim();
 }
 
-function extractReply(bodyText: string): { text: string; toolNames: string[] } {
+function extractReply(bodyText: string): {
+    text: string;
+    toolNames: string[];
+    calls: ExtractedToolCall[];
+} {
     let text = "";
-    const toolNames: string[] = [];
+    const fragments = new Map<number, { name: string; arguments: string }>();
     const collectTools = (value: unknown) => {
         if (!Array.isArray(value)) return;
-        for (const entry of value) {
+        for (const [position, entry] of value.entries()) {
             if (!isRecord(entry) || !isRecord(entry.function)) continue;
-            const name = entry.function.name;
-            if (
-                typeof name === "string" &&
-                name.length > 0 &&
-                !toolNames.includes(name)
-            )
-                toolNames.push(name);
+            const index =
+                typeof entry.index === "number" ? entry.index : position;
+            const fragment = fragments.get(index) ?? {
+                name: "",
+                arguments: "",
+            };
+            if (typeof entry.function.name === "string")
+                fragment.name += entry.function.name;
+            if (typeof entry.function.arguments === "string")
+                fragment.arguments += entry.function.arguments;
+            fragments.set(index, fragment);
         }
     };
     for (const raw of bodyText.split("\n")) {
@@ -366,7 +490,15 @@ function extractReply(bodyText: string): { text: string; toolNames: string[] } {
             }
         }
     }
-    return { text, toolNames };
+    const calls = [...fragments.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, fragment]) => ({
+            name: fragment.name,
+            arguments: fragment.arguments,
+        }))
+        .filter((call) => call.name.length > 0);
+    const toolNames = [...new Set(calls.map((call) => call.name))];
+    return { text, toolNames, calls };
 }
 
 function findRetainedRequest(
@@ -599,6 +731,16 @@ export async function runReplay(
                       ),
                   }
                 : {}),
+            ...(Array.isArray(entry.calls)
+                ? {
+                      calls: entry.calls.filter(
+                          (call): call is ExtractedToolCall =>
+                              isRecord(call) &&
+                              typeof call.name === "string" &&
+                              typeof call.arguments === "string",
+                      ),
+                  }
+                : {}),
             ...(typeof entry.text === "string" ? { text: entry.text } : {}),
         });
     }
@@ -691,7 +833,9 @@ export async function runReplay(
             });
 
             const facts = sseFacts(response.ok ? raw : "");
-            const { text, toolNames } = extractReply(response.ok ? raw : "");
+            const { text, toolNames, calls } = extractReply(
+                response.ok ? raw : "",
+            );
             let classification: string;
             let term: string | undefined;
             let sentence: string | undefined;
@@ -739,6 +883,7 @@ export async function runReplay(
                 costUsd,
                 reserveUsd,
                 ...(toolNames.length > 0 ? { tools: toolNames } : {}),
+                ...(calls.length > 0 ? { calls } : {}),
                 ...(term !== undefined ? { term } : {}),
                 ...(sentence !== undefined ? { sentence } : {}),
                 text,
@@ -788,7 +933,11 @@ export async function runReplay(
                     sentence: record.sentence ?? "",
                 });
             if (record.tools && record.tools.length > 0)
-                toolCalls.push({ sample, tools: record.tools });
+                toolCalls.push({
+                    sample,
+                    tools: record.tools,
+                    calls: record.calls ?? [],
+                });
             const replyPath = join(root, variant.id, `${sample}.sse`);
             if (existsSync(replyPath)) replies.push(replyPath);
         }
