@@ -30,7 +30,7 @@ exports[`the Source researcher completion schema sent to the model is pinned 1`]
                       "type": "string",
                     },
                     "points": {
-                      "description": "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open.",
+                      "description": "One entry for each piece of information the examined material does not establish for this need, the most decisive first, scoped to the searches and readings actually performed. Substantiate them with this need's successful searches or readRequestIds. Never a technical failure or a document you did not open; still state what the examined material fails to establish even when unopened search results remain, without naming those unopened documents.",
                       "items": {
                         "additionalProperties": false,
                         "properties": {
