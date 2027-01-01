@@ -537,6 +537,7 @@ test("Sources adds to and corrects an observed qualification without model-suppl
                                 },
                             },
                             {
+                                distinctFromExisting: true,
                                 contribution: {
                                     ...content,
                                     statement:
@@ -621,6 +622,7 @@ test("a second submission for one document in the same turn is refused, and a la
                             captureId: f.captureId,
                             changes: [
                                 {
+                                    distinctFromExisting: true,
                                     contribution: {
                                         ...content,
                                         statement,

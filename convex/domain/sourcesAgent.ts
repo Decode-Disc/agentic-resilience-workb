@@ -309,6 +309,8 @@ const qualificationGuidance = {
     changes: `What this document brings to the needs. Choose what supports, limits or contradicts a possible answer, and the context needed to understand it. Leave out what serves no need, even when it would complete the description of the document. Group in one contribution what makes the same point, with its conditions and limits. When another document from the same producer already gives the same information, contribute only what this one adds or changes; the account of an independent producer remains a separate contribution. The document and the needs decide how many contributions there are. One call accepts at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS}: a larger call is refused whole and records nothing, so submit the others in a later turn.`,
     "changes[].contributionId":
         "Omit for a new contribution. To correct one, copy its observed contribution identity.",
+    "changes[].distinctFromExisting":
+        "Omit on a first qualification and whenever citing passages not yet cited for this document. Set true only when adding a distinct fact on a passage already cited by an earlier qualification of this document; never set true to bypass a refusal for a fact already recorded in activeWork.contributionObservations.",
     "changes[].contribution.needIds":
         "Identities of the existing documentary needs this statement serves.",
     "changes[].contribution.statement":
@@ -324,7 +326,7 @@ const qualificationGuidance = {
     "changes[].contribution.evidence[].passageOrder":
         EVIDENCE_PASSAGE_ORDER_GUIDANCE,
     producer:
-        "Who produced this document, read from the document itself. Required for its first qualification; omit on a correction to keep the recorded statement. To change only this statement, resubmit one observed contribution unchanged.",
+        "Who produced this document, read from the document itself. Required for its first qualification; omit on follow-up additions and corrections to keep the recorded statement. To change only this statement, resubmit one observed contribution unchanged.",
     "producer|0.name":
         "The producer's name as the selected passage writes it. Never infer it from the web address or the site name. On a republished story it is the organization that wrote it, such as the one the dateline or byline names, not the hosting site. For a press release on a newswire it is the organization issuing the release. For a court document it is the party in whose name it is filed, by its name and not only its role, never its lawyer or law firm; when several parties file it together, all of them, separated by `; `, each as the passage writes it; for an order, opinion or judgment written by the judge, the court.",
     "producer|0.nature":
