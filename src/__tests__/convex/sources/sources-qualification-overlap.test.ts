@@ -168,6 +168,14 @@ function expectSingleChangeIssue(
     expect(issues[0]?.expected).toContain(existingId);
 }
 
+function expectBoundedFeedbackIssues(
+    issues: { path: string; expected: string }[],
+) {
+    expect(issues).toHaveLength(MAX_VALIDATION_FEEDBACK_ISSUES);
+    const longest = Math.max(...issues.map((issue) => issue.expected.length));
+    expect(longest).toBeLessThanOrEqual(400);
+}
+
 test("Rule A refuses a stated producer re-sent with only anonymous additions on non-overlapping passages", async () => {
     const f = await fixture();
     const firstId = id("a".repeat(8));
@@ -313,6 +321,98 @@ test("Rule A allows a producer on a correction naming an existing contribution",
     });
 });
 
+test("Rule A omits producer on follow-up additions when the prior producer was stated", async () => {
+    const f = await fixture();
+    const firstId = id("a".repeat(8));
+    const prior = previous(
+        f,
+        [
+            contribution(firstId, "First recorded statement.", [
+                {
+                    captureId: f.captureId,
+                    passageOrder: 10,
+                    quotation: f.passage.quotation,
+                },
+            ]),
+        ],
+        STATED_PRODUCER,
+    );
+    const result = submit(
+        f,
+        [change(f, "A new distinct fact on a new passage.", [90])],
+        prior,
+    );
+    expect(result).toHaveLength(2);
+    expect(result[0]).toMatchObject({ id: firstId, version: 1 });
+});
+
+test("A stated-producer submission with a correction still refuses a verbatim duplicate of a later prior contribution", async () => {
+    const f = await fixture();
+    const aId = id("a".repeat(8));
+    const bId = id("b".repeat(8));
+    const bStatement = "The second recorded statement about workflow pricing.";
+    const prior = previous(
+        f,
+        [
+            contribution(aId, "The first recorded statement.", [
+                {
+                    captureId: f.captureId,
+                    passageOrder: 10,
+                    quotation: f.passage.quotation,
+                },
+            ]),
+            contribution(bId, bStatement, [
+                {
+                    captureId: f.captureId,
+                    passageOrder: 11,
+                    quotation: f.passage.quotation,
+                },
+            ]),
+        ],
+        STATED_PRODUCER,
+    );
+    const issues = await refusal(() =>
+        submit(
+            f,
+            [
+                change(f, "A corrected first recorded statement.", [10], {
+                    contributionId: aId,
+                    expectedVersion: 1,
+                }),
+                change(f, bStatement, [91]),
+                change(f, "A new fact on another passage.", [92]),
+            ],
+            prior,
+            STATED_SELECTION,
+        ),
+    );
+    expect(issues.map((issue) => issue.path)).toEqual(["changes[1]"]);
+    expect(issues[0]?.expected).toContain(bId);
+    expect(issues[0]?.expected).toContain("same statement is already recorded");
+    expect(issues[0]?.expected).not.toContain("distinctFromExisting");
+});
+
+test("A verbatim duplicate on the same cited passage produces only the duplicate issue", async () => {
+    const f = await fixture();
+    const existingId = id("a".repeat(8));
+    const statement = "The recorded statement about annual recurring revenue.";
+    const prior = previous(f, [
+        contribution(existingId, statement, [
+            {
+                captureId: f.captureId,
+                passageOrder: 10,
+                quotation: f.passage.quotation,
+            },
+        ]),
+    ]);
+    const issues = await refusal(() =>
+        submit(f, [change(f, statement, [10])], prior),
+    );
+    expectSingleChangeIssue(issues, existingId);
+    expect(issues[0]?.expected).toContain("same statement is already recorded");
+    expect(issues[0]?.expected).not.toContain("distinctFromExisting");
+});
+
 test("Normalized statement duplicate is refused even with distinctFromExisting true", async () => {
     const f = await fixture();
     const existingId = id("a".repeat(8));
@@ -384,7 +484,8 @@ test("Rule B formats a passage overlap with full id, statement preview, passages
     expectSingleChangeIssue(issues, existingId);
     expect(issues[0]?.expected).toContain(statement.slice(0, 40));
     expect(issues[0]?.expected).toContain("...");
-    expect(issues[0]?.expected).toContain("66, 67");
+    expect(issues[0]?.expected).toContain("passage(s) 66, 67 by ");
+    expect(issues[0]?.expected).not.toContain("secondary capture");
     expect(issues[0]?.expected).toContain("Nothing was recorded");
     expect(issues[0]?.expected).toContain("Skip");
     expect(issues[0]?.expected).toContain("contributionId");
@@ -422,10 +523,114 @@ test("Rule B keeps every expected string under 400 characters and caps issues in
             prior,
         ),
     );
-    expect(issues).toHaveLength(MAX_VALIDATION_FEEDBACK_ISSUES);
-    const longest = Math.max(...issues.map((issue) => issue.expected.length));
-    expect(longest).toBeLessThanOrEqual(400);
-    expect(longest).toBeGreaterThan(0);
+    expectBoundedFeedbackIssues(issues);
+});
+
+test("Two anonymous facts on a passage unseen in the prior qualification are both recorded", async () => {
+    const f = await fixture();
+    const prior = previous(f, [
+        contribution(id("a".repeat(8)), "First recorded statement.", [
+            {
+                captureId: f.captureId,
+                passageOrder: 10,
+                quotation: f.passage.quotation,
+            },
+        ]),
+    ]);
+    const result = submit(
+        f,
+        [
+            change(f, "First new fact on passage 90.", [90]),
+            change(f, "Second new fact on passage 90.", [90]),
+        ],
+        prior,
+    );
+    expect(result).toHaveLength(3);
+});
+
+test("Worst-case six-digit passages, secondary captures and full ids still keep every expected string under 400 characters", async () => {
+    const f = await fixture();
+    const primaryOrders = [123456, 123457];
+    const secondaryOrders = [234567, 234568, 234569, 234570, 234571, 234572];
+    const longStatement = `${"Detailed workflow capability statement ".repeat(6)}Concluding clause.`;
+    const evidence = [
+        ...primaryOrders.map((passageOrder) => ({
+            captureId: f.captureId,
+            passageOrder,
+            quotation: f.passage.quotation,
+        })),
+        ...secondaryOrders.map((passageOrder) => ({
+            captureId: SECONDARY_CAPTURE,
+            passageOrder,
+            quotation: f.passage.quotation,
+        })),
+    ];
+    const prior = previous(
+        f,
+        Array.from({ length: 3 }, (_, index) =>
+            contribution(
+                id(`${String.fromCharCode(97 + index).repeat(8)}`),
+                `${longStatement} Variant ${index}.`,
+                evidence,
+            ),
+        ),
+    );
+    const additions = Array.from({ length: 30 }, (_, index) => {
+        const addition = change(
+            f,
+            `Separate distinct fact ${index} on the cited material.`,
+            primaryOrders,
+        );
+        for (const passageOrder of secondaryOrders)
+            addition.contribution.evidence.push({
+                captureId: SECONDARY_CAPTURE,
+                passageOrder,
+                quotation: f.passage.quotation,
+            });
+        return addition;
+    });
+    const issues = await refusal(() => submit(f, additions, prior));
+    expectBoundedFeedbackIssues(issues);
+    expect(issues[0]?.expected).toContain(
+        "passage(s) 123456, 123457, 234567 (secondary capture), 234568 (secondary capture) (+4 more) by ",
+    );
+    expect(issues[0]?.expected).toContain("(+2 more)");
+    expect(issues[0]?.expected).toContain("...");
+});
+
+test("Rule B counts overlapping holders and shared passages separately", async () => {
+    const f = await fixture();
+    const orders = [10, 11, 12, 13, 14, 15, 16, 17];
+    const evidence = orders.map((passageOrder) => ({
+        captureId: f.captureId,
+        passageOrder,
+        quotation: f.passage.quotation,
+    }));
+    const holders = [id("a".repeat(8)), id("b".repeat(8)), id("c".repeat(8))];
+    assert(holders[0]);
+    const prior = previous(
+        f,
+        holders.map((holderId) =>
+            contribution(
+                holderId,
+                `Recorded statement from holder ${holderId.slice(0, 8)}.`,
+                evidence,
+            ),
+        ),
+    );
+    const issues = await refusal(() =>
+        submit(
+            f,
+            [change(f, "A different fact on eight cited passages.", orders)],
+            prior,
+        ),
+    );
+    expectSingleChangeIssue(issues, holders[0]);
+    expect(issues[0]?.expected).toContain(
+        "passage(s) 10, 11, 12, 13 (+4 more) by ",
+    );
+    expect(issues[0]?.expected).toContain("(+2 more)");
+    expect(issues[0]?.expected.length).toBeLessThanOrEqual(400);
 });
 
 test("Capture scoping ignores a passage order shared only on another capture", async () => {
@@ -447,10 +652,11 @@ test("Capture scoping ignores a passage order shared only on another capture", a
     expect(result).toHaveLength(2);
 });
 
-test("Capture scoping notes a secondary capture when one of the shared pairs is on it", async () => {
+test("Capture scoping marks each secondary-capture passage individually and leaves primary-only lists unmarked", async () => {
     const f = await fixture();
+    const existingId = id("a".repeat(8));
     const prior = previous(f, [
-        contribution(id("a".repeat(8)), "Statement across both captures.", [
+        contribution(existingId, "Statement across both captures.", [
             {
                 captureId: f.captureId,
                 passageOrder: 66,
@@ -461,16 +667,51 @@ test("Capture scoping notes a secondary capture when one of the shared pairs is 
                 passageOrder: 80,
                 quotation: f.passage.quotation,
             },
+            {
+                captureId: SECONDARY_CAPTURE,
+                passageOrder: 66,
+                quotation: f.passage.quotation,
+            },
         ]),
     ]);
-    const addition = change(f, "A new fact spanning both captures.", [66]);
-    addition.contribution.evidence.push({
+    const mixed = change(f, "A new fact spanning both captures.", [66]);
+    mixed.contribution.evidence.push({
         captureId: SECONDARY_CAPTURE,
         passageOrder: 80,
         quotation: f.passage.quotation,
     });
-    const issues = await refusal(() => submit(f, [addition], prior));
-    expect(issues[0]?.expected).toContain("on a secondary capture");
+    const mixedIssues = await refusal(() => submit(f, [mixed], prior));
+    expectSingleChangeIssue(mixedIssues, existingId);
+    expect(mixedIssues[0]?.expected).toContain(
+        "passage(s) 66, 80 (secondary capture) by ",
+    );
+
+    const sameOrder = change(
+        f,
+        "A new fact on order 66 in both captures.",
+        [66],
+    );
+    sameOrder.contribution.evidence.push({
+        captureId: SECONDARY_CAPTURE,
+        passageOrder: 66,
+        quotation: f.passage.quotation,
+    });
+    const sameOrderIssues = await refusal(() => submit(f, [sameOrder], prior));
+    expectSingleChangeIssue(sameOrderIssues, existingId);
+    expect(sameOrderIssues[0]?.expected).toContain(
+        "passage(s) 66, 66 (secondary capture) by ",
+    );
+
+    const primaryOnly = await refusal(() =>
+        submit(
+            f,
+            [change(f, "A different fact about the platform.", [66])],
+            prior,
+        ),
+    );
+    expectSingleChangeIssue(primaryOnly, existingId);
+    expect(primaryOnly[0]?.expected).toContain("passage(s) 66 by ");
+    expect(primaryOnly[0]?.expected).not.toContain("secondary capture");
 });
 
 test("Same turn allows two anonymous additions citing the same passage pair", async () => {

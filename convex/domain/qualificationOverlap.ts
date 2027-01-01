@@ -24,6 +24,10 @@ type QualificationOverlapPrevious = Infer<
 const PREVIEW_MAX_CHARS = 90;
 const DISPLAYED_PASSAGES = 4;
 const MAX_EXPECTED_CHARS = 400;
+const MIN_QUOTED_PREVIEW_CHARS = 7;
+const SECONDARY_CAPTURE_MARKER = " (secondary capture)";
+const GUIDANCE =
+    ". Nothing was recorded. Skip if already covered in activeWork.contributionObservations, pass contributionId to correct, or set distinctFromExisting: true only for a different fact.";
 
 function normalizeStatement(statement: string) {
     return statement.trim().replace(/\s+/gu, " ").toLowerCase();
@@ -37,9 +41,16 @@ function extraCount(count: number) {
     return count > 1 ? ` (+${count - 1} more)` : "";
 }
 
+function boundedText(value: string, maxChars: number) {
+    if (value.length <= maxChars) return value;
+    if (maxChars <= 3) return value.slice(0, maxChars);
+    return `${value.slice(0, maxChars - 3).trimEnd()}...`;
+}
+
 function statementPreview(statement: string, budget: number) {
+    if (budget < MIN_QUOTED_PREVIEW_CHARS) return "";
     const collapsed = statement.trim().replace(/\s+/gu, " ");
-    const limit = Math.max(4, budget - 3);
+    const limit = Math.min(PREVIEW_MAX_CHARS, budget - 3);
     if (collapsed.length <= limit) return collapsed;
     return `${collapsed.slice(0, limit).trimEnd()}...`;
 }
@@ -114,31 +125,54 @@ export function assertNoUnconfirmedQualificationOverlap(
         if (!sharedPairs.size) continue;
         const orderedPairs = [...sharedPairs.values()].sort(
             (a, b) =>
+                Number(a.captureId !== input.captureId) -
+                    Number(b.captureId !== input.captureId) ||
                 a.passageOrder - b.passageOrder ||
                 a.captureId.localeCompare(b.captureId),
         );
-        const displayed = orderedPairs
-            .slice(0, DISPLAYED_PASSAGES)
-            .map((pair) => pair.passageOrder)
-            .join(", ");
-        const passageList = `${displayed}${orderedPairs.length > DISPLAYED_PASSAGES ? ` (+${orderedPairs.length - DISPLAYED_PASSAGES} more)` : ""}`;
-        const secondaryNote = orderedPairs.some(
-            (pair) => pair.captureId !== input.captureId,
-        )
-            ? " on a secondary capture"
-            : "";
+        const pairLabel = (pair: { captureId: string; passageOrder: number }) =>
+            `${pair.passageOrder}${pair.captureId !== input.captureId ? SECONDARY_CAPTURE_MARKER : ""}`;
+        const passageListFor = (count: number) => {
+            const displayed = orderedPairs
+                .slice(0, count)
+                .map(pairLabel)
+                .join(", ");
+            return `${displayed}${orderedPairs.length > count ? ` (+${orderedPairs.length - count} more)` : ""}`;
+        };
         const overlappingList = [...overlapping.values()];
         const first = overlappingList[0];
-        const prefix = `Already recorded on passage(s) ${passageList}${secondaryNote} by ${first?.id ?? ""}${extraCount(overlappingList.length)} ("`;
-        const suffix =
-            '"). Nothing was recorded. Skip if already covered in activeWork.contributionObservations, pass contributionId to correct, or set distinctFromExisting: true only for a different fact.';
-        const previewBudget = Math.min(
-            PREVIEW_MAX_CHARS,
-            Math.max(40, MAX_EXPECTED_CHARS - prefix.length - suffix.length),
-        );
+        const baseHead = "Already recorded on passage(s) ";
+        const afterIdPrefix = " by ";
+        const afterIdSuffix = extraCount(overlappingList.length);
+        const maxBaseChars = MAX_EXPECTED_CHARS - GUIDANCE.length;
+        let shown = Math.min(DISPLAYED_PASSAGES, orderedPairs.length);
+        while (
+            shown > 1 &&
+            baseHead.length +
+                passageListFor(shown).length +
+                afterIdPrefix.length +
+                afterIdSuffix.length +
+                (first?.id.length ?? 0) >
+                maxBaseChars
+        )
+            shown--;
+        const passageList = passageListFor(shown);
+        const idBudget =
+            maxBaseChars -
+            baseHead.length -
+            passageList.length -
+            afterIdPrefix.length -
+            afterIdSuffix.length;
+        const base = `${baseHead}${passageList}${afterIdPrefix}${boundedText(first?.id ?? "", Math.max(0, idBudget))}${afterIdSuffix}`;
+        const quotedOverhead = ' ("'.length + '")'.length;
+        const previewBudget =
+            MAX_EXPECTED_CHARS - base.length - quotedOverhead - GUIDANCE.length;
+        const preview = statementPreview(first?.statement ?? "", previewBudget);
         add(
             `changes[${index}]`,
-            `${prefix}${statementPreview(first?.statement ?? "", previewBudget)}${suffix}`,
+            preview
+                ? `${base} ("${preview}")${GUIDANCE}`
+                : `${base}${GUIDANCE}`,
         );
     }
     if (issues.length)

@@ -1,5 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -12,6 +13,10 @@ import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 const PASSAGE =
     "EXAMPLE WIRE (Example Wire) - Example Co described workflow software for teams.";
 const ORIGINAL_STATEMENT = "Example Co described workflow software for teams.";
+const SECOND_PASSAGE =
+    "Example Co also documented workflow approvals for team workspaces.";
+const SECOND_STATEMENT =
+    "Example Co also documented workflow approvals for team workspaces.";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
@@ -54,6 +59,28 @@ async function seedMission() {
     const f = await documentaryControlFixture("context", PASSAGE);
     supportingExaminer();
     return f;
+}
+
+async function seedTwoPassageMission() {
+    const f = await documentaryControlFixture(
+        "context",
+        `${PASSAGE}\n\n# Workflow approvals\n\n${SECOND_PASSAGE}`,
+    );
+    supportingExaminer();
+    const secondPassage = await f.t.run(async (ctx) => {
+        const passage = await ctx.db
+            .query("sourceSearchPassages")
+            .withIndex("by_scope_capture_order", (q) =>
+                q
+                    .eq("scopeKey", sourceCaptureScopeKey(f.runId))
+                    .eq("captureId", f.captureId)
+                    .eq("order", f.passage.order + 1),
+            )
+            .first();
+        assert(passage, "Expected a second indexed passage");
+        return passage;
+    });
+    return { ...f, secondPassage };
 }
 
 function statedProducer(f: Fixture) {
@@ -146,11 +173,15 @@ async function storedQualification(f: Fixture) {
     });
 }
 
-async function qualifyOnce(f: Fixture, taskKey: string) {
+async function qualifyOnce(
+    f: Fixture,
+    taskKey: string,
+    producer: Record<string, unknown> = { state: "not_established" },
+) {
     const first = await submitInTurn(f, taskKey, {
         sourceId: f.sourceId,
         captureId: f.captureId,
-        producer: { state: "not_established" },
+        producer,
         changes: [{ contribution: contribution(f, ORIGINAL_STATEMENT) }],
     });
     expect(first.outcome.kind).toBe("success");
@@ -202,19 +233,13 @@ function modelRendering(
 
 test("a replayed first qualification with a stated producer is refused before another examiner call", async () => {
     const f = await seedMission();
-    const first = await submitInTurn(f, "first-qualification", {
-        sourceId: f.sourceId,
-        captureId: f.captureId,
-        producer: statedProducer(f),
-        changes: [{ contribution: contribution(f, ORIGINAL_STATEMENT) }],
-    });
-    expect(first.outcome.kind).toBe("success");
+    const { stored, original } = await qualifyOnce(
+        f,
+        "first-qualification",
+        statedProducer(f),
+    );
     expect(examiner).toHaveBeenCalledTimes(1);
-    const stored = await storedQualification(f);
     expect(stored.output.producer?.state).toBe("stated");
-    expect(stored.output.contributions).toHaveLength(1);
-    const original = stored.output.contributions[0];
-    assert(original);
 
     const replay = await submitInTurn(f, "replayed-first-qualification", {
         sourceId: f.sourceId,
@@ -238,7 +263,7 @@ test("a replayed first qualification with a stated producer is refused before an
     assert(passageIssue);
     expect(passageIssue.expected).toContain(original.id);
     expect(passageIssue.expected).toContain("Example Co described workflow");
-    expect(passageIssue.expected).toContain(String(f.passage.order));
+    expect(passageIssue.expected).toContain(`passage(s) ${f.passage.order}`);
     expect(passageIssue.expected).toContain("Skip");
 
     const rendered = modelRendering(replay.requestId, replay.outcome);
@@ -268,7 +293,9 @@ test("reworded and normalized resubmissions on the same passage are refused with
     expect(rewordedIssues[0]?.path).toBe("changes[0]");
     assert(rewordedIssues[0]);
     expect(rewordedIssues[0].expected).toContain(original.id);
-    expect(rewordedIssues[0].expected).toContain(String(f.passage.order));
+    expect(rewordedIssues[0].expected).toContain(
+        `passage(s) ${f.passage.order}`,
+    );
     expect(rewordedIssues[0].expected).toContain(
         "Example Co described workflow",
     );
@@ -350,31 +377,43 @@ test("two distinct facts on one passage persist together and a later explicitly 
     ).toBe(2);
 });
 
-test("a correction naming the observed contributionId on the same passage succeeds with version 2", async () => {
-    const f = await seedMission();
-    const { original } = await qualifyOnce(f, "correction-base");
+test("a stated-producer document accepts a follow-up addition without producer on a new passage", async () => {
+    const f = await seedTwoPassageMission();
+    const { stored } = await qualifyOnce(
+        f,
+        "first-qualification",
+        statedProducer(f),
+    );
+    expect(examiner).toHaveBeenCalledTimes(1);
+    expect(stored.output.producer?.state).toBe("stated");
 
-    const correction = await submitInTurn(f, "observed-correction", {
+    const followUp = await submitInTurn(f, "follow-up-addition", {
         sourceId: f.sourceId,
         captureId: f.captureId,
         changes: [
             {
-                contributionId: original.id,
-                contribution: contribution(
-                    f,
-                    "Example Co clarified its workflow software offering for teams.",
-                ),
+                contribution: contribution(f, SECOND_STATEMENT, {
+                    evidence: [
+                        {
+                            readRequestId: f.readRequestId,
+                            passageOrder: f.secondPassage.order,
+                        },
+                    ],
+                }),
             },
         ],
     });
-    expect(correction.outcome.kind).toBe("success");
+    expect(followUp.outcome.kind).toBe("success");
     expect(examiner).toHaveBeenCalledTimes(2);
-    const updated = await storedQualification(f);
-    expect(updated.output.contributions).toHaveLength(1);
-    expect(updated.output.contributions[0]).toMatchObject({
-        id: original.id,
-        version: 2,
-        statement:
-            "Example Co clarified its workflow software offering for teams.",
-    });
+    const afterFollowUp = await storedQualification(f);
+    expect(afterFollowUp.output.producer).toEqual(stored.output.producer);
+    expect(afterFollowUp.output.contributions).toHaveLength(2);
+    expect(afterFollowUp.output.contributions.map((c) => c.statement)).toEqual([
+        ORIGINAL_STATEMENT,
+        SECOND_STATEMENT,
+    ]);
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.controls,
+    ).toBe(2);
 });
