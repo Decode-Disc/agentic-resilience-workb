@@ -74,6 +74,11 @@ function manualSourceErrorCode(error: unknown): string | null {
     return data.code;
 }
 
+/** Whether the code itself was refused, as opposed to an attempt that could not be checked. */
+export function isAccessCodeRefused(error: unknown): boolean {
+    return errorText(error).includes("Access code is not available");
+}
+
 /**
  * Converts access-code failures into the limited information a visitor needs.
  */
@@ -82,7 +87,7 @@ export function accessCodeErrorMessage(error: unknown): string {
     if (message.includes("Too many access code attempts")) {
         return "Too many attempts. Please wait before trying again.";
     }
-    if (message.includes("Access code is not available")) {
+    if (isAccessCodeRefused(error)) {
         return "That access code is invalid or no longer available.";
     }
     return "We couldn't verify that access code. Try again.";

@@ -10,8 +10,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Named after the project (`name` in package.json) so run roots are attributable in the system temp directory. */
-export const TEST_TEMP_ROOT_PREFIX = "agentic-resilience-workbench-test-";
+/** A scoped package name contains `@` and `/`, which cannot appear in a directory name prefix. */
+export function testTempRootPrefix(packageName: string): string {
+    return `${packageName.replace(/^@/, "").replace(/[^\w.-]/g, "-")}-test-`;
+}
+
+/** Named after the project so run roots are attributable in the system temp directory. */
+export const TEST_TEMP_ROOT_PREFIX = testTempRootPrefix(
+    JSON.parse(
+        readFileSync(new URL("../../../package.json", import.meta.url), "utf8"),
+    ).name,
+);
 const OWNER_FILE = "owner-pid";
 const TEMP_ENV_VARS = ["TMPDIR", "TEMP", "TMP"] as const;
 

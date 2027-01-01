@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as WorkspaceRouteRouteImport } from './routes/workspace/route'
 import { Route as PrototypeWorkspaceRouteImport } from './routes/prototype.workspace'
+import { Route as WorkspaceIndexRouteImport } from './routes/workspace/index'
 import { Route as WorkspaceProtectedRouteRouteImport } from './routes/workspace/_protected/route'
 import { Route as WorkspaceStartRouteImport } from './routes/workspace/start'
 import { Route as WorkspaceProtectedRunIdRouteImport } from './routes/workspace/_protected/$runId'
@@ -32,6 +33,11 @@ const PrototypeWorkspaceRoute = PrototypeWorkspaceRouteImport.update({
   id: '/prototype/workspace',
   path: '/prototype/workspace',
   getParentRoute: () => rootRouteImport,
+} as any)
+const WorkspaceIndexRoute = WorkspaceIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => WorkspaceRouteRoute,
 } as any)
 const WorkspaceProtectedRouteRoute = WorkspaceProtectedRouteRouteImport.update({
   id: '/_protected',
@@ -64,13 +70,14 @@ export interface FileRoutesByFullPath {
   '/workspace': typeof WorkspaceRouteRouteWithChildren
   '/prototype/workspace': typeof PrototypeWorkspaceRoute
   '/workspace/start': typeof WorkspaceStartRoute
+  '/workspace/': typeof WorkspaceIndexRoute
   '/workspace/$runId': typeof WorkspaceProtectedRunIdRoute
   '/workspace/admin': typeof WorkspaceProtectedAdminRoute
   '/workspace/dossiers': typeof WorkspaceProtectedDossiersRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/workspace': typeof WorkspaceRouteRouteWithChildren
+  '/workspace': typeof WorkspaceIndexRoute
   '/prototype/workspace': typeof PrototypeWorkspaceRoute
   '/workspace/start': typeof WorkspaceStartRoute
   '/workspace/$runId': typeof WorkspaceProtectedRunIdRoute
@@ -84,6 +91,7 @@ export interface FileRoutesById {
   '/workspace/_protected': typeof WorkspaceProtectedRouteRouteWithChildren
   '/prototype/workspace': typeof PrototypeWorkspaceRoute
   '/workspace/start': typeof WorkspaceStartRoute
+  '/workspace/': typeof WorkspaceIndexRoute
   '/workspace/_protected/$runId': typeof WorkspaceProtectedRunIdRoute
   '/workspace/_protected/admin': typeof WorkspaceProtectedAdminRoute
   '/workspace/_protected/dossiers': typeof WorkspaceProtectedDossiersRoute
@@ -95,6 +103,7 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/prototype/workspace'
     | '/workspace/start'
+    | '/workspace/'
     | '/workspace/$runId'
     | '/workspace/admin'
     | '/workspace/dossiers'
@@ -114,6 +123,7 @@ export interface FileRouteTypes {
     | '/workspace/_protected'
     | '/prototype/workspace'
     | '/workspace/start'
+    | '/workspace/'
     | '/workspace/_protected/$runId'
     | '/workspace/_protected/admin'
     | '/workspace/_protected/dossiers'
@@ -147,6 +157,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/prototype/workspace'
       preLoaderRoute: typeof PrototypeWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/workspace/': {
+      id: '/workspace/'
+      path: '/'
+      fullPath: '/workspace/'
+      preLoaderRoute: typeof WorkspaceIndexRouteImport
+      parentRoute: typeof WorkspaceRouteRoute
     }
     '/workspace/_protected': {
       id: '/workspace/_protected'
@@ -207,11 +224,13 @@ const WorkspaceProtectedRouteRouteWithChildren =
 interface WorkspaceRouteRouteChildren {
   WorkspaceProtectedRouteRoute: typeof WorkspaceProtectedRouteRouteWithChildren
   WorkspaceStartRoute: typeof WorkspaceStartRoute
+  WorkspaceIndexRoute: typeof WorkspaceIndexRoute
 }
 
 const WorkspaceRouteRouteChildren: WorkspaceRouteRouteChildren = {
   WorkspaceProtectedRouteRoute: WorkspaceProtectedRouteRouteWithChildren,
   WorkspaceStartRoute: WorkspaceStartRoute,
+  WorkspaceIndexRoute: WorkspaceIndexRoute,
 }
 
 const WorkspaceRouteRouteWithChildren = WorkspaceRouteRoute._addFileChildren(

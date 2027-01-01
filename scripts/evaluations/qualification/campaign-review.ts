@@ -43,7 +43,10 @@ import {
     resolveGenerationAuthority,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
-import { mainCheckoutDirectory } from "../../local-runtime.ts";
+import {
+    mainCheckoutDirectory,
+    projectDataDirectory,
+} from "../../local-runtime.ts";
 import {
     CAMPAIGN_REVIEW_REPORT_PATH,
     CampaignReviewFormatError,
@@ -290,6 +293,19 @@ async function reviewerProviderApiKey(
     return undefined;
 }
 
+/** The reviewer's own Pi home, separate from the operator's Pi and the checkout's `.pi` harness settings. */
+function reviewerPiHome() {
+    return join(projectDataDirectory(), "pi");
+}
+
+function reviewerLoginInstruction(provider: string) {
+    return `Sign in with PI_CODING_AGENT_DIR="${reviewerPiHome()}" pnpm exec pi auth login ${provider}`;
+}
+
+/**
+ * Models and prices come only from the pinned Pi catalogue, so a campaign never depends on
+ * personal Pi overrides; sign-ins come only from its own Pi home.
+ */
 async function reviewerRuntime(
     runtime: ModelRuntime | undefined,
     provider?: string,
@@ -297,6 +313,8 @@ async function reviewerRuntime(
     const selected =
         runtime ??
         (await ModelRuntime.create({
+            authPath: join(reviewerPiHome(), "auth.json"),
+            modelsPath: null,
             allowModelNetwork: false,
             refreshOnCreate: false,
         }));
@@ -396,16 +414,14 @@ export async function prepareCampaignReviewer(
                 `Configured native ${route.provider} API credentials cannot be resolved`,
             );
         }
-        assert(
-            api?.type === "api_key",
-            `Sign in through Pi with /login ${route.provider} or configure its API key before preparing this review`,
-        );
+        if (api?.type !== "api_key")
+            throw new Error(
+                `Configure the ${route.provider} API key in .env.local. Otherwise: ${reviewerLoginInstruction(route.provider)}`,
+            );
     } else {
         const authentication = await selected.checkAuth(route.provider);
-        assert(
-            authentication?.type === "oauth",
-            `Sign in through Pi with /login ${route.provider}`,
-        );
+        if (authentication?.type !== "oauth")
+            throw new Error(reviewerLoginInstruction(route.provider));
     }
     const model = selected.getModel(route.provider, route.model);
     assert(model, "Reviewer model is unavailable in the selected Pi provider");
@@ -846,18 +862,16 @@ export async function runAccountableCampaignReview(options: {
         await settleReceipt(entry.bound, entry.receipt);
     const runtime =
         options.modelRuntime ??
-        (apiCost
-            ? await reviewerRuntime(undefined, route.provider)
-            : await ModelRuntime.create({
-                  allowModelNetwork: false,
-                  refreshOnCreate: false,
-              }));
+        (await reviewerRuntime(
+            undefined,
+            apiCost ? route.provider : undefined,
+        ));
     const authentication = await runtime.checkAuth(route.provider);
     if (!authentication)
         return {
             status: "pending" as const,
             reason: "provider_login_required",
-            message: `Sign in through Pi with /login ${route.provider} before running this review.`,
+            message: `${reviewerLoginInstruction(route.provider)} before running this review.`,
         };
     if (subscription && authentication.type !== "oauth")
         return {
@@ -1976,7 +1990,7 @@ export async function runPiCampaignReview(options: {
                     : context;
             const response = await original(selected, requestContext, {
                 ...streamOptions,
-                // Pi 1.6.1 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                // Pi 1.11.0 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
                 ...(options.serviceTier
                     ? {
                           onPayload: async (payload: unknown, model: Model) => {

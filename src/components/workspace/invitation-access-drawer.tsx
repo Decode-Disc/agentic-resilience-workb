@@ -24,7 +24,10 @@ import {
     InputOTPSlot,
 } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
-import { accessCodeErrorMessage } from "@/lib/presentation/research-copy";
+import {
+    accessCodeErrorMessage,
+    isAccessCodeRefused,
+} from "@/lib/presentation/research-copy";
 
 type Admission = FunctionReturnType<typeof api.invitations.claim>;
 const invitationOtpSlots = [0, 1, 2, 3] as const;
@@ -63,6 +66,9 @@ export function InvitationAccessDrawer({
             setCode("");
         } catch (caughtError) {
             setError(accessCodeErrorMessage(caughtError));
+            // Typing over a full field only replaces its last digit, which would mix the refused code with the new one.
+            if (isAccessCodeRefused(caughtError)) setCode("");
+            codeInputRef.current?.focus();
         } finally {
             setIsSubmitting(false);
         }

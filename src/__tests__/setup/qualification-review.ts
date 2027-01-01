@@ -58,7 +58,7 @@ export function qualificationReviewApiAnalysis(
 }
 
 /**
- * Pi 1.6.1 catalogue snapshot for gpt-5.6-luna under opencode-go, not a live tariff recommendation.
+ * Pi 1.11.0 catalogue snapshot for gpt-5.6-luna under opencode-go, not a live tariff recommendation.
  * The tier threshold exercises tiered reconciliation above 272k input tokens.
  */
 export function qualificationReviewOpenCodeGoAnalysis() {
@@ -100,7 +100,7 @@ export function qualificationReviewOpenCodeGoAnalysis() {
 }
 
 /**
- * Pi 1.6.1 catalogue snapshots for opencode-go models on non-Responses wire shapes,
+ * Pi 1.11.0 catalogue snapshots for opencode-go models on non-Responses wire shapes,
  * not live tariff recommendations.
  */
 export function qualificationReviewShapeAnalysis(shape: {

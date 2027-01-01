@@ -163,4 +163,30 @@ describe("InvitationAccessDrawer", () => {
         ).toBeTruthy();
         expect(screen.queryByText(/CONVEX|not configured/i)).toBeNull();
     });
+
+    test.each([
+        ["Access code is not available", ""],
+        ["Connection lost", "4207"],
+    ])("after %s, the access code field holds '%s' and takes the cursor", async (message, kept) => {
+        claimInvitation.mockRejectedValue(new Error(message));
+        render(
+            <InvitationAccessDrawer
+                open
+                onOpenChange={vi.fn()}
+                onAdmitted={onAdmitted}
+            />,
+        );
+        const accessCode =
+            screen.getByLabelText<HTMLInputElement>(/Access code/i);
+        await waitFor(() => expect(document.activeElement).toBe(accessCode));
+        fireEvent.change(accessCode, { target: { value: "4207" } });
+        screen.getByRole("button", { name: "Continue" }).focus();
+        fireEvent.submit(
+            screen.getByRole("form", { name: /Workspace access/i }),
+        );
+
+        await screen.findByRole("alert");
+        expect(accessCode.value).toBe(kept);
+        expect(document.activeElement).toBe(accessCode);
+    });
 });

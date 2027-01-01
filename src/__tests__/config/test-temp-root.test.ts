@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     mkdtempSync,
+    readFileSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
@@ -15,6 +16,7 @@ import {
     pruneStaleTestTempRoots,
     TEST_TEMP_ROOT_PREFIX,
     teardownTestTempRoot,
+    testTempRootPrefix,
 } from "../setup/test-temp-root.ts";
 
 test("the run owns one temp root and every worker resolves tmpdir() inside it", () => {
@@ -27,6 +29,16 @@ test("the run owns one temp root and every worker resolves tmpdir() inside it", 
     const probe = mkdtempSync(join(tmpdir(), "temp-root-probe-"));
     expect(probe.startsWith(`${tmpdir()}/`)).toBe(true);
     rmSync(probe, { recursive: true, force: true });
+});
+
+test("the temp-root prefix follows the package name, scoped names included", () => {
+    const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+    expect(TEST_TEMP_ROOT_PREFIX).toBe(testTempRootPrefix(manifest.name));
+    const prefix = testTempRootPrefix("@org/renamed.app");
+    expect(prefix).toBe("org-renamed.app-test-");
+    const root = mkdtempSync(join(tmpdir(), prefix));
+    expect(dirname(root)).toBe(tmpdir());
+    rmSync(root, { recursive: true, force: true });
 });
 
 test("install and teardown move tmpdir() into a fresh root and remove it", () => {
