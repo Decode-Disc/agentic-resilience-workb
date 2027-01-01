@@ -23,8 +23,8 @@ Use the existing campaign runner whenever it covers the required boundary rather
 ## OpenRouter Routing
 
 - **Default routing:** Select the model and supported reasoning settings through the application catalogue and let OpenRouter choose and load-balance upstream inference providers.
-- **Guardrails:** Preserve canonical `max_price` ceilings and account guardrails, and recall those protections in every authorization request.
-- **Explicit overrides:** Pin an upstream provider only when the user requests it or when isolating a demonstrated provider-specific failure or comparing endpoints. State the reason and scope in the configuration and authorization wording; a catalogue endpoint label or historical pin alone never justifies an override.
+- **Guardrails:** Preserve the approved price of each model, sent as `max_price`, and the OpenRouter workspace budgets and account guardrails, and recall those protections in every authorization request.
+- **Explicit overrides:** Pin an upstream provider only when the user requests it or when isolating a demonstrated provider-specific failure or comparing endpoints. State the reason and scope in the configuration and authorization wording; a catalogue endpoint label or historical pin alone never justifies an override. Models whose identifier starts with `anthropic/` are the exception: the application always pins them to Anthropic.
 - **Provenance:** Record the upstream provider actually used as diagnostic evidence, and keep the independent Pi reviewer's native provider/authentication separate from OpenRouter routing.
 
 ## Protected Browser Qualification and Entry-Point Accounting

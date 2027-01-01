@@ -150,6 +150,8 @@ A page-declared date written as an ISO date-time without an offset, or as an Eng
 
 Convex owns the OpenRouter catalogue and per-agent model defaults; bootstrap seeds a default for unassigned agents without enabling paid routes. Admin catalogue updates claim a versioned preparation before fetching fixed OpenRouter endpoints, with no redirects. Routing derives options from descriptor metadata and effective effort and keeps zero automatic provider retries. Native serializer byte profiles are calibrated offline and indexed by instruction, schema, SDK and catalogue fingerprints; a stale profile blocks dispatch, and a Convex cron re-measures stale catalogs offline through the same refresh path as the administrator action (`refreshStaleProfiles` in `convex/modelConfigurationActions.ts`, registered in `convex/crons.ts`) under a fenced claim renewed after each pagination page, recording failures on the catalog without marking it prepared and reporting success only once the catalog is prepared; a manual administrator refresh transfers the claim, fencing out a stale automatic finisher; administrators can still refresh manually.
 
+Each catalogue entry stores its input, output, cache-read, cache-write and long-request prices, and the highest input and output prices an administrator approved. A new model is prepared only with that approval. Listed prices above it are refused with `price_approval_required` until approved again, and the previous revision stays recorded. An entry prepared before approvals existed keeps the [base ceiling](#locked-resource-limits) as approved. The approved prices are the `max_price` sent with every request and the unit price of qualification reservations ([model request policy](../convex/modelRequestPolicy.ts)). Models whose identifier starts with `anthropic/` are always pinned to the Anthropic endpoint, so the operator's own key, registered in OpenRouter, pays for them.
+
 ### Mission Lifecycle and Operation Handoffs
 
 The agent catalogue selects the named current definition, or an authorized comparison binding, for new work; admission checks retained scope and identity before returning a replay. Native waits end once the worker finds their unrecoverable process dead, and at the latest at the mission deadline ([resource policy](../convex/resourcePolicy.ts)); the outcome is `unknown` until factual settlement. Child missions inherit the parent backend and stay strictly domain-granted. Atomic operations persist validated receipts and domain pins transactionally, and settlement rejects mismatched receipts. Mutations execute sequentially, except independent documentary controls; completion drains outstanding native and child work before artifact validation.
@@ -255,6 +257,8 @@ Controlled contribution statements, restrictions and inclusion status are projec
 
 Under `known_final_v1`, reservations use full native capacity and pricing tiers and settle monotonically on confirmed provider costs, fencing unknown, conflicting and over-reservation outcomes. Ordinary verified unpinned OpenRouter native requests omit wire output caps when saved endpoint metadata supplies finite bounds, reserving that snapshot at policy price maxima. Provider enforcement of the stored maximum across later endpoint changes remains unverified; no lifetime output guarantee is claimed. Explicit compaction caps, pinned routes, historical unverified revisions and structured one-shots keep clamped output bounds, and automatic SDK context reductions add no wire cap to a verified unpinned native route. Reasoning-active calls omit temperature.
 
+The cost of a call paid with the operator's own provider key (BYOK) is the upstream cost plus any OpenRouter fee, because OpenRouter reports its own `cost` as zero. Agent calls, structured one-shots, the interrupted-call lookup and the qualification relay all read it through [one accounting module](../convex/integrations/openRouterAccounting.ts). The application keeps no dollar counter for dossiers: OpenRouter workspace budgets are their dollar limit.
+
 ### Loop Prevention
 
 Reuse confirmed results when versions match; count progress only on new material, changed contributions, resolved obligations, or first reads of distinct conversation fragments. Non-progress counts are diagnostic only: neither settled tools nor rejected completions stop automatically after a repetition count. Authorized correction can continue within existing cumulative capacity, deadlines and cancellation/generation fences; compaction or new IDs never reset budgets, and completion must still satisfy its domain contract. Preparation mismatch detection (`native_preparation_stalled`) is a separate guard.
@@ -303,6 +307,8 @@ OpenRouter (via AI SDK / Pi native) and experimental CLIProxyAPI Codex subscript
 | Valid uncertainty, missing config, cancellation, disabled paid work, billing error | Zero fallback; terminal failure stays distinct. The optional [Firecrawl step](#page-reader-boundary) is skipped rather than terminal. |
 
 A persisted recovery cooldown separates attempts and honors a longer `Retry-After`.
+
+An HTTP 403 whose `error.metadata.limit_source` names a workspace, guardrail or key limit is recorded as `spending_limit_reached` with the limit, amounts and reset time; any other 403 stays `access_unavailable`. It gets no automatic retry or other service, and retained work stays available. Once an authorized person resumes the work, the agent continues from its saved state and may request a refused documentary check again. Such a refusal does not count toward the attempt limits above. Analysts read that the budget is reached and when work can resume; only administrators see the amounts.
 
 #### Page reader boundary
 
@@ -360,7 +366,7 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 | Native replay storage | Commits above 512 KiB are fragmented; cumulative 32 MiB per conversation or mission; replay pages ≤256 commits / 2 MiB, checking cancellation and the 25s lease clock. |
 | Preparation accounting | Constants `SOURCE_PREPARATION_WORK_LIMIT` (120 valid responses) + `SOURCE_PREPARATION_INCIDENT_LIMIT` (40 confirmed dispatched failures), both reserved pre-dispatch (ceiling = sum, 160) and frozen on each preparation at claim. |
 | Preparation execution | Positive preparation window from the effective deployment settings (default 15 minutes), frozen as `deadlineAt` at claim and renewal; qualification runs keep `researchDurationMs`. |
-| Preparation route ceiling | USD 0.15 / 1M input tokens and USD 0.60 / 1M output tokens. |
+| Model price ceiling | The input and output prices an administrator approved for each model; USD 0.15 / 1M input tokens and USD 0.60 / 1M output tokens for the default models and entries without a recorded approval. |
 | Qualification mandate | Scenarios within 160 work units / 60 acquisitions; context expiry at most 2 h. |
 | One-shot materialized output | 700 KiB. |
 | Structured parsing & retrieval | 100,000 blocks & 20,000 searchable units/capture; 64 lexical hits/capture/tx (fused 64); vector top 256. |

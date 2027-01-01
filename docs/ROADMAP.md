@@ -48,6 +48,9 @@ Outcome: the analyst can frame one persistent dossier, launch the question-led w
 - [x] Atomic, idempotent explicit `Start research` consuming one analysis reservation, fixing framing, pinning `sources_mission_v1`, and enforcing documentary question capacity (`framing_question_capacity` / `sources_need_capacity`).
 - [x] Phase-aware Research partner replies with default message queuing, explicit reply steering, `/pause` and `/resume` typed commands (`workbench.command`, zero model generation), native assistant-ui slash/command pickers, and shared actor/operation Activity UI.
 - [x] Administrator-managed OpenRouter model catalogue, per-agent assignments, immutable reply pins, offline serializer calibration (`Update model`), and capability-aware reasoning selection (`recommended` vs explicit levels).
+- [x] Claude models through OpenRouter with the operator's own key: real cost of each call, complete prices with an approved ceiling per model, the Anthropic pin, and a distinct, resumable stop when a spending budget is reached ([design](brainstorming/2027-01-01-model-providers-and-spending-limits.md)).
+- [ ] Confirm on one authorized Claude Haiku 5.5 dossier, then one short Claude Sonnet 5.6 trial, that the application's total equals OpenRouter's for the same calls.
+- [ ] Add OpenCode Go as a second service, on local deployments only, per the same design.
 - [x] Shared pause/resume controls preserving engaged operations, pending instructions, cumulative consumption, and single active research slot.
 - [ ] Define remaining target mandate, exception-threshold, and cross-slice compatibility contracts for Investigation/Synthesis before schema migration.
 - [x] Preserve the v4 combined public lookup and historical single-lookup provenance, with Source preparation need consultation and request routing.
