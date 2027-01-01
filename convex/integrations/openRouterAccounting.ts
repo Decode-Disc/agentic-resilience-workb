@@ -1,8 +1,90 @@
+import type { modelDescriptor } from "@convex/modelConfigurationSchema";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
     applyOpenRouterReportedCost,
     type OpenRouterUsageAccounting,
 } from "@earendil-works/pi-ai/utils/openrouter-cost";
+import type { Infer } from "convex/values";
+
+type ModelPrices = Pick<
+    Infer<typeof modelDescriptor>,
+    | "inputPrice"
+    | "outputPrice"
+    | "cacheReadPrice"
+    | "cacheWritePrice"
+    | "longRequestPrices"
+>;
+
+function pricePerMillion(value: unknown): number | undefined {
+    if (value === undefined) return undefined;
+    if (
+        (typeof value !== "string" && typeof value !== "number") ||
+        String(value).trim() === ""
+    )
+        throw new Error("model_not_compatible");
+    // Binary multiplication can land just below the listed price, which would become a ceiling the model itself exceeds.
+    const perMillion = Math.round(Number(value) * 1e15) / 1e9;
+    if (!Number.isFinite(perMillion) || perMillion < 0)
+        throw new Error("model_not_compatible");
+    return perMillion;
+}
+
+function requiredPricePerMillion(value: unknown): number {
+    const price = pricePerMillion(value);
+    if (price === undefined) throw new Error("model_not_compatible");
+    return price;
+}
+
+function record(value: unknown): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new Error("model_not_compatible");
+    return value as Record<string, unknown>;
+}
+
+/** Reads OpenRouter's dollars-per-token pricing into Pi's dollars-per-million cost fields. */
+export function readModelPrices(pricing: Record<string, unknown>): ModelPrices {
+    const inputPrice = requiredPricePerMillion(pricing.prompt);
+    const outputPrice = requiredPricePerMillion(pricing.completion);
+    const cacheReadPrice =
+        pricePerMillion(pricing.input_cache_read) ?? inputPrice;
+    const cacheWritePrice = pricePerMillion(pricing.input_cache_write);
+    const result: ModelPrices = {
+        inputPrice,
+        outputPrice,
+        cacheReadPrice,
+        ...(cacheWritePrice !== undefined ? { cacheWritePrice } : {}),
+    };
+    if (pricing.overrides !== undefined) {
+        if (!Array.isArray(pricing.overrides))
+            throw new Error("model_not_compatible");
+        const longRequestPrices = pricing.overrides.map((entry) => {
+            const override = record(entry);
+            if (
+                typeof override.min_prompt_tokens !== "number" ||
+                !Number.isSafeInteger(override.min_prompt_tokens) ||
+                override.min_prompt_tokens < 1
+            )
+                throw new Error("model_not_compatible");
+            const tierInput = pricePerMillion(override.prompt) ?? inputPrice;
+            return {
+                inputTokensAbove: override.min_prompt_tokens - 1,
+                inputPrice: tierInput,
+                outputPrice:
+                    pricePerMillion(override.completion) ?? outputPrice,
+                cacheReadPrice:
+                    pricePerMillion(override.input_cache_read) ??
+                    cacheReadPrice,
+                cacheWritePrice:
+                    pricePerMillion(override.input_cache_write) ??
+                    cacheWritePrice ??
+                    tierInput,
+            };
+        });
+        if (longRequestPrices.length)
+            result.longRequestPrices = longRequestPrices;
+    }
+    return result;
+}
 
 /** Reads what a call really cost, including the amount billed to the operator's own provider key. An incomplete report is unknown, never free. */
 export function readReportedCost(usage: unknown): number | undefined {

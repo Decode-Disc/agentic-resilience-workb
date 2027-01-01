@@ -5,7 +5,7 @@ import {
     validCoherenceScores,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
+    BASE_APPROVED_MODEL_PRICES,
     RESPONSE_CONTROL_METADATA_TIMEOUT_MS,
     resolveGenerationAuthority,
 } from "@convex/resourcePolicy";
@@ -82,7 +82,7 @@ export async function verifyResponseControlModel(args: {
             !("completion" in pricing) ||
             !Number.isFinite(Number(pricing.prompt)) ||
             Number(pricing.prompt) < 0 ||
-            Number(pricing.prompt) * 1e6 > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
+            Number(pricing.prompt) * 1e6 > BASE_APPROVED_MODEL_PRICES.input ||
             Number(pricing.completion) !== 0
         )
             return { ok: false, reason: "model_not_compatible" };

@@ -113,8 +113,10 @@ import {
     requireMissionAuthority,
 } from "./execution/authority";
 import { requirePiDispatchLease } from "./execution/piSession";
+import type { ModelPriceCeiling } from "./modelConfigurationSchema";
 import { rateLimiter } from "./rateLimiter";
 import {
+    BASE_APPROVED_MODEL_PRICES,
     BILLING_LOOKUP_LEASE_MS as BILLING_LEASE_MS,
     MAX_CONCURRENT_SOURCE_EMBEDDING_CALLS,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
@@ -1658,7 +1660,11 @@ export const recordAttempt = internalMutation({
             }
             let qualificationReservationUsd: number | undefined;
             let structuredCapacity:
-                | { contextWindow: number; maxTokens: number }
+                | {
+                      contextWindow: number;
+                      maxTokens: number;
+                      prices: ModelPriceCeiling;
+                  }
                 | undefined;
             if (
                 args.service === "model" &&
@@ -1692,7 +1698,11 @@ export const recordAttempt = internalMutation({
                                 "missing_configuration",
                             );
                         // The verified decisions endpoint charges input only and produces no completion tokens.
-                        capacity = { contextWindow, maxTokens: 0 };
+                        capacity = {
+                            contextWindow,
+                            maxTokens: 0,
+                            prices: BASE_APPROVED_MODEL_PRICES,
+                        };
                     } else if (args.invocationId) {
                         capacity = await qualificationInvocationCapacity(
                             ctx,

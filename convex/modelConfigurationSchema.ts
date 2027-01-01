@@ -7,7 +7,13 @@ export { reasoningEffortValues } from "./modelConfigurationValues";
 
 import { responseControlConfiguration } from "@convex/domain/workbenchResponseControlContracts";
 import { defineTable } from "convex/server";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
+
+export const modelPriceCeiling = v.object({
+    input: v.number(),
+    output: v.number(),
+});
+export type ModelPriceCeiling = Infer<typeof modelPriceCeiling>;
 
 export const modelAgent = v.union(
     v.literal("workbench"),
@@ -53,6 +59,19 @@ export const modelDescriptor = v.object({
     inputPrice: v.number(),
     outputPrice: v.number(),
     cacheReadPrice: v.number(),
+    cacheWritePrice: v.optional(v.number()),
+    longRequestPrices: v.optional(
+        v.array(
+            v.object({
+                inputTokensAbove: v.number(),
+                inputPrice: v.number(),
+                outputPrice: v.number(),
+                cacheReadPrice: v.number(),
+                cacheWritePrice: v.number(),
+            }),
+        ),
+    ),
+    approvedPrices: v.optional(modelPriceCeiling),
     structuredOutputs: v.boolean(),
 });
 export const effectiveModelConfiguration = v.object({

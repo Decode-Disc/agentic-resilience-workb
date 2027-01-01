@@ -6,15 +6,16 @@ import {
     revisionRoute,
 } from "@convex/execution/modelConfigurationCore";
 import { browserModelMetadata } from "@convex/fixtures/browserModelMetadata";
+import { readModelPrices } from "@convex/integrations/openRouterAccounting";
 import { verifyResponseControlModel as verifyDecisionsModel } from "@convex/integrations/responseCoherence";
+import { highestModelPrices, modelCost } from "@convex/modelRequestPolicy";
 import {
+    BASE_APPROVED_MODEL_PRICES,
     MIN_MODEL_CONTEXT_WINDOW_TOKENS,
     MODEL_CATALOG_MAX_ENDPOINTS,
     MODEL_CATALOG_MAX_RESPONSE_BYTES,
     MODEL_CATALOG_MAX_ROWS,
     MODEL_CATALOG_REFRESH_TIMEOUT_MS,
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     MODEL_METADATA_REQUEST_TIMEOUT_MS,
     NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
     NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
@@ -195,13 +196,7 @@ async function prepareModel(
             !parameters.includes("max_tokens")
         )
             throw new Error("model_not_compatible");
-        const pricing = object(model.pricing);
-        for (const value of [pricing.prompt, pricing.completion])
-            if (
-                (typeof value !== "string" && typeof value !== "number") ||
-                String(value).trim() === ""
-            )
-                throw new Error("model_not_compatible");
+        const prices = readModelPrices(object(model.pricing));
         const top = model.top_provider ? object(model.top_provider) : {};
         const reasoning = model.reasoning ? object(model.reasoning) : {};
         const advertised = reasoning.supported_efforts;
@@ -240,18 +235,14 @@ async function prepareModel(
             reasoningEfforts,
             reasoningMandatory,
             ...(reasoningDefault ? { reasoningDefault } : {}),
-            inputPrice: Number(pricing.prompt) * 1000000,
-            outputPrice: Number(pricing.completion) * 1000000,
-            cacheReadPrice:
-                Number(pricing.input_cache_read ?? pricing.prompt) * 1000000,
+            ...prices,
             structuredOutputs: parameters.includes("structured_outputs"),
             supportedParameters: parameters,
         };
+        const highest = highestModelPrices(modelCost(descriptor));
         if (
-            !Number.isFinite(descriptor.inputPrice) ||
-            !Number.isFinite(descriptor.outputPrice) ||
-            descriptor.inputPrice > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
-            descriptor.outputPrice > MODEL_MAX_OUTPUT_PRICE_PER_MILLION ||
+            highest.input > BASE_APPROVED_MODEL_PRICES.input ||
+            highest.output > BASE_APPROVED_MODEL_PRICES.output ||
             !Number.isSafeInteger(descriptor.contextWindow) ||
             descriptor.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
             !Number.isSafeInteger(descriptor.maxTokens) ||

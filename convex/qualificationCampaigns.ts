@@ -35,6 +35,7 @@ import {
     modelConfigurationKey,
     resolveReasoningPreference,
 } from "./integrations/modelRouting";
+import { approvedModelPrices } from "./modelRequestPolicy";
 import {
     analysisPricingAuthority,
     analysisProviderSchema,
@@ -203,6 +204,7 @@ export async function checkPrerequisiteReservations(
             contextWindow: model.descriptor.contextWindow,
             // A native receipt requires a positive wire output capacity.
             maxTokens: output ?? 1,
+            prices: approvedModelPrices(model.descriptor),
         });
         const caseLimits = scenario.limits;
         const effectiveModelLimit =

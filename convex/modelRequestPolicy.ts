@@ -1,13 +1,72 @@
 import type { ModelRoute } from "@convex/integrations/modelRouting";
-import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
-} from "./resourcePolicy.ts";
+import type { ModelCost } from "@earendil-works/pi-ai";
+import type { Infer } from "convex/values";
+import type {
+    ModelPriceCeiling,
+    modelDescriptor,
+} from "./modelConfigurationSchema.ts";
+import { BASE_APPROVED_MODEL_PRICES } from "./resourcePolicy.ts";
+
+/** Pi's per-million-token cost shape, including long-request tiers. */
+export function modelCost(
+    descriptor: Infer<typeof modelDescriptor>,
+): ModelCost {
+    const cost: ModelCost = {
+        input: descriptor.inputPrice,
+        output: descriptor.outputPrice,
+        cacheRead: descriptor.cacheReadPrice,
+        cacheWrite: descriptor.cacheWritePrice ?? 0,
+    };
+    if (descriptor.longRequestPrices?.length)
+        cost.tiers = descriptor.longRequestPrices.map((tier) => ({
+            inputTokensAbove: tier.inputTokensAbove,
+            input: tier.inputPrice,
+            output: tier.outputPrice,
+            cacheRead: tier.cacheReadPrice,
+            cacheWrite: tier.cacheWritePrice,
+        }));
+    return cost;
+}
+
+/** Conservative highest input/output rate across the base and every long-request tier. */
+export function highestModelPrices(cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    tiers?: {
+        inputTokensAbove: number;
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+    }[];
+}): ModelPriceCeiling {
+    let input = Math.max(cost.input, cost.cacheRead, cost.cacheWrite);
+    let output = cost.output;
+    for (const tier of cost.tiers ?? []) {
+        input = Math.max(
+            input,
+            tier.input ?? 0,
+            tier.cacheRead ?? 0,
+            tier.cacheWrite ?? 0,
+        );
+        output = Math.max(output, tier.output ?? 0);
+    }
+    return { input, output };
+}
+
+export function approvedModelPrices(
+    descriptor?: Infer<typeof modelDescriptor>,
+): ModelPriceCeiling {
+    return descriptor?.approvedPrices ?? BASE_APPROVED_MODEL_PRICES;
+}
 
 /** Canonical provider preferences shared by Convex transport and the standalone qualification relay. */
 export function modelWireSettings(route: ModelRoute) {
     const descriptor = route.descriptor;
     const reasoningEnabled = descriptor?.reasoning ?? route.reasoningEnabled;
+    const approved = approvedModelPrices(descriptor);
     const request = {
         provider: {
             ...(route.provider
@@ -15,8 +74,8 @@ export function modelWireSettings(route: ModelRoute) {
                 : {}),
             require_parameters: true,
             max_price: {
-                prompt: MODEL_MAX_INPUT_PRICE_PER_MILLION,
-                completion: MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
+                prompt: approved.input,
+                completion: approved.output,
             },
         },
         reasoning:
@@ -95,10 +154,11 @@ export function nativeOutputPolicy(
 export function qualificationModelReservationUsd(capacity: {
     contextWindow: number;
     maxTokens: number;
+    prices: ModelPriceCeiling;
 }) {
     return (
-        (capacity.contextWindow * MODEL_MAX_INPUT_PRICE_PER_MILLION +
-            capacity.maxTokens * MODEL_MAX_OUTPUT_PRICE_PER_MILLION) /
+        (capacity.contextWindow * capacity.prices.input +
+            capacity.maxTokens * capacity.prices.output) /
         1_000_000
     );
 }

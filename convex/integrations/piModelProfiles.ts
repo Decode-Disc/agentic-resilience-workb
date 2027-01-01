@@ -13,6 +13,7 @@ import type {
     modelDescriptor,
     nativeProfile,
 } from "@convex/modelConfigurationSchema";
+import { modelCost } from "@convex/modelRequestPolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     createModels,
@@ -62,12 +63,7 @@ export function configuredNativeModel(
         reasoning: descriptor.reasoning,
         contextWindow: descriptor.contextWindow,
         maxTokens: descriptor.maxTokens,
-        cost: {
-            input: descriptor.inputPrice,
-            output: descriptor.outputPrice,
-            cacheRead: descriptor.cacheReadPrice,
-            cacheWrite: 0,
-        },
+        cost: modelCost(descriptor),
     };
 }
 

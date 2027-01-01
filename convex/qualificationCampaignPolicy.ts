@@ -5,6 +5,7 @@ export const QUALIFICATION_ACCOUNTING_POLICY = "known_final_v1" as const;
 
 import { coveragePresetValidator } from "./domain/validators.ts";
 import { reasoningPreferenceValues } from "./modelConfigurationValues.ts";
+import { highestModelPrices } from "./modelRequestPolicy.ts";
 import { initialFixtureIds } from "./qualificationInitialFixtures.ts";
 import {
     MAX_QUALIFICATION_CONTEXT_DURATION_MS,
@@ -650,21 +651,9 @@ export function analysisPricingAuthority(
     input: z.infer<typeof analysisPricingSchema>,
 ) {
     const pricing = analysisPricingSchema.parse(input);
-    let inputRate = Math.max(
-        pricing.cost.input,
-        pricing.cost.cacheRead,
-        pricing.cost.cacheWrite,
+    const { input: inputRate, output: outputRate } = highestModelPrices(
+        pricing.cost,
     );
-    let outputRate = pricing.cost.output;
-    for (const tier of pricing.cost.tiers ?? []) {
-        inputRate = Math.max(
-            inputRate,
-            tier.input ?? 0,
-            tier.cacheRead ?? 0,
-            tier.cacheWrite ?? 0,
-        );
-        outputRate = Math.max(outputRate, tier.output ?? 0);
-    }
     const maximumCostMicros = Math.ceil(
         pricing.contextWindow * inputRate + pricing.maxTokens * outputRate,
     );

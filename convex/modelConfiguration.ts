@@ -23,9 +23,8 @@ import {
     validResponseControlConfiguration,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
+    BASE_APPROVED_MODEL_PRICES,
     MIN_MODEL_CONTEXT_WINDOW_TOKENS,
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     NATIVE_PROFILE_BATCH_SIZE,
     PERSISTENCE_PAGE_SIZE,
 } from "@convex/resourcePolicy";
@@ -61,6 +60,7 @@ import {
     reasoningEffort,
     reasoningPreference,
 } from "./modelConfigurationSchema";
+import { highestModelPrices, modelCost } from "./modelRequestPolicy";
 import schema from "./schema";
 
 export const MODEL_AGENTS: Record<
@@ -792,6 +792,20 @@ export const finishPreparation = internalMutation({
         )
             throw executionError("model_configuration_conflict");
         const d = args.descriptor;
+        const prices = [
+            d.inputPrice,
+            d.outputPrice,
+            d.cacheReadPrice,
+            ...(d.cacheWritePrice !== undefined ? [d.cacheWritePrice] : []),
+            ...(d.longRequestPrices ?? []).flatMap((tier) => [
+                tier.inputTokensAbove,
+                tier.inputPrice,
+                tier.outputPrice,
+                tier.cacheReadPrice,
+                tier.cacheWritePrice,
+            ]),
+        ];
+        const highest = highestModelPrices(modelCost(d));
         if (
             !Number.isSafeInteger(d.contextWindow) ||
             d.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
@@ -801,11 +815,12 @@ export const finishPreparation = internalMutation({
                 (current.provider !== undefined ||
                     !Number.isSafeInteger(d.verifiedRouteMaxOutputTokens) ||
                     d.verifiedRouteMaxOutputTokens < 1)) ||
-            [d.inputPrice, d.outputPrice, d.cacheReadPrice].some(
-                (p) => !Number.isFinite(p) || p < 0,
+            prices.some((p) => !Number.isFinite(p) || p < 0) ||
+            (d.longRequestPrices ?? []).some(
+                (tier) => !Number.isSafeInteger(tier.inputTokensAbove),
             ) ||
-            d.inputPrice > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
-            d.outputPrice > MODEL_MAX_OUTPUT_PRICE_PER_MILLION
+            highest.input > BASE_APPROVED_MODEL_PRICES.input ||
+            highest.output > BASE_APPROVED_MODEL_PRICES.output
         )
             throw executionError("model_not_compatible");
         await retainNativeProfiles(ctx, args.profiles);

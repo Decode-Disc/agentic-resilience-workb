@@ -587,9 +587,8 @@ export const TEXT_FRAGMENTS_PER_BATCH = 16;
 // Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
 export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
 
-export const MODEL_MAX_INPUT_PRICE_PER_MILLION = 0.15;
-
-export const MODEL_MAX_OUTPUT_PRICE_PER_MILLION = 0.6;
+/** Ceiling of entries whose prices were never approved explicitly. */
+export const BASE_APPROVED_MODEL_PRICES = { input: 0.15, output: 0.6 } as const;
 
 export const MAX_QUALIFICATION_CONTEXT_DURATION_MS = 2 * 60 * 60 * 1000;
 

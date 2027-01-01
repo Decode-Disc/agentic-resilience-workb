@@ -12,13 +12,12 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { readReportedCost } from "../../../convex/integrations/openRouterAccounting.ts";
 import {
+    approvedModelPrices,
     modelWireSettings,
     nativeOutputPolicy,
     qualificationModelReservationUsd,
 } from "../../../convex/modelRequestPolicy.ts";
 import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     MODEL_NON_STREAMING_RESPONSE_MAX_BYTES,
     RESOURCE_POLICY_VERSION,
     resolveGenerationAuthority,
@@ -49,14 +48,15 @@ export function validateAndReserveRelayRequest(payload, route, limits) {
         (hasTokens && hasCompletionTokens)
     )
         throw new Error("Route or request contract changed");
+    const approved = approvedModelPrices(descriptor);
     const { prompt, completion } = payload.provider.max_price ?? {};
     if (
         !Number.isFinite(prompt) ||
         prompt < 0 ||
-        prompt > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
+        prompt > approved.input ||
         !Number.isFinite(completion) ||
         completion < 0 ||
-        completion > MODEL_MAX_OUTPUT_PRICE_PER_MILLION
+        completion > approved.output
     )
         throw new Error("Price ceiling changed");
     const wireCap = hasCompletionTokens
@@ -79,6 +79,7 @@ export function validateAndReserveRelayRequest(payload, route, limits) {
     const reserveUsd = qualificationModelReservationUsd({
         contextWindow: descriptor.contextWindow,
         maxTokens: reservedOutputTokens,
+        prices: approved,
     });
     if (
         limits &&
