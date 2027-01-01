@@ -804,3 +804,31 @@ test("the dialog stays open while prices are being read", async () => {
     await act(async () => finish(priceQuote));
     expect(screen.getByText("Prices per million tokens")).toBeTruthy();
 });
+
+test("keyboard users keep their place while prices are being read", async () => {
+    let finish!: (value: typeof priceQuote) => void;
+    quotePrices.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+    );
+    render(<AdminModels />);
+    await fillAddDialog();
+    const check = screen.getByRole("button", { name: "Check prices" });
+    fireEvent.click(check);
+    await waitFor(() => expect(quotePrices).toHaveBeenCalledOnce());
+    // A natively disabled control drops keyboard focus in browsers.
+    for (const control of [
+        check,
+        screen.getByLabelText("OpenRouter model ID"),
+        screen.getByLabelText("Display name"),
+    ])
+        expect(control).not.toHaveProperty("disabled", true);
+    fireEvent.click(check);
+    expect(quotePrices).toHaveBeenCalledOnce();
+    await act(async () => finish(priceQuote));
+    expect(
+        screen.getByRole("button", { name: "Approve prices and save" }),
+    ).toBeTruthy();
+});

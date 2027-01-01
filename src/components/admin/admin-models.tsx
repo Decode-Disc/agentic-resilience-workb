@@ -234,7 +234,7 @@ function ModelEditorDialog({
             onOpenChange={(open) => {
                 if (!open && !pending) onClose();
             }}>
-            <DialogContent>
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
                 <form
                     className="space-y-4"
                     onSubmit={(event) => {
@@ -266,7 +266,8 @@ function ModelEditorDialog({
                             }}
                             required
                             maxLength={200}
-                            disabled={pending || !!editing}
+                            readOnly={pending}
+                            disabled={!!editing}
                             placeholder="z-ai/glm-5.3-flash"
                         />
                     </div>
@@ -278,7 +279,7 @@ function ModelEditorDialog({
                             onChange={(e) => setLabel(e.target.value)}
                             required
                             maxLength={100}
-                            disabled={pending}
+                            readOnly={pending}
                         />
                     </div>
                     {shownQuote ? <PriceBreakdown quote={shownQuote} /> : null}
@@ -295,7 +296,10 @@ function ModelEditorDialog({
                             onClick={onClose}>
                             Cancel
                         </Button>
-                        <Button type="submit" disabled={pending}>
+                        <Button
+                            type="submit"
+                            disabled={pending}
+                            focusableWhenDisabled>
                             {pending
                                 ? "Checking with OpenRouter…"
                                 : shownQuote
