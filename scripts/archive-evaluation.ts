@@ -16,7 +16,6 @@ import {
     unlinkSync,
     writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import {
     basename,
     dirname,
@@ -28,6 +27,7 @@ import {
 } from "node:path";
 import { parseArgs } from "node:util";
 import { EVALUATION_ARCHIVE_POLICY } from "../convex/resourcePolicy.ts";
+import { projectDataDirectory } from "./local-runtime.ts";
 
 type Source = { origin: string; archivePath: string };
 type SelectedFile = {
@@ -198,10 +198,9 @@ async function main() {
     }).trim();
     assert(resolve(gitRoot) === repository, "Run from the repository root.");
     const archiveDirectory = join(
-        process.env.XDG_DATA_HOME || join(homedir(), ".local/share"),
-        "agentic-resilience-workbench/evaluation-archives",
+        projectDataDirectory(),
+        "evaluation-archives",
     );
-    assert(isAbsolute(archiveDirectory), "XDG_DATA_HOME must be absolute.");
     const recordTarget = values["record-dir"];
     assert(
         recordTarget === undefined || isAbsolute(recordTarget),

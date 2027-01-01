@@ -458,7 +458,6 @@ export const PREFLIGHT_ENV_ALLOWLIST = [
     "SOURCES_REPLAY_INPUT",
     "SOURCES_REPLAY_METRICS",
     "WORKBENCH_REVIEW_REASONING",
-    "PI_CODING_AGENT_DIR",
 ] as const;
 const preflightEnvKeys = new Set<string>(PREFLIGHT_ENV_ALLOWLIST);
 const preflightEnvPrefixes = ["VITEST_", "PNPM_", "npm_config_"];

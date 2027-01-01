@@ -592,7 +592,7 @@ for (const fault of [
                         if (fault === "auth-key") {
                             assert.equal(
                                 url,
-                                "https://pi-auth-fixture.invalid/v1/responses",
+                                "https://api.openai.com/v1/responses",
                             );
                             assert.equal(
                                 sha256(
@@ -653,13 +653,19 @@ for (const fault of [
             },
         };
         const exitCode = process.exitCode;
-        const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+        const previousDataHome = process.env.XDG_DATA_HOME;
         const previousApiKey = process.env.OPENAI_API_KEY;
         let nativeFetchMock;
         try {
             if (nativeAuth) {
-                const agentDir = mkdtempSync(join(tmpdir(), "pi-native-auth-"));
-                process.env.PI_CODING_AGENT_DIR = agentDir;
+                const dataDir = mkdtempSync(join(tmpdir(), "pi-native-auth-"));
+                process.env.XDG_DATA_HOME = dataDir;
+                const agentDir = join(
+                    dataDir,
+                    "agentic-resilience-workbench",
+                    "pi",
+                );
+                mkdirSync(agentDir, { recursive: true });
                 delete process.env.OPENAI_API_KEY;
                 const credential =
                     (codex && fault !== "auth-subscription-key") ||
@@ -686,16 +692,6 @@ for (const fault of [
                                       credential,
                               },
                     ),
-                );
-                writeFileSync(
-                    join(agentDir, "models.json"),
-                    JSON.stringify({
-                        providers: {
-                            openai: {
-                                baseUrl: "https://pi-auth-fixture.invalid/v1",
-                            },
-                        },
-                    }),
                 );
             }
             if (subscription) {
@@ -1133,7 +1129,7 @@ for (const fault of [
                     ),
                 );
                 assert.equal(status.reason, "provider_login_required");
-                assert.match(status.message, /\/login openai-codex/);
+                assert.match(status.message, /auth login openai-codex/);
                 return;
             }
             if (fault === "auth-missing") {
@@ -1146,7 +1142,7 @@ for (const fault of [
                     ),
                 );
                 assert.equal(status.reason, "provider_login_required");
-                assert.match(status.message, /\/login openai/);
+                assert.match(status.message, /auth login openai/);
                 assert.equal(
                     existsSync(join(lotRoot, "automated-review-auth.json")),
                     false,
@@ -1329,9 +1325,9 @@ for (const fault of [
         } finally {
             nativeFetchMock?.mock.restore();
             process.exitCode = exitCode;
-            if (previousAgentDir === undefined)
-                delete process.env.PI_CODING_AGENT_DIR;
-            else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+            if (previousDataHome === undefined)
+                delete process.env.XDG_DATA_HOME;
+            else process.env.XDG_DATA_HOME = previousDataHome;
             if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
             else process.env.OPENAI_API_KEY = previousApiKey;
         }

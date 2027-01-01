@@ -8,7 +8,8 @@ import {
     renameSync,
     writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import {
@@ -350,6 +351,14 @@ export async function inspectLocalRuntimeStartup(
         ready,
         conflicts: occupied.filter((entry) => !ready.has(entry.role)),
     };
+}
+
+/** Private project data outside every checkout, shared by its worktrees. */
+export function projectDataDirectory(): string {
+    const base =
+        process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+    if (!isAbsolute(base)) throw new Error("XDG_DATA_HOME must be absolute.");
+    return join(base, "agentic-resilience-workbench");
 }
 
 /**
