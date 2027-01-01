@@ -5,6 +5,7 @@ import {
     adminAttention,
     adminModelStatus,
     adminRecentSpend,
+    providerSpendingLimitLabel,
 } from "@/lib/presentation/admin";
 import {
     adminSearch,
@@ -201,4 +202,20 @@ test("admin search keeps a known view of its section and omits defaults", () => 
     expect(adminSectionSearch("models", "agents")).toEqual({
         section: "models",
     });
+});
+
+test("the administrator sees which limit was reached, the amounts and the reset", () => {
+    expect(
+        providerSpendingLimitLabel({
+            limit: "workspace",
+            limitUsd: 30,
+            spentUsd: 30.02,
+            resetsAt: Date.UTC(2027, 0, 4),
+        }),
+    ).toBe(
+        "Workspace budget reached: $30.02 spent of $30.00. Resets January 4, 2027 at 00:00 UTC.",
+    );
+    expect(providerSpendingLimitLabel({ limit: "key" })).toBe(
+        "API key limit reached.",
+    );
 });

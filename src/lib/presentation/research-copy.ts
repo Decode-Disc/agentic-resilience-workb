@@ -424,6 +424,7 @@ const providerOperationLabels: Record<string, string> = {
 };
 
 const providerErrorLabels: Record<string, string> = {
+    spending_limit_reached: "Spending budget reached",
     exa_not_configured: "Configuration missing",
     sec_not_configured: "Configuration missing",
     invalid_provider_response: "Provider response rejected",

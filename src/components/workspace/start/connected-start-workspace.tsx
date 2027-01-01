@@ -1074,7 +1074,10 @@ function StartWorkspaceContent({
                 <LoadErrorAlert
                     variant="inline"
                     title="Response unavailable"
-                    description={workbenchFailureCopy(state.execution.code)}
+                    description={workbenchFailureCopy(
+                        state.execution.code,
+                        state.execution.resumesAt,
+                    )}
                 />
             )}
             {state &&

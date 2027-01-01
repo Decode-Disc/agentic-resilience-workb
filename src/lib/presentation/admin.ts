@@ -2,6 +2,10 @@ import type { api } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { AGENT_IDENTITIES } from "@convex/domain/agentIdentities";
 import {
+    formatSpendingResetUtc,
+    type SpendingLimit,
+} from "@convex/domain/spendingLimit";
+import {
     SOURCES_ENVELOPE_MAX_ACQUISITIONS,
     SOURCES_ENVELOPE_MAX_COUNT,
 } from "@convex/resourcePolicy";
@@ -698,4 +702,23 @@ export function formatModelPrice(value: number) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 9,
     });
+}
+
+const SPENDING_LIMIT_NAMES: Record<SpendingLimit["limit"], string> = {
+    workspace: "Workspace budget",
+    guardrail: "Guardrail budget",
+    key: "API key limit",
+};
+
+/** What an administrator can see about a recorded spending-limit refusal, omitting missing figures. */
+export function providerSpendingLimitLabel(limit: SpendingLimit): string {
+    const amounts =
+        limit.limitUsd !== undefined && limit.spentUsd !== undefined
+            ? `: ${formatAdminCost(limit.spentUsd)} spent of ${formatAdminCost(limit.limitUsd)}`
+            : "";
+    const resets =
+        limit.resetsAt !== undefined
+            ? ` Resets ${formatSpendingResetUtc(limit.resetsAt)}.`
+            : "";
+    return `${SPENDING_LIMIT_NAMES[limit.limit]} reached${amounts}.${resets}`;
 }

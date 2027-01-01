@@ -38,6 +38,7 @@ import {
     query,
 } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { readSpendingLimitResumesAt } from "@convex/domain/spendingLimit";
 import {
     conversationBodyAccess,
     conversationBodyReference,
@@ -422,6 +423,7 @@ export const get = query({
             v.object({
                 status: missionStatusValidator,
                 code: v.optional(v.string()),
+                resumesAt: v.optional(v.number()),
             }),
             v.null(),
         ),
@@ -436,6 +438,12 @@ export const get = query({
         const mission = activeTurn?.missionId
             ? await ctx.db.get(activeTurn.missionId)
             : null;
+        const resumesAt = mission
+            ? await readSpendingLimitResumesAt(ctx, {
+                  blockCode: mission.blockCode,
+                  invocationId: mission.lastInvocationId,
+              })
+            : undefined;
         return {
             queuedCount: conversation?.queuedCount ?? 0,
             queuePaused: conversation?.queuePaused ?? false,
@@ -444,7 +452,11 @@ export const get = query({
                 ? conversationTurnForAnalyst(activeTurn)
                 : null,
             execution: mission
-                ? { status: mission.status, code: mission.blockCode }
+                ? {
+                      status: mission.status,
+                      code: mission.blockCode,
+                      ...(resumesAt === undefined ? {} : { resumesAt }),
+                  }
                 : null,
         };
     },

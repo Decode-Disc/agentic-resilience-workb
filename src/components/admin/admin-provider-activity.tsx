@@ -32,6 +32,7 @@ import {
     formatAdminCost,
     formatProviderCredits,
     providerCostState,
+    providerSpendingLimitLabel,
 } from "@/lib/presentation/admin";
 import {
     providerDispatchLabel,
@@ -176,9 +177,11 @@ export function AdminProviderActivity({
                                                         )}
                                                     </p>
                                                     <p className="text-xs text-muted-foreground">
-                                                        {call.errorCode
-                                                            ? `${providerErrorLabel(call.errorCode)} · `
-                                                            : ""}
+                                                        {call.spendingLimit
+                                                            ? `${providerSpendingLimitLabel(call.spendingLimit)} · `
+                                                            : call.errorCode
+                                                              ? `${providerErrorLabel(call.errorCode)} · `
+                                                              : ""}
                                                         {providerDispatchLabel(
                                                             call.dispatchOutcome,
                                                         )}
