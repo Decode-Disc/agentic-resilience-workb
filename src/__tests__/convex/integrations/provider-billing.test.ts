@@ -135,6 +135,21 @@ test("automatically reconciles an incomplete generation once without adopting it
     expect(counts()).toEqual({ generations: 1, lookups: 1 });
 }, 20000);
 
+test("an interrupted call paid with the operator's key records its upstream cost", async () => {
+    const { call } = await interruptedCall(async () =>
+        Response.json({
+            data: {
+                id: "gen-billing",
+                total_cost: 0,
+                is_byok: true,
+                upstream_inference_cost: 0.0000041,
+            },
+        }),
+    );
+    expect(call.reportedCost).toBe(0.0000041);
+    expect(call.billing).toMatchObject({ state: "confirmed" });
+}, 20000);
+
 test("matching cancellation without a price retains termination and the financial reservation", async () => {
     const { call, runId, t, counts } = await interruptedCall(async () =>
         Response.json({ data: { id: "gen-billing", cancelled: true } }),

@@ -37,6 +37,7 @@ import {
     wrapLanguageModel,
 } from "ai";
 import type { ZodType } from "zod";
+import { readReportedCost } from "./openRouterAccounting";
 import { readOpenRouterApiKey } from "./openRouterConfiguration";
 import { responseContractMiddleware } from "./responseContract";
 import type { SourceQualificationRoute } from "./sourceQualificationConfig";
@@ -153,16 +154,6 @@ export function generationObservation(
             reply.finishReason,
         ),
     };
-}
-
-export function readReportedCost(value: unknown): number | undefined {
-    if (!value || typeof value !== "object" || !("cost" in value))
-        return undefined;
-    return typeof value.cost === "number" &&
-        Number.isFinite(value.cost) &&
-        value.cost >= 0
-        ? value.cost
-        : undefined;
 }
 
 type InvocationRoute = ModelRoute;
@@ -587,7 +578,7 @@ function createAttemptReceipt(
         cachedInputTokens: readOptionalNumber(
             inputTokenDetails.cacheReadTokens,
         ),
-        reportedCost: readReportedCost(openrouterMetadata.usage),
+        reportedCost: readReportedCost(usage.raw),
         latencyMs: Math.max(0, Date.now() - startedAt),
     };
 }

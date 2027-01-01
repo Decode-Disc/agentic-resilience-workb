@@ -9,7 +9,8 @@ import {
     RESPONSE_CONTROL_METADATA_TIMEOUT_MS,
     resolveGenerationAuthority,
 } from "@convex/resourcePolicy";
-import { createBoundedModelFetch, readReportedCost } from "./modelTransport";
+import { createBoundedModelFetch } from "./modelTransport";
+import { readReportedCost } from "./openRouterAccounting";
 
 const DECISIONS_ENDPOINT = "https://openrouter.ai/api/alpha/decisions";
 const DECISIONS_MODELS_CATALOGUE_URL =

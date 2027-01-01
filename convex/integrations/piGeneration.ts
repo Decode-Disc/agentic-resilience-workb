@@ -41,8 +41,8 @@ import type { modelCallSettings } from "./modelRouting";
 import {
     createBoundedModelFetch,
     generationObservation,
-    readReportedCost,
 } from "./modelTransport";
+import { readReportedCost } from "./openRouterAccounting";
 import { stateAfterConversation, visiblePiProgress } from "./piModelAdapter";
 import type { PiSlice } from "./piSlice";
 import type { PiConvexStorage } from "./piStorage";

@@ -75,6 +75,58 @@ test("journals the serialized HTTP request before dispatch and the original repl
     expect(result.observableReplyJson).not.toContain("private reasoning");
 });
 
+test("a structured call records the operator's upstream cost", async () => {
+    const result = await invokeOneShot({
+        route: {
+            descriptor: fixtureModelDescriptor,
+            model: "test/journal",
+            provider: "test-provider",
+        },
+        dependencies: {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(
+                async () =>
+                    new Response(
+                        JSON.stringify({
+                            id: "byok-journal",
+                            created: 1,
+                            model: "test/journal",
+                            choices: [
+                                {
+                                    index: 0,
+                                    message: {
+                                        role: "assistant",
+                                        content:
+                                            '{ "answer" : "original wording" }',
+                                    },
+                                    finish_reason: "stop",
+                                },
+                            ],
+                            usage: {
+                                prompt_tokens: 10,
+                                completion_tokens: 8,
+                                total_tokens: 18,
+                                cost: 0,
+                                is_byok: true,
+                                cost_details: {
+                                    upstream_inference_cost: 0.0000041,
+                                },
+                            },
+                        }),
+                        { headers: { "Content-Type": "application/json" } },
+                    ),
+            ),
+        },
+        instructions: "Use the retained evidence.",
+        prompt: "What does it establish?",
+        schema: z.object({ answer: z.string() }),
+        schemaName: "journal_answer",
+    });
+    expect(result.status).toBe("succeeded");
+    expect(result.reportedCost).toBe(0.0000041);
+});
+
 test("invalid structured output retains the original observable reply before schema rejection", async () => {
     const original = ' { "wrong_field": true } ';
     const result = await invokeOneShot({

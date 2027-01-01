@@ -468,6 +468,25 @@ test("relay forwards the Workbench price ceiling even when the catalogue price i
     );
 });
 
+test("the relay settles a call paid with the operator's key at its upstream cost", async () => {
+    const byok = {
+        cost: 0,
+        is_byok: true,
+        cost_details: { upstream_inference_cost: 0.0000041 },
+    };
+    await withRelay(
+        async () => complete(byok),
+        async ({ send, ledger }) => {
+            assert.equal((await send("byok")).status, 200);
+            const response = ledger().find(
+                (entry) => entry.event === "response",
+            );
+            assert.equal(response.cost, 0.0000041);
+            assert.equal(response.billing, "reported");
+        },
+    );
+});
+
 test("relay admits against settled charges and retains unknown charges across restart", async () => {
     let calls = 0;
     await withRelay(

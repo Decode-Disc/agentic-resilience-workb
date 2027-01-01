@@ -10,6 +10,7 @@ import {
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
+import { readReportedCost } from "../../../convex/integrations/openRouterAccounting.ts";
 import {
     modelWireSettings,
     nativeOutputPolicy,
@@ -188,10 +189,10 @@ export function sseFacts(body) {
             continue;
         }
         if (frame.usage) usage = frame.usage;
-        if (Number.isFinite(frame.usage?.cost) && frame.usage.cost >= 0) {
-            if (cost !== undefined && cost !== frame.usage.cost)
-                billingConflict = true;
-            cost ??= frame.usage.cost;
+        const reported = readReportedCost(frame.usage);
+        if (reported !== undefined) {
+            if (cost !== undefined && cost !== reported) billingConflict = true;
+            cost ??= reported;
         }
         if (
             Array.isArray(frame.choices) &&

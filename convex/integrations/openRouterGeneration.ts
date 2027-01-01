@@ -10,6 +10,7 @@ import {
 } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 import { readBoundedBody } from "./boundedBody";
+import { readGenerationCost } from "./openRouterAccounting";
 
 /** Reads bounded provider accounting independently of model output and mission authority. */
 export const reconcile = internalAction({
@@ -77,14 +78,8 @@ export const reconcile = internalAction({
                         ) {
                             if ("cancelled" in data && data.cancelled === true)
                                 cancelled = true;
-                            if (
-                                "total_cost" in data &&
-                                typeof data.total_cost === "number" &&
-                                Number.isFinite(data.total_cost) &&
-                                data.total_cost >= 0
-                            )
-                                cost = data.total_cost;
-                            else reason = "invalid_response";
+                            cost = readGenerationCost(data);
+                            if (cost === undefined) reason = "invalid_response";
                         } else reason = "invalid_response";
                     }
                 }
