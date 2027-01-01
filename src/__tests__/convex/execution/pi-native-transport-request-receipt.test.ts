@@ -23,6 +23,10 @@ import {
     inspectReplies,
     reply,
 } from "@/__tests__/setup/pi-native-transport";
+import {
+    providerRefusal,
+    settleAgainst,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
@@ -1015,51 +1019,6 @@ test.each([
         blockCode: "work_budget_exhausted",
     });
 }, 30000);
-
-function providerRefusal(status: number, retryAfterSeconds?: number) {
-    return new Response(
-        JSON.stringify({ error: { message: "Fixture provider refusal" } }),
-        {
-            status,
-            headers: {
-                "content-type": "application/json",
-                ...(retryAfterSeconds === undefined
-                    ? {}
-                    : { "retry-after": String(retryAfterSeconds) }),
-            },
-        },
-    );
-}
-
-/** Lets durable sleeps elapse: each step advances the clock by one second. */
-/** Runs the fixture mission against a provider that answers the nth dispatch, advancing the clock through recovery waits. */
-async function settleAgainst(
-    answer: (dispatch: number, captureId: string) => Response,
-) {
-    const dispatchedAt: number[] = [];
-    let captureId = "";
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-            dispatchedAt.push(Date.now());
-            return answer(dispatchedAt.length, captureId);
-        }),
-    );
-    const f = await fixture();
-    captureId = f.captureId;
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(5_000),
-        500,
-    );
-    return f.t.run(async (ctx) => ({
-        captureId: f.captureId,
-        dispatchedAt,
-        mission: await ctx.db.get(f.missionId),
-        calls: (await ctx.db.query("providerCalls").collect()).filter(
-            (call) => call.operation === "agent_reasoning",
-        ),
-    }));
-}
 
 test("a confirmed transient model failure is retried once after the recovery cooldown and the mission continues", async () => {
     const observed = await settleAgainst((dispatch, captureId) =>

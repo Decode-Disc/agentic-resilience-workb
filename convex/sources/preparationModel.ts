@@ -308,6 +308,7 @@ export async function executePreparationModel(
             dispatchOutcome: result.dispatchOutcome,
             httpStatus: result.httpStatus,
             retryAfterAt: result.retryAfterAt,
+            spendingLimit: result.spendingLimit,
             termination: result.termination,
             ...(result.status === "failed"
                 ? {

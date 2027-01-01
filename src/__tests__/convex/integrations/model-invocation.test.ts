@@ -214,3 +214,49 @@ test("one-shot cancellation retains the actual DOM abort cause rather than a gen
         phase: "provider_transport",
     });
 });
+
+test("a structured call refused for budget reports the same code", async () => {
+    const result = await invokeOneShot({
+        route: {
+            descriptor: fixtureModelDescriptor,
+            model: "test/journal",
+            provider: "test-provider",
+        },
+        dependencies: {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(
+                async () =>
+                    new Response(
+                        JSON.stringify({
+                            error: {
+                                code: 403,
+                                message: "any text",
+                                metadata: {
+                                    limit_source: "openrouter_workspace_budget",
+                                    limit_usd: 30,
+                                    spend_usd: 30.02,
+                                    resets_at: "2027-01-04T00:00:00Z",
+                                },
+                            },
+                        }),
+                        {
+                            status: 403,
+                            headers: { "Content-Type": "application/json" },
+                        },
+                    ),
+            ),
+        },
+        instructions: "Use the retained evidence.",
+        prompt: "What does it establish?",
+        schema: z.object({ answer: z.string() }),
+        schemaName: "journal_answer",
+    });
+    expect(result).toMatchObject({
+        status: "failed",
+        errorCode: "spending_limit_reached",
+        retryable: false,
+        httpStatus: 403,
+        spendingLimit: { limit: "workspace" },
+    });
+});

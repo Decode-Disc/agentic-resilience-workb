@@ -1,3 +1,4 @@
+import type { SpendingLimit } from "@convex/domain/spendingLimit";
 import type { modelDescriptor } from "@convex/modelConfigurationSchema";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -123,4 +124,62 @@ export function readGenerationCost(data: unknown): number | undefined {
                     : undefined,
         },
     });
+}
+
+function spendingLimitSource(
+    source: unknown,
+): SpendingLimit["limit"] | undefined {
+    if (source === "openrouter_workspace_budget") return "workspace";
+    if (source === "openrouter_guardrail_budget") return "guardrail";
+    if (source === "openrouter_key_limit") return "key";
+    return undefined;
+}
+
+function nonNegativeFinite(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0
+        ? value
+        : undefined;
+}
+
+function resetsAtMs(value: unknown): number | undefined {
+    if (typeof value !== "string") return undefined;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Reads a spending refusal only from its limit source, never from its message wording. */
+export function readSpendingLimit(body: string): SpendingLimit | undefined {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(body);
+    } catch {
+        return undefined;
+    }
+    if (!parsed || typeof parsed !== "object" || !("error" in parsed))
+        return undefined;
+    const error = parsed.error;
+    if (!error || typeof error !== "object" || !("metadata" in error))
+        return undefined;
+    const metadata = error.metadata;
+    if (!metadata || typeof metadata !== "object") return undefined;
+    const limit = spendingLimitSource(
+        "limit_source" in metadata ? metadata.limit_source : undefined,
+    );
+    if (!limit) return undefined;
+    const limitUsd =
+        "limit_usd" in metadata
+            ? nonNegativeFinite(metadata.limit_usd)
+            : undefined;
+    const spentUsd =
+        "spend_usd" in metadata
+            ? nonNegativeFinite(metadata.spend_usd)
+            : undefined;
+    const resetsAt =
+        "resets_at" in metadata ? resetsAtMs(metadata.resets_at) : undefined;
+    return {
+        limit,
+        ...(limitUsd === undefined ? {} : { limitUsd }),
+        ...(spentUsd === undefined ? {} : { spentUsd }),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+    };
 }

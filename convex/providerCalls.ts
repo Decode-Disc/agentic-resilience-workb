@@ -1845,6 +1845,7 @@ export const recordAttempt = internalMutation({
             textCut: args.textCut,
             httpStatus: args.httpStatus,
             retryAfterAt: args.retryAfterAt,
+            spendingLimit: args.spendingLimit,
             completedAt: now,
         };
         await patchQualificationReceipt(ctx, existing, update);

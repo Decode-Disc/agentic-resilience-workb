@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { isTransientProviderHttpStatus } from "@convex/domain/sourcePreparationAuthority";
+import type { SpendingLimit } from "@convex/domain/spendingLimit";
 import {
     type AgentDefinition,
     SUBMIT_COMPLETION_TOOL,
@@ -222,7 +223,11 @@ function observedGeneration({
     toolArguments: ToolArguments;
     upstreamProvider: string | undefined;
     reportedCost: number | undefined;
-    transport: { httpStatus?: number; retryAfterAt?: number };
+    transport: {
+        httpStatus?: number;
+        retryAfterAt?: number;
+        spendingLimit?: SpendingLimit;
+    };
 }) {
     const validateOriginalArguments =
         toolArguments.size > 0 &&
@@ -244,6 +249,7 @@ function observedGeneration({
             dispatchOutcome: "response_received",
             httpStatus: transport.httpStatus,
             retryAfterAt: transport.retryAfterAt,
+            spendingLimit: transport.spendingLimit,
             observableReplyJson: [...toolArguments.values()].every(
                 (call) => call.rawArguments !== null,
             )
@@ -329,6 +335,7 @@ export function createPiGeneration({
         responseTooLarge: boolean;
         httpStatus?: number;
         retryAfterAt?: number;
+        spendingLimit?: SpendingLimit;
     } = { responseTooLarge: false };
 
     async function generate({
@@ -373,6 +380,7 @@ export function createPiGeneration({
                         backendOutputJson: JSON.stringify(message),
                         httpStatus: responseState.httpStatus,
                         retryAfterAt: responseState.retryAfterAt,
+                        spendingLimit: responseState.spendingLimit,
                     };
                     await lifecycle.observe(result);
                     return result;

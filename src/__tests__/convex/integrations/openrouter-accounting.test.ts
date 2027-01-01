@@ -1,6 +1,7 @@
 import {
     readGenerationCost,
     readReportedCost,
+    readSpendingLimit,
 } from "@convex/integrations/openRouterAccounting";
 import { expect, test } from "vitest";
 
@@ -70,4 +71,39 @@ test.each([
     const cost = readGenerationCost(data);
     if (expected === undefined) expect(cost).toBeUndefined();
     else expect(cost).toBeCloseTo(expected, 12);
+});
+
+const refusal = (metadata: object) =>
+    JSON.stringify({ error: { code: 403, message: "any text", metadata } });
+
+test("a spending refusal is read from its limit source", () => {
+    expect(
+        readSpendingLimit(
+            refusal({
+                limit_source: "openrouter_workspace_budget",
+                limit_usd: 30,
+                spend_usd: 30.02,
+                resets_at: "2027-01-04T00:00:00Z",
+            }),
+        ),
+    ).toEqual({
+        limit: "workspace",
+        limitUsd: 30,
+        spentUsd: 30.02,
+        resetsAt: Date.UTC(2027, 0, 4),
+    });
+    expect(
+        readSpendingLimit(
+            refusal({ limit_source: "openrouter_key_limit", resets_at: null }),
+        ),
+    ).toEqual({ limit: "key" });
+});
+
+test("budget wording without a known limit source is not a spending refusal", () => {
+    expect(
+        readSpendingLimit(
+            JSON.stringify({ error: { message: "Workspace budget exceeded" } }),
+        ),
+    ).toBeUndefined();
+    expect(readSpendingLimit("<html>")).toBeUndefined();
 });
