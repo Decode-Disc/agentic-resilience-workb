@@ -6,9 +6,16 @@ import {
     revisionRoute,
 } from "@convex/execution/modelConfigurationCore";
 import { browserModelMetadata } from "@convex/fixtures/browserModelMetadata";
-import { readModelPrices } from "@convex/integrations/openRouterAccounting";
+import {
+    readModelPrices,
+    requiredHost,
+} from "@convex/integrations/openRouterAccounting";
 import { verifyResponseControlModel as verifyDecisionsModel } from "@convex/integrations/responseCoherence";
-import { highestModelPrices, modelCost } from "@convex/modelRequestPolicy";
+import {
+    highestModelPrices,
+    modelCost,
+    pricesApproved,
+} from "@convex/modelRequestPolicy";
 import {
     BASE_APPROVED_MODEL_PRICES,
     MIN_MODEL_CONTEXT_WINDOW_TOKENS,
@@ -35,8 +42,9 @@ import {
 } from "./integrations/modelRouting";
 import { prepareNativeProfiles } from "./integrations/piModelProfiles";
 import {
-    type modelDescriptor,
+    modelDescriptor,
     modelPreparationInput,
+    modelPriceCeiling,
     type nativeProfile,
     reasoningEffortValues,
 } from "./modelConfigurationSchema";
@@ -45,6 +53,7 @@ const result = v.object({
     catalogId: v.id("modelCatalog"),
     revision: v.number(),
     ready: v.boolean(),
+    failure: v.optional(v.string()),
 });
 
 async function readMetadata(
@@ -74,6 +83,53 @@ function object(value: unknown): Record<string, unknown> {
     if (!value || typeof value !== "object" || Array.isArray(value))
         throw new Error("catalog_invalid");
     return value as Record<string, unknown>;
+}
+
+/** Reads and parses the catalogue row and endpoint answer for one model and its required host. */
+async function readModelMetadata(
+    model: string,
+    provider: string | undefined,
+    signal: AbortSignal,
+): Promise<{
+    model: Record<string, unknown>;
+    endpoints: Record<string, unknown>[];
+}> {
+    const catalog = object(
+        await readMetadata("https://openrouter.ai/api/v1/models", signal),
+    );
+    if (
+        !Array.isArray(catalog.data) ||
+        catalog.data.length > MODEL_CATALOG_MAX_ROWS
+    )
+        throw new Error("catalog_invalid");
+    let entry = catalog.data.map(object).find((row) => row.id === model);
+    if (!entry) throw new Error("model_unavailable");
+    const metadata = object(
+        await readMetadata(
+            `https://openrouter.ai/api/v1/models/${model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
+            signal,
+        ),
+    );
+    const data = object(metadata.data);
+    if (
+        data.id !== model ||
+        !Array.isArray(data.endpoints) ||
+        data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
+    )
+        throw new Error("catalog_invalid");
+    const endpoints = data.endpoints.map(object);
+    if (provider) {
+        const endpoint = endpoints.find((row) => row.tag === provider);
+        if (endpoint?.status !== 0) throw new Error("provider_unavailable");
+        entry = {
+            ...entry,
+            ...endpoint,
+            top_provider: {
+                max_completion_tokens: endpoint.max_completion_tokens,
+            },
+        };
+    }
+    return { model: entry, endpoints };
 }
 
 async function readProfileBatches(
@@ -130,61 +186,37 @@ async function stageProfilePrefixBatches(
     return profiles.slice(offset);
 }
 
+/** An entry prepared before approvals existed keeps the base ceiling; a new one has no approval. */
+function baseApproval(previouslyPrepared: boolean) {
+    return previouslyPrepared ? BASE_APPROVED_MODEL_PRICES : undefined;
+}
+
 async function prepareModel(
     ctx: ActionCtx,
     args: Infer<typeof modelPreparationInput>,
 ): Promise<Infer<typeof result>> {
+    const provider = requiredHost(args.model) ?? args.provider;
     await ctx.runQuery(internal.modelConfiguration.authorize, {});
-    const pending: Infer<typeof result> & { claimed: boolean } =
-        await ctx.runMutation(
-            internal.modelConfiguration.beginPreparation,
-            args,
-        );
-    const outcome = {
+    const pending = await ctx.runMutation(
+        internal.modelConfiguration.beginPreparation,
+        { ...args, provider },
+    );
+    const outcome: Infer<typeof result> = {
         catalogId: pending.catalogId,
         revision: pending.revision,
         ready: pending.ready,
+        ...(!pending.ready && pending.failure
+            ? { failure: pending.failure }
+            : {}),
     };
     if (!pending.claimed) return outcome;
     try {
         const signal = AbortSignal.timeout(MODEL_CATALOG_REFRESH_TIMEOUT_MS);
-        const catalog = object(
-            await readMetadata("https://openrouter.ai/api/v1/models", signal),
+        const { model, endpoints } = await readModelMetadata(
+            args.model,
+            provider,
+            signal,
         );
-        if (
-            !Array.isArray(catalog.data) ||
-            catalog.data.length > MODEL_CATALOG_MAX_ROWS
-        )
-            throw new Error("catalog_invalid");
-        let model = catalog.data
-            .map(object)
-            .find((row) => row.id === args.model);
-        if (!model) throw new Error("model_unavailable");
-        const metadata = object(
-            await readMetadata(
-                `https://openrouter.ai/api/v1/models/${args.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
-                signal,
-            ),
-        );
-        const data = object(metadata.data);
-        if (
-            data.id !== args.model ||
-            !Array.isArray(data.endpoints) ||
-            data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
-        )
-            throw new Error("catalog_invalid");
-        const endpoints = data.endpoints.map(object);
-        if (args.provider) {
-            const endpoint = endpoints.find((row) => row.tag === args.provider);
-            if (endpoint?.status !== 0) throw new Error("provider_unavailable");
-            model = {
-                ...model,
-                ...endpoint,
-                top_provider: {
-                    max_completion_tokens: endpoint.max_completion_tokens,
-                },
-            };
-        }
         const parameters = model.supported_parameters;
         if (
             !Array.isArray(parameters) ||
@@ -239,10 +271,7 @@ async function prepareModel(
             structuredOutputs: parameters.includes("structured_outputs"),
             supportedParameters: parameters,
         };
-        const highest = highestModelPrices(modelCost(descriptor));
         if (
-            highest.input > BASE_APPROVED_MODEL_PRICES.input ||
-            highest.output > BASE_APPROVED_MODEL_PRICES.output ||
             !Number.isSafeInteger(descriptor.contextWindow) ||
             descriptor.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
             !Number.isSafeInteger(descriptor.maxTokens) ||
@@ -254,7 +283,7 @@ async function prepareModel(
                 throw new Error("model_not_compatible");
             descriptor.contextWindow = args.declaredContextWindow;
         }
-        if (!args.provider) {
+        if (!provider) {
             const active = endpoints.filter(
                 (endpoint) => endpoint.status === 0,
             );
@@ -285,10 +314,20 @@ async function prepareModel(
                     args.declaredContextWindow ?? Number.POSITIVE_INFINITY,
                 );
         }
+        const approval = args.approvedPrices ?? pending.previousApproval;
+        if (
+            !pricesApproved(
+                descriptor,
+                approval ?? baseApproval(pending.previouslyPrepared),
+            )
+        )
+            throw new Error("price_approval_required");
+        // Only an administrator's own approval is stored: profile keys hash the whole descriptor.
+        if (approval) descriptor.approvedPrices = approval;
         const profiles = await prepareNativeProfiles(
             {
                 model: args.model,
-                provider: args.provider,
+                provider,
                 reasoningEffort: recommendedReasoningEffort(descriptor),
             },
             descriptor,
@@ -315,6 +354,7 @@ async function prepareModel(
                 "model_unavailable",
                 "provider_unavailable",
                 "model_not_compatible",
+                "price_approval_required",
             ].includes(error.message)
                 ? error.message
                 : "model_preparation_failed";
@@ -329,7 +369,7 @@ async function prepareModel(
             revision: pending.revision,
             failure: known,
         });
-        return { ...outcome, ready: false };
+        return { ...outcome, ready: false, failure: known };
     }
 }
 
@@ -337,6 +377,71 @@ export const prepare = action({
     args: modelPreparationInput.fields,
     returns: result,
     handler: prepareModel,
+});
+
+const quoteResult = v.object({
+    ...modelDescriptor.pick(
+        "inputPrice",
+        "outputPrice",
+        "cacheReadPrice",
+        "cacheWritePrice",
+        "longRequestPrices",
+    ).fields,
+    provider: v.optional(v.string()),
+    approvalRequired: v.boolean(),
+    approval: modelPriceCeiling,
+});
+
+/** Read-only price quote and approval check for one model, with no inference or writes. */
+export const quote = action({
+    args: { model: v.string() },
+    returns: quoteResult,
+    handler: async (ctx, { model }): Promise<Infer<typeof quoteResult>> => {
+        await ctx.runQuery(internal.modelConfiguration.authorize, {});
+        if (!/^[\w.-]+\/[\w.:-]+$/.test(model) || model.length > 200)
+            throw executionError("invalid_model_configuration");
+        const provider = requiredHost(model);
+        const existing: FunctionReturnType<
+            typeof internal.modelConfiguration.findCatalog
+        > = await ctx.runQuery(internal.modelConfiguration.findCatalog, {
+            model,
+            ...(provider ? { provider } : {}),
+        });
+        const revision: FunctionReturnType<
+            typeof internal.modelConfiguration.revisionSystem
+        > = existing?.currentRevisionId
+            ? await ctx.runQuery(internal.modelConfiguration.revisionSystem, {
+                  revisionId: existing.currentRevisionId,
+              })
+            : null;
+        const signal = AbortSignal.timeout(MODEL_CATALOG_REFRESH_TIMEOUT_MS);
+        try {
+            const { model: entry } = await readModelMetadata(
+                model,
+                provider,
+                signal,
+            );
+            const prices = readModelPrices(object(entry.pricing));
+            return {
+                ...(provider ? { provider } : {}),
+                ...prices,
+                approvalRequired: !pricesApproved(
+                    prices,
+                    revision?.descriptor.approvedPrices ??
+                        baseApproval(revision !== null),
+                ),
+                approval: highestModelPrices(modelCost(prices)),
+            };
+        } catch (error) {
+            const known =
+                error instanceof Error
+                    ? (
+                          ["model_not_compatible", "model_unavailable"] as const
+                      ).find((code) => code === error.message)
+                    : undefined;
+            throw executionError(known ?? "configuration_unavailable");
+        }
+    },
 });
 
 /** Verifies a response-controller model against OpenRouter's Decisions catalogue before campaign admission. */
@@ -577,6 +682,9 @@ export const initialize = action({
                     : await prepareModel(ctx, {
                           ...model,
                           requestKey: `initial:${model.model}:${existing?.revision ?? 0}`,
+                          ...(existing?.currentRevisionId
+                              ? {}
+                              : { approvedPrices: BASE_APPROVED_MODEL_PRICES }),
                           ...(existing
                               ? {
                                     catalogId: existing._id,

@@ -42,6 +42,11 @@ function record(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
+/** Hosts that must stay on their own provider route even when an administrator edits the label or pin. */
+export function requiredHost(model: string): string | undefined {
+    return model.startsWith("anthropic/") ? "anthropic" : undefined;
+}
+
 /** Reads OpenRouter's dollars-per-token pricing into Pi's dollars-per-million cost fields. */
 export function readModelPrices(pricing: Record<string, unknown>): ModelPrices {
     const inputPrice = requiredPricePerMillion(pricing.prompt);

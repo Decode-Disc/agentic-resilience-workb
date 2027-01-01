@@ -23,7 +23,6 @@ import {
     validResponseControlConfiguration,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
-    BASE_APPROVED_MODEL_PRICES,
     MIN_MODEL_CONTEXT_WINDOW_TOKENS,
     NATIVE_PROFILE_BATCH_SIZE,
     PERSISTENCE_PAGE_SIZE,
@@ -56,11 +55,12 @@ import {
     modelAgent,
     modelDescriptor,
     modelPreparationInput,
+    modelPriceCeiling,
     nativeProfile,
     reasoningEffort,
     reasoningPreference,
 } from "./modelConfigurationSchema";
-import { highestModelPrices, modelCost } from "./modelRequestPolicy";
+import { approvedModelPrices, pricesApproved } from "./modelRequestPolicy";
 import schema from "./schema";
 
 export const MODEL_AGENTS: Record<
@@ -86,6 +86,9 @@ const preparationResult = v.object({
 });
 const claimedPreparationResult = preparationResult.extend({
     claimed: v.boolean(),
+    previousApproval: v.optional(modelPriceCeiling),
+    previouslyPrepared: v.boolean(),
+    failure: v.optional(v.string()),
 });
 const modelView = schema.doc("modelCatalog");
 const preparedModelView = v.object({
@@ -256,7 +259,10 @@ export const initializePrepared = internalMutation({
 export const beginPreparation = internalMutation({
     args: modelPreparationInput.fields,
     returns: claimedPreparationResult,
-    handler: async (ctx, args) => {
+    handler: async (
+        ctx,
+        args,
+    ): Promise<Infer<typeof claimedPreparationResult>> => {
         await requireAdmin(ctx);
         if (
             !/^[\w.-]+\/[\w.:-]+$/.test(args.model) ||
@@ -271,7 +277,12 @@ export const beginPreparation = internalMutation({
             (args.declaredContextWindow !== undefined &&
                 (!Number.isSafeInteger(args.declaredContextWindow) ||
                     args.declaredContextWindow <
-                        MIN_MODEL_CONTEXT_WINDOW_TOKENS))
+                        MIN_MODEL_CONTEXT_WINDOW_TOKENS)) ||
+            (args.approvedPrices !== undefined &&
+                (!Number.isFinite(args.approvedPrices.input) ||
+                    !Number.isFinite(args.approvedPrices.output) ||
+                    args.approvedPrices.input < 0 ||
+                    args.approvedPrices.output < 0))
         )
             throw executionError("invalid_model_configuration");
         const hash = sha256Hex(stableStringify(args));
@@ -289,6 +300,8 @@ export const beginPreparation = internalMutation({
                 revision: previous.revision,
                 ready: modelPrepared(previous),
                 claimed: false,
+                previouslyPrepared: previous.currentRevisionId !== undefined,
+                ...(previous.failure ? { failure: previous.failure } : {}),
             };
         }
         const current = args.catalogId
@@ -308,6 +321,11 @@ export const beginPreparation = internalMutation({
             (await ctx.db.query("modelCatalog").take(100)).length >= 100
         )
             throw executionError("model_catalog_capacity");
+        const currentRevision = current?.currentRevisionId
+            ? await ctx.db.get(current.currentRevisionId)
+            : null;
+        const previousApproval = currentRevision?.descriptor.approvedPrices;
+        const previouslyPrepared = currentRevision !== null;
         const fields = {
             model: args.model,
             provider: args.provider,
@@ -320,20 +338,20 @@ export const beginPreparation = internalMutation({
             preparationHash: hash,
             updatedAt: Date.now(),
         };
-        if (current) {
-            await ctx.db.patch(current._id, { ...fields, failure: undefined });
-            return {
-                catalogId: current._id,
-                revision: fields.revision,
-                ready: false,
-                claimed: true,
-            };
-        }
-        return {
-            catalogId: await ctx.db.insert("modelCatalog", fields),
+        const claimed = {
             revision: fields.revision,
             ready: false,
             claimed: true,
+            previouslyPrepared,
+            ...(previousApproval ? { previousApproval } : {}),
+        };
+        if (current) {
+            await ctx.db.patch(current._id, { ...fields, failure: undefined });
+            return { catalogId: current._id, ...claimed };
+        }
+        return {
+            catalogId: await ctx.db.insert("modelCatalog", fields),
+            ...claimed,
         };
     },
 });
@@ -805,7 +823,6 @@ export const finishPreparation = internalMutation({
                 tier.cacheWritePrice,
             ]),
         ];
-        const highest = highestModelPrices(modelCost(d));
         if (
             !Number.isSafeInteger(d.contextWindow) ||
             d.contextWindow < MIN_MODEL_CONTEXT_WINDOW_TOKENS ||
@@ -818,15 +835,15 @@ export const finishPreparation = internalMutation({
             prices.some((p) => !Number.isFinite(p) || p < 0) ||
             (d.longRequestPrices ?? []).some(
                 (tier) => !Number.isSafeInteger(tier.inputTokensAbove),
-            ) ||
-            highest.input > BASE_APPROVED_MODEL_PRICES.input ||
-            highest.output > BASE_APPROVED_MODEL_PRICES.output
+            )
         )
             throw executionError("model_not_compatible");
-        await retainNativeProfiles(ctx, args.profiles);
         const previous = current.currentRevisionId
             ? await ctx.db.get(current.currentRevisionId)
             : null;
+        if (!pricesApproved(d, approvedModelPrices(d)))
+            throw executionError("price_approval_required");
+        await retainNativeProfiles(ctx, args.profiles);
         const preference = previous
             ? previous.reasoningPreference
             : "recommended";

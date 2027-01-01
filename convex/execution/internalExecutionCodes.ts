@@ -239,6 +239,8 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal qualification usage budget conversion guard.",
     preparation_not_eligible:
         "Admin/UI run-recovery preparation eligibility check in runRecovery.",
+    price_approval_required:
+        "Admin/UI model price approval missing in modelConfiguration.",
     progress_contract_invalid:
         "Internal operation progress-delta contract violation.",
     provider_receipt_required:

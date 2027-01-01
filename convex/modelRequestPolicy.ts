@@ -7,10 +7,17 @@ import type {
 } from "./modelConfigurationSchema.ts";
 import { BASE_APPROVED_MODEL_PRICES } from "./resourcePolicy.ts";
 
+type ModelPriceFields = Pick<
+    Infer<typeof modelDescriptor>,
+    | "inputPrice"
+    | "outputPrice"
+    | "cacheReadPrice"
+    | "cacheWritePrice"
+    | "longRequestPrices"
+>;
+
 /** Pi's per-million-token cost shape, including long-request tiers. */
-export function modelCost(
-    descriptor: Infer<typeof modelDescriptor>,
-): ModelCost {
+export function modelCost(descriptor: ModelPriceFields): ModelCost {
     const cost: ModelCost = {
         input: descriptor.inputPrice,
         output: descriptor.outputPrice,
@@ -60,6 +67,19 @@ export function approvedModelPrices(
     descriptor?: Infer<typeof modelDescriptor>,
 ): ModelPriceCeiling {
     return descriptor?.approvedPrices ?? BASE_APPROVED_MODEL_PRICES;
+}
+
+/** Whether no listed price, long requests included, exceeds the approval in force. */
+export function pricesApproved(
+    prices: ModelPriceFields,
+    approval: ModelPriceCeiling | undefined,
+): boolean {
+    const highest = highestModelPrices(modelCost(prices));
+    return (
+        approval !== undefined &&
+        highest.input <= approval.input &&
+        highest.output <= approval.output
+    );
 }
 
 /** Canonical provider preferences shared by Convex transport and the standalone qualification relay. */

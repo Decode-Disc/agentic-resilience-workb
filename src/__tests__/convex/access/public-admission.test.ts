@@ -200,6 +200,7 @@ const ADMINISTRATION = new Set([
     "modelConfiguration:updateAvailability",
     "modelConfigurationActions:initialize",
     "modelConfigurationActions:prepare",
+    "modelConfigurationActions:quote",
     "modelConfigurationActions:refreshProfiles",
     "modelConfigurationActions:verifyResponseControlModel",
     "providerCalls:retryBilling",
