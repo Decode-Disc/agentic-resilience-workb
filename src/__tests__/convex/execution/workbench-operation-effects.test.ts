@@ -22,7 +22,7 @@ import {
     activateSourcesMission,
     sourcesTestEnvelope,
 } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 
@@ -43,16 +43,7 @@ test.each([
         undefined,
         currentVersions.workbench_v1,
     );
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw new Error("Expected Workbench turn");
+    const active = await startWorkbenchTurn({ t, runId });
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -121,16 +112,7 @@ test("a Workbench proposal beyond documentary capacity is refused with guidance 
         idempotencyKey: "framing-capacity",
         coveragePreset: "balanced",
     });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw new Error("Expected Workbench turn");
+    const active = await startWorkbenchTurn({ t, runId });
     const facts = await t.run(async (ctx) => {
         const run = await ctx.db.get(runId);
         assert(run);
@@ -222,16 +204,7 @@ test("a committed research Resume is adopted as success", async () => {
         expectedGeneration: 1,
     });
     await t.mutation(internal.execution.researchControl.checkpoint, { runId });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw new Error("Expected Workbench turn");
+    const active = await startWorkbenchTurn({ t, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {
@@ -297,16 +270,7 @@ test("a superseded research-control request cannot resume a newer analyst pause"
         expectedGeneration: 1,
     });
     await t.mutation(internal.execution.researchControl.checkpoint, { runId });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw new Error("Expected turn");
+    const active = await startWorkbenchTurn({ t, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {
@@ -370,16 +334,7 @@ test("a framing caller can acknowledge and replay a saved adjustment", async () 
         undefined,
         currentVersions.workbench_v1,
     );
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId });
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -444,16 +399,7 @@ test("an applied framing receipt is adopted after dispatch is interrupted withou
         idempotencyKey: "effect-replay",
         coveragePreset: "balanced",
     });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw new Error("Expected turn");
+    const active = await startWorkbenchTurn({ t, runId });
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -521,16 +467,7 @@ async function framedTurn(_key: string, launch = false) {
             requestKey: "start",
         });
     }
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    if (!active) throw Error("Expected turn");
+    const active = await startWorkbenchTurn({ t, runId });
     return { t, client, runId, active };
 }
 test.each([

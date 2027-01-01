@@ -35,7 +35,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { seedEvidenceRun } from "@/__tests__/setup/evidence-run";
 import { registerCccShowcaseFixture } from "../../fixtures/evidence/ccc-showcase-manifest";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
@@ -112,53 +112,8 @@ async function createPolicyScenario(
     opts?: { withProposal?: boolean },
 ) {
     return await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-policy-test",
-            role: "analyst",
-            codeDigest: "digest-policy",
-            status: "claimed",
-            createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
-        });
-
-        const companyId = await ctx.db.insert("companies", {
-            cik: "1818201",
-            legalName: "CCC Intelligent Solutions Holdings Inc.",
-            ticker: "CCCS",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: "extracting_evidence",
-            executionStatus: "running",
-            executionGeneration: 1,
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
+        const { userId, visitorId, runId, corpusRevisionId } =
+            await seedEvidenceRun(ctx);
 
         // Seed research plan and questions
         const { ASSESSMENT_DIMENSION_KEYS } = await import(
@@ -332,6 +287,26 @@ async function createPolicyScenario(
 
         return { runId, corpusRevisionId, visitorId, userId };
     });
+}
+
+/** Opens a policy scenario whose showcase claims are already generated. */
+async function policyScenarioWithClaims() {
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    workflowTest.register(t);
+    const scenario = await createPolicyScenario(t);
+    const inputData = await t.query(getNormalizedClaimInput, {
+        runId: scenario.runId,
+        executionGeneration: 1,
+    });
+    if (!inputData) throw new Error("Missing inputData");
+    registerCccShowcaseFixture(inputData.normalizedInput);
+    const generation = await t.mutation(generateClaimsForRun, {
+        runId: scenario.runId,
+        executionGeneration: 1,
+    });
+    expect(generation.status).toBe("succeeded");
+    return { t, scenario, generation };
 }
 
 describe("Structural Validation", () => {
@@ -576,8 +551,7 @@ describe("Deterministic Policy Evaluation", () => {
         ).toBe(false);
     });
 
-    test("policy version is immutable", () => {
-        expect(POLICY_VERSION).toBe("evidence-policy-v4");
+    test("an evaluation records the policy version that produced it", () => {
         expect(evaluateEvidencePolicy(basePolicyInputs).policyVersion).toBe(
             POLICY_VERSION,
         );
@@ -596,25 +570,11 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("valid showcase claims persist with structural validation passing and policy evaluation created", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createPolicyScenario(t);
-
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-
-        const result = await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-
-        expect(result.status).toBe("succeeded");
+        const {
+            t,
+            scenario,
+            generation: result,
+        } = await policyScenarioWithClaims();
         expect(result.claimCount).toBeGreaterThan(0);
 
         const policy = await t.action(evaluatePolicyForRun, {
@@ -814,20 +774,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("semantic verifier persists only for explicit support-counter conflict and replays identity", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-        const scenario = await createPolicyScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-        await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
+        const { t, scenario } = await policyScenarioWithClaims();
         const verifierInput = await t.run(
             async (ctx): Promise<VerifierInput> => {
                 const claims = await ctx.db
@@ -937,20 +884,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("tampered locator persists structural block and never invokes verifier", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-        const scenario = await createPolicyScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-        await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
+        const { t, scenario } = await policyScenarioWithClaims();
         await t.run(async (ctx) => {
             const passage = await ctx.db.query("sourcePassages").first();
             if (!passage) throw new Error("Missing passage");
@@ -1288,22 +1222,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("commitEvaluation rejects oversized reason, rule, source, publisher, and inputHash before any row is written", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createPolicyScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-        const generation = await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        expect(generation.status).toBe("succeeded");
+        const { t, scenario } = await policyScenarioWithClaims();
         const claimId = await t.run(async (ctx) => {
             const claims = await ctx.db
                 .query("claims")
@@ -1508,22 +1427,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("storage-backed Unknown on a stale question is structurally blocked with zero verifier", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createPolicyScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-        const generation = await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        expect(generation.status).toBe("succeeded");
+        const { t, scenario } = await policyScenarioWithClaims();
 
         const unknownClaim = await t.run(async (ctx) => {
             const claims = await ctx.db
@@ -1659,21 +1563,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     });
 
     test("verifier replay with a different resolved output is rejected without new task or evaluation", async () => {
-        const t = convexTest(schema, modules);
-        rateLimiterTest.register(t);
-        workflowTest.register(t);
-
-        const scenario = await createPolicyScenario(t);
-        const inputData = await t.query(getNormalizedClaimInput, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
-        if (!inputData) throw new Error("Missing inputData");
-        registerCccShowcaseFixture(inputData.normalizedInput);
-        await t.mutation(generateClaimsForRun, {
-            runId: scenario.runId,
-            executionGeneration: 1,
-        });
+        const { t, scenario } = await policyScenarioWithClaims();
 
         const verifierInput = await t.run(
             async (ctx): Promise<VerifierInput> => {

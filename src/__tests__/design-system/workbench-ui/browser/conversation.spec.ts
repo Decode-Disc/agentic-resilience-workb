@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import {
+    collectPageErrors,
+    themeViewports,
+} from "@/__tests__/helpers/browser-observations";
 
 test("a growing framing dock keeps the latest alert visible without pulling a history reader down", async ({
     page,
@@ -66,125 +69,117 @@ test("a growing framing dock keeps the latest alert visible without pulling a hi
         .toBeLessThan(2);
 });
 
-for (const theme of ["light", "dark"] as const) {
-    for (const width of [1440, 390]) {
-        test(`START ${theme} ${width} growing reply respects the reader and stationary dock`, async ({
-            page,
-        }) => {
-            const errors = collectPageErrors(page);
-            await page.setViewportSize({
-                width,
-                height: width === 390 ? 844 : 1000,
-            });
-            await page.emulateMedia({
-                reducedMotion: width === 1440 ? "no-preference" : "reduce",
-            });
-            const time = new Date("2026-10-31T12:00:00Z");
-            await page.clock.install({ time });
-            await page.clock.pauseAt(new Date(time.getTime() + 60_000));
-            await page.goto(`/?layout=start&screen=framing&theme=${theme}`, {
-                waitUntil: "domcontentloaded",
-            });
-            const viewport = page.getByRole("region", {
-                name: "Conversation scroll area",
-            });
-            const dock = page.getByRole("region", { name: "Pending action" });
-            const before = await dock.boundingBox();
-            await page
-                .getByRole("button", { name: "Preview tools", exact: true })
-                .click();
-            await page.clock.runFor(300);
-            await page
-                .getByRole("button", { name: "Grow illustrative reply" })
-                .click();
-            await page.keyboard.press("Escape");
-            let lastLength =
-                (await page.getByRole("log").textContent())?.length ?? 0;
-            for (let reading = 1; reading <= 8; reading++) {
-                await page.clock.runFor(250);
-                await expect
-                    .poll(
-                        async () =>
-                            (await page.getByRole("log").textContent())
-                                ?.length ?? 0,
-                    )
-                    .toBeGreaterThan(lastLength);
-                lastLength =
-                    (await page.getByRole("log").textContent())?.length ?? 0;
-                await expect(page.getByRole("log")).toContainText(
-                    "Illustrative reading",
-                );
-            }
-            await expect
-                .poll(() => viewport.evaluate((node) => node.scrollTop))
-                .toBeGreaterThan(0);
-            await viewport.evaluate((node) => {
-                node.scrollTop = 0;
-                node.dispatchEvent(new Event("scroll"));
-            });
-            await expect
-                .poll(async () => {
-                    await page.clock.runFor(50);
-                    return page
-                        .getByRole("button", { name: "Scroll to end" })
-                        .isVisible();
-                })
-                .toBe(true);
-            const lengthWhenReaderLeft = lastLength;
-            for (let reading = 9; reading <= 24; reading++) {
-                await page.clock.runFor(250);
-                await expect
-                    .poll(
-                        async () =>
-                            (await page.getByRole("log").textContent())
-                                ?.length ?? 0,
-                    )
-                    .toBeGreaterThanOrEqual(lastLength);
-                lastLength =
-                    (await page.getByRole("log").textContent())?.length ?? 0;
-                await expect(page.getByRole("log")).toContainText(
-                    "Illustrative reading",
-                );
-            }
-            expect(lastLength).toBeGreaterThan(lengthWhenReaderLeft);
-            await expect(
-                page.getByRole("log").getByRole("article").last(),
-            ).not.toHaveAttribute("aria-busy", "true");
-            await expect(
-                page.getByText("Workbench response", { exact: true }),
-            ).toHaveCount(0);
-            expect(
-                await viewport.evaluate((node) => node.scrollTop),
-            ).toBeLessThan(2);
-            const after = await dock.boundingBox();
-            expect(
-                before && after && Math.abs(before.y - after.y),
-            ).toBeLessThan(2);
-            expect(
-                before && after && Math.abs(before.height - after.height),
-            ).toBeLessThan(2);
-            await page.getByRole("button", { name: "Scroll to end" }).click();
-            await page.clock.runFor(500);
-            await expect
-                .poll(() =>
-                    viewport.evaluate(
-                        (node) =>
-                            node.scrollHeight -
-                            node.scrollTop -
-                            node.clientHeight,
-                    ),
-                )
-                .toBeLessThan(32);
-            expect(
-                await page.evaluate(
-                    () =>
-                        document.documentElement.scrollWidth <=
-                        window.innerWidth,
-                ),
-            ).toBe(true);
-            expect(errors).toEqual([]);
+for (const { width, theme } of themeViewports) {
+    test(`START ${theme} ${width} growing reply respects the reader and stationary dock`, async ({
+        page,
+    }) => {
+        const errors = collectPageErrors(page);
+        await page.setViewportSize({
+            width,
+            height: width === 390 ? 844 : 1000,
         });
-    }
+        await page.emulateMedia({
+            reducedMotion: width === 1440 ? "no-preference" : "reduce",
+        });
+        const time = new Date("2026-10-31T12:00:00Z");
+        await page.clock.install({ time });
+        await page.clock.pauseAt(new Date(time.getTime() + 60_000));
+        await page.goto(`/?layout=start&screen=framing&theme=${theme}`, {
+            waitUntil: "domcontentloaded",
+        });
+        const viewport = page.getByRole("region", {
+            name: "Conversation scroll area",
+        });
+        const dock = page.getByRole("region", { name: "Pending action" });
+        const before = await dock.boundingBox();
+        await page
+            .getByRole("button", { name: "Preview tools", exact: true })
+            .click();
+        await page.clock.runFor(300);
+        await page
+            .getByRole("button", { name: "Grow illustrative reply" })
+            .click();
+        await page.keyboard.press("Escape");
+        let lastLength =
+            (await page.getByRole("log").textContent())?.length ?? 0;
+        for (let reading = 1; reading <= 8; reading++) {
+            await page.clock.runFor(250);
+            await expect
+                .poll(
+                    async () =>
+                        (await page.getByRole("log").textContent())?.length ??
+                        0,
+                )
+                .toBeGreaterThan(lastLength);
+            lastLength =
+                (await page.getByRole("log").textContent())?.length ?? 0;
+            await expect(page.getByRole("log")).toContainText(
+                "Illustrative reading",
+            );
+        }
+        await expect
+            .poll(() => viewport.evaluate((node) => node.scrollTop))
+            .toBeGreaterThan(0);
+        await viewport.evaluate((node) => {
+            node.scrollTop = 0;
+            node.dispatchEvent(new Event("scroll"));
+        });
+        await expect
+            .poll(async () => {
+                await page.clock.runFor(50);
+                return page
+                    .getByRole("button", { name: "Scroll to end" })
+                    .isVisible();
+            })
+            .toBe(true);
+        const lengthWhenReaderLeft = lastLength;
+        for (let reading = 9; reading <= 24; reading++) {
+            await page.clock.runFor(250);
+            await expect
+                .poll(
+                    async () =>
+                        (await page.getByRole("log").textContent())?.length ??
+                        0,
+                )
+                .toBeGreaterThanOrEqual(lastLength);
+            lastLength =
+                (await page.getByRole("log").textContent())?.length ?? 0;
+            await expect(page.getByRole("log")).toContainText(
+                "Illustrative reading",
+            );
+        }
+        expect(lastLength).toBeGreaterThan(lengthWhenReaderLeft);
+        await expect(
+            page.getByRole("log").getByRole("article").last(),
+        ).not.toHaveAttribute("aria-busy", "true");
+        await expect(
+            page.getByText("Workbench response", { exact: true }),
+        ).toHaveCount(0);
+        expect(await viewport.evaluate((node) => node.scrollTop)).toBeLessThan(
+            2,
+        );
+        const after = await dock.boundingBox();
+        expect(before && after && Math.abs(before.y - after.y)).toBeLessThan(2);
+        expect(
+            before && after && Math.abs(before.height - after.height),
+        ).toBeLessThan(2);
+        await page.getByRole("button", { name: "Scroll to end" }).click();
+        await page.clock.runFor(500);
+        await expect
+            .poll(() =>
+                viewport.evaluate(
+                    (node) =>
+                        node.scrollHeight - node.scrollTop - node.clientHeight,
+                ),
+            )
+            .toBeLessThan(32);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        expect(errors).toEqual([]);
+    });
 }
 
 test("START compact activities reveal useful material and keep their keyboard disclosure", async ({
@@ -304,42 +299,39 @@ test("START copying initial and retained messages preserves text and creation ti
     ).toBeVisible();
 });
 
-for (const theme of ["light", "dark"]) {
-    for (const width of [390, 1440]) {
-        test(`START ${theme} ${width} composer sizes to its draft rather than to focus`, async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width, height: 1000 });
-            await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
-            const input = page.getByRole("textbox", {
-                name: "Refine the framing in your own words",
-            });
-            const composer = page.getByRole("form", {
-                name: "Message the Research partner",
-            });
-            const height = async () =>
-                (await composer.boundingBox())?.height ?? 0;
-            await input.fill("");
-            await input.blur();
-            const resting = await height();
-            await input.focus();
-            await input.fill("Short note");
-            await expect.poll(height).toBe(resting);
-            const draft =
-                "Examine decision rights.\nRetain competing interpretations.\nCheck substitution costs.";
-            await input.fill(draft);
-            await expect.poll(height).toBeGreaterThan(resting);
-            const expanded = await height();
-            await page
-                .getByRole("navigation", { name: "Start screen previews" })
-                .getByRole("link", { name: "framing", exact: true })
-                .focus();
-            await expect.poll(height).toBe(expanded);
-            await expect(input).toHaveValue(draft);
-            await input.fill("");
-            await expect.poll(height).toBe(resting);
+for (const { width, theme } of themeViewports) {
+    test(`START ${theme} ${width} composer sizes to its draft rather than to focus`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
+        const input = page.getByRole("textbox", {
+            name: "Refine the framing in your own words",
         });
-    }
+        const composer = page.getByRole("form", {
+            name: "Message the Research partner",
+        });
+        const height = async () => (await composer.boundingBox())?.height ?? 0;
+        await input.fill("");
+        await input.blur();
+        const resting = await height();
+        await input.focus();
+        await input.fill("Short note");
+        await expect.poll(height).toBe(resting);
+        const draft =
+            "Examine decision rights.\nRetain competing interpretations.\nCheck substitution costs.";
+        await input.fill(draft);
+        await expect.poll(height).toBeGreaterThan(resting);
+        const expanded = await height();
+        await page
+            .getByRole("navigation", { name: "Start screen previews" })
+            .getByRole("link", { name: "framing", exact: true })
+            .focus();
+        await expect.poll(height).toBe(expanded);
+        await expect(input).toHaveValue(draft);
+        await input.fill("");
+        await expect.poll(height).toBe(resting);
+    });
 }
 
 for (const width of [390, 1440]) {

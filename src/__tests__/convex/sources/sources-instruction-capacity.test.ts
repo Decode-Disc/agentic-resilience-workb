@@ -8,8 +8,8 @@ import { executionFailureCode } from "@convex/execution/errors";
 import { extractObservedDestinations } from "@convex/integrations/webPageLinks";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -209,27 +209,7 @@ test.each([
         });
         return documents;
     });
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     const requestIds: Id<"agentOperationRequests">[] = [];
     for (const document of documents) {
         const readRequestId = await f.t.run((ctx) =>

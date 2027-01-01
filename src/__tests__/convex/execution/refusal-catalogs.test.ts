@@ -27,8 +27,6 @@ import * as operationNames from "@convex/execution/operationNames";
 import {
     ACQUIRE_DOCUMENT,
     READ_IN_CONTEXT,
-    SKILL_READ,
-    SUBMIT_COMPLETION_TOOL,
 } from "@convex/execution/operationNames";
 import type { RefusalCatalog } from "@convex/execution/refusalCatalog";
 import { describe, expect, it } from "vitest";
@@ -426,8 +424,6 @@ describe("operation names and registry", () => {
                 READ_IN_CONTEXT,
             ]),
         );
-        expect(SUBMIT_COMPLETION_TOOL).toBe("submit_completion");
-        expect(SKILL_READ).toBe("read");
     });
 
     it("binds names through defineOperation and rejects duplicate registry names", () => {

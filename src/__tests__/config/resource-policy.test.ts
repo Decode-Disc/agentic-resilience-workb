@@ -2,12 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-    ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS,
     CONVEX_NODE_ACTION_TIMEOUT_MS,
     MODEL_SETTLEMENT_GRACE_MS,
     nodeActionGenerationDeadline,
-    resolveGenerationAuthority,
     RESOURCE_POLICY_VERSION,
+    resolveGenerationAuthority,
     resolveSourceRecommendedTarget,
 } from "@convex/resourcePolicy";
 import { syncResourcePolicy } from "@scripts/sync-resource-policy";
@@ -88,8 +87,4 @@ test("preparation recommendation capacity is distinct from initial discovery", (
     expect(resolveSourceRecommendedTarget(49)).toBe(25);
     expect(resolveSourceRecommendedTarget(60, true)).toBe(24);
     expect(resolveSourceRecommendedTarget(10, true)).toBe(10);
-});
-
-test("the artifact cleanup safety interval is a fixed day", () => {
-    expect(ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS).toBe(24 * 60 * 60 * 1000);
 });

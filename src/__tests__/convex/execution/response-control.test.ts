@@ -28,6 +28,7 @@ import {
 import {
     saveUsableFramingProgram,
     seedWorkbench,
+    startWorkbenchTurn,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
@@ -53,16 +54,7 @@ test("native correction reconstructs an exact draft above the transaction read l
     );
     await saveUsableFramingProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId }, true);
     const scope = { missionId: active.missionId, expectedGeneration: 1 };
     const begun = await beginFixtureInvocation(t, {
         ...scope,
@@ -243,16 +235,7 @@ test.each([
     const { t, client, runId } = await seedWorkbench(true);
     await saveUsableFramingProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId }, true);
     const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -405,16 +388,7 @@ test("an enabled controller defers an operation-bearing reply for a host-owned c
             supportThreshold: 0.7,
         });
     });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId }, true);
     const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -476,16 +450,7 @@ async function liveReviewFixture() {
     });
     vi.stubEnv("OPENROUTER_API_KEY", "test-response-control-key");
     await saveUsableFramingProgram({ client, runId });
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId });
     const missionId = active.missionId;
     async function draft(key: string) {
         const invocation = await beginFixtureInvocation(t, {
@@ -1152,16 +1117,7 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
         const { t, client, runId } = await seedWorkbench(true);
         await saveUsableFramingProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
-        const active = await t.mutation(
-            internal.execution.conversations.startTurn,
-            {
-                runId,
-                definitionId: "workbench_v1",
-                scope: { kind: "workbench_v1" },
-                simulation: true,
-            },
-        );
-        assert(active);
+        const active = await startWorkbenchTurn({ t, runId }, true);
         await t.finishAllScheduledFunctions(
             () => vi.advanceTimersByTime(10),
             500,
@@ -1762,16 +1718,7 @@ test("oversized saved operation facts cannot expand turn audit or strand publica
 test("a model cannot request the host review operation", async () => {
     const { t, runId } = await seedWorkbench(true);
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
-    const active = await t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn({ t, runId }, true);
     const input = await workbenchAdmissionInput(t, active.missionId);
     const row = await beginFixtureInvocation(t, {
         missionId: active.missionId,
@@ -1844,16 +1791,7 @@ test("a corrective model attempting tools cannot obtain another generation", asy
         const { client, t, runId } = await seedWorkbench(true);
         await saveUsableFramingProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
-        const active = await t.mutation(
-            internal.execution.conversations.startTurn,
-            {
-                runId,
-                definitionId: "workbench_v1",
-                scope: { kind: "workbench_v1" },
-                simulation: true,
-            },
-        );
-        assert(active);
+        const active = await startWorkbenchTurn({ t, runId }, true);
         await t.finishAllScheduledFunctions(
             () => vi.advanceTimersByTime(10),
             500,

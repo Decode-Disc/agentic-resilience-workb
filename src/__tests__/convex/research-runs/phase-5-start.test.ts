@@ -8,6 +8,7 @@ import type { WorkflowId } from "@convex-dev/workflow";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedEvidenceRun } from "@/__tests__/setup/evidence-run";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
 
@@ -65,28 +66,24 @@ async function createApprovedCorpusScenario(
     } = {},
 ) {
     const data = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
+        const { userId, visitorId, runId, corpusRevisionId } =
+            await seedEvidenceRun(ctx, {
+                run: {
+                    lifecycleState: options.lifecycleState ?? "corpus_approved",
+                    executionStatus: options.executionStatus ?? "idle",
+                    ...(options.workflowId
+                        ? { workflowId: options.workflowId }
+                        : {}),
+                },
+                revisionStatus: options.revisionStatus,
+            });
         const otherUserId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "analyst-phase-5",
-            role: "analyst",
-            codeDigest: "digest-1",
-            status: "claimed",
-            createdAt: 100,
-        });
         const otherInvitationId = await ctx.db.insert("invitations", {
             slotKey: "analyst-phase-5-other",
             role: "analyst",
             codeDigest: "digest-2",
             status: "claimed",
             createdAt: 100,
-        });
-        const visitorId = await seedAdmittedVisitor(ctx, {
-            authUserId: userId,
-            invitationId,
-            role: "analyst",
-            analysesReserved: 1,
-            admittedAt: 100,
         });
         const otherVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: otherUserId,
@@ -95,39 +92,6 @@ async function createApprovedCorpusScenario(
             analysesReserved: 1,
             admittedAt: 100,
         });
-
-        const companyId = await ctx.db.insert("companies", {
-            cik: "1818201",
-            legalName: "CCC Intelligent Solutions Holdings Inc.",
-            ticker: "CCCS",
-            exchange: "NASDAQ",
-            canonicalizedAt: 100,
-        });
-
-        const runId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            companyId,
-            coveragePreset: "balanced",
-            lifecycleState: options.lifecycleState ?? "corpus_approved",
-            executionStatus: options.executionStatus ?? "idle",
-            executionGeneration: 1,
-            ...(options.workflowId ? { workflowId: options.workflowId } : {}),
-            nextEventSequence: 1,
-            createdAt: 100,
-            updatedAt: 100,
-        });
-
-        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
-            runId,
-            revision: 1,
-            status: options.revisionStatus ?? "approved",
-            approvedByVisitorId: visitorId,
-            approvedAt: 100,
-            createdAt: 100,
-        });
-
-        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourcesConfig: Array<{
             url: string;
@@ -304,6 +268,19 @@ async function prepareHandoff(t: ReturnType<typeof convexTest>) {
     };
 }
 
+/** A refused start freezes no source and leaves the approved run idle at its first generation. */
+async function expectNothingStarted(
+    t: ReturnType<typeof convexTest>,
+    runId: Id<"researchRuns">,
+) {
+    expect(await listFrozenSources(t, runId, 2)).toHaveLength(0);
+    expect(await t.query(getRun, { runId })).toMatchObject({
+        lifecycleState: "corpus_approved",
+        executionStatus: "idle",
+        executionGeneration: 1,
+    });
+}
+
 test("replayed atomic handoff starts once and survives late Phase 4 completion", async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
@@ -455,15 +432,7 @@ test("rejects when no accepted sources exist", async () => {
         }),
     ).rejects.toThrow("At least one accepted source is required");
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("rejects start by foreign visitor", async () => {
@@ -566,15 +535,7 @@ test("rejects and writes no frozen sources when latestDecisionId is missing", as
         }),
     ).rejects.toThrow("Source review item references missing decision");
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("rejects and writes no frozen sources when decision belongs to foreign run or revision", async () => {
@@ -614,15 +575,7 @@ test("rejects and writes no frozen sources when decision belongs to foreign run 
         }),
     ).rejects.toThrow("Source decision does not match review item identity");
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("rejects and writes no frozen sources when decision sourceId does not match review item sourceId", async () => {
@@ -661,15 +614,7 @@ test("rejects and writes no frozen sources when decision sourceId does not match
         }),
     ).rejects.toThrow("Source decision does not match review item identity");
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("rejects and writes no frozen sources when source does not belong to research run", async () => {
@@ -709,15 +654,7 @@ test("rejects and writes no frozen sources when source does not belong to resear
         }),
     ).rejects.toThrow("Source does not belong to research run");
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("rejects and writes no frozen sources when projection outcome does not match source decision outcome", async () => {
@@ -751,15 +688,7 @@ test("rejects and writes no frozen sources when projection outcome does not matc
         "Source decision outcome does not match review item projection",
     );
 
-    const frozen = await listFrozenSources(t, scenario.runId, 2);
-    expect(frozen).toHaveLength(0);
-
-    const run = (await t.query(getRun, {
-        runId: scenario.runId,
-    })) as Record<string, unknown>;
-    expect(run.lifecycleState).toBe("corpus_approved");
-    expect(run.executionStatus).toBe("idle");
-    expect(run.executionGeneration).toBe(1);
+    await expectNothingStarted(t, scenario.runId);
 });
 
 test("historical acceptance superseded by pending does not freeze", async () => {

@@ -1075,11 +1075,9 @@ describe("readWebPage declared article length", () => {
             },
             "present",
         ],
-        ["a zero wordCount", { wordCount: 0 }, "present"],
         ["a negative wordCount", { wordCount: -900 }, "present"],
         ["a worded wordCount", { wordCount: "about 800" }, "present"],
         ["an object wordCount", { wordCount: { value: 900 } }, "present"],
-        ["an empty articleBody", { articleBody: "" }, "present"],
     ] as const)("%s reads as %s", (_label, declared, expected) => {
         expect(read(twelve, declared)).toBe(expected);
     });

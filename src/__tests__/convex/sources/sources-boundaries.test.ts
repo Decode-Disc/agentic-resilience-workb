@@ -4,6 +4,7 @@ import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import { retainedDocumentaryControl } from "@convex/domain/sourcesContracts";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
@@ -211,27 +212,7 @@ async function recoveredSubmission(
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported publisher context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     const replacement = await qualify(
         f,
         "The publisher describes its workflow software.",
@@ -455,27 +436,7 @@ test("capacity planning preserves independent qualification when earlier contrib
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Controlled context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     expect((await qualify(f)).outcome.kind).toBe("success");
     const next = await f.t.run(async (ctx) => {
         const original = await ctx.db.get(f.captureId);
@@ -562,28 +523,9 @@ test.each([
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    let permittedUse = "documentary";
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse,
-                    diagnostic: "Use within the examined scope only.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(
+        supportingExaminer({ permittedUse: "documentary" }),
+    );
     const qualification = await qualify(f);
     expect(qualification.outcome).toMatchObject({ kind: "success" });
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
@@ -593,7 +535,9 @@ test.each([
     assert(task?.output.kind === "documentary_qualification");
     const contribution = task.output.contributions[0];
     assert(contribution);
-    permittedUse = narrowerUse;
+    examiner.mockImplementation(
+        supportingExaminer({ permittedUse: narrowerUse }),
+    );
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -750,27 +694,7 @@ test("one examination loads a shared capture once and supplies each exact contex
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
     assert(capture?.byteCount);
     const reads = vi.spyOn(Blob.prototype, "text");
@@ -830,28 +754,7 @@ test("controlled material is handed off partially with exact contribution versio
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic:
-                        "The publisher's statement is supported as context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
     const { requestId, outcome } = await qualify(f);
     expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "success" });
     const material = await f.t.run((ctx) =>
@@ -1007,33 +910,18 @@ test("a control already dispatched when the analyst pauses retains its controlle
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
     );
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        await f.t
-            .withIdentity({ subject: f.userId })
-            .mutation(api.execution.researchControl.pause, {
-                runId: f.runId,
-                expectedGeneration: 4,
-            });
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported as attributed context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(
+        supportingExaminer({
+            beforeReply: async () => {
+                await f.t
+                    .withIdentity({ subject: f.userId })
+                    .mutation(api.execution.researchControl.pause, {
+                        runId: f.runId,
+                        expectedGeneration: 4,
+                    });
+            },
+        }),
+    );
     const { outcome } = await qualify(f);
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
         executionStatus: "paused",

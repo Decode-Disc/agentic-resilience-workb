@@ -24,6 +24,7 @@ import { renderedRequestId } from "@/__tests__/setup/rendered-request";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
     seedWorkbench,
+    startWorkbenchTurn,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
@@ -243,16 +244,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         undefined,
         null,
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -949,16 +941,7 @@ test("Workbench skill admission closes when framing is fixed", async () => {
         undefined,
         null,
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         assert(run?.currentFramingRevisionId);
@@ -995,16 +978,7 @@ test("Workbench skill admission uses the active correction identity without read
         undefined,
         null,
     );
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const invocation = await beginFixtureInvocation(f.t, {
         missionId: active.missionId,
         expectedGeneration: 1,

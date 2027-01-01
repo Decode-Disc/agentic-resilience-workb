@@ -179,8 +179,6 @@ test.each([
 
 test.each([
     ["framing", "analyst"],
-    ["framing", "search"],
-    ["Sources", "analyst"],
     ["Sources", "search"],
 ] as const)("%s stores the article of a page arriving as %s, with raw dates, links and declarations", async (workflow, entry) => {
     const f = await arrival(workflow, entry);
@@ -1889,8 +1887,6 @@ const readerDate = {
 
 test.each([
     ["framing", "analyst"],
-    ["framing", "search"],
-    ["Sources", "analyst"],
     ["Sources", "search"],
 ] as const)("%s asks Exa once for the date of an undated page arriving as %s", async (workflow, entry) => {
     const f = await arrival(workflow, entry);

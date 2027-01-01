@@ -482,25 +482,7 @@ test("replaces cached regional hosts when Exa resolves another website", async (
     process.env.EXA_API_KEY = "test-key";
     mockSecCompanyIndex();
     simulateWikidata();
-    exaSearch.mockResolvedValue({
-        results: [
-            {
-                id: "valid",
-                url: "https://www.cccis.com/",
-                title: "CCC Intelligent Solutions",
-                entities: [
-                    {
-                        type: "company",
-                        properties: {
-                            name: "CCC Intelligent Solutions Holdings Inc.",
-                        },
-                    },
-                ],
-            },
-        ],
-        searchTime: 1,
-        costDollars: { total: 0.001 },
-    });
+    exaSearch.mockResolvedValue(exaWebsiteResult());
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     await t.run((ctx) =>
@@ -542,25 +524,7 @@ test("does not replay a stale cached website after a failed Wikidata attempt", a
     process.env.EXA_API_KEY = "test-key";
     mockSecCompanyIndex();
     simulateWikidata();
-    exaSearch.mockResolvedValue({
-        results: [
-            {
-                id: "main",
-                url: "https://www.nvidia.com/",
-                title: "NVIDIA",
-                entities: [
-                    {
-                        type: "company",
-                        properties: {
-                            name: "CCC Intelligent Solutions Holdings Inc.",
-                        },
-                    },
-                ],
-            },
-        ],
-        searchTime: 1,
-        costDollars: { total: 0.001 },
-    });
+    exaSearch.mockResolvedValue(exaWebsiteResult("https://www.nvidia.com/"));
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     const userId = await t.run((ctx) =>
@@ -659,25 +623,7 @@ test("replays a persisted Wikidata answer when its attempt already ran", async (
               })
             : Response.json({ query: { search: [{ title: "Q1" }] } }),
     );
-    exaSearch.mockResolvedValue({
-        results: [
-            {
-                id: "exa",
-                url: "https://exa.example/",
-                title: "CCC",
-                entities: [
-                    {
-                        type: "company",
-                        properties: {
-                            name: "CCC Intelligent Solutions Holdings Inc.",
-                        },
-                    },
-                ],
-            },
-        ],
-        searchTime: 1,
-        costDollars: { total: 0.001 },
-    });
+    exaSearch.mockResolvedValue(exaWebsiteResult("https://exa.example/"));
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     const session = await createSession(t);
@@ -765,25 +711,7 @@ test("persists a successful Exa result and replays it without a second search", 
     process.env.EXA_API_KEY = "test-key";
     mockSecCompanyIndex();
     simulateWikidata();
-    exaSearch.mockResolvedValue({
-        results: [
-            {
-                id: "valid",
-                url: "https://www.cccis.com/",
-                title: "CCC Intelligent Solutions",
-                entities: [
-                    {
-                        type: "company",
-                        properties: {
-                            name: "CCC Intelligent Solutions Holdings Inc.",
-                        },
-                    },
-                ],
-            },
-        ],
-        searchTime: 19,
-        costDollars: { total: 0.001 },
-    });
+    exaSearch.mockResolvedValue(exaWebsiteResult());
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     const session = await createSession(t);

@@ -26,7 +26,7 @@ import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 type InspectedEvidence = Awaited<ReturnType<typeof seedInspectedEvidence>>;
 
@@ -124,16 +124,7 @@ test("a pure read failure is retained as an incident without stranding the reque
 
 test("a confirmed framing effect survives a lost action acknowledgement without repeating the write", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission);
     const operation = getAgentDefinition(
@@ -374,16 +365,7 @@ test("a missing atomic receipt forbids repeating a known callback success", () =
 
 test("expiry retains a confirmed effect after a crash instead of labelling its outcome unknown", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const message = await f.t.run(async (ctx) =>
         (
             await ctx.db
@@ -994,16 +976,7 @@ test("local rollback recovery preserves a known failure without marking the oper
 
 test("a framing write and its receipt roll back together before failure settlement", async () => {
     const f = await seedWorkbench(true);
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const message = await f.t.run(async (ctx) =>
         (
             await ctx.db

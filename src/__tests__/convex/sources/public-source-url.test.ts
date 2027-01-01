@@ -4,17 +4,6 @@ import { inspectPublicSourceMetadata } from "@convex/sourceActions";
 import { describe, expect, test } from "vitest";
 
 describe("validatePublicSourceUrl", () => {
-    test.each([
-        "https://[::1]/report",
-        "https://169.254.169.254/latest/meta-data",
-        "https://10.0.0.4/report",
-        "https://192.168.1.3/report",
-    ])("rejects unsafe URL %s", async (url) => {
-        await expect(
-            validatePublicSourceUrl(url, async () => ["93.184.216.34"]),
-        ).rejects.toThrow();
-    });
-
     test("canonicalizes a public HTTPS URL", async () => {
         await expect(
             validatePublicSourceUrl(
@@ -28,20 +17,13 @@ describe("validatePublicSourceUrl", () => {
         });
     });
 
-    test("rejects private DNS results", async () => {
-        await expect(
-            validatePublicSourceUrl("https://example.com/report", async () => [
-                "10.0.0.1",
-            ]),
-        ).rejects.toThrow("public network");
-    });
-
     test.each([
         ["not a URL", "invalid_url"],
         ["http://example.com/report", "https_required"],
         ["https://user:pass@example.com/report", "credentials_not_allowed"],
         ["https://example.com:8443/report", "custom_port_not_allowed"],
         ["https://127.0.0.1/report", "non_public_destination"],
+        ["https://[::1]/report", "non_public_destination"],
     ])("classifies %s as %s", async (url, code) => {
         await expect(
             validatePublicSourceUrl(url, async () => ["93.184.216.34"]),
@@ -61,7 +43,10 @@ describe("validatePublicSourceUrl", () => {
     test.each([
         { addresses: [] },
         { addresses: ["0.0.0.0"] },
+        { addresses: ["10.0.0.1"] },
         { addresses: ["100.64.0.1"] },
+        { addresses: ["169.254.169.254"] },
+        { addresses: ["192.168.1.3"] },
         { addresses: ["224.0.0.1"] },
         { addresses: ["2001:db8::1"] },
         { addresses: ["fc00::1"] },

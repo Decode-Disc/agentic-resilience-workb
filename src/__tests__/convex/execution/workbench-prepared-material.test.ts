@@ -17,7 +17,10 @@ import {
     gapDeclaration,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
-import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
+import {
+    startWorkbenchTurn,
+    workbenchAdmissionInput,
+} from "@/__tests__/setup/workbench";
 
 type PreparedNeedInspection = Infer<typeof preparedNeedInspectionValidator>;
 type DocumentaryUse = NonNullable<
@@ -123,16 +126,7 @@ async function preparedConversation(control = false) {
                 supportThreshold: 0.7,
             }),
         );
-    const turn = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(turn);
+    const turn = await startWorkbenchTurn(f, true);
     return { ...f, turn };
 }
 
@@ -649,16 +643,7 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
         text: "Check commercial terms in the filings.",
         delivery: "queue",
     });
-    const activeTurn = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(activeTurn);
+    const activeTurn = await startWorkbenchTurn(f, true);
     const begun = await beginFixtureInvocation(f.t, {
         missionId: activeTurn.missionId,
         expectedGeneration: 1,

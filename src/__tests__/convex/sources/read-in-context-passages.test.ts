@@ -19,9 +19,9 @@ import {
     SOURCE_CONTEXT_PAGE_CHARACTERS,
 } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { supportingExaminer } from "@/__tests__/setup/documentary-examiner";
 import { respaced } from "@/__tests__/setup/documentary-references";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -44,27 +44,7 @@ afterEach(() => {
 
 function stubExaminer() {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    examiner.mockImplementation(async (input, route, dependencies) => {
-        await dependencies.beforeDispatch(
-            JSON.stringify({ model: route.model, fixture: true }),
-            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
-        );
-        return {
-            status: "succeeded",
-            model: route.model,
-            latencyMs: 1,
-            dispatchOutcome: "response_received",
-            output: scopedFixtureControl(
-                input.contributions,
-                input.contributions.map((c: { id: string }) => ({
-                    contributionId: c.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Supported context.",
-                })),
-            ),
-        };
-    });
+    examiner.mockImplementation(supportingExaminer());
 }
 
 async function clearCaptureIndex(

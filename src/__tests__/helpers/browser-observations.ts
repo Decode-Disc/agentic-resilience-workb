@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
 
+/** Covers each theme and each layout once; no workbench behavior depends on a specific theme and width pairing. */
+export const themeViewports = [
+    { width: 1440, theme: "light" },
+    { width: 390, theme: "dark" },
+] as const;
+
 export function collectPageErrors(page: Page, include?: "console") {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));

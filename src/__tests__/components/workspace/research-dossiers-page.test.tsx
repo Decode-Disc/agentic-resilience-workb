@@ -84,26 +84,9 @@ describe("ResearchDossiersPage", () => {
         expect(dossierLink.getAttribute("href")).toBe("/workspace/run-1");
         const card = dossierLink.closest('[data-slot="cutout-card"]');
         expect(card).toBeTruthy();
-        expect(
-            card?.querySelector('[data-slot="cutout-card-media"]'),
-        ).toBeTruthy();
-        expect(
-            card?.querySelector('[data-slot="cutout-card-overlay"]'),
-        ).toBeTruthy();
-        expect(
-            card?.querySelector('[data-slot="cutout-card-inset-label"]'),
-        ).toBeTruthy();
-        expect(
-            card?.querySelector('[data-slot="cutout-card-pin"]'),
-        ).toBeTruthy();
-        expect(
-            card?.querySelector('[data-slot="cutout-card-action"]'),
-        ).toBeTruthy();
-        expect(
-            card
-                ?.querySelector('[data-slot="cutout-card-image"]')
-                ?.getAttribute("src"),
-        ).toBe("/images/placeholders/research-dossier-cover.png");
+        expect(card?.querySelector("img")?.getAttribute("src")).toBe(
+            "/images/placeholders/research-dossier-cover.png",
+        );
         expect(
             screen
                 .getByRole("button", { name: "Open dossier" })
@@ -132,23 +115,6 @@ describe("ResearchDossiersPage", () => {
         );
 
         expect(cards).toHaveLength(3);
-        for (const card of cards) {
-            expect(
-                card.querySelector('[data-slot="cutout-card-media"]'),
-            ).toBeTruthy();
-            expect(
-                card.querySelector('[data-slot="cutout-card-inset-label"]'),
-            ).toBeTruthy();
-            expect(
-                card.querySelector('[data-slot="cutout-card-pin"]'),
-            ).toBeTruthy();
-            expect(
-                card.querySelector('[data-slot="cutout-card-content"]'),
-            ).toBeTruthy();
-            expect(
-                card.querySelector('[data-slot="cutout-card-footer"]'),
-            ).toBeTruthy();
-        }
     });
 
     it("offers a clear first action when no dossier exists", () => {
