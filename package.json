@@ -61,7 +61,7 @@
         "@assistant-ui/react-markdown": "0.14.24",
         "@auth/core": "0.41.3",
         "@base-ui/react": "1.6.0",
-        "@convex-dev/auth": "0.0.98",
+        "@convex-dev/auth": "0.0.101",
         "@convex-dev/rate-limiter": "0.3.2",
         "@convex-dev/react-query": "0.1.0",
         "@convex-dev/workflow": "0.4.10",
