@@ -6,8 +6,8 @@ import {
     agentToolSchemas,
 } from "@convex/execution/agentDefinition";
 import {
+    outgoingRequest,
     piToolMetadata,
-    stateAfterConversation,
 } from "@convex/integrations/piModelAdapter";
 import type {
     modelDescriptor,
@@ -235,7 +235,7 @@ export async function prepareNativeProfiles(
             operations,
             descriptor,
         );
-        const outgoing = stateAfterConversation(model, history);
+        const outgoing = outgoingRequest(model, history);
         for (const { key, nativeRoute } of missing) {
             const generation = modelCallSettings(nativeRoute).generation;
             let profile: Infer<typeof nativeProfile> | undefined;

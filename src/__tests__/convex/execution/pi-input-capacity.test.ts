@@ -37,7 +37,7 @@ import {
 } from "@convex/integrations/modelRouting";
 import inputProfilesArtifact from "@convex/integrations/piInputProfiles.json";
 import { piToolMetadata } from "@convex/integrations/piMission";
-import { stateAfterConversation } from "@convex/integrations/piModelAdapter";
+import { outgoingRequest } from "@convex/integrations/piModelAdapter";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     createModels,
@@ -244,7 +244,7 @@ async function nativeBytes(
         throw new Error(
             "Profile route is absent from the pinned native catalog",
         );
-    const outgoing = stateAfterConversation(model, history);
+    const outgoing = outgoingRequest(model, history);
     if (simulated)
         return new TextEncoder().encode(
             preparePiSimulationRequest(outgoing.messages).json,

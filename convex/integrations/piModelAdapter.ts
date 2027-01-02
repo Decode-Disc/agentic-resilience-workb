@@ -51,12 +51,50 @@ export async function piToolMetadata(
     };
 }
 
+const APPLICATION_NOTICE =
+    "Application observation (data, not an analyst message):";
+
+/** A user message written by the application; the heading separates it from the analyst's words. */
+export function applicationNotice(body: string) {
+    return `${APPLICATION_NOTICE}${body}`;
+}
+
+function noticeText(message: TranscriptContext["messages"][number]) {
+    return message.role === "user" &&
+        typeof message.content === "string" &&
+        message.content.startsWith(APPLICATION_NOTICE)
+        ? message.content
+        : undefined;
+}
+
+/**
+ * Pi marks the last message for the provider's cache, which changes its form until another message follows. Inside a
+ * series of user messages, Claude then reads the series differently and bills the conversation again. One message per
+ * series avoids it, in the plain text that every provider accepts.
+ */
+function joinConsecutiveNotices(messages: TranscriptContext["messages"]) {
+    const joined: TranscriptContext["messages"] = [];
+    for (const message of messages) {
+        const previous = joined.at(-1);
+        const before = previous && noticeText(previous);
+        const text = noticeText(message);
+        if (before !== undefined && text !== undefined)
+            joined[joined.length - 1] = {
+                role: "user",
+                content: `${before}\n\n${text}`,
+                timestamp: message.timestamp,
+            };
+        else joined.push(message);
+    }
+    return joined;
+}
+
 /**
  * The request as the model receives it: instructions and tools, the conversation, then the state of this call. Providers
  * reuse a request only up to its first change, and the state changes on every call. Pi's stored transcript, from which
  * the preparation is proved, keeps its own layout; runtime and offline calibration both dispatch through this one.
  */
-export function stateAfterConversation<M extends Model<Api>>(
+export function outgoingRequest<M extends Model<Api>>(
     model: M,
     messages: TranscriptContext["messages"],
 ): { model: M; messages: TranscriptContext["messages"] } {
@@ -71,7 +109,9 @@ export function stateAfterConversation<M extends Model<Api>>(
         },
         messages: [
             { ...system, sections },
-            ...messages.filter((message) => message.role !== "system"),
+            ...joinConsecutiveNotices(
+                messages.filter((message) => message.role !== "system"),
+            ),
             {
                 role: "system",
                 content: "",
