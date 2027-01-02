@@ -21,6 +21,7 @@ import {
     documentaryControlTargets,
     isDocumentaryControl,
 } from "@convex/domain/documentaryControls";
+import { documentaryExaminationVersion } from "@convex/domain/documentaryExamination";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     controlledDocumentaryUses,
@@ -689,7 +690,8 @@ export const reserve = internalMutation({
                     ...(input.kind === "submit_documentary_qualification" ||
                     input.kind === "request_documentary_check"
                         ? {
-                              controlVersion: 3,
+                              examinationVersion:
+                                  documentaryExaminationVersion(),
                               restrictions:
                                   input.kind === "request_documentary_check"
                                       ? (input.targets ?? [])

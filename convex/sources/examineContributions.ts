@@ -3,12 +3,12 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryExaminationVersion } from "@convex/domain/documentaryExamination";
 import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import { documentaryQuotationMatches } from "@convex/domain/sourceUsage";
-import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
@@ -144,23 +144,10 @@ export async function examineContributions(
         }
     }
     const examination = { contributions, evidence, needs: needContext };
-    // A successor must use the same method as the request it is recovering.
-    const retained: unknown =
-        originalExaminationJson === undefined
-            ? undefined
-            : JSON.parse(originalExaminationJson);
-    const method =
-        retained === undefined
-            ? sourcesDocumentaryMethod.packageId
-            : retained !== null &&
-                typeof retained === "object" &&
-                "method" in retained &&
-                typeof retained.method === "string"
-              ? retained.method
-              : null;
-    const examinationJson = JSON.stringify(
-        method ? { ...examination, method } : examination,
-    );
+    const examinationJson = JSON.stringify({
+        ...examination,
+        examinationVersion: documentaryExaminationVersion(),
+    });
     if (
         originalExaminationJson !== undefined &&
         originalExaminationJson !== examinationJson
@@ -195,7 +182,6 @@ export async function examineContributions(
                       examination,
                       route,
                       dependencies,
-                      method,
                       previousDiagnostic,
                   ),
           });

@@ -279,7 +279,7 @@ The schema owns legacy record shapes. These invariants must hold: decisions (`So
 
 ### Captures and qualification
 
-Retain normalized content, resolved URL, timestamp, hash, and parser versions. Preparation uses all structured passages when they fit the one-shot input allowance, else scoped retrieval. Scoped `no_substantive_content` withholds conflicting contributions while preserving independent ones; targeted additions remain pending. Documentary control is the only structured preparation operation; the retired one-shot qualification and comparison operations are deleted.
+Retain normalized content, resolved URL, timestamp, hash, and parser versions. Preparation uses all structured passages when they fit the one-shot input allowance, else scoped retrieval. Scoped `no_substantive_content` withholds conflicting contributions while preserving independent ones; targeted additions remain pending. Documentary control is the only structured preparation operation; the retired one-shot qualification and comparison operations are deleted. Its rules and answer format live in [documentary examination](../convex/domain/documentaryExamination.ts), and what each answer permits in [documentary use policy](../convex/domain/documentaryUsePolicy.ts). An earlier examination is reused only while the contributions, their needs, and the exact rules and answer format are unchanged.
 
 ### Scoped retrieval
 

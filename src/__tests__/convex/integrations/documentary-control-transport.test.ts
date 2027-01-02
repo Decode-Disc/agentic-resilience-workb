@@ -838,7 +838,6 @@ test.each([
                 return new Response("Unavailable", { status: 503 });
             },
         },
-        null,
         {
             reason: "json_invalid",
             explanation: "x".repeat(explanationCharacters),
@@ -879,7 +878,6 @@ test("a retry reserves output room for the refused reply's original length, not 
                 return new Response("Unavailable", { status: 503 });
             },
         },
-        null,
         {
             reason: "json_invalid",
             explanation: "x".repeat(10),
