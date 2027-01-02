@@ -463,6 +463,14 @@ test("relay forwards the Workbench price ceiling even when the catalogue price i
             });
             assert.equal(over.status, 400);
             assert.match(over.body, /Price ceiling changed/);
+            const overInput = await send("above-workbench-input-ceiling", {
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.16, completion: 0.6 },
+                },
+            });
+            assert.equal(overInput.status, 400);
+            assert.match(overInput.body, /Price ceiling changed/);
             assert.equal(dispatches, 1);
         },
     );

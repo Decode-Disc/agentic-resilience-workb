@@ -116,6 +116,17 @@ test("an administrator prepares a model in a dialog without choosing an upstream
     await waitFor(() =>
         expect(quotePrices).toHaveBeenCalledWith({ model: "example/model" }),
     );
+    const dialog = await screen.findByRole("dialog", { name: "Add a model" });
+    for (const text of [
+        "Prices per million tokens",
+        "$0.10",
+        "$0.50",
+        "$0.01",
+        "$0.125",
+        "Requests of 100,000 tokens or more",
+        "Served only by Anthropic",
+    ])
+        expect(within(dialog).getAllByText(text).length).toBeGreaterThan(0);
     expect(prepare).not.toHaveBeenCalled();
     fireEvent.click(
         await screen.findByRole("button", { name: "Approve prices and save" }),
@@ -542,35 +553,6 @@ async function fillAddDialog() {
     });
 }
 
-test("adding a model shows its prices before saving", async () => {
-    render(<AdminModels />);
-    await fillAddDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a model" });
-    for (const text of [
-        "Prices per million tokens",
-        "$0.10",
-        "$0.50",
-        "$0.01",
-        "$0.125",
-        "Requests of 100,000 tokens or more",
-        "Served only by Anthropic",
-    ])
-        expect(within(dialog).getAllByText(text).length).toBeGreaterThan(0);
-    expect(prepare).not.toHaveBeenCalled();
-    fireEvent.click(
-        within(dialog).getByRole("button", { name: "Approve prices and save" }),
-    );
-    await waitFor(() =>
-        expect(prepare).toHaveBeenCalledWith({
-            model: "example/model",
-            label: "Example",
-            requestKey: expect.any(String),
-            approvedPrices: { input: 0.625, output: 2.5 },
-        }),
-    );
-});
-
 test("changing the model ID discards the prices already shown", async () => {
     render(<AdminModels />);
     await fillAddDialog();
@@ -591,17 +573,10 @@ test("changing the model ID discards the prices already shown", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
     expect(await screen.findByText("$0.0028")).toBeTruthy();
     expect(quotePrices).toHaveBeenLastCalledWith({ model: "example/other" });
-});
-
-test("changing only the display name keeps the quote shown", async () => {
-    render(<AdminModels />);
-    await fillAddDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
-    await screen.findByText("$0.10");
     fireEvent.change(screen.getByLabelText("Display name"), {
         target: { value: "Example renamed" },
     });
-    expect(screen.getByText("$0.10")).toBeTruthy();
+    expect(screen.getByText("$0.0028")).toBeTruthy();
     expect(
         screen.getByRole("button", { name: "Approve prices and save" }),
     ).toBeTruthy();
@@ -610,7 +585,7 @@ test("changing only the display name keeps the quote shown", async () => {
     );
     await waitFor(() =>
         expect(prepare).toHaveBeenCalledWith({
-            model: "example/model",
+            model: "example/other",
             label: "Example renamed",
             requestKey: expect.any(String),
             approvedPrices: { input: 0.625, output: 2.5 },
@@ -643,49 +618,36 @@ test("an edit whose price increased asks for a new approval before changing anyt
             approvedPrices: { input: 0.625, output: 2.5 },
         }),
     );
-
-    prepare.mockClear();
-    quotePrices.mockResolvedValueOnce({
-        ...priceQuote,
-        approvalRequired: false,
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit configuration" }));
-    await screen.findByRole("dialog", { name: "Edit Stale model" });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
-    expect(prepare).toHaveBeenCalledWith({
-        model: "example/model",
-        label: "Stale model",
-        requestKey: expect.any(String),
-        catalogId: "stale-model",
-        expectedRevision: 3,
-    });
 });
 
 test.each([
-    "adding",
-    "editing",
-] as const)("a price that rises between the quote and the save can be approved again (%s)", async (mode) => {
+    { mode: "adding" as const, failure: "price_approval_required" as const },
+    { mode: "editing" as const, failure: "price_approval_required" as const },
+    { mode: "adding" as const, failure: "model_not_compatible" as const },
+])("a refused save carries the returned catalogue entry into the next attempt (%s, %s)", async ({
+    mode,
+    failure,
+}) => {
     const secondApproval = { input: 0.75, output: 3 };
     prepare
         .mockResolvedValueOnce({
             catalogId: "model-fixture" as Id<"modelCatalog">,
             revision: 3,
             ready: false,
-            failure: "price_approval_required",
+            failure,
         })
         .mockResolvedValueOnce({
             catalogId: "model-fixture" as Id<"modelCatalog">,
             revision: 4,
             ready: true,
         });
-    quotePrices.mockResolvedValueOnce(priceQuote).mockResolvedValueOnce({
-        ...priceQuote,
-        inputPrice: 0.75,
-        outputPrice: 3,
-        approval: secondApproval,
-    });
+    if (failure === "price_approval_required")
+        quotePrices.mockResolvedValueOnce(priceQuote).mockResolvedValueOnce({
+            ...priceQuote,
+            inputPrice: 0.75,
+            outputPrice: 3,
+            approval: secondApproval,
+        });
     if (mode === "editing") {
         convexReactHarness.query(api.modelConfiguration.list).returns({
             models: [{ ...staleModel, compatible: true }],
@@ -711,11 +673,15 @@ test.each([
     );
     expect(
         await screen.findByText(
-            "The prices changed since you checked them. Review the new prices before saving.",
+            failure === "price_approval_required"
+                ? "The prices changed since you checked them. Review the new prices before saving."
+                : "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
         ),
     ).toBeTruthy();
-    expect(quotePrices).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("$0.75")).toBeTruthy();
+    if (failure === "price_approval_required") {
+        expect(quotePrices).toHaveBeenCalledTimes(2);
+        expect(screen.getByText("$0.75")).toBeTruthy();
+    }
     fireEvent.click(
         screen.getByRole("button", { name: "Approve prices and save" }),
     );
@@ -725,49 +691,11 @@ test.each([
         expect.objectContaining({
             catalogId: "model-fixture",
             expectedRevision: 3,
-            approvedPrices: secondApproval,
+            approvedPrices:
+                failure === "price_approval_required"
+                    ? secondApproval
+                    : { input: 0.625, output: 2.5 },
             requestKey: expect.any(String),
-        }),
-    );
-    expect(prepare.mock.calls[1]?.[0].requestKey).not.toBe(
-        prepare.mock.calls[0]?.[0].requestKey,
-    );
-});
-
-test("another refused check carries the returned catalogue entry and revision into the next attempt", async () => {
-    prepare
-        .mockResolvedValueOnce({
-            catalogId: "model-fixture" as Id<"modelCatalog">,
-            revision: 3,
-            ready: false,
-            failure: "model_not_compatible",
-        })
-        .mockResolvedValueOnce({
-            catalogId: "model-fixture" as Id<"modelCatalog">,
-            revision: 4,
-            ready: true,
-        });
-    render(<AdminModels />);
-    await fillAddDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
-    fireEvent.click(
-        await screen.findByRole("button", { name: "Approve prices and save" }),
-    );
-    expect(
-        await screen.findByText(
-            "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
-        ),
-    ).toBeTruthy();
-    fireEvent.click(
-        screen.getByRole("button", { name: "Approve prices and save" }),
-    );
-    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
-    expect(prepare).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-            catalogId: "model-fixture",
-            expectedRevision: 3,
-            approvedPrices: { input: 0.625, output: 2.5 },
         }),
     );
     expect(prepare.mock.calls[1]?.[0].requestKey).not.toBe(
@@ -787,22 +715,6 @@ test("a failed quote explains that prices could not be read", async () => {
     ).toBeTruthy();
     expect(prepare).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Check prices" })).toBeTruthy();
-});
-
-test("the dialog stays open while prices are being read", async () => {
-    let finish!: (value: typeof priceQuote) => void;
-    quotePrices.mockImplementationOnce(
-        () =>
-            new Promise((resolve) => {
-                finish = resolve;
-            }),
-    );
-    render(<AdminModels />);
-    await fillAddDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await act(async () => finish(priceQuote));
-    expect(screen.getByText("Prices per million tokens")).toBeTruthy();
 });
 
 test("keyboard users keep their place while prices are being read", async () => {
@@ -827,8 +739,51 @@ test("keyboard users keep their place while prices are being read", async () => 
         expect(control).not.toHaveProperty("disabled", true);
     fireEvent.click(check);
     expect(quotePrices).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => finish(priceQuote));
+    expect(screen.getByText("Prices per million tokens")).toBeTruthy();
     expect(
         screen.getByRole("button", { name: "Approve prices and save" }),
     ).toBeTruthy();
+});
+
+test("changing the model ID after a refusal clears the refused catalogue entry and revision", async () => {
+    prepare
+        .mockResolvedValueOnce({
+            catalogId: "model-fixture" as Id<"modelCatalog">,
+            revision: 3,
+            ready: false,
+            failure: "model_not_compatible",
+        })
+        .mockResolvedValueOnce({
+            catalogId: "model-fixture" as Id<"modelCatalog">,
+            revision: 4,
+            ready: true,
+        });
+    render(<AdminModels />);
+    await fillAddDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Approve prices and save" }),
+    );
+    expect(
+        await screen.findByText(
+            "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
+        ),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("OpenRouter model ID"), {
+        target: { value: "example/other" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    await screen.findByText("Prices per million tokens");
+    fireEvent.click(
+        screen.getByRole("button", { name: "Approve prices and save" }),
+    );
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(prepare.mock.calls[1]?.[0]).toMatchObject({
+        model: "example/other",
+        approvedPrices: { input: 0.625, output: 2.5 },
+    });
+    expect(prepare.mock.calls[1]?.[0]).not.toHaveProperty("catalogId");
+    expect(prepare.mock.calls[1]?.[0]).not.toHaveProperty("expectedRevision");
 });

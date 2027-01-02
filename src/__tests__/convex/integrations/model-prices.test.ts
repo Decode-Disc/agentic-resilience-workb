@@ -65,6 +65,26 @@ test("a request of exactly 100,000 tokens is priced as a long request", () => {
     expect(calculateCost(model, usage(100_000)).input).toBeCloseTo(0.05, 9);
 });
 
+test("a long-request tier listing only prompt inherits the base output and cache-read prices", () => {
+    expect(
+        readModelPrices({
+            prompt: "0.0000001",
+            completion: "0.0000005",
+            input_cache_read: "0.00000001",
+            overrides: [{ min_prompt_tokens: 100000, prompt: "0.0000005" }],
+        }),
+    ).toMatchObject({
+        longRequestPrices: [
+            {
+                inputTokensAbove: 99_999,
+                inputPrice: 0.5,
+                outputPrice: 0.5,
+                cacheReadPrice: 0.01,
+            },
+        ],
+    });
+});
+
 test("the highest price covers cache writes and long requests", () => {
     expect(highestModelPrices(modelCost(descriptor))).toEqual({
         input: 0.625,
@@ -72,7 +92,7 @@ test("the highest price covers cache writes and long requests", () => {
     });
 });
 
-test("a campaign reserves each model at its approved price", () => {
+test("qualificationModelReservationUsd computes full-capacity cost from hand-written approved prices", () => {
     const capacity = { contextWindow: 1_000_000, maxTokens: 128_000 };
     expect(
         qualificationModelReservationUsd({

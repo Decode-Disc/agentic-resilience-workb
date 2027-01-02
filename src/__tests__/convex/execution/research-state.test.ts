@@ -2,14 +2,10 @@ import { writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
-import {
-    readResearchState,
-    sourcesStopReason,
-} from "@convex/domain/researchState";
+import { readResearchState } from "@convex/domain/researchState";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
-import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { withContextListTotals } from "@convex/execution/contextListTotals";
@@ -2436,56 +2432,4 @@ test.each(
     } finally {
         observer.mockRestore();
     }
-});
-
-test("Source preparation stopped by the budget names it", async () => {
-    const resetsAt = Date.UTC(2027, 0, 4);
-    const f = await seedResearchStateScenario({
-        outcome: "partial",
-        blockCode: SPENDING_LIMIT_REACHED,
-        retainedDocumentCount: 1,
-        capturedDocumentCount: 1,
-    });
-    await f.t.run(async (ctx) => {
-        const mission = await ctx.db.get(f.missionId);
-        assert(mission);
-        const callId = await ctx.db.insert("providerCalls", {
-            runId: f.runId,
-            missionId: f.missionId,
-            service: "model",
-            operation: "agent_reasoning",
-            operationKey: `budget:${f.missionId}`,
-            status: "failed",
-            attempt: 1,
-            errorCode: SPENDING_LIMIT_REACHED,
-            spendingLimit: {
-                limit: "workspace",
-                limitUsd: 30,
-                spentUsd: 30.02,
-                resetsAt,
-            },
-            createdAt: 1,
-        });
-        const invocationId = await ctx.db.insert("agentInvocations", {
-            runId: f.runId,
-            missionId: f.missionId,
-            generation: mission.generation,
-            definitionVersion: mission.definitionVersion,
-            taskKey: "budget-refusal",
-            provenance: "live",
-            status: "blocked",
-            inputJson: "{}",
-            providerCallId: callId,
-            blockCode: SPENDING_LIMIT_REACHED,
-            createdAt: 1,
-        });
-        await ctx.db.patch(f.missionId, { lastInvocationId: invocationId });
-    });
-    const overview = await f.t
-        .withIdentity({ subject: f.userId })
-        .query(api.sourcesWorkspace.overview, { runId: f.runId });
-    assert(overview);
-    expect(sourcesStopReason(overview.research)).toBe("spending_limit");
-    expect(overview.researchSummary).toContain("reached its spending budget");
-    expect(overview.researchSummary).toContain("January 4, 2027");
 });

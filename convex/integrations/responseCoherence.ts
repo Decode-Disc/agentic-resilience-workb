@@ -1,5 +1,9 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import {
+    SPENDING_LIMIT_REACHED,
+    type SpendingLimit,
+} from "@convex/domain/spendingLimit";
+import {
     type CoherenceScores,
     RESPONSE_CONTROL_LIMITS,
     validCoherenceScores,
@@ -114,9 +118,11 @@ export async function checkResponseCoherence(args: {
             reportedCost: undefined,
             usage: undefined,
             httpStatus: undefined,
+            spendingLimit: undefined,
             latencyMs: 0,
         };
-    const state = { responseTooLarge: false };
+    const state: { responseTooLarge: boolean; spendingLimit?: SpendingLimit } =
+        { responseTooLarge: false };
     const boundedFetch = createBoundedModelFetch({ fetch: args.fetch }, state);
     const deadline = AbortSignal.timeout(authority.timeoutMs);
     const signal = args.signal
@@ -147,6 +153,7 @@ export async function checkResponseCoherence(args: {
             reportedCost: undefined,
             usage: undefined,
             httpStatus: response.status,
+            spendingLimit: undefined,
             latencyMs: Date.now() - startedAt,
         };
     let parsed: unknown;
@@ -163,13 +170,16 @@ export async function checkResponseCoherence(args: {
         reportedCost: readReportedCost(usage),
         usage,
         httpStatus: response.status,
+        spendingLimit: state.spendingLimit,
         latencyMs: Date.now() - startedAt,
     };
     if (!response.ok)
         return {
             ...receipt,
             status: "unavailable" as const,
-            reason: "provider_http_error",
+            reason: state.spendingLimit
+                ? SPENDING_LIMIT_REACHED
+                : "provider_http_error",
         };
     if (parsed === undefined)
         return {

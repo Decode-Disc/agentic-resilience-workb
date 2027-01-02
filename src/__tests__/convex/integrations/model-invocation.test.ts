@@ -6,6 +6,10 @@ import {
     modelAttemptAuthority,
 } from "@/__tests__/setup/model-configuration";
 import { streamingModelFetch } from "@/__tests__/setup/model-stream";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 
 test("journals the serialized HTTP request before dispatch and the original reply before parsing", async () => {
     const events: string[] = [];
@@ -225,27 +229,7 @@ test("a structured call refused for budget reports the same code", async () => {
         dependencies: {
             authority: modelAttemptAuthority(),
             apiKey: "test-only-key",
-            fetch: streamingModelFetch(
-                async () =>
-                    new Response(
-                        JSON.stringify({
-                            error: {
-                                code: 403,
-                                message: "any text",
-                                metadata: {
-                                    limit_source: "openrouter_workspace_budget",
-                                    limit_usd: 30,
-                                    spend_usd: 30.02,
-                                    resets_at: "2027-01-04T00:00:00Z",
-                                },
-                            },
-                        }),
-                        {
-                            status: 403,
-                            headers: { "Content-Type": "application/json" },
-                        },
-                    ),
-            ),
+            fetch: streamingModelFetch(async () => budgetRefusal()),
         },
         instructions: "Use the retained evidence.",
         prompt: "What does it establish?",
@@ -257,6 +241,6 @@ test("a structured call refused for budget reports the same code", async () => {
         errorCode: "spending_limit_reached",
         retryable: false,
         httpStatus: 403,
-        spendingLimit: { limit: "workspace" },
+        spendingLimit: budgetSpendingLimit,
     });
 });

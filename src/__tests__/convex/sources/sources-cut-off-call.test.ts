@@ -9,7 +9,10 @@ import { assert, expect, test, vi } from "vitest";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
-import { providerRefusal } from "@/__tests__/setup/pi-native-transport-refusals";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
@@ -307,12 +310,7 @@ async function budgetRefusedSummary() {
     });
     const network = vi.fn(async (_url: unknown, init?: RequestInit) =>
         network.mock.calls.length === 1
-            ? providerRefusal(403, undefined, {
-                  limit_source: "openrouter_workspace_budget",
-                  limit_usd: 30,
-                  spend_usd: 30.02,
-                  resets_at: "2027-01-04T00:00:00Z",
-              })
+            ? budgetRefusal()
             : String(init?.body).includes(SUBMIT_COMPLETION_TOOL)
               ? nativeToolReply(SUBMIT_COMPLETION_TOOL, completion)
               : reply(completion),
@@ -336,11 +334,17 @@ test("Continue replaces a history summary refused for budget", async () => {
     assert(call);
     expect(call.operation).toBe("agent_compaction");
     expect(call.errorCode).toBe(SPENDING_LIMIT_REACHED);
+    expect(call.spendingLimit).toEqual(budgetSpendingLimit);
     expect(f.network).toHaveBeenCalledTimes(1);
     expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
         status: "blocked",
         blockCode: SPENDING_LIMIT_REACHED,
     });
+    const overview = await client(f).query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(overview);
+    expect(overview.researchSummary).toContain("January 4, 2027");
     vi.advanceTimersByTime(WINDOW_ENDS.cutAfterMs);
     const { run } = await f.read();
     assert(run);

@@ -484,7 +484,20 @@ test("a qualification run admits the reply and sends it through its relay", asyn
         const turn = conversation?.activeTurnId
             ? await ctx.db.get(conversation.activeTurnId)
             : null;
-        return turn?.missionId ? ctx.db.get(turn.missionId) : null;
+        const activeMission = turn?.missionId
+            ? await ctx.db.get(turn.missionId)
+            : null;
+        if (activeMission?.modelRevisionId) {
+            const model = await ctx.db.get(activeMission.modelRevisionId);
+            assert(model);
+            await ctx.db.patch(model._id, {
+                descriptor: {
+                    ...model.descriptor,
+                    approvedPrices: { input: 0.625, output: 2.5 },
+                },
+            });
+        }
+        return activeMission;
     });
     assert(mission);
     await f.t.mutation(internal.execution.missions.resume, {
@@ -526,11 +539,12 @@ test("a qualification run admits the reply and sends it through its relay", asyn
             .withIndex("by_run", (q) => q.eq("runId", f.runId))
             .collect(),
     );
+    // (131,072 x 0.625 + 8,192 x 2.5) / 1,000,000 = 0.1024 at the approved prices.
     expect(calls).toEqual([
         expect.objectContaining({
             operation: "first_reply",
             status: "succeeded",
-            qualificationReservationUsd: expect.any(Number),
+            qualificationReservationUsd: 0.1024,
         }),
     ]);
 }, 30000);

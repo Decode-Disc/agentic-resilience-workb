@@ -4,6 +4,11 @@ import {
     readSpendingLimit,
 } from "@convex/integrations/openRouterAccounting";
 import { expect, test } from "vitest";
+import {
+    budgetRefusal,
+    budgetRefusalMetadata,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 
 const byok = {
     cost: 0,
@@ -76,27 +81,35 @@ test.each([
 const refusal = (metadata: object) =>
     JSON.stringify({ error: { code: 403, message: "any text", metadata } });
 
-test("a spending refusal is read from its limit source", () => {
+test("a spending refusal is read from its limit source", async () => {
+    expect(readSpendingLimit(await budgetRefusal().text())).toEqual(
+        budgetSpendingLimit,
+    );
+});
+
+test.each([
+    ["workspace", "openrouter_workspace_budget", "workspace"],
+    ["guardrail", "openrouter_guardrail_budget", "guardrail"],
+    ["key", "openrouter_key_limit", "key"],
+])("the %s limit source is read from its metadata", (_name, source, limit) => {
+    expect(
+        readSpendingLimit(
+            refusal({ ...budgetRefusalMetadata, limit_source: source }),
+        ),
+    ).toEqual({ ...budgetSpendingLimit, limit });
+});
+
+test("a non-numeric amount and an unparseable reset date keep only the limit", () => {
     expect(
         readSpendingLimit(
             refusal({
                 limit_source: "openrouter_workspace_budget",
-                limit_usd: 30,
-                spend_usd: 30.02,
-                resets_at: "2027-01-04T00:00:00Z",
+                limit_usd: "30",
+                spend_usd: null,
+                resets_at: "soon",
             }),
         ),
-    ).toEqual({
-        limit: "workspace",
-        limitUsd: 30,
-        spentUsd: 30.02,
-        resetsAt: Date.UTC(2027, 0, 4),
-    });
-    expect(
-        readSpendingLimit(
-            refusal({ limit_source: "openrouter_key_limit", resets_at: null }),
-        ),
-    ).toEqual({ limit: "key" });
+    ).toEqual({ limit: "workspace" });
 });
 
 test("budget wording without a known limit source is not a spending refusal", () => {

@@ -1938,8 +1938,11 @@ test.each([
 
 const HAIKU = "anthropic/claude-haiku-5.5";
 
-/** Serves the loopback fixture metadata through fetch; an optional override completion simulates a listed price rise. */
-function stubHaikuMetadata(overrideCompletion?: string) {
+/** Serves the loopback fixture metadata through fetch; optional override prices simulate a listed price rise. */
+function stubHaikuMetadata(override?: {
+    prompt?: string;
+    completion?: string;
+}) {
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("E2E_MODEL_METADATA_FIXTURE", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
@@ -1948,17 +1951,20 @@ function stubHaikuMetadata(overrideCompletion?: string) {
     ) as {
         data: Array<{
             id?: string;
-            pricing?: { overrides?: Array<{ completion: string }> };
+            pricing?: {
+                overrides?: Array<{ prompt: string; completion: string }>;
+            };
         }>;
     };
     const endpoints = browserModelMetadata(
         `https://openrouter.ai/api/v1/models/${HAIKU}/endpoints`,
     );
     vi.stubEnv("E2E_MODEL_METADATA_FIXTURE", "false");
-    const override = catalog.data.find((row) => row.id === HAIKU)?.pricing
+    const entry = catalog.data.find((row) => row.id === HAIKU)?.pricing
         ?.overrides?.[0];
-    if (override && overrideCompletion !== undefined)
-        override.completion = overrideCompletion;
+    if (entry && override?.prompt !== undefined) entry.prompt = override.prompt;
+    if (entry && override?.completion !== undefined)
+        entry.completion = override.completion;
     const metadataFetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
         if (url === "https://openrouter.ai/api/v1/models")
@@ -2014,6 +2020,36 @@ test("a new model is not prepared until its prices are approved", async () => {
     });
 });
 
+test("a new model under the base ceiling still requires approval, including on retry", async () => {
+    const { admin } = await setup();
+    const model = "example/cheap-unapproved";
+    vi.stubGlobal("fetch", declaredWindowMetadata(model));
+    const input = {
+        model,
+        label: "Cheap unapproved model",
+        requestKey: "cheap-unapproved",
+    };
+    const first = await admin.action(
+        api.modelConfigurationActions.prepare,
+        input,
+    );
+    expect(first).toMatchObject({
+        ready: false,
+        failure: "price_approval_required",
+    });
+    const retry = await admin.action(api.modelConfigurationActions.prepare, {
+        ...input,
+        catalogId: first.catalogId,
+        expectedRevision: first.revision,
+        requestKey: "cheap-unapproved-retry",
+    });
+    expect(retry).toMatchObject({
+        ready: false,
+        failure: "price_approval_required",
+        catalogId: first.catalogId,
+    });
+});
+
 test("a price increase above the approval is refused until approved again", async () => {
     const { t, admin } = await setup();
     stubHaikuMetadata();
@@ -2033,13 +2069,33 @@ test("a price increase above the approval is refused until approved again", asyn
     ).models[0]?.currentRevisionId;
     expect(currentRevisionId).toBeTruthy();
 
-    stubHaikuMetadata("0.000003");
+    stubHaikuMetadata({ prompt: "0.0000007" });
+    const refusedInput = await admin.action(
+        api.modelConfigurationActions.prepare,
+        {
+            model: input.model,
+            label: input.label,
+            requestKey: "haiku-input-price-rise",
+            catalogId: first.catalogId,
+            expectedRevision: first.revision,
+        },
+    );
+    expect(refusedInput).toMatchObject({
+        ready: false,
+        failure: "price_approval_required",
+    });
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0]
+            ?.currentRevisionId,
+    ).toBe(currentRevisionId);
+
+    stubHaikuMetadata({ completion: "0.000003" });
     const refused = await admin.action(api.modelConfigurationActions.prepare, {
         model: input.model,
         label: input.label,
         requestKey: "haiku-price-rise",
         catalogId: first.catalogId,
-        expectedRevision: first.revision,
+        expectedRevision: refusedInput.revision,
     });
     expect(refused).toMatchObject({
         ready: false,
@@ -2092,6 +2148,7 @@ test("an existing model keeps the earlier ceiling as approved", async () => {
         profileCatalog: NATIVE_PROFILE_CATALOG,
         profiles: [{ key: "legacy-ceiling-profile", bytes: 1000 }],
     });
+    let listedCompletion = "0.0000001";
     const fetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
         if (url === "https://openrouter.ai/api/v1/models")
@@ -2105,7 +2162,7 @@ test("an existing model keeps the earlier ceiling as approved", async () => {
                         },
                         pricing: {
                             prompt: "0.00000003",
-                            completion: "0.0000001",
+                            completion: listedCompletion,
                             input_cache_read: "0.00000001",
                         },
                         supported_parameters: ["tools", "max_tokens"],
@@ -2127,7 +2184,55 @@ test("an existing model keeps the earlier ceiling as approved", async () => {
         expectedRevision: pending.revision,
     });
     expect(prepared.ready).toBe(true);
+    const currentRevisionId = (
+        await admin.query(api.modelConfiguration.list, {})
+    ).models[0]?.currentRevisionId;
     expect((await currentDescriptor(t))?.approvedPrices).toBeUndefined();
+
+    listedCompletion = "0.0000007";
+    const refused = await admin.action(api.modelConfigurationActions.prepare, {
+        model,
+        label: "Legacy ceiling",
+        requestKey: "legacy-ceiling-above-base",
+        catalogId: pending.catalogId,
+        expectedRevision: prepared.revision,
+    });
+    expect(refused).toMatchObject({
+        ready: false,
+        failure: "price_approval_required",
+    });
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0]
+            ?.currentRevisionId,
+    ).toBe(currentRevisionId);
+
+    const next = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model,
+            label: "Legacy ceiling",
+            requestKey: "legacy-ceiling-direct",
+            catalogId: pending.catalogId,
+            expectedRevision: refused.revision,
+        },
+    );
+    await expect(
+        admin.mutation(internal.modelConfiguration.finishPreparation, {
+            catalogId: next.catalogId,
+            revision: next.revision,
+            descriptor: {
+                ...descriptor,
+                inputPrice: 0.2,
+                outputPrice: 0.7,
+            },
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+            profiles: [{ key: "legacy-ceiling-profile", bytes: 1000 }],
+        }),
+    ).rejects.toThrow("price_approval_required");
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0]
+            ?.currentRevisionId,
+    ).toBe(currentRevisionId);
 });
 
 test("a Claude model stays on Anthropic when only its name is edited", async () => {
@@ -2195,6 +2300,73 @@ test("only an administrator can read a quote, and it changes nothing", async () 
     expect(
         await t.run((ctx) => ctx.db.query("modelCatalog").collect()),
     ).toEqual([]);
+});
+
+test("a quote reflects the approval in force for the existing revision", async () => {
+    const { admin } = await setup();
+    stubHaikuMetadata();
+    const first = await admin.action(api.modelConfigurationActions.prepare, {
+        model: HAIKU,
+        label: "Claude Haiku 5.5",
+        requestKey: "quote-approved",
+        approvedPrices: { input: 0.625, output: 2.5 },
+    });
+    expect(first.ready).toBe(true);
+    expect(
+        await admin.action(api.modelConfigurationActions.quote, {
+            model: HAIKU,
+        }),
+    ).toMatchObject({ approvalRequired: false });
+
+    stubHaikuMetadata({ completion: "0.000003" });
+    expect(
+        await admin.action(api.modelConfigurationActions.quote, {
+            model: HAIKU,
+        }),
+    ).toMatchObject({ approvalRequired: true });
+
+    const legacy = "example/legacy-quote";
+    const pending = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: legacy,
+            label: "Legacy quote",
+            requestKey: "quote-legacy-first",
+        },
+    );
+    await admin.mutation(internal.modelConfiguration.finishPreparation, {
+        catalogId: pending.catalogId,
+        revision: pending.revision,
+        descriptor: fixtureModelDescriptor,
+        profileCatalog: NATIVE_PROFILE_CATALOG,
+        profiles: [{ key: "legacy-quote-profile", bytes: 1000 }],
+    });
+    vi.stubGlobal("fetch", declaredWindowMetadata(legacy));
+    expect(
+        await admin.action(api.modelConfigurationActions.quote, {
+            model: legacy,
+        }),
+    ).toMatchObject({ approvalRequired: false });
+});
+
+test("an anthropic model ignores a supplied provider and stays on Anthropic", async () => {
+    const { t, admin } = await setup();
+    stubHaikuMetadata();
+    const prepared = await admin.action(api.modelConfigurationActions.prepare, {
+        model: HAIKU,
+        provider: "another-provider",
+        label: "Claude Haiku 5.5",
+        requestKey: "anthropic-provider-pin",
+        approvedPrices: { input: 0.625, output: 2.5 },
+    });
+    expect(prepared.ready).toBe(true);
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models,
+    ).toMatchObject([{ model: HAIKU, provider: "anthropic" }]);
+    expect(
+        (await t.run((ctx) => ctx.db.query("modelRevisions").first()))
+            ?.provider,
+    ).toBe("anthropic");
 });
 
 test("a replayed refusal names the same missing approval", async () => {

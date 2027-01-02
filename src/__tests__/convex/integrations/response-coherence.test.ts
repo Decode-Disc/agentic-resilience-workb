@@ -1,3 +1,4 @@
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { RESPONSE_CONTROL_LIMITS } from "@convex/domain/workbenchResponseControlContracts";
 import {
     checkResponseCoherence,
@@ -5,6 +6,10 @@ import {
 } from "@convex/integrations/responseCoherence";
 import { expect, test, vi } from "vitest";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 
 test.each([
     "missing",
@@ -156,6 +161,24 @@ test.each([
         reason: "provider_http_error",
         httpStatus: status,
         rawResponseJson: expectedBody,
+    });
+    expect(result).not.toHaveProperty("scores");
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("a budget refusal reports its limit and reset date instead of a generic provider error", async () => {
+    const fetch = vi.fn(async () => budgetRefusal());
+    const result = await checkResponseCoherence({
+        authority: modelAttemptAuthority(),
+        requestJson: "{}",
+        apiKey: "test-key",
+        fetch,
+    });
+    expect(result).toMatchObject({
+        status: "unavailable",
+        reason: SPENDING_LIMIT_REACHED,
+        httpStatus: 403,
+        spendingLimit: budgetSpendingLimit,
     });
     expect(result).not.toHaveProperty("scores");
     expect(fetch).toHaveBeenCalledTimes(1);

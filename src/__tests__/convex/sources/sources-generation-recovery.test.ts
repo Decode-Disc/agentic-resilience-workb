@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { sourcesStopReason } from "@convex/domain/researchState";
 import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { recordMissionEvent } from "@convex/execution/authority";
 import { PROVIDER_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
@@ -9,7 +10,11 @@ import {
     nativePiFixtureRoute,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
-import { providerRefusal } from "@/__tests__/setup/pi-native-transport-refusals";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+    providerRefusal,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 import {
     gapDeclaration,
     seedCapturedSources,
@@ -17,14 +22,6 @@ import {
 } from "@/__tests__/setup/sources-mission";
 import { client, decideTimeLimit } from "@/__tests__/setup/sources-time-limit";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
-
-const workspaceMetadata = {
-    limit_source: "openrouter_workspace_budget",
-    limit_usd: 30,
-    spend_usd: 30.02,
-    resets_at: "2027-01-04T00:00:00Z",
-};
-const budgetRefusal = () => providerRefusal(403, undefined, workspaceMetadata);
 
 restoreTestGlobalsAfterEach();
 
@@ -489,6 +486,12 @@ test("the Source researcher continues from its saved state after a reached budge
         status: "blocked",
         blockCode: SPENDING_LIMIT_REACHED,
     });
+    const overview = await client(f).query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    assert(overview);
+    expect(sourcesStopReason(overview.research)).toBe("spending_limit");
+    expect(overview.researchSummary).toContain("January 4, 2027");
     expect(await readOperations()).toHaveLength(1);
     await f.t.mutation(internal.execution.handoffs.finishChild, {
         missionId: f.missionId,
@@ -633,6 +636,9 @@ test.each([
         blockCode: SPENDING_LIMIT_REACHED,
     });
     expect(await controlCalls()).toHaveLength(1);
+    expect((await controlCalls())[0]?.spendingLimit).toEqual(
+        budgetSpendingLimit,
+    );
     expect(
         (
             await f.t.run((ctx) =>

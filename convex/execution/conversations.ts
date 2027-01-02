@@ -441,7 +441,7 @@ export const get = query({
         const resumesAt = mission
             ? await readSpendingLimitResumesAt(ctx, {
                   blockCode: mission.blockCode,
-                  invocationId: mission.lastInvocationId,
+                  missionId: mission._id,
               })
             : undefined;
         return {

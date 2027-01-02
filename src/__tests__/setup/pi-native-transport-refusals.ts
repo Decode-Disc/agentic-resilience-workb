@@ -1,7 +1,26 @@
+import type { SpendingLimit } from "@convex/domain/spendingLimit";
 import { vi } from "vitest";
 // Loaded before the simulated clock starts: a mission whose runtime is still loading uses up the clock without running.
 import "@convex/integrations/piMission";
 import { fixture } from "./pi-native-transport";
+
+export const budgetRefusalMetadata = {
+    limit_source: "openrouter_workspace_budget",
+    limit_usd: 30,
+    spend_usd: 30.02,
+    resets_at: "2027-01-04T00:00:00Z",
+};
+
+export const budgetSpendingLimit: SpendingLimit = {
+    limit: "workspace",
+    limitUsd: 30,
+    spentUsd: 30.02,
+    resetsAt: Date.UTC(2027, 0, 4),
+};
+
+export function budgetRefusal(status = 403) {
+    return providerRefusal(status, undefined, budgetRefusalMetadata);
+}
 
 export function providerRefusal(
     status: number,

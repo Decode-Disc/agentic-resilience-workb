@@ -219,6 +219,37 @@ test("native receipts distinguish requested identity from resolved model, upstre
     expect(network).toHaveBeenCalledOnce();
 }, 30000);
 
+test("a BYOK usage frame stores its upstream inference cost when the reported cost is zero", async () => {
+    let captureId: string;
+    const network = vi.fn(async () =>
+        reply({ kind: "complete", captureIds: [captureId] }, "stop", {
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+            cost: 0,
+            is_byok: true,
+            cost_details: { upstream_inference_cost: 0.0000041 },
+        }),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    captureId = f.captureId;
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            operation: "agent_reasoning",
+            status: "succeeded",
+            reportedCost: 0.0000041,
+        }),
+    ]);
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
 test.each([
     "low",
     "high",
