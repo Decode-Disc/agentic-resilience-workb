@@ -44,6 +44,7 @@ import type * as domain_documentTextCompleteness from "../domain/documentTextCom
 import type * as domain_documentTitle from "../domain/documentTitle.js";
 import type * as domain_documentaryAccess from "../domain/documentaryAccess.js";
 import type * as domain_documentaryControls from "../domain/documentaryControls.js";
+import type * as domain_documentaryExamination from "../domain/documentaryExamination.js";
 import type * as domain_documentaryGap from "../domain/documentaryGap.js";
 import type * as domain_documentaryRefusals from "../domain/documentaryRefusals.js";
 import type * as domain_documentaryUsePolicy from "../domain/documentaryUsePolicy.js";
@@ -397,6 +398,7 @@ declare const fullApi: ApiFromModules<{
   "domain/documentTitle": typeof domain_documentTitle;
   "domain/documentaryAccess": typeof domain_documentaryAccess;
   "domain/documentaryControls": typeof domain_documentaryControls;
+  "domain/documentaryExamination": typeof domain_documentaryExamination;
   "domain/documentaryGap": typeof domain_documentaryGap;
   "domain/documentaryRefusals": typeof domain_documentaryRefusals;
   "domain/documentaryUsePolicy": typeof domain_documentaryUsePolicy;
