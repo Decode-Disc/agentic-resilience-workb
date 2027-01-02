@@ -402,6 +402,8 @@ export async function prepareUnresolvedFraming(
     ctx: QueryCtx,
     args: FramingWriteAuthority & {
         basis: Infer<typeof unresolvedEventInput>;
+        /** The save keeps the recorded event, so it sent none of the basis fields that a refusal could name. */
+        keepsSavedEvent: boolean;
         content: Infer<typeof framingContentValidator>;
     },
 ) {
@@ -416,11 +418,11 @@ export async function prepareUnresolvedFraming(
         : undefined;
     const issues: { path: string; expected: string }[] = [];
     let code = "framing_event_basis_invalid";
-    function collect(error: unknown) {
+    function collect(error: unknown, replacement?: typeof issues) {
         const feedback = executionFailureIssues(error);
         if (!feedback) throw error;
         if (!issues.length) code = executionFailureCode(error) ?? code;
-        issues.push(...feedback);
+        issues.push(...(replacement ?? feedback));
     }
     let activityExcerpt = "";
     try {
@@ -501,7 +503,17 @@ export async function prepareUnresolvedFraming(
                     `${path}.basis.references`,
                 );
             } catch (error) {
-                collect(error);
+                collect(
+                    error,
+                    args.keepsSavedEvent
+                        ? [
+                              {
+                                  path: "eventBasis.kind",
+                                  expected: `The questions about candidate ${JSON.stringify(candidate.id)} changed and its recorded passages were read for an earlier message. Read them again through the availableMaterials reading reference of the active message, then declare unresolved_event with the new references.`,
+                              },
+                          ]
+                        : undefined,
+                );
             }
         }
         candidates.push(stored);

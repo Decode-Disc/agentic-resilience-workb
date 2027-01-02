@@ -445,6 +445,7 @@ export async function prepareWorkbenchFraming(
         else if (unresolved) {
             eventBasis = await prepareUnresolvedFraming(ctx, {
                 basis: unresolved,
+                keepsSavedEvent,
                 content,
                 current: currentRevision,
                 mission,
