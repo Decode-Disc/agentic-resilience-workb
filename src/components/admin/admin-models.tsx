@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-badge";
 import { AdminScrollList } from "@/components/admin/admin-scroll-list";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
+import { ModelChoiceField } from "@/components/admin/model-choice-field";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Button } from "@/components/ui/button";
@@ -136,20 +137,25 @@ function ModelEditorDialog({
     const editing = editor?.mode === "edit" ? editor.model : null;
     const [model, setModel] = useState("");
     const [label, setLabel] = useState("");
+    const [nameSuggested, setNameSuggested] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [shownQuote, setShownQuote] = useState<ModelQuote | null>(null);
     const [refusal, setRefusal] = useState<Refusal | null>(null);
+    const [opening, setOpening] = useState(0);
+    const labelRef = useRef<HTMLInputElement>(null);
     const identity = useRef<{ signature: string; key: string } | null>(null);
     const [opened, setOpened] = useState<typeof editor>(null);
     if (editor !== opened) {
         setOpened(editor);
         setModel(editing?.model ?? "");
         setLabel(editing?.label ?? "");
+        setNameSuggested(false);
         setError(null);
         setShownQuote(null);
         setRefusal(null);
         identity.current = null;
+        if (editor?.mode === "add") setOpening((current) => current + 1);
     }
     const readPrices = async () => {
         try {
@@ -157,7 +163,7 @@ function ModelEditorDialog({
         } catch {
             setShownQuote(null);
             setError(
-                "The prices could not be read from OpenRouter. Review the model ID and try again.",
+                "The prices could not be read from OpenRouter. Try again.",
             );
             return null;
         }
@@ -197,7 +203,7 @@ function ModelEditorDialog({
                     );
                 } else {
                     setError(
-                        "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
+                        "The model did not pass its check. It must support tools and publish its prices.",
                     );
                 }
                 return;
@@ -211,7 +217,7 @@ function ModelEditorDialog({
         }
     };
     const submit = async () => {
-        if (pending) return;
+        if (pending || !model) return;
         setPending(true);
         setError(null);
         try {
@@ -251,32 +257,56 @@ function ModelEditorDialog({
                             made and paid work is not enabled.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-2">
+                    <div className="space-y-1">
                         <Label htmlFor="catalog-model">
-                            OpenRouter model ID
+                            {editing
+                                ? "OpenRouter model ID"
+                                : "OpenRouter model"}
                         </Label>
-                        <Input
-                            id="catalog-model"
-                            value={model}
-                            onChange={(e) => {
-                                setModel(e.target.value);
-                                setShownQuote(null);
-                                setRefusal(null);
-                                setError(null);
-                            }}
-                            required
-                            maxLength={200}
-                            readOnly={pending}
-                            disabled={!!editing}
-                            placeholder="z-ai/glm-5.3-flash"
-                        />
+                        {editor?.mode === "add" ? (
+                            <>
+                                <ModelChoiceField
+                                    key={opening}
+                                    value={model}
+                                    disabled={pending}
+                                    focusTargetRef={labelRef}
+                                    onSelect={(option) => {
+                                        setModel(option.model);
+                                        if (nameSuggested || !label.trim()) {
+                                            setLabel(option.name);
+                                            setNameSuggested(true);
+                                        }
+                                        setShownQuote(null);
+                                        setRefusal(null);
+                                        setError(null);
+                                    }}
+                                />
+                                <p
+                                    id="catalog-model-help"
+                                    className="text-xs text-muted-foreground">
+                                    Only models allowed by your OpenRouter rules
+                                    are listed.
+                                </p>
+                            </>
+                        ) : (
+                            <Input
+                                id="catalog-model"
+                                value={model}
+                                readOnly
+                                disabled
+                            />
+                        )}
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor="catalog-label">Display name</Label>
                         <Input
+                            ref={labelRef}
                             id="catalog-label"
                             value={label}
-                            onChange={(e) => setLabel(e.target.value)}
+                            onChange={(e) => {
+                                setLabel(e.target.value);
+                                setNameSuggested(false);
+                            }}
                             required
                             maxLength={100}
                             readOnly={pending}
@@ -298,7 +328,7 @@ function ModelEditorDialog({
                         </Button>
                         <Button
                             type="submit"
-                            disabled={pending}
+                            disabled={pending || !model}
                             focusableWhenDisabled>
                             {pending
                                 ? "Checking with OpenRouter…"
@@ -371,6 +401,16 @@ function PriceBreakdown({ quote }: { quote: ModelQuote }) {
                     <PriceRows {...tier} />
                 </div>
             ))}
+            <div className="space-y-1 border-t border-divider pt-2">
+                <p>
+                    {quote.offerCount === 1
+                        ? `You approve up to ${formatModelPrice(quote.approval.input)} input and ${formatModelPrice(quote.approval.output)} output.`
+                        : `You approve up to ${formatModelPrice(quote.approval.input)} input and ${formatModelPrice(quote.approval.output)} output, the highest prices among the ${quote.offerCount} provider offers your rules allow.`}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                    Cache and long requests are included.
+                </p>
+            </div>
         </div>
     );
 }

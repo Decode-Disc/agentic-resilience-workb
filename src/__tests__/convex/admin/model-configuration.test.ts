@@ -23,6 +23,7 @@ afterEach(() => {
 });
 
 async function setup() {
+    vi.stubEnv("OPENROUTER_API_KEY", "operator-key");
     const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
     return { t, admin: await admittedModelAdmin(t) };
 }
@@ -199,7 +200,7 @@ test.each([
     const model = "example/new-runtime-model";
     const fetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url === "https://openrouter.ai/api/v1/models")
+        if (url === "https://openrouter.ai/api/v1/models/user")
             return Response.json({
                 data: [
                     {
@@ -284,7 +285,7 @@ test.each([
     const pricing = { prompt: "0.00000003", completion: "0.0000001" };
     const fetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url === "https://openrouter.ai/api/v1/models")
+        if (url === "https://openrouter.ai/api/v1/models/user")
             return Response.json({
                 data: [
                     {
@@ -358,7 +359,7 @@ test.each([
         });
     }
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
-        "https://openrouter.ai/api/v1/models",
+        "https://openrouter.ai/api/v1/models/user",
         `https://openrouter.ai/api/v1/models/${model}/endpoints`,
     ]);
     await admin.action(api.modelConfigurationActions.prepare, input);
@@ -1847,7 +1848,7 @@ test("failed endpoint metadata settles preparation without publishing a partial 
 function declaredWindowMetadata(model: string) {
     return vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url === "https://openrouter.ai/api/v1/models")
+        if (url === "https://openrouter.ai/api/v1/models/user")
             return Response.json({
                 data: [
                     {
@@ -1871,6 +1872,12 @@ function declaredWindowMetadata(model: string) {
                             status: 0,
                             context_length: 1048576,
                             max_completion_tokens: 131072,
+                            pricing: {
+                                prompt: "0.00000003",
+                                completion: "0.0000001",
+                                input_cache_read: "0.00000001",
+                            },
+                            supported_parameters: ["tools", "max_tokens"],
                         },
                     ],
                 },
@@ -1947,7 +1954,7 @@ function stubHaikuMetadata(override?: {
     vi.stubEnv("E2E_MODEL_METADATA_FIXTURE", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const catalog = structuredClone(
-        browserModelMetadata("https://openrouter.ai/api/v1/models"),
+        browserModelMetadata("https://openrouter.ai/api/v1/models/user"),
     ) as {
         data: Array<{
             id?: string;
@@ -1958,16 +1965,29 @@ function stubHaikuMetadata(override?: {
     };
     const endpoints = browserModelMetadata(
         `https://openrouter.ai/api/v1/models/${HAIKU}/endpoints`,
-    );
+    ) as {
+        data: {
+            endpoints: Array<{
+                pricing?: {
+                    overrides?: Array<{ prompt: string; completion: string }>;
+                };
+            }>;
+        };
+    };
     vi.stubEnv("E2E_MODEL_METADATA_FIXTURE", "false");
-    const entry = catalog.data.find((row) => row.id === HAIKU)?.pricing
-        ?.overrides?.[0];
-    if (entry && override?.prompt !== undefined) entry.prompt = override.prompt;
-    if (entry && override?.completion !== undefined)
-        entry.completion = override.completion;
+    const entries = [
+        catalog.data.find((row) => row.id === HAIKU)?.pricing?.overrides?.[0],
+        endpoints.data.endpoints[0]?.pricing?.overrides?.[0],
+    ];
+    for (const entry of entries) {
+        if (entry && override?.prompt !== undefined)
+            entry.prompt = override.prompt;
+        if (entry && override?.completion !== undefined)
+            entry.completion = override.completion;
+    }
     const metadataFetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url === "https://openrouter.ai/api/v1/models")
+        if (url === "https://openrouter.ai/api/v1/models/user")
             return Response.json(catalog);
         if (url === `https://openrouter.ai/api/v1/models/${HAIKU}/endpoints`)
             return Response.json(endpoints);
@@ -2151,7 +2171,7 @@ test("an existing model keeps the earlier ceiling as approved", async () => {
     let listedCompletion = "0.0000001";
     const fetch = vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url === "https://openrouter.ai/api/v1/models")
+        if (url === "https://openrouter.ai/api/v1/models/user")
             return Response.json({
                 data: [
                     {

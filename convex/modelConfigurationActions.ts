@@ -6,6 +6,7 @@ import {
     revisionRoute,
 } from "@convex/execution/modelConfigurationCore";
 import { browserModelMetadata } from "@convex/fixtures/browserModelMetadata";
+import { offerPriceApproval } from "@convex/integrations/modelOffers";
 import {
     readModelPrices,
     requiredHost,
@@ -40,6 +41,7 @@ import {
     NATIVE_PROFILE_CATALOG,
     recommendedReasoningEffort,
 } from "./integrations/modelRouting";
+import { readOpenRouterApiKey } from "./integrations/openRouterConfiguration";
 import { prepareNativeProfiles } from "./integrations/piModelProfiles";
 import {
     modelDescriptor,
@@ -48,6 +50,23 @@ import {
     type nativeProfile,
     reasoningEffortValues,
 } from "./modelConfigurationSchema";
+
+const FILTERED_MODELS_URL = "https://openrouter.ai/api/v1/models/user";
+const MODEL_ID_PATTERN = /^[\w.-]+\/[\w.:-]+$/;
+const QUOTE_KNOWN_ERRORS = [
+    "missing_configuration",
+    "model_not_compatible",
+    "model_unavailable",
+    "provider_unavailable",
+] as const;
+
+function knownConfigurationError(error: unknown) {
+    const known =
+        error instanceof Error
+            ? QUOTE_KNOWN_ERRORS.find((code) => code === error.message)
+            : undefined;
+    return executionError(known ?? "configuration_unavailable");
+}
 
 const result = v.object({
     catalogId: v.id("modelCatalog"),
@@ -62,13 +81,18 @@ async function readMetadata(
 ): Promise<unknown> {
     const fixture = browserModelMetadata(url);
     if (fixture !== undefined) return fixture;
+    const apiKey = readOpenRouterApiKey()?.trim();
+    if (!apiKey) throw new Error("missing_configuration");
     const response = await fetch(url, {
         redirect: "error",
         signal: AbortSignal.any([
             signal,
             AbortSignal.timeout(MODEL_METADATA_REQUEST_TIMEOUT_MS),
         ]),
-        headers: { accept: "application/json" },
+        headers: {
+            accept: "application/json",
+            Authorization: `Bearer ${apiKey}`,
+        },
     });
     if (!response.ok) throw new Error("catalog_unavailable");
     const body = await readBoundedBody(
@@ -94,9 +118,7 @@ async function readModelMetadata(
     model: Record<string, unknown>;
     endpoints: Record<string, unknown>[];
 }> {
-    const catalog = object(
-        await readMetadata("https://openrouter.ai/api/v1/models", signal),
-    );
+    const catalog = object(await readMetadata(FILTERED_MODELS_URL, signal));
     if (
         !Array.isArray(catalog.data) ||
         catalog.data.length > MODEL_CATALOG_MAX_ROWS
@@ -351,6 +373,7 @@ async function prepareModel(
                 "catalog_unavailable",
                 "catalog_capacity",
                 "catalog_invalid",
+                "missing_configuration",
                 "model_unavailable",
                 "provider_unavailable",
                 "model_not_compatible",
@@ -390,6 +413,7 @@ const quoteResult = v.object({
     provider: v.optional(v.string()),
     approvalRequired: v.boolean(),
     approval: modelPriceCeiling,
+    offerCount: v.number(),
 });
 
 /** Read-only price quote and approval check for one model, with no inference or writes. */
@@ -398,7 +422,7 @@ export const quote = action({
     returns: quoteResult,
     handler: async (ctx, { model }): Promise<Infer<typeof quoteResult>> => {
         await ctx.runQuery(internal.modelConfiguration.authorize, {});
-        if (!/^[\w.-]+\/[\w.:-]+$/.test(model) || model.length > 200)
+        if (!MODEL_ID_PATTERN.test(model) || model.length > 200)
             throw executionError("invalid_model_configuration");
         const provider = requiredHost(model);
         const existing: FunctionReturnType<
@@ -416,12 +440,18 @@ export const quote = action({
             : null;
         const signal = AbortSignal.timeout(MODEL_CATALOG_REFRESH_TIMEOUT_MS);
         try {
-            const { model: entry } = await readModelMetadata(
+            const { model: entry, endpoints } = await readModelMetadata(
                 model,
                 provider,
                 signal,
             );
             const prices = readModelPrices(object(entry.pricing));
+            const reachable = provider
+                ? endpoints.filter((endpoint) => endpoint.tag === provider)
+                : endpoints;
+            const { approval: offerApproval, offerCount } =
+                offerPriceApproval(reachable);
+            const rowApproval = highestModelPrices(modelCost(prices));
             return {
                 ...(provider ? { provider } : {}),
                 ...prices,
@@ -430,16 +460,68 @@ export const quote = action({
                     revision?.descriptor.approvedPrices ??
                         baseApproval(revision !== null),
                 ),
-                approval: highestModelPrices(modelCost(prices)),
+                approval: {
+                    input: Math.max(offerApproval.input, rowApproval.input),
+                    output: Math.max(offerApproval.output, rowApproval.output),
+                },
+                offerCount,
             };
         } catch (error) {
-            const known =
-                error instanceof Error
-                    ? (
-                          ["model_not_compatible", "model_unavailable"] as const
-                      ).find((code) => code === error.message)
-                    : undefined;
-            throw executionError(known ?? "configuration_unavailable");
+            throw knownConfigurationError(error);
+        }
+    },
+});
+
+/** Lists operator-allowed models that satisfy the preparation contract, with no inference or writes. */
+export const available = action({
+    args: {},
+    returns: v.array(v.object({ model: v.string(), name: v.string() })),
+    handler: async (ctx): Promise<Array<{ model: string; name: string }>> => {
+        await ctx.runQuery(internal.modelConfiguration.authorize, {});
+        const signal = AbortSignal.timeout(MODEL_CATALOG_REFRESH_TIMEOUT_MS);
+        try {
+            const catalog = object(
+                await readMetadata(FILTERED_MODELS_URL, signal),
+            );
+            if (
+                !Array.isArray(catalog.data) ||
+                catalog.data.length > MODEL_CATALOG_MAX_ROWS
+            )
+                throw new Error("catalog_invalid");
+            const options: Array<{ model: string; name: string }> = [];
+            for (const item of catalog.data) {
+                const row = object(item);
+                if (
+                    typeof row.id !== "string" ||
+                    row.id.length > 200 ||
+                    !MODEL_ID_PATTERN.test(row.id)
+                )
+                    continue;
+                const parameters = row.supported_parameters;
+                if (
+                    !Array.isArray(parameters) ||
+                    !parameters.includes("tools") ||
+                    !parameters.includes("max_tokens")
+                )
+                    continue;
+                try {
+                    readModelPrices(object(row.pricing));
+                } catch {
+                    continue;
+                }
+                const name =
+                    typeof row.name === "string"
+                        ? row.name.replace(/^[^:]+:\s*/, "").trim()
+                        : "";
+                options.push({ model: row.id, name: name || row.id });
+            }
+            return options.sort(
+                (a, b) =>
+                    (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
+                    (a.model < b.model ? -1 : a.model > b.model ? 1 : 0),
+            );
+        } catch (error) {
+            throw knownConfigurationError(error);
         }
     },
 });

@@ -245,6 +245,8 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal operation progress-delta contract violation.",
     provider_receipt_required:
         "Internal invocation settlement guard requiring provider receipt.",
+    provider_unavailable:
+        "Admin/UI model offer availability guard in modelConfigurationActions.",
     public_context_allowance_unavailable:
         "Internal public-context allowance reservation lookup missing.",
     publication_conflict: "Internal publication immutability/version conflict.",

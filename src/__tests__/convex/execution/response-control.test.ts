@@ -513,7 +513,7 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) => {
-            if (String(url).includes("/models?"))
+            if (String(url).includes("output_modalities=decisions"))
                 return Response.json({
                     data: [
                         {
@@ -862,7 +862,7 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown, init?: RequestInit) => {
-            if (String(url).includes("/models?"))
+            if (String(url).includes("output_modalities=decisions"))
                 return Response.json({
                     data: [
                         {
@@ -1311,7 +1311,7 @@ async function pendingReviewFixture() {
 }
 function decisionFetch() {
     return vi.fn(async (url: unknown) =>
-        String(url).includes("/models?")
+        String(url).includes("output_modalities=decisions")
             ? Response.json({
                   data: [
                       {
@@ -1352,7 +1352,10 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) => {
-            if (String(url).includes("/models?") && mode === "missing_capacity")
+            if (
+                String(url).includes("output_modalities=decisions") &&
+                mode === "missing_capacity"
+            )
                 return Response.json({
                     data: [
                         {
@@ -1361,7 +1364,7 @@ test.each([
                         },
                     ],
                 });
-            if (!String(url).includes("/models?")) {
+            if (!String(url).includes("output_modalities=decisions")) {
                 if (mode === "malformed") return new Response("not json");
                 if (mode === "timeout")
                     throw new DOMException("Timed out", "TimeoutError");
@@ -1435,7 +1438,9 @@ test("a budget refusal on the review call is stored on its receipt while the ans
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) =>
-            String(url).includes("/models?") ? native(url) : budgetRefusal(),
+            String(url).includes("output_modalities=decisions")
+                ? native(url)
+                : budgetRefusal(),
         ),
     );
     expect(
@@ -1552,7 +1557,7 @@ test.each([
         vi.fn(async (url: unknown) => {
             if (
                 moment === "after model verification" &&
-                String(url).includes("/models?")
+                String(url).includes("output_modalities=decisions")
             )
                 await changeFacts();
             return decisions(url);

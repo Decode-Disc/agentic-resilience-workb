@@ -198,6 +198,7 @@ const ADMINISTRATION = new Set([
     "modelConfiguration:setReasoningPreference",
     "modelConfiguration:setResponseControl",
     "modelConfiguration:updateAvailability",
+    "modelConfigurationActions:available",
     "modelConfigurationActions:initialize",
     "modelConfigurationActions:prepare",
     "modelConfigurationActions:quote",

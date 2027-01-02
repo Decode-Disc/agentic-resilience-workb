@@ -42,6 +42,14 @@ function record(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
+function isTimeWindow(override: Record<string, unknown>): boolean {
+    return (
+        "utc_days" in override ||
+        "utc_start" in override ||
+        "utc_end" in override
+    );
+}
+
 /** Hosts that must stay on their own provider route even when an administrator edits the label or pin. */
 export function requiredHost(model: string): string | undefined {
     return model.startsWith("anthropic/") ? "anthropic" : undefined;
@@ -63,8 +71,9 @@ export function readModelPrices(pricing: Record<string, unknown>): ModelPrices {
     if (pricing.overrides !== undefined) {
         if (!Array.isArray(pricing.overrides))
             throw new Error("model_not_compatible");
-        const longRequestPrices = pricing.overrides.map((entry) => {
+        const longRequestPrices = pricing.overrides.flatMap((entry) => {
             const override = record(entry);
+            if (isTimeWindow(override)) return [];
             if (
                 typeof override.min_prompt_tokens !== "number" ||
                 !Number.isSafeInteger(override.min_prompt_tokens) ||
@@ -72,24 +81,46 @@ export function readModelPrices(pricing: Record<string, unknown>): ModelPrices {
             )
                 throw new Error("model_not_compatible");
             const tierInput = pricePerMillion(override.prompt) ?? inputPrice;
-            return {
-                inputTokensAbove: override.min_prompt_tokens - 1,
-                inputPrice: tierInput,
-                outputPrice:
-                    pricePerMillion(override.completion) ?? outputPrice,
-                cacheReadPrice:
-                    pricePerMillion(override.input_cache_read) ??
-                    cacheReadPrice,
-                cacheWritePrice:
-                    pricePerMillion(override.input_cache_write) ??
-                    cacheWritePrice ??
-                    tierInput,
-            };
+            return [
+                {
+                    inputTokensAbove: override.min_prompt_tokens - 1,
+                    inputPrice: tierInput,
+                    outputPrice:
+                        pricePerMillion(override.completion) ?? outputPrice,
+                    cacheReadPrice:
+                        pricePerMillion(override.input_cache_read) ??
+                        cacheReadPrice,
+                    cacheWritePrice:
+                        pricePerMillion(override.input_cache_write) ??
+                        cacheWritePrice ??
+                        tierInput,
+                },
+            ];
         });
         if (longRequestPrices.length)
             result.longRequestPrices = longRequestPrices;
     }
     return result;
+}
+
+/** Prices of one provider offer, its time-of-day prices listed like the other tiers. */
+export function readOfferPrices(
+    endpoint: Record<string, unknown>,
+): ModelPrices {
+    const pricing = record(endpoint.pricing);
+    if (!Array.isArray(pricing.overrides)) return readModelPrices(pricing);
+    const overrides = pricing.overrides.map((entry) => {
+        const override = record(entry);
+        if (!isTimeWindow(override)) return override;
+        return {
+            prompt: override.prompt,
+            completion: override.completion,
+            input_cache_read: override.input_cache_read,
+            input_cache_write: override.input_cache_write,
+            min_prompt_tokens: 1,
+        };
+    });
+    return readModelPrices({ ...pricing, overrides });
 }
 
 /** Reads what a call really cost, including the amount billed to the operator's own provider key. An incomplete report is unknown, never free. */

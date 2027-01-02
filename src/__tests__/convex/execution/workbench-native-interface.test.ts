@@ -948,7 +948,7 @@ test.each([
         "fetch",
         ignoringFirstReply(
             vi.fn<typeof fetch>(async (url, init) => {
-                if (String(url).includes("/models?"))
+                if (String(url).includes("output_modalities=decisions"))
                     return Response.json({
                         data: [
                             {

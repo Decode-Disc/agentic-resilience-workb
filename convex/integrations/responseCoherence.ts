@@ -15,10 +15,11 @@ import {
 } from "@convex/resourcePolicy";
 import { createBoundedModelFetch } from "./modelTransport";
 import { readReportedCost } from "./openRouterAccounting";
+import { readOpenRouterApiKey } from "./openRouterConfiguration";
 
 const DECISIONS_ENDPOINT = "https://openrouter.ai/api/alpha/decisions";
 const DECISIONS_MODELS_CATALOGUE_URL =
-    "https://openrouter.ai/api/v1/models?output_modalities=decisions";
+    "https://openrouter.ai/api/v1/models/user?output_modalities=decisions";
 const CONTROLLER_MODEL_PATTERN = /^[\w~.-]+\/[\w.-]+$/;
 function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -40,6 +41,8 @@ export async function verifyResponseControlModel(args: {
 > {
     if (!CONTROLLER_MODEL_PATTERN.test(args.model))
         return { ok: false, reason: "model_not_compatible" };
+    const apiKey = readOpenRouterApiKey()?.trim();
+    if (!apiKey) return { ok: false, reason: "configuration_unavailable" };
     try {
         const fetchCatalogue = createBoundedModelFetch(
             { fetch: args.fetch },
@@ -51,6 +54,7 @@ export async function verifyResponseControlModel(args: {
         );
         const response = await fetchCatalogue(DECISIONS_MODELS_CATALOGUE_URL, {
             signal: AbortSignal.timeout(timeoutMs),
+            headers: { Authorization: `Bearer ${apiKey}` },
         });
         if (!response.ok)
             return { ok: false, reason: "configuration_unavailable" };

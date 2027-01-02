@@ -9,6 +9,7 @@ import {
     within,
 } from "@testing-library/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("convex/react", async () => {
@@ -40,8 +41,18 @@ const priceQuote = {
         },
     ],
     approval: { input: 0.625, output: 2.5 },
+    offerCount: 1,
 };
 
+const availableModelsFixture = [
+    { model: "example/model", name: "Example Model" },
+    { model: "example/other", name: "Other Model" },
+];
+const availableModels = vi.fn(
+    async (
+        _args: FunctionArgs<typeof api.modelConfigurationActions.available>,
+    ) => availableModelsFixture,
+);
 const quotePrices = vi.fn(
     async (_args: FunctionArgs<typeof api.modelConfigurationActions.quote>) =>
         priceQuote,
@@ -60,6 +71,8 @@ const prepare = vi.fn(
 
 beforeEach(() => {
     convexReactHarness.reset();
+    availableModels.mockReset();
+    availableModels.mockResolvedValue(availableModelsFixture);
     quotePrices.mockReset();
     quotePrices.mockResolvedValue(priceQuote);
     prepare.mockReset();
@@ -68,6 +81,9 @@ beforeEach(() => {
         revision: 1,
         ready: true,
     });
+    convexReactHarness
+        .action(api.modelConfigurationActions.available)
+        .uses(availableModels);
     convexReactHarness
         .action(api.modelConfigurationActions.quote)
         .uses(quotePrices);
@@ -104,11 +120,8 @@ beforeEach(() => {
 
 test("an administrator prepares a model in a dialog without choosing an upstream provider", async () => {
     render(<AdminModels />);
-    fireEvent.click(screen.getByRole("button", { name: "Add a model" }));
-    await screen.findByRole("dialog", { name: "Add a model" });
-    fireEvent.change(screen.getByLabelText("OpenRouter model ID"), {
-        target: { value: "example/model" },
-    });
+    await openAddDialog();
+    await chooseModel("example/model");
     fireEvent.change(screen.getByLabelText("Display name"), {
         target: { value: "Example" },
     });
@@ -487,6 +500,7 @@ test("editing a model prepares the same catalogue entry at its observed revision
         (screen.getByLabelText("OpenRouter model ID") as HTMLInputElement)
             .disabled,
     ).toBe(true);
+    expect(availableModels).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
         expect(prepare).toHaveBeenCalledWith({
@@ -542,25 +556,43 @@ test("row changes wait for Save changes and Cancel discards them", async () => {
     );
 });
 
-async function fillAddDialog() {
+async function openAddDialog() {
     fireEvent.click(screen.getByRole("button", { name: "Add a model" }));
     await screen.findByRole("dialog", { name: "Add a model" });
-    fireEvent.change(screen.getByLabelText("OpenRouter model ID"), {
-        target: { value: "example/model" },
+}
+
+async function chooseModel(model: string) {
+    await waitFor(() =>
+        expect(
+            screen.getByRole("combobox", { name: "OpenRouter model" }),
+        ).not.toHaveProperty("disabled", true),
+    );
+    const trigger = screen.getByRole("combobox", {
+        name: "OpenRouter model",
     });
+    if (trigger.getAttribute("aria-expanded") !== "true")
+        fireEvent.click(trigger);
+    const option = await screen.findByRole("option", {
+        name: new RegExp(model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    });
+    option.focus();
+    fireEvent.keyDown(option, { key: "Enter" });
+}
+
+async function fillAddDialog() {
+    await openAddDialog();
+    await chooseModel("example/model");
     fireEvent.change(screen.getByLabelText("Display name"), {
         target: { value: "Example" },
     });
 }
 
-test("changing the model ID discards the prices already shown", async () => {
+test("changing the model discards the prices already shown", async () => {
     render(<AdminModels />);
     await fillAddDialog();
     fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
     await screen.findByText("$0.10");
-    fireEvent.change(screen.getByLabelText("OpenRouter model ID"), {
-        target: { value: "example/other" },
-    });
+    await chooseModel("example/other");
     expect(screen.queryByText("Prices per million tokens")).toBeNull();
     expect(
         screen.queryByRole("button", { name: "Approve prices and save" }),
@@ -675,7 +707,7 @@ test.each([
         await screen.findByText(
             failure === "price_approval_required"
                 ? "The prices changed since you checked them. Review the new prices before saving."
-                : "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
+                : "The model did not pass its check. It must support tools and publish its prices.",
         ),
     ).toBeTruthy();
     if (failure === "price_approval_required") {
@@ -710,7 +742,7 @@ test("a failed quote explains that prices could not be read", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
     expect(
         await screen.findByText(
-            "The prices could not be read from OpenRouter. Review the model ID and try again.",
+            "The prices could not be read from OpenRouter. Try again.",
         ),
     ).toBeTruthy();
     expect(prepare).not.toHaveBeenCalled();
@@ -731,12 +763,11 @@ test("keyboard users keep their place while prices are being read", async () => 
     fireEvent.click(check);
     await waitFor(() => expect(quotePrices).toHaveBeenCalledOnce());
     // A natively disabled control drops keyboard focus in browsers.
-    for (const control of [
-        check,
-        screen.getByLabelText("OpenRouter model ID"),
-        screen.getByLabelText("Display name"),
-    ])
+    for (const control of [check, screen.getByLabelText("Display name")])
         expect(control).not.toHaveProperty("disabled", true);
+    expect(
+        screen.getByRole("combobox", { name: "OpenRouter model" }),
+    ).toHaveProperty("disabled", true);
     fireEvent.click(check);
     expect(quotePrices).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -747,7 +778,7 @@ test("keyboard users keep their place while prices are being read", async () => 
     ).toBeTruthy();
 });
 
-test("changing the model ID after a refusal clears the refused catalogue entry and revision", async () => {
+test("changing the model after a refusal clears the refused catalogue entry and revision", async () => {
     prepare
         .mockResolvedValueOnce({
             catalogId: "model-fixture" as Id<"modelCatalog">,
@@ -768,12 +799,10 @@ test("changing the model ID after a refusal clears the refused catalogue entry a
     );
     expect(
         await screen.findByText(
-            "The model did not pass its check. Review its OpenRouter ID; it must support tools and publish its prices.",
+            "The model did not pass its check. It must support tools and publish its prices.",
         ),
     ).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("OpenRouter model ID"), {
-        target: { value: "example/other" },
-    });
+    await chooseModel("example/other");
     fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
     await screen.findByText("Prices per million tokens");
     fireEvent.click(
@@ -786,4 +815,158 @@ test("changing the model ID after a refusal clears the refused catalogue entry a
     });
     expect(prepare.mock.calls[1]?.[0]).not.toHaveProperty("catalogId");
     expect(prepare.mock.calls[1]?.[0]).not.toHaveProperty("expectedRevision");
+});
+
+test("choosing a model fills the display name, replacing a prefilled name but never a typed name", async () => {
+    render(<AdminModels />);
+    await openAddDialog();
+    expect(
+        screen
+            .getByRole("button", { name: "Check prices" })
+            .getAttribute("aria-disabled"),
+    ).toBe("true");
+    await chooseModel("example/model");
+    await chooseModel("example/other");
+    expect(
+        (screen.getByLabelText("Display name") as HTMLInputElement).value,
+    ).toBe("Other Model");
+    fireEvent.change(screen.getByLabelText("Display name"), {
+        target: { value: "My own name" },
+    });
+    await chooseModel("example/model");
+    expect(
+        (screen.getByLabelText("Display name") as HTMLInputElement).value,
+    ).toBe("My own name");
+});
+
+test("a model already in the catalogue is not offered", async () => {
+    convexReactHarness.query(api.modelConfiguration.list).returns({
+        models: [{ ...staleModel, model: "example/model" }],
+        assignments: [],
+        agents: [],
+    });
+    render(<AdminModels />);
+    await openAddDialog();
+    fireEvent.click(
+        await screen.findByRole("combobox", { name: "OpenRouter model" }),
+    );
+    expect(
+        await screen.findByRole("option", { name: /example\/other/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /example\/model/ })).toBeNull();
+});
+
+test("the chosen model stays selected once a refused save has added it to the catalogue", async () => {
+    prepare.mockImplementationOnce(async () => {
+        convexReactHarness.query(api.modelConfiguration.list).returns({
+            models: [{ ...staleModel, model: "example/model" }],
+            assignments: [],
+            agents: [],
+        });
+        return {
+            catalogId: "model-fixture" as Id<"modelCatalog">,
+            revision: 1,
+            ready: false,
+            failure: "model_not_compatible",
+        };
+    });
+    render(<AdminModels />);
+    await fillAddDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Approve prices and save" }),
+    );
+    await screen.findByText(/did not pass its check/);
+    expect(
+        screen.getByRole("combobox", { name: "OpenRouter model" }).textContent,
+    ).toContain("Example Model");
+});
+
+test("a failed model list shows its text and Try again lists the models", async () => {
+    availableModels.mockRejectedValueOnce(new Error("catalog_unavailable"));
+    render(<AdminModels />);
+    await openAddDialog();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+        "The models could not be read from OpenRouter.",
+    );
+    expect(
+        screen
+            .getByRole("button", { name: "Check prices" })
+            .getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Display name"));
+    await chooseModel("example/model");
+    expect(
+        (screen.getByLabelText("Display name") as HTMLInputElement).value,
+    ).toBe("Example Model");
+});
+
+test("a missing OpenRouter key shows its own text", async () => {
+    availableModels.mockRejectedValueOnce(
+        new ConvexError({ code: "missing_configuration" }),
+    );
+    render(<AdminModels />);
+    await openAddDialog();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+        "Add the OpenRouter key to the server settings to list models.",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+test("the approved highest price and offer count are shown and sent to the save", async () => {
+    quotePrices.mockResolvedValue({
+        ...priceQuote,
+        approval: { input: 1.25, output: 4 },
+        offerCount: 3,
+    });
+    render(<AdminModels />);
+    await openAddDialog();
+    await chooseModel("example/model");
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a model" });
+    expect(
+        within(dialog).getByText(
+            "You approve up to $1.25 input and $4.00 output, the highest prices among the 3 provider offers your rules allow.",
+        ),
+    ).toBeTruthy();
+    expect(
+        within(dialog).getByText("Cache and long requests are included."),
+    ).toBeTruthy();
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Approve prices and save" }),
+    );
+    await waitFor(() =>
+        expect(prepare).toHaveBeenCalledWith({
+            model: "example/model",
+            label: "Example Model",
+            requestKey: expect.any(String),
+            approvedPrices: { input: 1.25, output: 4 },
+        }),
+    );
+});
+
+test("a late answer from a closed opening does not change the next dialog", async () => {
+    let finishFirst!: (models: typeof availableModelsFixture) => void;
+    availableModels.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                finishFirst = resolve;
+            }),
+    );
+    render(<AdminModels />);
+    await openAddDialog();
+    await waitFor(() => expect(availableModels).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await openAddDialog();
+    await chooseModel("example/model");
+    await waitFor(() => expect(availableModels).toHaveBeenCalledTimes(2));
+    await act(async () =>
+        finishFirst([{ model: "example/late", name: "Late Model" }]),
+    );
+    fireEvent.click(
+        await screen.findByRole("combobox", { name: "OpenRouter model" }),
+    );
+    expect(screen.queryByRole("option", { name: /example\/late/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /example\/other/ })).toBeTruthy();
 });

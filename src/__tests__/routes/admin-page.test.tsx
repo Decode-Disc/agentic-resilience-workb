@@ -284,6 +284,7 @@ beforeEach(() => {
             outputPrice: 0.5,
             cacheReadPrice: 0.01,
             approval: { input: 0.1, output: 0.5 },
+            offerCount: 1,
         }));
     convexReactHarness
         .action(api.modelConfigurationActions.refreshProfiles)
