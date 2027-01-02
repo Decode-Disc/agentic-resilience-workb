@@ -566,6 +566,7 @@ test("an edit between claim and framing effect returns a refusal without overwri
         messageId: await activeMessage(t, active.turnId),
         expectedRevision: 1,
         content: { scope: "Superseded model scope", questions: [] },
+        eventBasis: { kind: "none" as const },
     };
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
@@ -950,6 +951,7 @@ test.each(
                   messageId,
                   expectedRevision: 1,
                   content: { scope: "Claims", questions: [] },
+                  eventBasis: { kind: "none" as const },
               }
             : name === "control_research"
               ? { kind: name, messageId, action: "resume" }

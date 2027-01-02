@@ -408,28 +408,24 @@ test("a reopened current worker completes a retained read with its admitted mode
         const context = await buildMissionContext(ctx, mission._id, 1);
         assert(context.kind === "ready");
         const definition = getAgentDefinition("workbench_v1");
-        const admittedKeys = new Set<string>();
-        for (const scope of ["", "claims coordination"]) {
-            const snapshot = JSON.parse(context.inputJson);
-            snapshot.domain.framing = { ...snapshot.domain.framing, scope };
-            admittedKeys.add(
-                await piInputProfileKey({
-                    instructions: definition.instructions,
-                    operations: agentToolSchemas(definition, snapshot),
-                    prompt: "",
-                    nativeConversation: definition.nativeConversation,
-                    contextRendering: definition.contextRendering,
-                    completionTransport: definition.completionTransport,
-                    nativeRoute: revisionRoute(model),
-                }),
-            );
-        }
+        const admittedKey = await piInputProfileKey({
+            instructions: definition.instructions,
+            operations: agentToolSchemas(
+                definition,
+                JSON.parse(context.inputJson),
+            ),
+            prompt: "",
+            nativeConversation: definition.nativeConversation,
+            contextRendering: definition.contextRendering,
+            completionTransport: definition.completionTransport,
+            nativeRoute: revisionRoute(model),
+        });
         const profiles = await ctx.db.query("nativeInputProfiles").collect();
-        expect(
-            profiles.filter((row) => admittedKeys.has(row.key)),
-        ).toHaveLength(2);
+        expect(profiles.filter((row) => row.key === admittedKey)).toHaveLength(
+            1,
+        );
         for (const row of profiles)
-            if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
+            if (row.key !== admittedKey) await ctx.db.delete(row._id);
     });
     await f.t.action(async (ctx) => {
         const storage = await openMissionPiStorage(

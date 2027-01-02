@@ -408,14 +408,14 @@ test("a retired open event basis is refused by argument validation with field fe
     expect(operation.outcome?.kind).toBe("refused");
     expect(operation.input.issues).toContainEqual({
         path: "eventBasis.kind",
-        expected: "none | analyst | public | unresolved_event",
+        expected: "none | analyst | public | unresolved_event | saved",
     });
     // The model reads the application's own repairs, not the library's, which repeats the whole refused submission.
     const refusal = JSON.parse(requests[1] ?? "").messages.findLast(
         ({ role }: { role: string }) => role === "tool",
     ).content;
     expect(refusal).toContain(
-        "Repair eventBasis.kind: none | analyst | public | unresolved_event",
+        "Repair eventBasis.kind: none | analyst | public | unresolved_event | saved",
     );
     expect(refusal).toContain("received text that is not valid JSON");
     expect(refusal).not.toContain("the latest announcement");

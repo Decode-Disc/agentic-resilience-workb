@@ -3,12 +3,12 @@ import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { recordMissionEvent } from "@convex/execution/authority";
 import type { preparedSubmissionValidator } from "@convex/execution/executionProtocol";
-import { stageObservedBody } from "@convex/execution/observedReply";
 import {
     projectMissionHistoryEvent,
     recordContextObservation,
 } from "@convex/execution/journal";
 import { readMissionState } from "@convex/execution/missionHistory";
+import { stageObservedBody } from "@convex/execution/observedReply";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -851,7 +851,6 @@ test("framing history equals the model's submitted arguments", async () => {
     const request = await firstOperationRequest(f.t, finished);
     expect(request.input).toMatchObject({
         expectedRevision: 1,
-        eventBasisRequired: true,
         messageId: message._id,
     });
     const outcome = await dispatchFixtureOperation(f.t, {
@@ -876,7 +875,6 @@ test("framing history equals the model's submitted arguments", async () => {
     expect(stored.effect.outcome).toBeDefined();
     expect(stored.input).toMatchObject({
         expectedRevision: 1,
-        eventBasisRequired: true,
     });
 
     const history = { t: f.t, missionId: active.missionId };

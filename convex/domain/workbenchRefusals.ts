@@ -28,7 +28,7 @@ export const workbenchRefusals = defineRefusalCatalog({
         defaultKind: "refused",
         nature: "permanent",
         diagnostic:
-            "The scope changed without an eventBasis, so nothing was saved. Declare the eventBasis of the new scope and save again.",
+            "The scope changed, so the saved event cannot be kept and nothing was saved. Declare the eventBasis of the new scope and save again.",
     },
     framing_event_basis_invalid: {
         defaultKind: "refused",

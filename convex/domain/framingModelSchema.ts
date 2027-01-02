@@ -6,19 +6,16 @@ const references = z
     .array(z.string())
     .describe("Exact displayed passage references supporting this event.");
 const publicBasis = z.strictObject({ kind: z.literal("public"), references });
-const identified = [
-    z.strictObject({ kind: z.literal("none") }),
-    z.strictObject({
-        kind: z.literal("analyst"),
-        excerpt: z
-            .string()
-            .describe(
-                "Verbatim words identifying the event, without surrounding quotation marks.",
-            ),
-    }),
-    publicBasis.extend({ label: z.string() }),
-] as const;
-const unresolved = z.strictObject({
+const noEvent = z.strictObject({ kind: z.literal("none") });
+const analystEvent = z.strictObject({
+    kind: z.literal("analyst"),
+    excerpt: z
+        .string()
+        .describe(
+            "Verbatim words identifying the event, without surrounding quotation marks.",
+        ),
+});
+const unresolvedEvent = z.strictObject({
     kind: z.literal("unresolved_event"),
     activityExcerpt: z
         .string()
@@ -38,9 +35,15 @@ const unresolved = z.strictObject({
         }),
     ),
 });
-const basisDescription =
-    "Record the evidence identifying the event, or preserve unresolved interpretations.";
-const initial = z.strictObject({
+const savedEvent = z.strictObject({
+    kind: z
+        .literal("saved")
+        .describe(
+            "Keep the event already recorded in framing.eventBasis. Use it only when content.scope is unchanged.",
+        ),
+});
+/** One declaration for every save: providers reuse a request only while its tools stay the same. */
+const framingSave = z.strictObject({
     expectedRevision: z.number(),
     messageId: zid("agentMessageDeliveries").describe(
         "Identifier of the active analyst message that authorizes this revision.",
@@ -70,7 +73,17 @@ const initial = z.strictObject({
             }),
         ),
     }),
-    eventBasis: z.union([...identified, unresolved]).describe(basisDescription),
+    eventBasis: z
+        .union([
+            noEvent,
+            analystEvent,
+            publicBasis.extend({ label: z.string() }),
+            unresolvedEvent,
+            savedEvent,
+        ])
+        .describe(
+            "Record the evidence identifying the event, or preserve unresolved interpretations.",
+        ),
     setAsideResults: z
         .array(
             z.strictObject({
@@ -80,8 +93,7 @@ const initial = z.strictObject({
         )
         .optional(),
 });
-// Guidance registers on shared member schemas, so the established variants below inherit it.
-guideToolParameters(initial, {
+guideToolParameters(framingSave, {
     "content.questions[].id":
         "Unique identifier of the question. Keep an existing question's identifier when revising it.",
     "content.questions[].shortLabel":
@@ -101,30 +113,12 @@ guideToolParameters(initial, {
     "setAsideResults[].reason":
         "Why these results do not change the event or the program. The analyst can read this reason.",
 });
-const established = initial.extend({
-    eventBasis: z
-        .union([
-            ...identified,
-            unresolved.partial({ activityExcerpt: true }),
-            unresolved.pick({ kind: true }),
-        ])
-        .optional()
-        .describe(basisDescription),
-});
 function projection(schema: z.ZodObject) {
     return { inputZodSchema: schema, inputValidator: zodToConvex(schema) };
 }
 export const framingModelInputs = {
-    initial: {
-        single: projection(
-            initial.omit({ expectedRevision: true, messageId: true }),
-        ),
-        multiple: projection(initial.omit({ expectedRevision: true })),
-    },
-    established: {
-        single: projection(
-            established.omit({ expectedRevision: true, messageId: true }),
-        ),
-        multiple: projection(established.omit({ expectedRevision: true })),
-    },
+    single: projection(
+        framingSave.omit({ expectedRevision: true, messageId: true }),
+    ),
+    multiple: projection(framingSave.omit({ expectedRevision: true })),
 };

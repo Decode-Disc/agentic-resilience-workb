@@ -22,7 +22,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 45;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 46;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -129,7 +129,7 @@ export function explicitResearchCommand(
 export const adjustFramingInput = v.object({
     expectedRevision: v.number(),
     content: framingContentValidator,
-    eventBasis: v.optional(framingEventBasisInput),
+    eventBasis: framingEventBasisInput,
     setAsideResults: v.optional(
         v.array(
             v.object({ references: v.array(v.string()), reason: v.string() }),
@@ -353,6 +353,7 @@ export const workbenchSchemas = {
         v.object({
             kind: v.literal("adjust_framing"),
             ...adjustFramingInput.fields,
+            // Recorded by saves made before every save had to declare its event basis.
             eventBasisRequired: v.optional(v.literal(true)),
             messageId: v.optional(v.id("agentMessageDeliveries")),
         }),

@@ -195,7 +195,6 @@ function nativeWorkbenchOperation(
     operation: ToolProjection,
     single: boolean,
     _version?: number,
-    framingState: WorkbenchToolAvailability["framing"] = "established",
 ) {
     const materialWire = savedMaterialWireContract(name, true);
     if (materialWire) return materialWire;
@@ -225,9 +224,7 @@ function nativeWorkbenchOperation(
         return {
             description:
                 "Save the proposed program. The receipt identifies citations recorded for the event or named candidates.",
-            ...framingModelInputs[
-                framingState === "initial" ? "initial" : "established"
-            ][single ? "single" : "multiple"],
+            ...framingModelInputs[single ? "single" : "multiple"],
         };
     }
     if ((name === REQUEST_APPROVAL || name === SKILL_READ) && single)
@@ -267,13 +264,7 @@ function projectWorkbenchOperation(
         (name === CONSULT_PREPARED_MATERIAL && !available.sourceRequest)
     )
         return null;
-    return nativeWorkbenchOperation(
-        name,
-        operation,
-        available.single,
-        version,
-        available.framing,
-    );
+    return nativeWorkbenchOperation(name, operation, available.single, version);
 }
 
 const hypothesisAuthorityInstruction =
@@ -669,7 +660,7 @@ export const workbenchDefinition: AgentDefinition & {
     resultValidator: schemas.result,
     completionValidator: schemas.completion,
     skills: {
-        packageId: "research-methods-v24",
+        packageId: "research-methods-v25",
         skillName: "workbench-framing",
         catalogue: false,
     },
@@ -722,10 +713,7 @@ export const workbenchDefinition: AgentDefinition & {
                 sourceRequest: null,
             } as const;
             const launched = { ...framing, framing: false as const };
-            const variants: WorkbenchToolAvailability[] = [
-                framing,
-                { ...framing, framing: "initial" },
-            ];
+            const variants: WorkbenchToolAvailability[] = [framing];
             for (const approvals of [false, true]) {
                 variants.push(
                     { ...launched, approvals },
@@ -928,7 +916,6 @@ export const workbenchDefinition: AgentDefinition & {
                 ...(name === ADJUST_FRAMING
                     ? {
                           expectedRevision: admission.framingRevision,
-                          eventBasisRequired: true,
                       }
                     : {}),
             };
