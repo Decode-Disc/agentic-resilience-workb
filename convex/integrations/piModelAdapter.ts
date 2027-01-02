@@ -67,14 +67,30 @@ function noticeText(message: TranscriptContext["messages"][number]) {
         : undefined;
 }
 
+/** Pi's serializer leaves out interrupted turns and turns without text or tool calls. */
+function isUnsentTurn(message: TranscriptContext["messages"][number]) {
+    return (
+        message.role === "assistant" &&
+        (message.stopReason === "error" ||
+            message.stopReason === "aborted" ||
+            !message.content.some(
+                (block) =>
+                    block.type === "toolCall" ||
+                    (block.type === "text" && block.text.trim()),
+            ))
+    );
+}
+
 /**
  * Pi marks the last message for the provider's cache, which changes its form until another message follows. Inside a
  * series of user messages, Claude then reads the series differently and bills the conversation again. One message per
- * series avoids it, in the plain text that every provider accepts.
+ * series of notices avoids it, in the plain text that every provider accepts. Unsent turns are removed first, because
+ * the notices around them follow each other once sent.
  */
 function joinConsecutiveNotices(messages: TranscriptContext["messages"]) {
     const joined: TranscriptContext["messages"] = [];
     for (const message of messages) {
+        if (isUnsentTurn(message)) continue;
         const previous = joined.at(-1);
         const before = previous && noticeText(previous);
         const text = noticeText(message);

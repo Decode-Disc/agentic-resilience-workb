@@ -6,6 +6,7 @@ import {
     applicationNotice,
     outgoingRequest,
 } from "@convex/integrations/piModelAdapter";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { assert, expect, test } from "vitest";
 import {
@@ -94,5 +95,39 @@ test.each([
         { role: "user", content: "Prepare the sources." },
         { role: "user", content: `${firstNotice}\n\n${secondNotice}` },
         { role: "user", content: "Focus on billing." },
+    ]);
+});
+
+test.each([
+    ["empty", fauxAssistantMessage([])],
+    [
+        "interrupted",
+        fauxAssistantMessage("Reading the", { stopReason: "aborted" }),
+    ],
+])("an %s turn, which no provider receives, does not split application notices", async (_, turn) => {
+    expect(
+        await sentConversation(nativePiFixtureRoute.model, [
+            user("Prepare the sources."),
+            user(firstNotice),
+            turn,
+            user(secondNotice),
+        ]),
+    ).toEqual([
+        { role: "user", content: "Prepare the sources." },
+        { role: "user", content: `${firstNotice}\n\n${secondNotice}` },
+    ]);
+});
+
+test("a delivered reply keeps the notices around it apart", async () => {
+    expect(
+        await sentConversation(nativePiFixtureRoute.model, [
+            user(firstNotice),
+            fauxAssistantMessage("Noted."),
+            user(secondNotice),
+        ]),
+    ).toEqual([
+        { role: "user", content: firstNotice },
+        { role: "assistant", content: "Noted." },
+        { role: "user", content: secondNotice },
     ]);
 });
