@@ -19,7 +19,10 @@ import type { AgentGenerationBackend } from "@convex/execution/executionProtocol
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
 import { relayedFetch } from "@convex/integrations/qualificationRelayFetch";
-import { resolveGenerationAuthority } from "@convex/resourcePolicy";
+import {
+    PI_SUMMARY_MAX_TOKENS,
+    resolveGenerationAuthority,
+} from "@convex/resourcePolicy";
 import {
     type AssistantMessage,
     type AssistantMessageEvent,
@@ -483,6 +486,14 @@ export function createPiGeneration({
                     ...(lifecycle.signal ? [lifecycle.signal] : []),
                     AbortSignal.timeout(authority.timeoutMs),
                 ]);
+                const maxTokens =
+                    options?.maxTokens === undefined
+                        ? undefined
+                        : Math.min(
+                              options.maxTokens,
+                              model.maxTokens,
+                              ...(auxiliary ? [PI_SUMMARY_MAX_TOKENS] : []),
+                          );
                 const stream = base.streamSimple(
                     outgoing.model,
                     { ...transcript, messages },
@@ -493,10 +504,7 @@ export function createPiGeneration({
                             ? "local-fixture"
                             : process.env.OPENROUTER_API_KEY,
                         maxRetries: settings.maxRetries,
-                        maxTokens:
-                            options?.maxTokens === undefined
-                                ? undefined
-                                : Math.min(options.maxTokens, model.maxTokens),
+                        maxTokens,
                         temperature: settings.temperature,
                         timeoutMs: authority.timeoutMs,
                         signal: generationSignal,
@@ -541,7 +549,7 @@ export function createPiGeneration({
                             const prepared = preparePiModelPayload(
                                 payload,
                                 route,
-                                { explicitMaxTokens: options?.maxTokens },
+                                { explicitMaxTokens: maxTokens },
                             );
                             try {
                                 const json = prepared.json;

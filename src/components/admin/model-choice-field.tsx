@@ -122,12 +122,14 @@ export function ModelChoiceField({
             </SelectTrigger>
             <SelectContent
                 alignItemWithTrigger={false}
-                className="w-auto min-w-(--anchor-width)">
+                className="w-(--anchor-width)">
                 {options.map((option) => (
                     <SelectItem key={option.model} value={option.model}>
-                        <span>{option.name}</span>
-                        <span className="text-xs font-normal text-muted-foreground">
-                            {option.model}
+                        <span className="flex min-w-0 flex-col">
+                            <span>{option.name}</span>
+                            <span className="truncate text-xs font-normal text-muted-foreground">
+                                {option.model}
+                            </span>
                         </span>
                     </SelectItem>
                 ))}

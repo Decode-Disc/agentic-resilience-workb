@@ -75,6 +75,8 @@ These were observed on the merged `main` at `ad113257`, in Pi 1.11.0, in OpenCod
 
 **Model list (decided January 2, 2027).** The application reads OpenRouter's catalogue with the server's key. OpenRouter then returns only the models and provider offers that the account's guardrails allow: on that date, 8 text models instead of 490, and 5 offers of DeepSeek V4.1 Flash 1017 instead of 54. The administrator picks a model from this list. Approval covers the highest price among those offers, because approving the cheapest one would exclude the other hosts and leave no backup. OpenRouter documents the filtered model list; the filtering of a model's offers was observed, not documented.
 
+**Earlier history summaries (decided January 2, 2027).** Claude Haiku 5.5 costs five times more from 100,000 input tokens. Among 533 recorded agent calls of the local database, 111 (21%) reached that size. An administrator can therefore choose, per model, the size above which older history is summarized; without a choice, Pi still summarizes when the window is nearly full. The screen suggests 80% of the long-request boundary. The saving on a real Haiku dossier, and any effect of earlier summaries on answer quality, are not measured yet.
+
 **Claude route.** Claude entries are pinned to the Anthropic endpoint through the existing provider pin, so a request cannot reach another host. The operator's key is set never to fall back to another provider or key.
 
 **Spending limit.** OpenRouter workspace budgets are the only dollar limit for dossiers: 90 dollars per month and 30 per week, BYOK included. The week resets on Monday at 00:00 UTC. The limit can be slightly exceeded because calls in flight finish and spending is counted with a delay. When it is reached:

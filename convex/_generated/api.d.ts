@@ -130,6 +130,7 @@ import type * as domain_sourcesScope from "../domain/sourcesScope.js";
 import type * as domain_sourcesSettlement from "../domain/sourcesSettlement.js";
 import type * as domain_sourcesSimulation from "../domain/sourcesSimulation.js";
 import type * as domain_sourcesSteps from "../domain/sourcesSteps.js";
+import type * as domain_spendingLimit from "../domain/spendingLimit.js";
 import type * as domain_suppliedLinks from "../domain/suppliedLinks.js";
 import type * as domain_transitions from "../domain/transitions.js";
 import type * as domain_validationRefusals from "../domain/validationRefusals.js";
@@ -254,8 +255,10 @@ import type * as integrations_firecrawlConfiguration from "../integrations/firec
 import type * as integrations_htmlTokens from "../integrations/htmlTokens.js";
 import type * as integrations_modelCapacity from "../integrations/modelCapacity.js";
 import type * as integrations_modelInput from "../integrations/modelInput.js";
+import type * as integrations_modelOffers from "../integrations/modelOffers.js";
 import type * as integrations_modelRouting from "../integrations/modelRouting.js";
 import type * as integrations_modelTransport from "../integrations/modelTransport.js";
+import type * as integrations_openRouterAccounting from "../integrations/openRouterAccounting.js";
 import type * as integrations_openRouterConfiguration from "../integrations/openRouterConfiguration.js";
 import type * as integrations_openRouterGeneration from "../integrations/openRouterGeneration.js";
 import type * as integrations_piGeneration from "../integrations/piGeneration.js";
@@ -480,6 +483,7 @@ declare const fullApi: ApiFromModules<{
   "domain/sourcesSettlement": typeof domain_sourcesSettlement;
   "domain/sourcesSimulation": typeof domain_sourcesSimulation;
   "domain/sourcesSteps": typeof domain_sourcesSteps;
+  "domain/spendingLimit": typeof domain_spendingLimit;
   "domain/suppliedLinks": typeof domain_suppliedLinks;
   "domain/transitions": typeof domain_transitions;
   "domain/validationRefusals": typeof domain_validationRefusals;
@@ -604,8 +608,10 @@ declare const fullApi: ApiFromModules<{
   "integrations/htmlTokens": typeof integrations_htmlTokens;
   "integrations/modelCapacity": typeof integrations_modelCapacity;
   "integrations/modelInput": typeof integrations_modelInput;
+  "integrations/modelOffers": typeof integrations_modelOffers;
   "integrations/modelRouting": typeof integrations_modelRouting;
   "integrations/modelTransport": typeof integrations_modelTransport;
+  "integrations/openRouterAccounting": typeof integrations_openRouterAccounting;
   "integrations/openRouterConfiguration": typeof integrations_openRouterConfiguration;
   "integrations/openRouterGeneration": typeof integrations_openRouterGeneration;
   "integrations/piGeneration": typeof integrations_piGeneration;

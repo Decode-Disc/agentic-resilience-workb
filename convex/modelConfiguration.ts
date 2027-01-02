@@ -23,6 +23,7 @@ import {
     validResponseControlConfiguration,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
+    MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS,
     MIN_MODEL_CONTEXT_WINDOW_TOKENS,
     NATIVE_PROFILE_BATCH_SIZE,
     PERSISTENCE_PAGE_SIZE,
@@ -42,6 +43,7 @@ import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import { assertPreparationExecutionFence } from "./domain/sourcePreparationAuthority";
 import { requireDossierAuthority } from "./execution/authority";
 import { executionError } from "./execution/errors";
+import { highestSummaryThreshold } from "./integrations/modelCapacity";
 import {
     modelConfigurationKey,
     NATIVE_MODEL_SERIALIZER,
@@ -87,15 +89,22 @@ const preparationResult = v.object({
 const claimedPreparationResult = preparationResult.extend({
     claimed: v.boolean(),
     previousApproval: v.optional(modelPriceCeiling),
+    previousSummaryThreshold: v.optional(v.number()),
     previouslyPrepared: v.boolean(),
     failure: v.optional(v.string()),
 });
 const modelView = schema.doc("modelCatalog");
+const modelHistoryView = v.object({
+    summarizeAbove: v.union(v.number(), v.null()),
+    maximum: v.union(v.number(), v.null()),
+    longRequestsAbove: v.union(v.number(), v.null()),
+});
 const preparedModelView = v.object({
     ...schema.tables.modelCatalog.validator.fields,
     _id: v.id("modelCatalog"),
     _creationTime: v.number(),
     compatible: v.boolean(),
+    history: modelHistoryView,
     reasoning: v.object({
         preference: v.union(reasoningPreference, v.null()),
         recommended: v.union(reasoningEffort, v.null()),
@@ -127,9 +136,30 @@ export const list = query({
                         const revision = model.currentRevisionId
                             ? await ctx.db.get(model.currentRevisionId)
                             : null;
+                        const descriptor = revision?.descriptor;
+                        const maximum = descriptor
+                            ? highestSummaryThreshold(descriptor.contextWindow)
+                            : 0;
                         return {
                             ...model,
                             compatible: modelPrepared(model),
+                            history: {
+                                summarizeAbove:
+                                    descriptor?.summarizeHistoryAbove ?? null,
+                                maximum:
+                                    maximum >=
+                                    MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS
+                                        ? maximum
+                                        : null,
+                                longRequestsAbove: descriptor?.longRequestPrices
+                                    ?.length
+                                    ? Math.min(
+                                          ...descriptor.longRequestPrices.map(
+                                              (tier) => tier.inputTokensAbove,
+                                          ),
+                                      )
+                                    : null,
+                            },
                             reasoning: {
                                 preference:
                                     revision?.reasoningPreference ??
@@ -282,7 +312,12 @@ export const beginPreparation = internalMutation({
                 (!Number.isFinite(args.approvedPrices.input) ||
                     !Number.isFinite(args.approvedPrices.output) ||
                     args.approvedPrices.input < 0 ||
-                    args.approvedPrices.output < 0))
+                    args.approvedPrices.output < 0)) ||
+            (args.summarizeHistoryAbove !== undefined &&
+                args.summarizeHistoryAbove !== null &&
+                (!Number.isSafeInteger(args.summarizeHistoryAbove) ||
+                    args.summarizeHistoryAbove <
+                        MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS))
         )
             throw executionError("invalid_model_configuration");
         const hash = sha256Hex(stableStringify(args));
@@ -325,6 +360,8 @@ export const beginPreparation = internalMutation({
             ? await ctx.db.get(current.currentRevisionId)
             : null;
         const previousApproval = currentRevision?.descriptor.approvedPrices;
+        const previousSummaryThreshold =
+            currentRevision?.descriptor.summarizeHistoryAbove;
         const previouslyPrepared = currentRevision !== null;
         const fields = {
             model: args.model,
@@ -344,6 +381,9 @@ export const beginPreparation = internalMutation({
             claimed: true,
             previouslyPrepared,
             ...(previousApproval ? { previousApproval } : {}),
+            ...(previousSummaryThreshold !== undefined
+                ? { previousSummaryThreshold }
+                : {}),
         };
         if (current) {
             await ctx.db.patch(current._id, { ...fields, failure: undefined });
@@ -835,9 +875,18 @@ export const finishPreparation = internalMutation({
             prices.some((p) => !Number.isFinite(p) || p < 0) ||
             (d.longRequestPrices ?? []).some(
                 (tier) => !Number.isSafeInteger(tier.inputTokensAbove),
-            )
+            ) ||
+            (d.summarizeHistoryAbove !== undefined &&
+                (!Number.isSafeInteger(d.summarizeHistoryAbove) ||
+                    d.summarizeHistoryAbove <
+                        MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS))
         )
             throw executionError("model_not_compatible");
+        if (
+            d.summarizeHistoryAbove !== undefined &&
+            d.summarizeHistoryAbove > highestSummaryThreshold(d.contextWindow)
+        )
+            throw executionError("summary_threshold_too_high");
         const previous = current.currentRevisionId
             ? await ctx.db.get(current.currentRevisionId)
             : null;

@@ -36,6 +36,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { type ActionCtx, action, internalAction } from "./_generated/server";
 import { readBoundedBody } from "./integrations/boundedBody";
+import { highestSummaryThreshold } from "./integrations/modelCapacity";
 import {
     INITIAL_MODEL_CATALOG,
     NATIVE_PROFILE_CATALOG,
@@ -305,6 +306,18 @@ async function prepareModel(
                 throw new Error("model_not_compatible");
             descriptor.contextWindow = args.declaredContextWindow;
         }
+        const summaryThreshold =
+            args.summarizeHistoryAbove === undefined
+                ? pending.previousSummaryThreshold
+                : (args.summarizeHistoryAbove ?? undefined);
+        if (summaryThreshold !== undefined) {
+            if (
+                summaryThreshold >
+                highestSummaryThreshold(descriptor.contextWindow)
+            )
+                throw new Error("summary_threshold_too_high");
+            descriptor.summarizeHistoryAbove = summaryThreshold;
+        }
         if (!provider) {
             const active = endpoints.filter(
                 (endpoint) => endpoint.status === 0,
@@ -378,6 +391,7 @@ async function prepareModel(
                 "provider_unavailable",
                 "model_not_compatible",
                 "price_approval_required",
+                "summary_threshold_too_high",
             ].includes(error.message)
                 ? error.message
                 : "model_preparation_failed";

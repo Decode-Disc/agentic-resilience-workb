@@ -328,6 +328,8 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal structured-output policy guard in providerCalls.",
     structured_output_whitespace:
         "Internal structured-output whitespace transport check.",
+    summary_threshold_too_high:
+        "Admin/UI history summarization threshold above the available compaction reserve in modelConfiguration.",
     turn_already_claimed:
         "Internal conversation turn claim concurrency conflict.",
     unauthorized: "Public workbench mutation authorization guard.",

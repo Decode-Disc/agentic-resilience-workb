@@ -265,11 +265,22 @@ const staleModel = {
     enabled: true,
     workbenchSelectable: true,
     compatible: false,
+    history: { summarizeAbove: null, maximum: null, longRequestsAbove: null },
     reasoning: {
         preference: "recommended",
         recommended: "medium",
         effective: "medium",
         choices: ["low", "medium", "high"],
+    },
+};
+
+const summarizedModel = {
+    ...staleModel,
+    compatible: true,
+    history: {
+        summarizeAbove: 80000,
+        maximum: 500000,
+        longRequestsAbove: 99999,
     },
 };
 
@@ -969,4 +980,112 @@ test("a late answer from a closed opening does not change the next dialog", asyn
     );
     expect(screen.queryByRole("option", { name: /example\/late/ })).toBeNull();
     expect(screen.getByRole("option", { name: /example\/other/ })).toBeTruthy();
+});
+
+test("a chosen history summarization size is sent and keeps the shown prices", async () => {
+    render(<AdminModels />);
+    await fillAddDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    await screen.findByText("Prices per million tokens");
+    fireEvent.change(screen.getByLabelText("Summarize history above"), {
+        target: { value: "80000" },
+    });
+    expect(screen.getByText("Prices per million tokens")).toBeTruthy();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Approve prices and save" }),
+    );
+    await waitFor(() =>
+        expect(prepare).toHaveBeenCalledWith({
+            model: "example/model",
+            label: "Example",
+            requestKey: expect.any(String),
+            approvedPrices: { input: 0.625, output: 2.5 },
+            summarizeHistoryAbove: 80000,
+        }),
+    );
+});
+
+function openEditDialog(model: typeof summarizedModel) {
+    convexReactHarness.query(api.modelConfiguration.list).returns({
+        models: [model],
+        assignments: [],
+        agents: [],
+    });
+    render(<AdminModels />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit configuration" }));
+    return screen.findByRole("dialog", { name: "Edit Stale model" });
+}
+
+test("emptying a saved history summarization size sends null", async () => {
+    quotePrices.mockResolvedValueOnce({
+        ...priceQuote,
+        approvalRequired: false,
+    });
+    await openEditDialog(summarizedModel);
+    const field = screen.getByLabelText(
+        "Summarize history above",
+    ) as HTMLInputElement;
+    expect(field.value).toBe("80000");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+        expect(prepare).toHaveBeenCalledWith({
+            model: "example/model",
+            label: "Stale model",
+            requestKey: expect.any(String),
+            catalogId: "stale-model",
+            expectedRevision: 3,
+            summarizeHistoryAbove: null,
+        }),
+    );
+});
+
+test("an unchanged history summarization size sends nothing", async () => {
+    quotePrices.mockResolvedValueOnce({
+        ...priceQuote,
+        approvalRequired: false,
+    });
+    await openEditDialog(summarizedModel);
+    expect(
+        (screen.getByLabelText("Summarize history above") as HTMLInputElement)
+            .value,
+    ).toBe("80000");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    expect(prepare.mock.calls[0]?.[0]).not.toHaveProperty(
+        "summarizeHistoryAbove",
+    );
+});
+
+test.each([
+    "63000",
+    "8e",
+])("the history size %s is refused next to the field before any request", async (size) => {
+    render(<AdminModels />);
+    await fillAddDialog();
+    const field = screen.getByLabelText("Summarize history above");
+    fireEvent.change(field, { target: { value: size } });
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    const message = await screen.findByText(
+        "Enter a whole number of at least 64,000, or leave empty.",
+    );
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(message.id).toBeTruthy();
+    expect(field.getAttribute("aria-describedby")).toContain(message.id);
+    expect(quotePrices).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+});
+
+test("the suggested size for a long-request threshold of 99,999 fills the field", async () => {
+    render(<AdminModels />);
+    await fillAddDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
+    expect(
+        await screen.findByText("Prices rise from 100,000 tokens."),
+    ).toBeTruthy();
+    const field = screen.getByLabelText(
+        "Summarize history above",
+    ) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Use 80,000" }));
+    expect(field.value).toBe("80000");
 });

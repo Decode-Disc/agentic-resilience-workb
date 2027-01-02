@@ -586,6 +586,32 @@ export const TEXT_FRAGMENTS_PER_BATCH = 16;
 
 // Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
 export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
+/**
+ * Minimum administrator-chosen history summarization threshold for one model revision.
+ * Kind: admission bound, not a generation cutoff or a token budget.
+ * Unit: estimated request context tokens.
+ * Scope: one prepared model revision. What always remains after a summary is the 20,000 most recent
+ * tokens, a summary of at most 13,107 tokens, and instructions, tools and state; a lower threshold
+ * would summarize again on nearly every call.
+ * Source: `@earendil-works/pi-durable` `keepRecentTokens` default 20,000 and summary output cap
+ * `floor(0.8 * 16,384) = 13,107`.
+ * Exhaustion behavior: a lower number is refused as `invalid_model_configuration` before any write.
+ */
+export const MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS = 64_000;
+/**
+ * Default compaction reserve, used when no administrator threshold is in force.
+ * Kind: harness policy constant, not an application resource ceiling.
+ * Unit: context tokens held back from the context window before a blocking summary starts.
+ * Scope: one invocation's compaction policy; the reserve also bounds the summary output cap.
+ * Source: `@earendil-works/pi-durable` `compactionPolicy` default `reserveTokens` 16,384.
+ * Exhaustion behavior: a threshold at or above `contextWindow - PI_COMPACTION_RESERVE_TOKENS` is
+ * refused as `summary_threshold_too_high`, so the request still fits after summarizing.
+ */
+export const PI_COMPACTION_RESERVE_TOKENS = 16_384;
+/** Summary output ceiling, fixed by the default reserve whatever threshold triggers the summary. */
+export const PI_SUMMARY_MAX_TOKENS = Math.floor(
+    0.8 * PI_COMPACTION_RESERVE_TOKENS,
+);
 
 /** Ceiling of entries whose prices were never approved explicitly. */
 export const BASE_APPROVED_MODEL_PRICES = { input: 0.15, output: 0.6 } as const;

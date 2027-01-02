@@ -2429,3 +2429,70 @@ test("an invalid approval is refused before any metadata request", async () => {
         expect(fetch).not.toHaveBeenCalled();
     }
 });
+
+const summaryBase = {
+    model: HAIKU,
+    label: "Claude Haiku 5.5",
+    approvedPrices: { input: 0.625, output: 2.5 },
+};
+const prepareSummary = (
+    admin: Awaited<ReturnType<typeof setup>>["admin"],
+    input: {
+        requestKey: string;
+        summarizeHistoryAbove?: number | null;
+        catalogId?: import("@convex/_generated/dataModel").Id<"modelCatalog">;
+        expectedRevision?: number;
+    },
+) =>
+    admin.action(api.modelConfigurationActions.prepare, {
+        ...summaryBase,
+        ...input,
+    });
+
+test("a history summary threshold is stored, carried over, cleared by null and absent when unset", async () => {
+    const { t, admin } = await setup();
+    stubHaikuMetadata();
+    const first = await prepareSummary(admin, {
+        requestKey: "set",
+        summarizeHistoryAbove: 80_000,
+    });
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0]?.history,
+    ).toEqual({
+        summarizeAbove: 80_000,
+        maximum: 983_615,
+        longRequestsAbove: 99_999,
+    });
+    const carried = await prepareSummary(admin, {
+        requestKey: "carried",
+        catalogId: first.catalogId,
+        expectedRevision: first.revision,
+    });
+    const cleared = await prepareSummary(admin, {
+        requestKey: "cleared",
+        catalogId: first.catalogId,
+        expectedRevision: carried.revision,
+        summarizeHistoryAbove: null,
+    });
+    expect([first.ready, carried.ready, cleared.ready].every(Boolean)).toBe(
+        true,
+    );
+    const descriptors = await t.run(async (ctx) =>
+        (await ctx.db.query("modelRevisions").collect()).map(
+            (r) => r.descriptor,
+        ),
+    );
+    const thresholds = descriptors.map((d) => d.summarizeHistoryAbove);
+    expect(thresholds).toEqual([80_000, 80_000, undefined]);
+    expect(
+        descriptors[2] !== undefined &&
+            "summarizeHistoryAbove" in descriptors[2],
+    ).toBe(false);
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models[0]?.history,
+    ).toEqual({
+        summarizeAbove: null,
+        maximum: 983_615,
+        longRequestsAbove: 99_999,
+    });
+});

@@ -47,6 +47,7 @@ export const modelPreparationInput = v.object({
     /** Smaller window than the provider's, so a local qualification can exercise compaction on a large-window model. */
     declaredContextWindow: v.optional(v.number()),
     approvedPrices: v.optional(modelPriceCeiling),
+    summarizeHistoryAbove: v.optional(v.union(v.number(), v.null())),
 });
 export const modelDescriptor = v.object({
     contextWindow: v.number(),
@@ -73,6 +74,7 @@ export const modelDescriptor = v.object({
         ),
     ),
     approvedPrices: v.optional(modelPriceCeiling),
+    summarizeHistoryAbove: v.optional(v.number()),
     structuredOutputs: v.boolean(),
 });
 export const effectiveModelConfiguration = v.object({

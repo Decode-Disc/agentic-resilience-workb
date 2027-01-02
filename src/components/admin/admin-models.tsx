@@ -14,6 +14,13 @@ import { toast } from "sonner";
 import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-badge";
 import { AdminScrollList } from "@/components/admin/admin-scroll-list";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
+import {
+    firstLongRequestThreshold,
+    HISTORY_SUMMARY_TOO_HIGH_COPY,
+    HistorySummaryField,
+    historySummaryValidation,
+    summarizeHistoryChange,
+} from "@/components/admin/history-summary-field";
 import { ModelChoiceField } from "@/components/admin/model-choice-field";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
@@ -137,6 +144,8 @@ function ModelEditorDialog({
     const editing = editor?.mode === "edit" ? editor.model : null;
     const [model, setModel] = useState("");
     const [label, setLabel] = useState("");
+    const [summary, setSummary] = useState("");
+    const [summaryError, setSummaryError] = useState<string | null>(null);
     const [nameSuggested, setNameSuggested] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -146,10 +155,18 @@ function ModelEditorDialog({
     const labelRef = useRef<HTMLInputElement>(null);
     const identity = useRef<{ signature: string; key: string } | null>(null);
     const [opened, setOpened] = useState<typeof editor>(null);
+    const savedSummary = editing?.history.summarizeAbove ?? null;
+    const summarizeHistoryAbove = summarizeHistoryChange(summary, savedSummary);
+    const maximum = editing?.history.maximum ?? null;
+    const longRequestsAbove = editing
+        ? editing.history.longRequestsAbove
+        : firstLongRequestThreshold(shownQuote?.longRequestPrices);
     if (editor !== opened) {
         setOpened(editor);
         setModel(editing?.model ?? "");
         setLabel(editing?.label ?? "");
+        setSummary(savedSummary === null ? "" : String(savedSummary));
+        setSummaryError(null);
         setNameSuggested(false);
         setError(null);
         setShownQuote(null);
@@ -174,6 +191,7 @@ function ModelEditorDialog({
         const signature = JSON.stringify({
             model,
             label,
+            summarizeHistoryAbove,
             expectedRevision,
             approvedPrices,
         });
@@ -187,6 +205,9 @@ function ModelEditorDialog({
                 ...(catalogId ? { catalogId } : {}),
                 ...(expectedRevision !== undefined ? { expectedRevision } : {}),
                 ...(approvedPrices ? { approvedPrices } : {}),
+                ...(summarizeHistoryAbove !== undefined
+                    ? { summarizeHistoryAbove }
+                    : {}),
             });
             if (!result.ready) {
                 setRefusal({
@@ -201,6 +222,8 @@ function ModelEditorDialog({
                     setError(
                         "The prices changed since you checked them. Review the new prices before saving.",
                     );
+                } else if (result.failure === "summary_threshold_too_high") {
+                    setSummaryError(HISTORY_SUMMARY_TOO_HIGH_COPY);
                 } else {
                     setError(
                         "The model did not pass its check. It must support tools and publish its prices.",
@@ -218,6 +241,12 @@ function ModelEditorDialog({
     };
     const submit = async () => {
         if (pending || !model) return;
+        const validation = historySummaryValidation(summary, maximum);
+        if (validation) {
+            setSummaryError(validation);
+            return;
+        }
+        setSummaryError(null);
         setPending(true);
         setError(null);
         try {
@@ -257,7 +286,7 @@ function ModelEditorDialog({
                             made and paid work is not enabled.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-1">
+                    <div className="space-y-2">
                         <Label htmlFor="catalog-model">
                             {editing
                                 ? "OpenRouter model ID"
@@ -312,6 +341,17 @@ function ModelEditorDialog({
                             readOnly={pending}
                         />
                     </div>
+                    <HistorySummaryField
+                        value={summary}
+                        error={summaryError}
+                        longRequestsAbove={longRequestsAbove}
+                        maximum={maximum}
+                        readOnly={pending}
+                        onChange={(next) => {
+                            setSummary(next);
+                            setSummaryError(null);
+                        }}
+                    />
                     {shownQuote ? <PriceBreakdown quote={shownQuote} /> : null}
                     {error && (
                         <p role="alert" className="text-sm text-destructive">
