@@ -246,3 +246,17 @@ test("an unavailable Workbench model is explained without assuming the dossier i
         expect(copy).not.toMatch(/framing|route|configuration|paid/i);
     }
 });
+
+test("a reached budget says when work can resume, without amounts or a request to narrow the question", async () => {
+    const { workbenchFailureCopy } = await import(
+        "@/lib/presentation/workbench"
+    );
+    expect(
+        workbenchFailureCopy("spending_limit_reached", Date.UTC(2027, 0, 4)),
+    ).toBe(
+        "The workspace has reached its spending budget. Work can resume from January 4, 2027 at 00:00 UTC. Your messages and recorded work are saved; send your message again then.",
+    );
+    expect(workbenchFailureCopy("spending_limit_reached")).toBe(
+        "The workspace has reached its spending budget. Work can resume once the budget is renewed or raised. Your messages and recorded work are saved; send your message again then.",
+    );
+});

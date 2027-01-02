@@ -29,7 +29,6 @@ export type DocumentaryControlInput = {
 export type DocumentaryControlSample = {
     id: string;
     input: DocumentaryControlInput;
-    method: string | null;
 };
 
 export type BenchmarkArmName =
@@ -162,14 +161,11 @@ export function parseDocumentaryControlSamples(
             return {
                 id,
                 input: parseControlInput(parsed, id),
-                method:
-                    typeof parsed.method === "string" ? parsed.method : null,
             };
         }
         return {
             id,
             input: parseControlInput(entry.input, id),
-            method: typeof entry.method === "string" ? entry.method : null,
         };
     });
 }
@@ -291,18 +287,13 @@ function finiteNonNegative(value: number | undefined): number {
 
 function defaultLiveExecutor(callTimeoutMs: number): BenchmarkExecutor {
     return async (sample, route) =>
-        examineDocumentaryContributions(
-            sample.input,
-            route,
-            {
-                authority: {
-                    resourcePolicy: RESOURCE_POLICY_VERSION,
-                    deadlineAt: Date.now() + callTimeoutMs,
-                    structuredOutputPolicy: STRUCTURED_OUTPUT_POLICY,
-                },
+        examineDocumentaryContributions(sample.input, route, {
+            authority: {
+                resourcePolicy: RESOURCE_POLICY_VERSION,
+                deadlineAt: Date.now() + callTimeoutMs,
+                structuredOutputPolicy: STRUCTURED_OUTPUT_POLICY,
             },
-            sample.method,
-        );
+        });
 }
 
 /** Runs the 3-arm #123 measurement (sequential baseline, parallel baseline, sequential lighter reasoning). */

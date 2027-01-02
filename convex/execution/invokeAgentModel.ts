@@ -363,6 +363,7 @@ export async function invokeControlledGeneration(
                 reportedCost: result.reportedCost,
                 httpStatus: result.httpStatus,
                 retryAfterAt: result.retryAfterAt,
+                spendingLimit: result.spendingLimit,
                 usage: {
                     model: result.model,
                     resolvedModel: result.resolvedModel,

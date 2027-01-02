@@ -2,6 +2,7 @@ import {
     preparationDispatchOutcomeValidator,
     structuredOutputPolicyValidator,
 } from "@convex/domain/sourcePreparationAuthority";
+import { spendingLimit } from "@convex/domain/spendingLimit";
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { protectedDiagnosticValidator } from "./operationContracts";
@@ -120,6 +121,7 @@ export const providerCallsTable = defineTable({
     textCut: v.optional(v.boolean()),
     httpStatus: v.optional(v.number()),
     retryAfterAt: v.optional(v.number()),
+    spendingLimit: v.optional(spendingLimit),
     recoveryOfProviderCallId: v.optional(v.id("providerCalls")),
     leaseExpiresAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -220,6 +222,7 @@ export const providerAttemptValidator = v.object({
     textCut: providerCallsTable.validator.fields.textCut,
     httpStatus: v.optional(v.number()),
     retryAfterAt: v.optional(v.number()),
+    spendingLimit: v.optional(spendingLimit),
 });
 
 /** Mission generation cannot carry documentary, review-operation or preparation fields. */

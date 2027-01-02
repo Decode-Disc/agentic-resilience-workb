@@ -11,7 +11,6 @@ import {
 function makeSample(id: string): DocumentaryControlSample {
     return {
         id,
-        method: null,
         input: {
             contributions: [
                 {
@@ -77,20 +76,14 @@ test("parseDocumentaryControlSamples accepts structured samples and raw invocati
     const structured = makeSample("s1");
     const raw = {
         id: "s2",
-        invocationInputJson: JSON.stringify({
-            ...makeSample("s2").input,
-            method: "research-methods-v20",
-        }),
+        invocationInputJson: JSON.stringify(makeSample("s2").input),
     };
     const parsed = parseDocumentaryControlSamples({
         samples: [structured, raw],
     });
     expect(parsed).toHaveLength(2);
-    expect(parsed[0]).toMatchObject({ id: "s1", method: null });
-    expect(parsed[1]).toMatchObject({
-        id: "s2",
-        method: "research-methods-v20",
-    });
+    expect(parsed[0]).toMatchObject({ id: "s1" });
+    expect(parsed[1]).toMatchObject({ id: "s2" });
     expect(parsed[1]?.input.contributions[0]?.id).toBe("contrib-s2");
     expect(() => parseDocumentaryControlSamples({ samples: [] })).toThrow(
         /at least one/i,

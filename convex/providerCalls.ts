@@ -93,6 +93,7 @@ import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
     ACCOUNTED_UNKNOWN_OUTCOME,
     assertPreparationExecutionFence,
+    countedPreparationAttempt,
     earliestRetryAt,
     INITIAL_PREPARATION_ATTEMPTS,
     MAX_PREPARATION_ATTEMPT_HISTORY,
@@ -113,8 +114,10 @@ import {
     requireMissionAuthority,
 } from "./execution/authority";
 import { requirePiDispatchLease } from "./execution/piSession";
+import type { ModelPriceCeiling } from "./modelConfigurationSchema";
 import { rateLimiter } from "./rateLimiter";
 import {
+    BASE_APPROVED_MODEL_PRICES,
     BILLING_LOOKUP_LEASE_MS as BILLING_LEASE_MS,
     MAX_CONCURRENT_SOURCE_EMBEDDING_CALLS,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
@@ -403,6 +406,8 @@ export const reserveSourceMetadataRateLimit = internalMutation({
 
 const preparationAttemptPlanValidator = v.object({
     attempt: v.optional(v.number()),
+    /** Rank of this attempt once reached-budget refusals are left out. */
+    countedAttempt: v.optional(v.number()),
     errorCode: v.optional(v.string()),
     retryAt: v.optional(v.number()),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
@@ -439,7 +444,16 @@ export const nextPreparationAttemptForInput = internalQuery({
             ...args,
             runId: preparation.runId,
         });
-        const plan = nextPreparationAttempt(calls, preparation, args.now);
+        const next = nextPreparationAttempt(calls, preparation, args.now);
+        const plan = next.attempt
+            ? {
+                  ...next,
+                  countedAttempt: countedPreparationAttempt(
+                      next.attempt,
+                      calls,
+                  ),
+              }
+            : next;
         if (
             !plan.attempt ||
             !["source_documentary_control"].includes(args.operation)
@@ -1658,7 +1672,11 @@ export const recordAttempt = internalMutation({
             }
             let qualificationReservationUsd: number | undefined;
             let structuredCapacity:
-                | { contextWindow: number; maxTokens: number }
+                | {
+                      contextWindow: number;
+                      maxTokens: number;
+                      prices: ModelPriceCeiling;
+                  }
                 | undefined;
             if (
                 args.service === "model" &&
@@ -1692,7 +1710,11 @@ export const recordAttempt = internalMutation({
                                 "missing_configuration",
                             );
                         // The verified decisions endpoint charges input only and produces no completion tokens.
-                        capacity = { contextWindow, maxTokens: 0 };
+                        capacity = {
+                            contextWindow,
+                            maxTokens: 0,
+                            prices: BASE_APPROVED_MODEL_PRICES,
+                        };
                     } else if (args.invocationId) {
                         capacity = await qualificationInvocationCapacity(
                             ctx,
@@ -1835,6 +1857,7 @@ export const recordAttempt = internalMutation({
             textCut: args.textCut,
             httpStatus: args.httpStatus,
             retryAfterAt: args.retryAfterAt,
+            spendingLimit: args.spendingLimit,
             completedAt: now,
         };
         await patchQualificationReceipt(ctx, existing, update);

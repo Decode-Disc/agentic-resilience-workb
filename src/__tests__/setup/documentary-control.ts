@@ -13,6 +13,7 @@ import type { Infer } from "convex/values";
 import { afterEach, assert, expect, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
+    examinerReply,
     providerFixtureResponse,
     scopedFixtureControl,
 } from "@/__tests__/setup/model-stream";
@@ -217,30 +218,21 @@ export function mockControlReply(
                         index: 0,
                         message: {
                             role: "assistant",
-                            content: JSON.stringify({
-                                restrictions: [],
-                                findings: Object.fromEntries(
-                                    input.contributions.map(
-                                        (c: {
-                                            id: string;
-                                            needIds: string[];
-                                        }) => [
-                                            c.id,
-                                            {
+                            content: JSON.stringify(
+                                examinerReply(
+                                    scopedFixtureControl(
+                                        input.contributions,
+                                        input.contributions.map(
+                                            (c: { id: string }) => ({
+                                                contributionId: c.id,
                                                 conclusion: "supported",
                                                 permittedUse,
-                                                needs: Object.fromEntries(
-                                                    c.needIds.map((needId) => [
-                                                        needId,
-                                                        permittedUse,
-                                                    ]),
-                                                ),
                                                 diagnostic,
-                                            },
-                                        ],
+                                            }),
+                                        ),
                                     ),
                                 ),
-                            }),
+                            ),
                         },
                         finish_reason: finishReason,
                     },
@@ -316,10 +308,7 @@ export function fixtureExaminationReply(
                 index: 0,
                 message: {
                     role: "assistant",
-                    content: JSON.stringify({
-                        findings: control.findings,
-                        restrictions: control.restrictions,
-                    }),
+                    content: JSON.stringify(examinerReply(control)),
                 },
                 finish_reason: "stop",
             },

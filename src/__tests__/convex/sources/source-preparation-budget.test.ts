@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import { readingTransports } from "@convex/domain/documentReadingPlan";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { nextPreparationAttempt } from "@convex/domain/sourcePreparationAuthority";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { modelCallSettings } from "@convex/integrations/modelRouting";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
@@ -413,4 +414,89 @@ test("retains rejected-output diagnostics without settling an incident twice", a
             diagnostic: { ...diagnostic, output: "x".repeat(65537) },
         }),
     ).rejects.toThrow("Invalid provider output diagnostic");
+});
+
+test("a budget refusal does not use up the normal retries", async () => {
+    const { t, preparationId, preparation, attempt } =
+        await activePreparation();
+    const now = Date.now();
+    const refused = {
+        ...attempt("budget", 1),
+        preparationId,
+        status: "failed" as const,
+        errorCode: SPENDING_LIMIT_REACHED,
+        retryable: false,
+        dispatchOutcome: "response_received" as const,
+        httpStatus: 403,
+        spendingLimit: {
+            limit: "workspace" as const,
+            limitUsd: 30,
+            spentUsd: 30.02,
+            resetsAt: Date.UTC(2027, 0, 4),
+        },
+        createdAt: now - 60_000,
+        completedAt: now - 60_000,
+    };
+    const calls = await t.run(async ({ db }) => {
+        await db.insert("providerCalls", refused);
+        return db.query("providerCalls").collect();
+    });
+    expect(
+        nextPreparationAttempt(
+            calls,
+            { ...preparation, executionGeneration: 3 },
+            now,
+        ),
+    ).toEqual({ errorCode: SPENDING_LIMIT_REACHED });
+    expect(
+        nextPreparationAttempt(
+            calls,
+            { ...preparation, executionGeneration: 4 },
+            now,
+        ),
+    ).toEqual({ attempt: 2 });
+    const withTransient = await t.run(async ({ db }) => {
+        await db.insert("providerCalls", {
+            ...attempt("resumed", 2),
+            preparationId,
+            executionGeneration: 4,
+            status: "failed",
+            errorCode: "transport_unavailable",
+            retryable: true,
+            dispatchOutcome: "response_received",
+            httpStatus: 503,
+            createdAt: now - 30_000,
+            completedAt: now - 30_000,
+        });
+        return db.query("providerCalls").collect();
+    });
+    expect(
+        nextPreparationAttempt(
+            withTransient,
+            { ...preparation, executionGeneration: 4 },
+            now,
+        ),
+    ).toEqual({ attempt: 3 });
+    const withTerminal = await t.run(async ({ db }) => {
+        await db.insert("providerCalls", {
+            ...attempt("terminal", 3),
+            preparationId,
+            executionGeneration: 4,
+            status: "failed",
+            errorCode: "access_unavailable",
+            retryable: false,
+            dispatchOutcome: "response_received",
+            httpStatus: 403,
+            createdAt: now - 10_000,
+            completedAt: now - 10_000,
+        });
+        return db.query("providerCalls").collect();
+    });
+    expect(
+        nextPreparationAttempt(
+            withTerminal,
+            { ...preparation, executionGeneration: 5 },
+            now,
+        ),
+    ).toEqual({ errorCode: "access_unavailable" });
 });

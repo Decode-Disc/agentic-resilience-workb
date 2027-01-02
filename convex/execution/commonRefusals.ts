@@ -332,4 +332,10 @@ export const commonRefusals = defineRefusalCatalog({
         diagnostic:
             "The model reply could not be observed or retained, so no result was adopted. Inspect current retained state before choosing another action.",
     },
+    spending_limit_reached: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The spending budget is reached, so this operation was not carried out. Nothing was established about its subject. It can be requested again once work resumes.",
+    },
 });

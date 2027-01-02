@@ -4,6 +4,7 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { isTransientProviderHttpStatus } from "@convex/domain/sourcePreparationAuthority";
+import type { SpendingLimit } from "@convex/domain/spendingLimit";
 import {
     type AgentDefinition,
     SUBMIT_COMPLETION_TOOL,
@@ -18,7 +19,10 @@ import type { AgentGenerationBackend } from "@convex/execution/executionProtocol
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
 import { relayedFetch } from "@convex/integrations/qualificationRelayFetch";
-import { resolveGenerationAuthority } from "@convex/resourcePolicy";
+import {
+    PI_SUMMARY_MAX_TOKENS,
+    resolveGenerationAuthority,
+} from "@convex/resourcePolicy";
 import {
     type AssistantMessage,
     type AssistantMessageEvent,
@@ -41,8 +45,8 @@ import type { modelCallSettings } from "./modelRouting";
 import {
     createBoundedModelFetch,
     generationObservation,
-    readReportedCost,
 } from "./modelTransport";
+import { readReportedCost } from "./openRouterAccounting";
 import { stateAfterConversation, visiblePiProgress } from "./piModelAdapter";
 import type { PiSlice } from "./piSlice";
 import type { PiConvexStorage } from "./piStorage";
@@ -222,7 +226,11 @@ function observedGeneration({
     toolArguments: ToolArguments;
     upstreamProvider: string | undefined;
     reportedCost: number | undefined;
-    transport: { httpStatus?: number; retryAfterAt?: number };
+    transport: {
+        httpStatus?: number;
+        retryAfterAt?: number;
+        spendingLimit?: SpendingLimit;
+    };
 }) {
     const validateOriginalArguments =
         toolArguments.size > 0 &&
@@ -244,6 +252,7 @@ function observedGeneration({
             dispatchOutcome: "response_received",
             httpStatus: transport.httpStatus,
             retryAfterAt: transport.retryAfterAt,
+            spendingLimit: transport.spendingLimit,
             observableReplyJson: [...toolArguments.values()].every(
                 (call) => call.rawArguments !== null,
             )
@@ -329,6 +338,7 @@ export function createPiGeneration({
         responseTooLarge: boolean;
         httpStatus?: number;
         retryAfterAt?: number;
+        spendingLimit?: SpendingLimit;
     } = { responseTooLarge: false };
 
     async function generate({
@@ -373,6 +383,7 @@ export function createPiGeneration({
                         backendOutputJson: JSON.stringify(message),
                         httpStatus: responseState.httpStatus,
                         retryAfterAt: responseState.retryAfterAt,
+                        spendingLimit: responseState.spendingLimit,
                     };
                     await lifecycle.observe(result);
                     return result;
@@ -475,6 +486,14 @@ export function createPiGeneration({
                     ...(lifecycle.signal ? [lifecycle.signal] : []),
                     AbortSignal.timeout(authority.timeoutMs),
                 ]);
+                const maxTokens =
+                    options?.maxTokens === undefined
+                        ? undefined
+                        : Math.min(
+                              options.maxTokens,
+                              model.maxTokens,
+                              ...(auxiliary ? [PI_SUMMARY_MAX_TOKENS] : []),
+                          );
                 const stream = base.streamSimple(
                     outgoing.model,
                     { ...transcript, messages },
@@ -485,10 +504,7 @@ export function createPiGeneration({
                             ? "local-fixture"
                             : process.env.OPENROUTER_API_KEY,
                         maxRetries: settings.maxRetries,
-                        maxTokens:
-                            options?.maxTokens === undefined
-                                ? undefined
-                                : Math.min(options.maxTokens, model.maxTokens),
+                        maxTokens,
                         temperature: settings.temperature,
                         timeoutMs: authority.timeoutMs,
                         signal: generationSignal,
@@ -533,7 +549,7 @@ export function createPiGeneration({
                             const prepared = preparePiModelPayload(
                                 payload,
                                 route,
-                                { explicitMaxTokens: options?.maxTokens },
+                                { explicitMaxTokens: maxTokens },
                             );
                             try {
                                 const json = prepared.json;

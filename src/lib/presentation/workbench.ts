@@ -1,5 +1,9 @@
 import type { api } from "@convex/_generated/api";
 import { agentName } from "@convex/domain/agentIdentities";
+import {
+    SPENDING_LIMIT_REACHED,
+    spendingLimitSentence,
+} from "@convex/domain/spendingLimit";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
 import type {
@@ -219,7 +223,9 @@ export const FINISHING_REPLY_COPY = "Finishing the reply";
 export const PROGRAM_UPDATE_HELD_COPY =
     "You can change the program once the reply appears.";
 
-export function workbenchFailureCopy(code?: string) {
+export function workbenchFailureCopy(code?: string, resumesAt?: number) {
+    if (code === SPENDING_LIMIT_REACHED)
+        return `${spendingLimitSentence(resumesAt)} Your messages and recorded work are saved; send your message again then.`;
     if (code === "public_context_allowance_unavailable")
         return "Public searches and readings are not available for this dossier, so this request cannot continue. Your dossier and messages are saved.";
     if (code === "definition_version_conflict")

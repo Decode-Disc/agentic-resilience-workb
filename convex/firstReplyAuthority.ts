@@ -25,7 +25,10 @@ import {
 } from "@convex/execution/providerCallReceipts";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import { preparationModelOutputLimit } from "@convex/integrations/modelCapacity";
-import { qualificationModelReservationUsd } from "@convex/modelRequestPolicy";
+import {
+    approvedModelPrices,
+    qualificationModelReservationUsd,
+} from "@convex/modelRequestPolicy";
 import type { Infer } from "convex/values";
 
 type ProviderAttempt = Infer<typeof providerAttemptValidator>;
@@ -140,6 +143,7 @@ export async function reserveFirstReplyAttempt(
         qualificationReservationUsd = qualificationModelReservationUsd({
             contextWindow: route.descriptor.contextWindow,
             maxTokens: preparationModelOutputLimit(route),
+            prices: approvedModelPrices(route.descriptor),
         });
         await assertProviderQualificationAllowance(
             ctx,

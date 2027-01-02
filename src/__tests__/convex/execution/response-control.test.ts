@@ -2,6 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { readMissionState } from "@convex/execution/missionHistory";
@@ -20,6 +21,10 @@ import {
     recordFixtureAttempt,
     retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import {
     readConversationPageWithBodies,
@@ -508,7 +513,7 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) => {
-            if (String(url).includes("/models?"))
+            if (String(url).includes("output_modalities=decisions"))
                 return Response.json({
                     data: [
                         {
@@ -857,7 +862,7 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown, init?: RequestInit) => {
-            if (String(url).includes("/models?"))
+            if (String(url).includes("output_modalities=decisions"))
                 return Response.json({
                     data: [
                         {
@@ -1306,7 +1311,7 @@ async function pendingReviewFixture() {
 }
 function decisionFetch() {
     return vi.fn(async (url: unknown) =>
-        String(url).includes("/models?")
+        String(url).includes("output_modalities=decisions")
             ? Response.json({
                   data: [
                       {
@@ -1347,7 +1352,10 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) => {
-            if (String(url).includes("/models?") && mode === "missing_capacity")
+            if (
+                String(url).includes("output_modalities=decisions") &&
+                mode === "missing_capacity"
+            )
                 return Response.json({
                     data: [
                         {
@@ -1356,7 +1364,7 @@ test.each([
                         },
                     ],
                 });
-            if (!String(url).includes("/models?")) {
+            if (!String(url).includes("output_modalities=decisions")) {
                 if (mode === "malformed") return new Response("not json");
                 if (mode === "timeout")
                     throw new DOMException("Timed out", "TimeoutError");
@@ -1421,6 +1429,59 @@ test.each([
             (await t.run((ctx) => ctx.db.get(runId)))?.sourcePreparationBudget
                 ?.reserved,
         ).toBe(1);
+});
+
+test("a budget refusal on the review call is stored on its receipt while the answer publishes", async () => {
+    const { t, client, runId, missionId, row, response, requestId } =
+        await pendingReviewFixture();
+    const native = decisionFetch();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: unknown) =>
+            String(url).includes("output_modalities=decisions")
+                ? native(url)
+                : budgetRefusal(),
+        ),
+    );
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({
+        kind: "unavailable",
+        code: SPENDING_LIMIT_REACHED,
+    });
+    const review = await latestReview(t, missionId);
+    expect(review?.observation).toMatchObject({
+        status: "unavailable",
+        reason: SPENDING_LIMIT_REACHED,
+    });
+    const providerCallId = review?.observation?.providerCallId;
+    assert(providerCallId);
+    expect(await t.run((ctx) => ctx.db.get(providerCallId))).toMatchObject({
+        status: "failed",
+        errorCode: SPENDING_LIMIT_REACHED,
+        spendingLimit: budgetSpendingLimit,
+    });
+    expect(
+        await t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            response,
+        }),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+        (
+            await readWorkbenchPageWithBodies(client, {
+                runId,
+                paginationOpts: { numItems: 20, cursor: null },
+            })
+        ).page.find((m) => m.role === "assistant"),
+    ).toMatchObject({
+        text: response.text,
+        responseControl: { status: "unavailable" },
+    });
 });
 
 test("changed facts require a new bounded check and never adopt the stale score", async () => {
@@ -1496,7 +1557,7 @@ test.each([
         vi.fn(async (url: unknown) => {
             if (
                 moment === "after model verification" &&
-                String(url).includes("/models?")
+                String(url).includes("output_modalities=decisions")
             )
                 await changeFacts();
             return decisions(url);

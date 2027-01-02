@@ -7,9 +7,7 @@ import type {
 import { documentaryUseOrder } from "./sourcesContracts";
 
 /** Legal control permissions depend on the submitted documentary role, not wording or model preference. */
-export function documentaryPermittedUses(
-    kind: DocumentaryContribution["kind"],
-) {
+function documentaryPermittedUses(kind: DocumentaryContribution["kind"]) {
     return kind === "forecast" || kind === "attributed_argument"
         ? ([
               documentaryUseOrder[1],
@@ -30,7 +28,7 @@ function intersectDocumentaryUse(
 
 const documentaryControlExplanations = {
     documentary_control_identity_invalid:
-        "Return exactly one finding for every submitted contribution ID, without missing or extra IDs.",
+        "Return exactly one finding for every submitted contribution ID, without missing, repeated or extra IDs.",
     documentary_control_restriction_invalid:
         "Give each restriction at least one target and a nonblank explanation (or null).",
     documentary_control_target_invalid:
@@ -40,13 +38,13 @@ const documentaryControlExplanations = {
     documentary_control_conclusion_use_conflict:
         "A finding that is not supported must use blocked globally and for every declared need.",
     documentary_control_need_invalid:
-        "Return exactly the declared need IDs for this contribution, without missing or extra needs.",
+        "Return exactly the declared need IDs for this contribution, without missing, repeated or extra needs.",
     documentary_control_restriction_required:
         "Add a restriction targeting this contribution and need, explaining the narrower need use; otherwise reassess the use against the evidence. Do not silently broaden permissions.",
     json_invalid:
         "Return valid JSON matching the supplied response schema, without surrounding prose or unfinished syntax.",
     schema_invalid:
-        "Return a complete JSON object matching the supplied response schema, including every required field, exact contribution and need keys, permitted enum values and no extra fields.",
+        "Return a complete JSON object matching the supplied response schema, including every required field, permitted enum values and no extra fields.",
 };
 
 /** Formats retained rejection data without treating the previous model reply as instructions. */
@@ -90,12 +88,69 @@ function controlIssue(
     };
 }
 
+type ControlFinding = DocumentaryControlV3["findings"][string];
+
+/** The examiner's answer: lists identified by field, so its schema never grows with the contributions examined. */
+type DocumentaryControlReply = {
+    findings: Array<
+        Omit<ControlFinding, "needs"> & {
+            contributionId: string;
+            needs: Array<{ needId: string; use: DocumentaryUse }>;
+        }
+    >;
+    restrictions: DocumentaryControlV3["restrictions"];
+};
+
+/**
+ * Turns the examiner's answer into the control to retain, or the reason to refuse it.
+ * A repeated identity is refused here because the keyed record would silently overwrite it.
+ */
+export function documentaryControlFromReply(
+    contributions: readonly DocumentaryContribution[],
+    reply: DocumentaryControlReply,
+):
+    | { control: DocumentaryControlV3 }
+    | { issue: { code: string; explanation: string } } {
+    const findings = new Map<string, ControlFinding>();
+    for (const { contributionId, needs, ...finding } of reply.findings) {
+        if (findings.has(contributionId))
+            return {
+                issue: controlIssue(
+                    "documentary_control_identity_invalid",
+                    contributionId,
+                ),
+            };
+        const uses = new Map<string, DocumentaryUse>();
+        for (const { needId, use } of needs) {
+            if (uses.has(needId))
+                return {
+                    issue: controlIssue(
+                        "documentary_control_need_invalid",
+                        contributionId,
+                        needId,
+                    ),
+                };
+            uses.set(needId, use);
+        }
+        findings.set(contributionId, {
+            ...finding,
+            needs: Object.fromEntries(uses),
+        });
+    }
+    const control = mergeRepeatedRestrictions({
+        findings: Object.fromEntries(findings),
+        restrictions: reply.restrictions,
+    });
+    const issue = documentaryControlIssue(contributions, control);
+    return issue ? { issue } : { control };
+}
+
 /**
  * Merges restrictions sharing a maximum use and explanation into one restriction.
  * Effective uses are unchanged, so a repeated restriction never costs another examination.
  * A restriction repeating a target within itself is kept apart for validation to refuse.
  */
-export function mergeRepeatedRestrictions(
+function mergeRepeatedRestrictions(
     control: DocumentaryControlV3,
 ): DocumentaryControlV3 {
     type Restriction = DocumentaryControlV3["restrictions"][number];

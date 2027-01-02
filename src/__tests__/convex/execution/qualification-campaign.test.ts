@@ -998,6 +998,41 @@ const close = makeFunctionReference<
     null
 >("qualificationCampaigns:close");
 
+test("a campaign whose lot budget is below one call at the approved prices is refused", async () => {
+    const f = await seedWorkbench(true);
+    const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
+    await f.t.run(async (ctx) => {
+        const catalog = await ctx.db.get(catalogId);
+        assert(catalog?.currentRevisionId);
+        const model = await ctx.db.get(catalog.currentRevisionId);
+        assert(model);
+        await ctx.db.patch(model._id, {
+            descriptor: {
+                ...model.descriptor,
+                approvedPrices: { input: 0.625, output: 2.5 },
+            },
+        });
+    });
+    // (131,072 x 0.625 + 1 x 2.5) / 1,000,000 = 0.0819225 with minimum output capacity.
+    await expect(
+        f.t.mutation(authorize, {
+            manifest: {
+                ...liveManifest(),
+                perLot: {
+                    ...liveManifest().perLot,
+                    costUsd: 0.05,
+                },
+            },
+        }),
+    ).rejects.toMatchObject({
+        data: expect.objectContaining({
+            code: "qualification_prerequisite_unfunded",
+            required: 0.0819225,
+            available: 0.05,
+        }),
+    });
+});
+
 test("closing the campaign revokes an otherwise valid paid grant before further dispatch", async () => {
     const f = await seedWorkbench(true);
     await installModel(f.t, WORKBENCH_MODEL_ROUTE);

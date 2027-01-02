@@ -1,8 +1,12 @@
-import type { DocumentaryContribution } from "@convex/domain/sourcesContracts";
+import type {
+    DocumentaryContribution,
+    DocumentaryControlV3,
+} from "@convex/domain/sourcesContracts";
 import { examineDocumentaryContributions } from "@convex/integrations/documentaryControl";
 import { assert, expect, test } from "vitest";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
 import {
+    examinerReply,
     expectResponseContractInSystemMessage,
     providerFixtureResponse,
 } from "@/__tests__/setup/model-stream";
@@ -19,11 +23,14 @@ const contribution: DocumentaryContribution = {
     evidence: [],
 };
 const finding = {
-    contributionId: contribution.id,
-    conclusion: "supported",
-    permittedUse: "documentary",
+    conclusion: "supported" as const,
+    permittedUse: "documentary" as const,
     diagnostic: "The quotation supports the supplied statement.",
-    needs: { "common-context": "documentary" },
+    needs: { "common-context": "documentary" as const },
+};
+const supportedControl: DocumentaryControlV3 = {
+    findings: { [contribution.id]: finding },
+    restrictions: [],
 };
 const input = { contributions: [contribution], needs: [], evidence: [] };
 
@@ -80,11 +87,7 @@ test.each([
                   },
         fetch: async () => {
             dispatched = true;
-            const { contributionId: _id, ...value } = finding;
-            return providerReply({
-                restrictions: [],
-                findings: { [contribution.id]: value },
-            });
+            return providerReply(examinerReply(supportedControl));
         },
     });
     expect(result).toMatchObject({
@@ -111,17 +114,7 @@ test.each([
             apiKey: "offline-only",
             fetch: async () => {
                 dispatched = true;
-                return providerReply({
-                    restrictions: [],
-                    findings: {
-                        [contribution.id]: {
-                            conclusion: finding.conclusion,
-                            permittedUse: finding.permittedUse,
-                            diagnostic: finding.diagnostic,
-                            needs: finding.needs,
-                        },
-                    },
-                });
+                return providerReply(examinerReply(supportedControl));
             },
         },
     );
@@ -133,103 +126,153 @@ test.each([
     expect(dispatched).toBe(true);
 });
 
+const listed = examinerReply(supportedControl).findings[0];
+assert(listed);
+const [listedNeed] = listed.needs;
+assert(listedNeed);
+
 test.each([
-    {},
     {
-        unknown: {
-            conclusion: "supported",
-            permittedUse: "documentary",
-            diagnostic: "Unknown identity.",
-        },
+        defect: "no finding for a contribution",
+        findings: [],
+        reason: "documentary_control_identity_invalid",
+        named: contribution.id,
     },
-])("new documentary examinations refuse incomplete or foreign findings", async (findings) => {
-    const result = await examineDocumentaryContributions(input, currentRoute, {
-        authority: modelAttemptAuthority(),
-        apiKey: "offline-only",
-        fetch: async () => providerReply({ restrictions: [], findings }),
-    });
+    {
+        defect: "a foreign contribution",
+        findings: [listed, { ...listed, contributionId: "foreign" }],
+        reason: "documentary_control_identity_invalid",
+        named: "foreign",
+    },
+    {
+        defect: "two findings for one contribution",
+        findings: [{ ...listed, conclusion: "not_established" }, listed],
+        reason: "documentary_control_identity_invalid",
+        named: contribution.id,
+    },
+    {
+        defect: "no use for a declared need",
+        findings: [{ ...listed, needs: [] }],
+        reason: "documentary_control_need_invalid",
+        named: contribution.id,
+    },
+    {
+        defect: "a foreign need",
+        findings: [
+            { ...listed, needs: [{ ...listedNeed, needId: "foreign-need" }] },
+        ],
+        reason: "documentary_control_need_invalid",
+        named: "foreign-need",
+    },
+    {
+        defect: "two uses for one need",
+        findings: [
+            {
+                ...listed,
+                needs: [{ ...listedNeed, use: "blocked" }, listedNeed],
+            },
+        ],
+        reason: "documentary_control_need_invalid",
+        named: "common-context",
+    },
+    {
+        defect: "a factual use of a forecast",
+        kind: "forecast" as const,
+        findings: [listed],
+        reason: "documentary_control_permission_invalid",
+        named: contribution.id,
+    },
+])("an examination with $defect is refused with a correctable reason and its raw reply", async ({
+    findings,
+    reason,
+    named,
+    kind = contribution.kind,
+}) => {
+    const reply = { findings, restrictions: [] };
+    const result = await examineDocumentaryContributions(
+        { ...input, contributions: [{ ...contribution, kind }] },
+        currentRoute,
+        {
+            authority: modelAttemptAuthority(),
+            apiKey: "offline-only",
+            fetch: async () => providerReply(reply),
+        },
+    );
     expect(result).toMatchObject({
         status: "failed",
         errorCode: "invalid_output",
-        outputDiagnostic: { reason: "schema_invalid" },
+        outputDiagnostic: {
+            reason,
+            explanation: expect.stringContaining(named),
+            output: JSON.stringify(reply),
+        },
     });
 });
 
-test("new documentary examinations bind provider findings to the submitted identities", async () => {
-    let wire: Record<string, unknown> = {};
-    const { contributionId: _id, ...value } = finding;
-    const result = await examineDocumentaryContributions(input, currentRoute, {
-        authority: modelAttemptAuthority(),
-        apiKey: "offline-only",
-        fetch: async (_url, init) => {
-            wire = JSON.parse(String(init?.body));
-            return providerReply({
-                restrictions: [],
-                findings: { [contribution.id]: value },
-            });
-        },
-    });
-    expect(result).toMatchObject({
-        status: "succeeded",
-        output: { findings: { [contribution.id]: value }, restrictions: [] },
-    });
-    expect(wire).toMatchObject({
-        messages: expect.arrayContaining([
-            expect.objectContaining({
-                role: "system",
-                content: expect.arrayContaining([
-                    expect.objectContaining({
-                        text: expect.stringContaining("findings object"),
-                    }),
-                ]),
-            }),
-        ]),
-        response_format: {
-            json_schema: {
-                schema: {
-                    properties: {
-                        findings: {
-                            type: "object",
-                            additionalProperties: false,
-                            required: [contribution.id],
-                        },
-                    },
+test("the reply format stays the same whatever the number of contributions and needs", async () => {
+    const requestFor = async (contributions: DocumentaryContribution[]) => {
+        let wire: Parameters<typeof expectResponseContractInSystemMessage>[0] =
+            {};
+        const findings = Object.fromEntries(
+            contributions.map(({ id, needIds }) => [
+                id,
+                {
+                    ...finding,
+                    permittedUse: "context_only" as const,
+                    needs: Object.fromEntries(
+                        needIds.map((needId) => [
+                            needId,
+                            "context_only" as const,
+                        ]),
+                    ),
+                },
+            ]),
+        );
+        const result = await examineDocumentaryContributions(
+            { ...input, contributions },
+            currentRoute,
+            {
+                authority: modelAttemptAuthority(),
+                apiKey: "offline-only",
+                fetch: async (_url, init) => {
+                    wire = JSON.parse(String(init?.body));
+                    return providerReply(
+                        examinerReply({ findings, restrictions: [] }),
+                    );
                 },
             },
-        },
-    });
-    expectResponseContractInSystemMessage(wire);
+        );
+        expect(result).toMatchObject({
+            status: "succeeded",
+            output: { findings, restrictions: [] },
+        });
+        expectResponseContractInSystemMessage(wire);
+        return wire.response_format;
+    };
+    const single = await requestFor([contribution]);
+    expect(single?.json_schema?.schema).toBeDefined();
+    expect(
+        await requestFor(
+            Array.from({ length: 9 }, (_, index) => ({
+                ...contribution,
+                id: `contribution-${index}`,
+                kind: index % 2 ? "forecast" : "asserted_fact",
+                needIds: ["need-1", "need-2", "need-3"],
+            })),
+        ),
+    ).toEqual(single);
 });
 
-test("a legacy findings array is refused by the current schema without losing the raw reply", async () => {
+test("a reply in a retired shape is refused without losing the raw reply", async () => {
     const output = {
         coherence: true,
         limitations: [],
-        findings: [finding, finding],
+        findings: { [contribution.id]: finding },
     };
     const result = await examineDocumentaryContributions(input, currentRoute, {
         authority: modelAttemptAuthority(),
         apiKey: "offline-only",
-        fetch: async () =>
-            providerFixtureResponse({
-                id: "offline-documentary",
-                model: "example/documentary",
-                choices: [
-                    {
-                        index: 0,
-                        message: {
-                            role: "assistant",
-                            content: JSON.stringify(output),
-                        },
-                        finish_reason: "stop",
-                    },
-                ],
-                usage: {
-                    prompt_tokens: 10,
-                    completion_tokens: 10,
-                    total_tokens: 20,
-                },
-            }),
+        fetch: async () => providerReply(output),
     });
     expect(result).toMatchObject({
         status: "failed",
@@ -256,18 +299,7 @@ test.each([
             ...modelAttemptAuthority(),
             deadlineAt: Date.now() + 30_000,
         },
-        fetch: async () =>
-            providerReply({
-                restrictions: [],
-                findings: {
-                    [contribution.id]: {
-                        conclusion: "supported",
-                        permittedUse: "documentary",
-                        diagnostic: "Exact text",
-                        needs: { "common-context": "documentary" },
-                    },
-                },
-            }),
+        fetch: async () => providerReply(examinerReply(supportedControl)),
         onVisibleText: async () =>
             boundary === "append" ? new Promise(() => {}) : undefined,
         finishVisibleOutput: async () =>
@@ -319,11 +351,7 @@ test("generation expiry remains a typed timeout when no capture RPC began", asyn
 });
 
 test("streaming documentary control above 1 MiB of SSE reasoning frames completes and settles usage", async () => {
-    const { contributionId: _id, ...value } = finding;
-    const finalContent = JSON.stringify({
-        restrictions: [],
-        findings: { [contribution.id]: value },
-    });
+    const finalContent = JSON.stringify(examinerReply(supportedControl));
     const reasoningPad = "r".repeat(4096);
     const reasoningFrame = `data: ${JSON.stringify({
         id: "gen-doc-large",
@@ -390,17 +418,14 @@ test("streaming documentary control above 1 MiB of SSE reasoning frames complete
 });
 
 test("writes valid Unicode when a provider delta ends with half of a surrogate pair", async () => {
-    const content = JSON.stringify({
-        restrictions: [],
-        findings: {
-            [contribution.id]: {
-                conclusion: "supported",
-                permittedUse: "documentary",
-                diagnostic: "Boundary 😀",
-                needs: { "common-context": "documentary" },
+    const content = JSON.stringify(
+        examinerReply({
+            findings: {
+                [contribution.id]: { ...finding, diagnostic: "Boundary 😀" },
             },
-        },
-    });
+            restrictions: [],
+        }),
+    );
     const split = content.indexOf("😀") + 1;
     const parts = [content.slice(0, split), content.slice(split)];
     const frames = parts.map(
@@ -457,8 +482,8 @@ test.each([
     ["documentary_conflict", "attributed_argument_only", "blocked"],
     ["not_established", "blocked", "attributed_argument_only"],
     ["not_established", "blocked", "blocked"],
-])("checks a %s finding allowing %s globally and %s for the need", async (conclusion, permittedUse, needUse) => {
-    const response = {
+] as const)("checks a %s finding allowing %s globally and %s for the need", async (conclusion, permittedUse, needUse) => {
+    const response: DocumentaryControlV3 = {
         findings: {
             [contribution.id]: {
                 conclusion,
@@ -478,7 +503,7 @@ test.each([
         {
             authority: modelAttemptAuthority(),
             apiKey: "offline-only",
-            fetch: async () => providerReply(response),
+            fetch: async () => providerReply(examinerReply(response)),
         },
     );
     if (permittedUse === "blocked" && needUse === "blocked") {
@@ -492,7 +517,7 @@ test.each([
             errorCode: "invalid_output",
             outputDiagnostic: {
                 reason: "documentary_control_conclusion_use_conflict",
-                output: JSON.stringify(response),
+                output: JSON.stringify(examinerReply(response)),
             },
         });
     }
@@ -504,7 +529,7 @@ test("an examination keeps a faithful vendor argument while restricting its outc
         kind: "attributed_argument" as const,
         needIds: ["review-authority", "customer-outcomes"],
     };
-    const response = {
+    const response: DocumentaryControlV3 = {
         findings: {
             [vendor.id]: {
                 conclusion: "supported",
@@ -534,7 +559,7 @@ test("an examination keeps a faithful vendor argument while restricting its outc
         {
             authority: modelAttemptAuthority(),
             apiKey: "offline-only",
-            fetch: async () => providerReply(response),
+            fetch: async () => providerReply(examinerReply(response)),
         },
     );
     expect(result).toMatchObject({
@@ -569,7 +594,9 @@ test("a reply carrying restrictions is retained as stored restrictions, and one 
             authority: modelAttemptAuthority(),
             apiKey: "offline-only",
             fetch: async () =>
-                providerReply({ findings, restrictions: [restriction] }),
+                providerReply(
+                    examinerReply({ findings, restrictions: [restriction] }),
+                ),
         },
     );
     expect(accepted).toMatchObject({
@@ -583,7 +610,11 @@ test("a reply carrying restrictions is retained as stored restrictions, and one 
         authority: modelAttemptAuthority(),
         apiKey: "offline-only",
         fetch: async () =>
-            providerReply({ findings, objections: [restriction] }),
+            providerReply({
+                findings: examinerReply({ findings, restrictions: [] })
+                    .findings,
+                objections: [restriction],
+            }),
     });
     expect(refused).toMatchObject({
         status: "failed",
@@ -601,11 +632,7 @@ test.each([
     run,
     interrupted,
 }) => {
-    const { contributionId: _id, ...value } = finding;
-    const output = JSON.stringify({
-        findings: { [contribution.id]: value },
-        restrictions: [],
-    });
+    const output = JSON.stringify(examinerReply(supportedControl));
     const chunks = [
         output + " \t".repeat(Math.floor(run / 4)),
         "\r\n".repeat(Math.floor(run / 4)) + " ".repeat(run % 4),
@@ -671,11 +698,12 @@ test("retains valid split escapes, spaces inside JSON strings, and separated whi
         slash,
         "and text",
     ].join(" ");
-    const { contributionId: _id, ...value } = finding;
-    const output = JSON.stringify({
-        findings: { [contribution.id]: { ...value, diagnostic } },
-        restrictions: [],
-    });
+    const output = JSON.stringify(
+        examinerReply({
+            findings: { [contribution.id]: { ...finding, diagnostic } },
+            restrictions: [],
+        }),
+    );
     const escapedQuote = output.indexOf([slash, '"'].join("")) + 1;
     const escapedBackslash = output.indexOf(slash.repeat(2)) + 1;
     expect(escapedQuote).toBeGreaterThan(0);
@@ -746,28 +774,30 @@ test("the examiner gets the documentary method and can retain a restriction with
             system = wire.messages.find(
                 (message: { role: string }) => message.role === "system",
             );
-            return providerReply({
-                findings: {
-                    [contribution.id]: {
-                        conclusion: "supported",
-                        permittedUse: "documentary",
-                        needs: { "common-context": "context_only" },
-                        diagnostic: "The passage identifies the software.",
+            return providerReply(
+                examinerReply({
+                    findings: {
+                        [contribution.id]: {
+                            conclusion: "supported",
+                            permittedUse: "documentary",
+                            needs: { "common-context": "context_only" },
+                            diagnostic: "The passage identifies the software.",
+                        },
                     },
-                },
-                restrictions: [
-                    {
-                        targets: [
-                            {
-                                contributionId: contribution.id,
-                                needId: "common-context",
-                            },
-                        ],
-                        maximumUse: "context_only",
-                        diagnostic: null,
-                    },
-                ],
-            });
+                    restrictions: [
+                        {
+                            targets: [
+                                {
+                                    contributionId: contribution.id,
+                                    needId: "common-context",
+                                },
+                            ],
+                            maximumUse: "context_only",
+                            diagnostic: null,
+                        },
+                    ],
+                }),
+            );
         },
     });
     expect(result).toMatchObject({
@@ -808,7 +838,6 @@ test.each([
                 return new Response("Unavailable", { status: 503 });
             },
         },
-        null,
         {
             reason: "json_invalid",
             explanation: "x".repeat(explanationCharacters),
@@ -849,7 +878,6 @@ test("a retry reserves output room for the refused reply's original length, not 
                 return new Response("Unavailable", { status: 503 });
             },
         },
-        null,
         {
             reason: "json_invalid",
             explanation: "x".repeat(10),

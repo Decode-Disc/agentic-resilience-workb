@@ -239,10 +239,14 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal qualification usage budget conversion guard.",
     preparation_not_eligible:
         "Admin/UI run-recovery preparation eligibility check in runRecovery.",
+    price_approval_required:
+        "Admin/UI model price approval missing in modelConfiguration.",
     progress_contract_invalid:
         "Internal operation progress-delta contract violation.",
     provider_receipt_required:
         "Internal invocation settlement guard requiring provider receipt.",
+    provider_unavailable:
+        "Admin/UI model offer availability guard in modelConfigurationActions.",
     public_context_allowance_unavailable:
         "Internal public-context allowance reservation lookup missing.",
     publication_conflict: "Internal publication immutability/version conflict.",
@@ -324,6 +328,8 @@ export const INTERNAL_EXECUTION_CODES = {
         "Internal structured-output policy guard in providerCalls.",
     structured_output_whitespace:
         "Internal structured-output whitespace transport check.",
+    summary_threshold_too_high:
+        "Admin/UI history summarization threshold above the available compaction reserve in modelConfiguration.",
     turn_already_claimed:
         "Internal conversation turn claim concurrency conflict.",
     unauthorized: "Public workbench mutation authorization guard.",

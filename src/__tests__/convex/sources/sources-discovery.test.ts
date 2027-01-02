@@ -1,7 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
-import { completeSources } from "@convex/domain/sources";
+import { completeSources, readSourcesCoverage } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { execute } from "@convex/sourcesMissionActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
@@ -14,6 +14,7 @@ import {
     dispatchSourcesOperation,
     gapDeclaration,
     seedCapturedSources,
+    seedInstruction,
 } from "@/__tests__/setup/sources-mission";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -790,6 +791,69 @@ test("two searches for different needs keep each document's first need and state
             (result) => result.canonicalUrl === "https://example.com/first",
         ),
     ).toMatchObject({ capture: "full" });
+});
+
+test.each([
+    "before the search starts",
+    "while the provider answers",
+] as const)("a search counts as performed when the analyst adds another need %s", async (moment) => {
+    vi.useFakeTimers();
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await seedInstruction(await seedCapturedSources());
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                coveragePolicy: {
+                    version: "sources_coverage_v1",
+                    preset: "independent_scrutiny",
+                },
+            },
+        });
+    });
+    const addNeed = () =>
+        f.t.mutation(internal.workbench.processInstructions, {
+            runId: f.runId,
+        });
+    const provider = vi.fn(async () => {
+        if (moment === "while the provider answers") await addNeed();
+        return Response.json({
+            results: [
+                {
+                    id: "found",
+                    url: "https://example.com/found",
+                    title: "Found",
+                },
+            ],
+        });
+    });
+    vi.stubGlobal("fetch", provider);
+    const requestId = await requestSearch(f, "Workflow evidence");
+    const args = { requestId, expectedGeneration: 4 };
+    expect(await dispatchFixtureOperation(f.t, args)).toMatchObject({
+        kind: "waiting",
+    });
+    if (moment === "before the search starts") await addNeed();
+
+    expect(
+        await f.t.action(internal.sourcesMissionActions.execute, {
+            ...args,
+            epoch: 1,
+        }),
+    ).toMatchObject({ kind: "success" });
+
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation);
+    expect(preparation.sourcesMission).toMatchObject({
+        needListRevision: 2,
+        searches: 1,
+    });
+    expect(provider).toHaveBeenCalledOnce();
+    expect(
+        await f.t.run((ctx) => readSourcesCoverage(ctx, preparation)),
+    ).toMatchObject({ searches: [{ outcome: "performed" }] });
 });
 
 test("full candidate capacity refuses discovery before provider work and does not establish a search", async () => {

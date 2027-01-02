@@ -1,19 +1,25 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import {
+    SPENDING_LIMIT_REACHED,
+    type SpendingLimit,
+} from "@convex/domain/spendingLimit";
+import {
     type CoherenceScores,
     RESPONSE_CONTROL_LIMITS,
     validCoherenceScores,
 } from "@convex/domain/workbenchResponseControlContracts";
 import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
+    BASE_APPROVED_MODEL_PRICES,
     RESPONSE_CONTROL_METADATA_TIMEOUT_MS,
     resolveGenerationAuthority,
 } from "@convex/resourcePolicy";
-import { createBoundedModelFetch, readReportedCost } from "./modelTransport";
+import { createBoundedModelFetch } from "./modelTransport";
+import { readReportedCost } from "./openRouterAccounting";
+import { readOpenRouterApiKey } from "./openRouterConfiguration";
 
 const DECISIONS_ENDPOINT = "https://openrouter.ai/api/alpha/decisions";
 const DECISIONS_MODELS_CATALOGUE_URL =
-    "https://openrouter.ai/api/v1/models?output_modalities=decisions";
+    "https://openrouter.ai/api/v1/models/user?output_modalities=decisions";
 const CONTROLLER_MODEL_PATTERN = /^[\w~.-]+\/[\w.-]+$/;
 function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -35,6 +41,8 @@ export async function verifyResponseControlModel(args: {
 > {
     if (!CONTROLLER_MODEL_PATTERN.test(args.model))
         return { ok: false, reason: "model_not_compatible" };
+    const apiKey = readOpenRouterApiKey()?.trim();
+    if (!apiKey) return { ok: false, reason: "configuration_unavailable" };
     try {
         const fetchCatalogue = createBoundedModelFetch(
             { fetch: args.fetch },
@@ -46,6 +54,7 @@ export async function verifyResponseControlModel(args: {
         );
         const response = await fetchCatalogue(DECISIONS_MODELS_CATALOGUE_URL, {
             signal: AbortSignal.timeout(timeoutMs),
+            headers: { Authorization: `Bearer ${apiKey}` },
         });
         if (!response.ok)
             return { ok: false, reason: "configuration_unavailable" };
@@ -81,7 +90,7 @@ export async function verifyResponseControlModel(args: {
             !("completion" in pricing) ||
             !Number.isFinite(Number(pricing.prompt)) ||
             Number(pricing.prompt) < 0 ||
-            Number(pricing.prompt) * 1e6 > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
+            Number(pricing.prompt) * 1e6 > BASE_APPROVED_MODEL_PRICES.input ||
             Number(pricing.completion) !== 0
         )
             return { ok: false, reason: "model_not_compatible" };
@@ -113,9 +122,11 @@ export async function checkResponseCoherence(args: {
             reportedCost: undefined,
             usage: undefined,
             httpStatus: undefined,
+            spendingLimit: undefined,
             latencyMs: 0,
         };
-    const state = { responseTooLarge: false };
+    const state: { responseTooLarge: boolean; spendingLimit?: SpendingLimit } =
+        { responseTooLarge: false };
     const boundedFetch = createBoundedModelFetch({ fetch: args.fetch }, state);
     const deadline = AbortSignal.timeout(authority.timeoutMs);
     const signal = args.signal
@@ -146,6 +157,7 @@ export async function checkResponseCoherence(args: {
             reportedCost: undefined,
             usage: undefined,
             httpStatus: response.status,
+            spendingLimit: undefined,
             latencyMs: Date.now() - startedAt,
         };
     let parsed: unknown;
@@ -162,13 +174,16 @@ export async function checkResponseCoherence(args: {
         reportedCost: readReportedCost(usage),
         usage,
         httpStatus: response.status,
+        spendingLimit: state.spendingLimit,
         latencyMs: Date.now() - startedAt,
     };
     if (!response.ok)
         return {
             ...receipt,
             status: "unavailable" as const,
-            reason: "provider_http_error",
+            reason: state.spendingLimit
+                ? SPENDING_LIMIT_REACHED
+                : "provider_http_error",
         };
     if (parsed === undefined)
         return {

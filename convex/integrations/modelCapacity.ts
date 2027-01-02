@@ -4,8 +4,31 @@ import type {
     reasoningPreference,
 } from "@convex/modelConfigurationSchema";
 import { reasoningEffortValues } from "@convex/modelConfigurationValues";
+import { PI_COMPACTION_RESERVE_TOKENS } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import type { ModelRoute } from "./modelRouting";
+
+/** Highest threshold that still summarizes before the model's window is nearly full. */
+export function highestSummaryThreshold(contextWindow: number) {
+    return contextWindow - PI_COMPACTION_RESERVE_TOKENS - 1;
+}
+
+/** Blocking summary policy for one invocation's frozen descriptor. */
+export function historyCompaction(
+    descriptor: Pick<
+        Infer<typeof modelDescriptor>,
+        "contextWindow" | "summarizeHistoryAbove"
+    >,
+) {
+    return {
+        enabled: true as const,
+        backgroundTokens: 0,
+        reserveTokens:
+            descriptor.summarizeHistoryAbove !== undefined
+                ? descriptor.contextWindow - descriptor.summarizeHistoryAbove
+                : PI_COMPACTION_RESERVE_TOKENS,
+    };
+}
 
 /** One admitted ceiling serves structured transport and its pre-call reservation. */
 export function preparationModelOutputLimit(route: ModelRoute): number {

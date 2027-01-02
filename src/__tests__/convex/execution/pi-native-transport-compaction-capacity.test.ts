@@ -580,6 +580,281 @@ test.each([
     expect(JSON.stringify(requests[1]?.messages)).toContain(summary.trim());
 }, 30000);
 
+/** Prepares a one-million-token revision with an optional history threshold and pins the fixture mission to it. */
+async function thresholdFixture(summarizeAbove?: number) {
+    const f = await fixture();
+    const { admittedModelAdmin, fixtureModelDescriptor } = await import(
+        "@/__tests__/setup/model-configuration"
+    );
+    const { nativePiFixtureRoute } = await import(
+        "@/__tests__/setup/pi-native"
+    );
+    const { prepareNativeProfiles } = await import(
+        "@convex/integrations/piModelProfiles"
+    );
+    const { NATIVE_PROFILE_CATALOG } = await import(
+        "@convex/integrations/modelRouting"
+    );
+    const admin = await admittedModelAdmin(f.t);
+    const before = await f.t.run(async (ctx) => {
+        const catalog = await ctx.db.query("modelCatalog").first();
+        return catalog
+            ? {
+                  _id: catalog._id,
+                  revision: catalog.revision,
+                  model: catalog.model,
+                  provider: catalog.provider,
+                  descriptor: catalog.currentRevisionId
+                      ? (await ctx.db.get(catalog.currentRevisionId))
+                            ?.descriptor
+                      : undefined,
+              }
+            : null;
+    });
+    if (!before?.descriptor) throw new Error("Expected an installed model");
+    const descriptor = {
+        ...fixtureModelDescriptor,
+        ...before.descriptor,
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        ...(summarizeAbove === undefined
+            ? {}
+            : { summarizeHistoryAbove: summarizeAbove }),
+    };
+    const profiles = await prepareNativeProfiles(
+        { ...nativePiFixtureRoute, model: before.model },
+        descriptor,
+    );
+    const pending = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: before.model,
+            provider: before.provider,
+            label: before.model,
+            catalogId: before._id,
+            expectedRevision: before.revision,
+            requestKey: `threshold-fixture:${summarizeAbove ?? "none"}`,
+        },
+    );
+    const ready = await admin.mutation(
+        internal.modelConfiguration.finishPreparation,
+        {
+            catalogId: pending.catalogId,
+            revision: pending.revision,
+            descriptor,
+            profiles,
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+        },
+    );
+    const revisionId = await f.t.run(async (ctx) => {
+        const catalog = await ctx.db.get(ready.catalogId);
+        if (!catalog?.currentRevisionId)
+            throw new Error("Expected a prepared revision");
+        await ctx.db.patch(f.missionId, {
+            modelRevisionId: catalog.currentRevisionId,
+        });
+        return catalog.currentRevisionId;
+    });
+    if (!revisionId) throw new Error("Expected a prepared revision");
+    return f;
+}
+
+test("a history summary threshold outside the permitted range is refused without a write", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("OPENROUTER_API_KEY", "operator-key");
+    const { convexTest } = await import("convex-test");
+    const { default: schema } = await import("@convex/schema");
+    const { admittedModelAdmin } = await import(
+        "@/__tests__/setup/model-configuration"
+    );
+    const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
+    const admin = await admittedModelAdmin(t);
+    const model = "example/threshold-limit";
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://openrouter.ai/api/v1/models/user")
+            return Response.json({
+                data: [
+                    {
+                        id: model,
+                        context_length: 1_000_000,
+                        top_provider: { max_completion_tokens: 131_072 },
+                        pricing: {
+                            prompt: "0.00000003",
+                            completion: "0.0000001",
+                        },
+                        supported_parameters: ["tools", "max_tokens"],
+                    },
+                ],
+            });
+        if (url === `https://openrouter.ai/api/v1/models/${model}/endpoints`)
+            return Response.json({ data: { id: model, endpoints: [] } });
+        throw new Error("Unapproved metadata request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const base = {
+        model,
+        label: "Threshold limit",
+        approvedPrices: { input: 0.15, output: 0.6 },
+    };
+    const prepare = (input: {
+        requestKey: string;
+        summarizeHistoryAbove?: number;
+        catalogId?: import("@convex/_generated/dataModel").Id<"modelCatalog">;
+        expectedRevision?: number;
+        declaredContextWindow?: number;
+    }) =>
+        admin.action(api.modelConfigurationActions.prepare, {
+            ...base,
+            ...input,
+        });
+    await expect(
+        prepare({ requestKey: "low", summarizeHistoryAbove: 63_999 }),
+    ).rejects.toThrow("invalid_model_configuration");
+    await expect(
+        prepare({ requestKey: "fraction", summarizeHistoryAbove: 80_000.5 }),
+    ).rejects.toThrow("invalid_model_configuration");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(
+        await t.run((ctx) => ctx.db.query("modelCatalog").collect()),
+    ).toEqual([]);
+    const refused = await prepare({
+        requestKey: "reserve",
+        summarizeHistoryAbove: 983_616,
+    });
+    expect(refused).toMatchObject({
+        ready: false,
+        failure: "summary_threshold_too_high",
+    });
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+    const accepted = await prepare({
+        requestKey: "below",
+        catalogId: refused.catalogId,
+        expectedRevision: refused.revision,
+        summarizeHistoryAbove: 983_615,
+    });
+    expect(accepted.ready).toBe(true);
+    const currentRevisionId = async () =>
+        (await t.run((ctx) => ctx.db.query("modelCatalog").first()))
+            ?.currentRevisionId;
+    const before = await currentRevisionId();
+    const reduced = await prepare({
+        requestKey: "carried",
+        catalogId: accepted.catalogId,
+        expectedRevision: accepted.revision,
+        declaredContextWindow: 900_000,
+    });
+    expect(reduced).toMatchObject({
+        ready: false,
+        failure: "summary_threshold_too_high",
+    });
+    expect(await currentRevisionId()).toBe(before);
+}, 30000);
+
+test.each([
+    80_000,
+    undefined,
+])("a one-million-token model with threshold %s summarizes a history above it before the next ordinary request", async (summarizeAbove) => {
+    const budgets: Array<number | undefined> = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            bodies.push(body);
+            budgets.push(body.max_completion_tokens ?? body.max_tokens);
+            return reply(
+                summarizeAbove !== undefined && bodies.length === 1
+                    ? "A complete summary with exact caveats."
+                    : completion,
+            );
+        }),
+    );
+    const f = await thresholdFixture(summarizeAbove);
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56_000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const state = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+    }));
+    expect(state.mission).toMatchObject({
+        status: "completed",
+        result: { captureIds: [f.captureId] },
+    });
+    const compactions = state.invocations.filter(
+        (invocation) => invocation.purpose === "compaction",
+    );
+    if (summarizeAbove === undefined) {
+        expect(compactions).toEqual([]);
+        expect(budgets).toEqual([128_000]);
+    } else {
+        expect(compactions).toHaveLength(1);
+        expect(budgets).toEqual([13_107, 128_000]);
+        expect(JSON.stringify(bodies[1]?.messages)).toContain(
+            "A complete summary with exact caveats.",
+        );
+    }
+}, 30000);
+
+test("a second ordinary turn with little new history after a threshold summary does not summarize again", async () => {
+    const budgets: Array<number | undefined> = [];
+    let count = 0;
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            budgets.push(body.max_completion_tokens ?? body.max_tokens);
+            if (++count === 1)
+                return reply("A complete summary with exact caveats.");
+            if (count === 2) return nativeToolReply("consult_run_state", {});
+            return reply(completion);
+        }),
+    );
+    const f = await thresholdFixture(80_000);
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56_000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const state = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(state.mission).toMatchObject({
+        status: "completed",
+        result: { captureIds: [f.captureId] },
+    });
+    expect(budgets).toEqual([13_107, 128_000, 128_000]);
+    expect(
+        state.invocations.filter((i) => i.purpose === "compaction"),
+    ).toHaveLength(1);
+    expect(
+        state.calls.filter((c) => c.operation === "agent_compaction"),
+    ).toHaveLength(1);
+}, 30000);
+
 test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper history outcomes intact for both history tools without truncation", async () => {
     const { getAgentDefinition } = await import(
         "@convex/execution/agentCatalog"

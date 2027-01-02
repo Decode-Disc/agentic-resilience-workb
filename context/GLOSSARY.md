@@ -155,7 +155,7 @@ What a **Document** brings to a **Documentary need**, drawn from **Passages** an
 _Avoid_: claim, finding (in this sense only; an examination or evaluation can still report findings)
 
 **Documentary control**:
-The check of a **Contribution**'s integrity and of its **Permitted use**.
+The check of whether the cited **Passages** support a **Contribution** as phrased, and of its **Permitted use**. It does not establish that the **Contribution** reports everything relevant in those **Passages**.
 _Avoid_: validation, approval
 
 **Permitted use**:

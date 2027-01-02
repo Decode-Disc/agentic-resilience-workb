@@ -170,7 +170,7 @@ const operation = <const Name extends OperationName>(
         validateOutcome(_request, outcome) {
             return outcome;
         },
-        async pin(ctx, mission, _input, runId) {
+        async pin(ctx, mission, input, runId, admitted) {
             const run = mission
                 ? await ctx.db.get(mission.runId)
                 : runId
@@ -189,6 +189,14 @@ const operation = <const Name extends OperationName>(
                     ctx,
                     preparationId,
                 );
+                // Needs are only ever added, so a later list leaves the searched need, and the search, unchanged.
+                if (
+                    input.kind === "discover_sources_for_need" &&
+                    admitted?.kind === "sources_v1" &&
+                    admitted.preparationId === preparationId &&
+                    admitted.needListRevision <= data.needListRevision
+                )
+                    return { kind: "available", pin: admitted };
                 return {
                     kind: "available",
                     pin: {

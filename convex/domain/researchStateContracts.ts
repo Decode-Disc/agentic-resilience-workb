@@ -57,6 +57,7 @@ export const researchStateValidator = v.object({
                     missionId: v.id("agentMissions"),
                     blockCode: v.union(v.string(), v.null()),
                     invocationId: v.union(v.id("agentInvocations"), v.null()),
+                    resumesAt: v.optional(v.number()),
                 }),
             ),
             retainedDocuments: v.array(

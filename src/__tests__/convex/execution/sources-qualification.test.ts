@@ -153,6 +153,7 @@ test("new structured preparation reserves its admitted model ceiling before disp
                 ...model.descriptor,
                 contextWindow: 64000,
                 maxTokens: 20000,
+                approvedPrices: { input: 0.625, output: 2.5 },
             },
         });
         await ctx.db.patch(f.preparationId, {
@@ -188,8 +189,20 @@ test("new structured preparation reserves its admitted model ceiling before disp
     });
     const receipt = await f.t.run((ctx) => ctx.db.get(call.providerCallId));
     expect(call.shouldExecute).toBe(true);
-    expect(receipt?.qualificationReservationUsd).toBeCloseTo(0.0216, 10);
+    // (64,000 x 0.625 + 20,000 x 2.5) / 1,000,000 = 0.09 at the approved prices.
+    expect(receipt?.qualificationReservationUsd).toBeCloseTo(0.09, 10);
     expect(receipt?.reservedMaxOutputTokens).toBe(20000);
+    const invocationAttempt = await recordFixtureAttempt(
+        f.t,
+        await f.attempt("approved-invocation"),
+    );
+    const invocationReceipt = await f.t.run((ctx) =>
+        ctx.db.get(invocationAttempt.providerCallId),
+    );
+    expect(invocationReceipt?.qualificationReservationUsd).toBeCloseTo(
+        0.09,
+        10,
+    );
     const invocationId = await f.t.mutation(
         internal.execution.invocationLifecycle.beginOneShot,
         { providerCallId: call.providerCallId, inputJson: "{}" },

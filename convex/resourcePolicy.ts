@@ -586,10 +586,36 @@ export const TEXT_FRAGMENTS_PER_BATCH = 16;
 
 // Domain bound: the smallest context window, provider-advertised or administrator-declared, that can hold an agent mission.
 export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
+/**
+ * Minimum administrator-chosen history summarization threshold for one model revision.
+ * Kind: admission bound, not a generation cutoff or a token budget.
+ * Unit: estimated request context tokens.
+ * Scope: one prepared model revision. A floor against absurd values, not a recommended size: after a
+ * summary, the recent messages, the summary, instructions, tools and state left requests of 47,611 to
+ * 67,865 tokens in the first Claude Haiku 5.5 dossier, so a size near this floor summarizes again
+ * every turn or two.
+ * Source: `@earendil-works/pi-durable` `keepRecentTokens` default 20,000, summary output cap
+ * `floor(0.8 * 16,384) = 13,107`, and the requests recorded in that dossier on January 2, 2027.
+ * Exhaustion behavior: a lower number is refused as `invalid_model_configuration` before any write.
+ */
+export const MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS = 64_000;
+/**
+ * Default compaction reserve, used when no administrator threshold is in force.
+ * Kind: harness policy constant, not an application resource ceiling.
+ * Unit: context tokens held back from the context window before a blocking summary starts.
+ * Scope: one invocation's compaction policy; the reserve also bounds the summary output cap.
+ * Source: `@earendil-works/pi-durable` `compactionPolicy` default `reserveTokens` 16,384.
+ * Exhaustion behavior: a threshold at or above `contextWindow - PI_COMPACTION_RESERVE_TOKENS` is
+ * refused as `summary_threshold_too_high`, so the request still fits after summarizing.
+ */
+export const PI_COMPACTION_RESERVE_TOKENS = 16_384;
+/** Summary output ceiling, fixed by the default reserve whatever threshold triggers the summary. */
+export const PI_SUMMARY_MAX_TOKENS = Math.floor(
+    0.8 * PI_COMPACTION_RESERVE_TOKENS,
+);
 
-export const MODEL_MAX_INPUT_PRICE_PER_MILLION = 0.15;
-
-export const MODEL_MAX_OUTPUT_PRICE_PER_MILLION = 0.6;
+/** Ceiling of entries whose prices were never approved explicitly. */
+export const BASE_APPROVED_MODEL_PRICES = { input: 0.15, output: 0.6 } as const;
 
 export const MAX_QUALIFICATION_CONTEXT_DURATION_MS = 2 * 60 * 60 * 1000;
 

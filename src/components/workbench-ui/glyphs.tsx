@@ -480,7 +480,7 @@ export const readingLabels: Record<ReadingState, string> = {
 
 /** What a documentary control found for one contribution; shared so a state reads the same in the table, reader and counters. */
 export const controlLabels = {
-    supported: "Matches the text",
+    supported: "Supported by the text",
     conflict: "Contradicted",
     notEstablished: "Not confirmed by the text",
     unperformed: "Not checked",

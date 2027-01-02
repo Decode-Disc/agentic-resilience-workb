@@ -1,4 +1,5 @@
 import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import {
     Add01Icon,
     FloppyDiskIcon,
@@ -13,6 +14,14 @@ import { toast } from "sonner";
 import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-badge";
 import { AdminScrollList } from "@/components/admin/admin-scroll-list";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
+import {
+    firstLongRequestThreshold,
+    HISTORY_SUMMARY_TOO_HIGH_COPY,
+    HistorySummaryField,
+    historySummaryValidation,
+    summarizeHistoryChange,
+} from "@/components/admin/history-summary-field";
+import { ModelChoiceField } from "@/components/admin/model-choice-field";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Button } from "@/components/ui/button";
@@ -56,6 +65,7 @@ import {
 } from "@/components/ui/tooltip";
 import { HelpTip } from "@/components/workbench-ui/help-tip";
 
+import { formatModelPrice } from "@/lib/presentation/admin";
 import { reasoningEffortLabel } from "@/lib/presentation/model-choices";
 import {
     MODEL_REFRESH_FAILURE_COPY,
@@ -117,6 +127,11 @@ export function AdminModels() {
     );
 }
 
+type ModelQuote = FunctionReturnType<
+    typeof api.modelConfigurationActions.quote
+>;
+type Refusal = { catalogId: Id<"modelCatalog">; revision: number };
+
 function ModelEditorDialog({
     editor,
     onClose,
@@ -124,49 +139,96 @@ function ModelEditorDialog({
     editor: { mode: "add" } | { mode: "edit"; model: CatalogModel } | null;
     onClose: () => void;
 }) {
+    const quote = useAction(api.modelConfigurationActions.quote);
     const prepare = useAction(api.modelConfigurationActions.prepare);
     const editing = editor?.mode === "edit" ? editor.model : null;
     const [model, setModel] = useState("");
     const [label, setLabel] = useState("");
+    const [summary, setSummary] = useState("");
+    const [summaryError, setSummaryError] = useState<string | null>(null);
+    const [nameSuggested, setNameSuggested] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [shownQuote, setShownQuote] = useState<ModelQuote | null>(null);
+    const [refusal, setRefusal] = useState<Refusal | null>(null);
+    const [opening, setOpening] = useState(0);
+    const labelRef = useRef<HTMLInputElement>(null);
     const identity = useRef<{ signature: string; key: string } | null>(null);
     const [opened, setOpened] = useState<typeof editor>(null);
+    const savedSummary = editing?.history.summarizeAbove ?? null;
+    const summarizeHistoryAbove = summarizeHistoryChange(summary, savedSummary);
+    const maximum = editing?.history.maximum ?? null;
+    const longRequestsAbove = editing
+        ? editing.history.longRequestsAbove
+        : firstLongRequestThreshold(shownQuote?.longRequestPrices);
     if (editor !== opened) {
         setOpened(editor);
         setModel(editing?.model ?? "");
         setLabel(editing?.label ?? "");
+        setSummary(savedSummary === null ? "" : String(savedSummary));
+        setSummaryError(null);
+        setNameSuggested(false);
         setError(null);
+        setShownQuote(null);
+        setRefusal(null);
         identity.current = null;
+        if (editor?.mode === "add") setOpening((current) => current + 1);
     }
-    const submit = async () => {
-        if (pending) return;
+    const readPrices = async () => {
+        try {
+            return await quote({ model: model.trim() });
+        } catch {
+            setShownQuote(null);
+            setError(
+                "The prices could not be read from OpenRouter. Try again.",
+            );
+            return null;
+        }
+    };
+    const save = async (approvedPrices?: ModelQuote["approval"]) => {
+        const catalogId = refusal?.catalogId ?? editing?._id;
+        const expectedRevision = refusal?.revision ?? editing?.revision;
         const signature = JSON.stringify({
             model,
             label,
-            revision: editing?.revision,
+            summarizeHistoryAbove,
+            expectedRevision,
+            approvedPrices,
         });
         if (identity.current?.signature !== signature)
             identity.current = { signature, key: crypto.randomUUID() };
-        setPending(true);
-        setError(null);
         try {
             const result = await prepare({
                 model: model.trim(),
                 label: label.trim(),
                 requestKey: identity.current.key,
-                ...(editing
-                    ? {
-                          catalogId: editing._id,
-                          expectedRevision: editing.revision,
-                      }
+                ...(catalogId ? { catalogId } : {}),
+                ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+                ...(approvedPrices ? { approvedPrices } : {}),
+                ...(summarizeHistoryAbove !== undefined
+                    ? { summarizeHistoryAbove }
                     : {}),
             });
             if (!result.ready) {
-                setError(
-                    "The model did not pass its check. Review its OpenRouter ID; it must support tools and stay within the price limits.",
-                );
+                setRefusal({
+                    catalogId: result.catalogId,
+                    revision: result.revision,
+                });
                 identity.current = null;
+                if (result.failure === "price_approval_required") {
+                    const updated = await readPrices();
+                    if (!updated) return;
+                    setShownQuote(updated);
+                    setError(
+                        "The prices changed since you checked them. Review the new prices before saving.",
+                    );
+                } else if (result.failure === "summary_threshold_too_high") {
+                    setSummaryError(HISTORY_SUMMARY_TOO_HIGH_COPY);
+                } else {
+                    setError(
+                        "The model did not pass its check. It must support tools and publish its prices.",
+                    );
+                }
                 return;
             }
             toast.success(`${label.trim()} is saved and ready.`);
@@ -175,6 +237,28 @@ function ModelEditorDialog({
             setError(
                 "The save could not be confirmed. Your entries are still here; review the catalogue before trying again.",
             );
+        }
+    };
+    const submit = async () => {
+        if (pending || !model) return;
+        const validation = historySummaryValidation(summary, maximum);
+        if (validation) {
+            setSummaryError(validation);
+            return;
+        }
+        setSummaryError(null);
+        setPending(true);
+        setError(null);
+        try {
+            if (shownQuote) {
+                await save(shownQuote.approval);
+                return;
+            }
+            const answer = await readPrices();
+            if (!answer) return;
+            // Saving makes the entry unavailable, so an edit needing approval stops here first.
+            if (!editing || answer.approvalRequired) setShownQuote(answer);
+            else await save();
         } finally {
             setPending(false);
         }
@@ -185,7 +269,7 @@ function ModelEditorDialog({
             onOpenChange={(open) => {
                 if (!open && !pending) onClose();
             }}>
-            <DialogContent>
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
                 <form
                     className="space-y-4"
                     onSubmit={(event) => {
@@ -204,29 +288,70 @@ function ModelEditorDialog({
                     </DialogHeader>
                     <div className="space-y-2">
                         <Label htmlFor="catalog-model">
-                            OpenRouter model ID
+                            {editing
+                                ? "OpenRouter model ID"
+                                : "OpenRouter model"}
                         </Label>
-                        <Input
-                            id="catalog-model"
-                            value={model}
-                            onChange={(e) => setModel(e.target.value)}
-                            required
-                            maxLength={200}
-                            disabled={pending || !!editing}
-                            placeholder="z-ai/glm-5.3-flash"
-                        />
+                        {editor?.mode === "add" ? (
+                            <>
+                                <ModelChoiceField
+                                    key={opening}
+                                    value={model}
+                                    disabled={pending}
+                                    focusTargetRef={labelRef}
+                                    onSelect={(option) => {
+                                        setModel(option.model);
+                                        if (nameSuggested || !label.trim()) {
+                                            setLabel(option.name);
+                                            setNameSuggested(true);
+                                        }
+                                        setShownQuote(null);
+                                        setRefusal(null);
+                                        setError(null);
+                                    }}
+                                />
+                                <p
+                                    id="catalog-model-help"
+                                    className="text-xs text-muted-foreground">
+                                    Only models allowed by your OpenRouter rules
+                                    are listed.
+                                </p>
+                            </>
+                        ) : (
+                            <Input
+                                id="catalog-model"
+                                value={model}
+                                readOnly
+                                disabled
+                            />
+                        )}
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor="catalog-label">Display name</Label>
                         <Input
+                            ref={labelRef}
                             id="catalog-label"
                             value={label}
-                            onChange={(e) => setLabel(e.target.value)}
+                            onChange={(e) => {
+                                setLabel(e.target.value);
+                                setNameSuggested(false);
+                            }}
                             required
                             maxLength={100}
-                            disabled={pending}
+                            readOnly={pending}
                         />
                     </div>
+                    <HistorySummaryField
+                        value={summary}
+                        error={summaryError}
+                        longRequestsAbove={longRequestsAbove}
+                        readOnly={pending}
+                        onChange={(next) => {
+                            setSummary(next);
+                            setSummaryError(null);
+                        }}
+                    />
+                    {shownQuote ? <PriceBreakdown quote={shownQuote} /> : null}
                     {error && (
                         <p role="alert" className="text-sm text-destructive">
                             {error}
@@ -240,13 +365,92 @@ function ModelEditorDialog({
                             onClick={onClose}>
                             Cancel
                         </Button>
-                        <Button type="submit" disabled={pending}>
-                            {pending ? "Checking with OpenRouter…" : "Save"}
+                        <Button
+                            type="submit"
+                            disabled={pending || !model}
+                            focusableWhenDisabled>
+                            {pending
+                                ? "Checking with OpenRouter…"
+                                : shownQuote
+                                  ? "Approve prices and save"
+                                  : editing
+                                    ? "Save"
+                                    : "Check prices"}
                         </Button>
                     </DialogFooter>
                 </form>
             </DialogContent>
         </Dialog>
+    );
+}
+
+function PriceRows({
+    inputPrice,
+    outputPrice,
+    cacheReadPrice,
+    cacheWritePrice,
+}: Pick<
+    ModelQuote,
+    "inputPrice" | "outputPrice" | "cacheReadPrice" | "cacheWritePrice"
+>) {
+    const rows = [
+        { label: "Input", value: inputPrice },
+        { label: "Output", value: outputPrice },
+        { label: "Cache read", value: cacheReadPrice },
+        ...(cacheWritePrice !== undefined
+            ? [{ label: "Cache write", value: cacheWritePrice }]
+            : []),
+    ];
+    return (
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1">
+            {rows.map((row) => (
+                <Fragment key={row.label}>
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                        {formatModelPrice(row.value)}
+                    </dd>
+                </Fragment>
+            ))}
+        </dl>
+    );
+}
+
+function PriceBreakdown({ quote }: { quote: ModelQuote }) {
+    return (
+        <div
+            role="status"
+            aria-label="Prices per million tokens"
+            className="space-y-2 rounded-lg bg-accent px-3 py-2.5 text-sm">
+            <p className="font-medium">Prices per million tokens</p>
+            {quote.provider === "anthropic" ? (
+                <p className="text-xs text-muted-foreground">
+                    Served only by Anthropic
+                </p>
+            ) : null}
+            <PriceRows {...quote} />
+            {quote.longRequestPrices?.map((tier) => (
+                <div
+                    key={tier.inputTokensAbove}
+                    className="space-y-1 border-t border-divider pt-2">
+                    <p className="text-xs text-muted-foreground">
+                        Requests of{" "}
+                        {(tier.inputTokensAbove + 1).toLocaleString("en-US")}{" "}
+                        tokens or more
+                    </p>
+                    <PriceRows {...tier} />
+                </div>
+            ))}
+            <div className="space-y-1 border-t border-divider pt-2">
+                <p>
+                    {quote.offerCount === 1
+                        ? `You approve up to ${formatModelPrice(quote.approval.input)} input and ${formatModelPrice(quote.approval.output)} output.`
+                        : `You approve up to ${formatModelPrice(quote.approval.input)} input and ${formatModelPrice(quote.approval.output)} output, the highest prices among the ${quote.offerCount} provider offers your rules allow.`}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                    Cache and long requests are included.
+                </p>
+            </div>
+        </div>
     );
 }
 

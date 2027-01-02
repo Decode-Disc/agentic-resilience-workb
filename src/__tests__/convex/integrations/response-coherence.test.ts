@@ -1,10 +1,20 @@
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { RESPONSE_CONTROL_LIMITS } from "@convex/domain/workbenchResponseControlContracts";
 import {
     checkResponseCoherence,
     verifyResponseControlModel,
 } from "@convex/integrations/responseCoherence";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
+import {
+    budgetRefusal,
+    budgetSpendingLimit,
+} from "@/__tests__/setup/pi-native-transport-refusals";
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+});
 
 test.each([
     "missing",
@@ -161,10 +171,71 @@ test.each([
     expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test("a budget refusal reports its limit and reset date instead of a generic provider error", async () => {
+    const fetch = vi.fn(async () => budgetRefusal());
+    const result = await checkResponseCoherence({
+        authority: modelAttemptAuthority(),
+        requestJson: "{}",
+        apiKey: "test-key",
+        fetch,
+    });
+    expect(result).toMatchObject({
+        status: "unavailable",
+        reason: SPENDING_LIMIT_REACHED,
+        httpStatus: 403,
+        spendingLimit: budgetSpendingLimit,
+    });
+    expect(result).not.toHaveProperty("scores");
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("response-control model verification reads the operator-filtered Decisions catalogue with the key", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "operator-key");
+    const catalogueFetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+        expect(String(url)).toBe(
+            "https://openrouter.ai/api/v1/models/user?output_modalities=decisions",
+        );
+        expect(new Headers(init?.headers).get("Authorization")).toBe(
+            "Bearer operator-key",
+        );
+        return Response.json({
+            data: [
+                {
+                    id: "openrouter/decisions-ok",
+                    context_length: 32768,
+                    pricing: { prompt: "0.0000001", completion: "0" },
+                },
+            ],
+        });
+    });
+    await expect(
+        verifyResponseControlModel({
+            model: "openrouter/decisions-ok",
+            fetch: catalogueFetch,
+        }),
+    ).resolves.toEqual({
+        ok: true,
+        model: "openrouter/decisions-ok",
+        contextWindowTokens: 32768,
+    });
+    expect(catalogueFetch).toHaveBeenCalledTimes(1);
+
+    vi.stubEnv("OPENROUTER_API_KEY", "   ");
+    const withoutKey = vi.fn(async () => Response.json({ data: [] }));
+    await expect(
+        verifyResponseControlModel({
+            model: "openrouter/decisions-ok",
+            fetch: withoutKey,
+        }),
+    ).resolves.toEqual({ ok: false, reason: "configuration_unavailable" });
+    expect(withoutKey).not.toHaveBeenCalled();
+});
+
 test("response-control model verification rejects non-Decisions models, invalid pricing, and catalogue outages", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "operator-key");
     const catalogueFetch = vi.fn(async (url: unknown) => {
         expect(String(url)).toBe(
-            "https://openrouter.ai/api/v1/models?output_modalities=decisions",
+            "https://openrouter.ai/api/v1/models/user?output_modalities=decisions",
         );
         return Response.json({
             data: [

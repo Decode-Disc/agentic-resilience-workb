@@ -7,6 +7,10 @@ import {
     REPLY_ROOM_EXHAUSTED_REASON,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
+    SPENDING_LIMIT_REACHED,
+    type SpendingLimit,
+} from "@convex/domain/spendingLimit";
+import {
     executionError,
     executionFailureCode,
     protectedDiagnostic,
@@ -37,6 +41,7 @@ import {
     wrapLanguageModel,
 } from "ai";
 import type { ZodType } from "zod";
+import { readReportedCost, readSpendingLimit } from "./openRouterAccounting";
 import { readOpenRouterApiKey } from "./openRouterConfiguration";
 import { responseContractMiddleware } from "./responseContract";
 import type { SourceQualificationRoute } from "./sourceQualificationConfig";
@@ -155,16 +160,6 @@ export function generationObservation(
     };
 }
 
-export function readReportedCost(value: unknown): number | undefined {
-    if (!value || typeof value !== "object" || !("cost" in value))
-        return undefined;
-    return typeof value.cost === "number" &&
-        Number.isFinite(value.cost) &&
-        value.cost >= 0
-        ? value.cost
-        : undefined;
-}
-
 type InvocationRoute = ModelRoute;
 
 type AttemptFailure = AttemptReceipt & {
@@ -184,6 +179,7 @@ type BoundedTransportState = {
     responseTooLarge: boolean;
     httpStatus?: number;
     retryAfterAt?: number;
+    spendingLimit?: SpendingLimit;
     dispatched?: boolean;
     effectiveMaxOutputTokens?: number;
 };
@@ -279,7 +275,7 @@ export function createBoundedModelFetch(
     >,
     state: Pick<
         BoundedTransportState,
-        "httpStatus" | "retryAfterAt" | "responseTooLarge"
+        "httpStatus" | "retryAfterAt" | "spendingLimit" | "responseTooLarge"
     >,
 ): typeof fetch {
     return async (url, init) => {
@@ -288,6 +284,7 @@ export function createBoundedModelFetch(
             redirect: "error",
         });
         state.httpStatus = response.status;
+        state.spendingLimit = undefined;
         try {
             await dependencies.onHeaders?.({
                 status: response.status,
@@ -328,14 +325,15 @@ export function createBoundedModelFetch(
                 body.set(chunk, offset);
                 offset += chunk.byteLength;
             }
+            const bodyText = new TextDecoder().decode(body);
             dependencies.onResponse?.({
                 status: response.status,
-                body: new TextDecoder().decode(body),
+                body: bodyText,
                 requestId: response.headers.get("x-request-id") ?? undefined,
                 generationId:
                     response.headers.get("x-generation-id") ?? undefined,
             });
-            return body;
+            return { body, bodyText };
         };
         const retain = async (chunk: Uint8Array) => {
             bytes += chunk.byteLength;
@@ -399,7 +397,9 @@ export function createBoundedModelFetch(
                 reader.releaseLock();
             }
         }
-        const body = observe();
+        const { body, bodyText } = observe();
+        if (response.status === 402 || response.status === 403)
+            state.spendingLimit = readSpendingLimit(bodyText);
         return new Response(body, {
             status: response.status,
             statusText: response.statusText,
@@ -575,6 +575,7 @@ function createAttemptReceipt(
         dispatchOutcome: "response_received",
         httpStatus: state.httpStatus,
         retryAfterAt: state.retryAfterAt,
+        spendingLimit: state.spendingLimit,
         resolvedModel:
             typeof response.modelId === "string" ? response.modelId : undefined,
         provider:
@@ -587,7 +588,7 @@ function createAttemptReceipt(
         cachedInputTokens: readOptionalNumber(
             inputTokenDetails.cacheReadTokens,
         ),
-        reportedCost: readReportedCost(openrouterMetadata.usage),
+        reportedCost: readReportedCost(usage.raw),
         latencyMs: Math.max(0, Date.now() - startedAt),
     };
 }
@@ -606,11 +607,13 @@ function httpResponseFailure(
         errorCode:
             receipt.httpStatus === undefined
                 ? "transport_outcome_unknown"
-                : access
-                  ? "access_unavailable"
-                  : transient
-                    ? "transport_unavailable"
-                    : "request_invalid",
+                : receipt.spendingLimit
+                  ? SPENDING_LIMIT_REACHED
+                  : access
+                    ? "access_unavailable"
+                    : transient
+                      ? "transport_unavailable"
+                      : "request_invalid",
         retryable: transient,
     };
 }
@@ -713,6 +716,7 @@ async function failedAttemptFromError(args: {
             state.httpStatus === undefined ? "unknown" : "response_received",
         httpStatus: state.httpStatus,
         retryAfterAt: state.retryAfterAt,
+        spendingLimit: state.spendingLimit,
         latencyMs: Math.max(0, Date.now() - startedAt),
     };
     if (dependencies.signal?.aborted)
@@ -1152,6 +1156,7 @@ export async function invokeOneShot<T>(args: {
                     model: route.model,
                     latencyMs: Math.max(0, Date.now() - startedAt),
                     httpStatus: state.httpStatus,
+                    spendingLimit: state.spendingLimit,
                     dispatchOutcome: state.dispatched
                         ? state.httpStatus === undefined
                             ? "unknown"

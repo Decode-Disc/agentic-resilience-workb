@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
     formatProviderCredits,
     providerCostState,
+    providerSpendingLimitLabel,
 } from "@/lib/presentation/admin";
 import {
     providerDispatchLabel,
@@ -81,6 +82,11 @@ export function AdminProviderCallInspection({
                 ) : (
                     <p className="text-muted-foreground">No error recorded.</p>
                 )}
+                {call.spendingLimit ? (
+                    <p className="text-muted-foreground">
+                        {providerSpendingLimitLabel(call.spendingLimit)}
+                    </p>
+                ) : null}
                 {call.diagnostic?.reason ? (
                     <p className="text-muted-foreground">
                         {call.diagnostic?.reason}

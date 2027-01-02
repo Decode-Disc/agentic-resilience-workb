@@ -49,7 +49,7 @@ test.each([
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: unknown) => {
-            if (String(url).includes("/models?"))
+            if (String(url).includes("output_modalities=decisions"))
                 return Response.json({ data: [] });
             generations++;
             if (generations === 1)

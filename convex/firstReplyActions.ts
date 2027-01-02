@@ -158,6 +158,7 @@ export const execute = internalAction({
             },
             httpStatus: result.httpStatus,
             retryAfterAt: result.retryAfterAt,
+            spendingLimit: result.spendingLimit,
             dispatchOutcome: relayRefused
                 ? "not_dispatched"
                 : result.dispatchOutcome,

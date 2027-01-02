@@ -463,7 +463,74 @@ test("relay forwards the Workbench price ceiling even when the catalogue price i
             });
             assert.equal(over.status, 400);
             assert.match(over.body, /Price ceiling changed/);
+            const overInput = await send("above-workbench-input-ceiling", {
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.16, completion: 0.6 },
+                },
+            });
+            assert.equal(overInput.status, 400);
+            assert.match(overInput.body, /Price ceiling changed/);
             assert.equal(dispatches, 1);
+        },
+    );
+});
+
+test("the relay enforces the approved price of its prepared model", async () => {
+    let dispatches = 0;
+    await withRelay(
+        async (_url, init) => {
+            dispatches++;
+            assert.deepEqual(JSON.parse(init.body).provider.max_price, {
+                prompt: 0.625,
+                completion: 2.5,
+            });
+            return complete({ cost: 0.001 });
+        },
+        async ({ root, send, ledger }) => {
+            const path = join(root, "relay-route.json");
+            const route = JSON.parse(readFileSync(path, "utf8"));
+            route.descriptor.approvedPrices = { input: 0.625, output: 2.5 };
+            writeFileSync(path, JSON.stringify(route));
+            const accepted = await send("approved-price", {
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.625, completion: 2.5 },
+                },
+            });
+            assert.equal(accepted.status, 200, accepted.body);
+            const over = await send("above-approved-price", {
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.625, completion: 2.51 },
+                },
+            });
+            assert.equal(over.status, 400);
+            assert.match(over.body, /Price ceiling changed/);
+            assert.equal(dispatches, 1);
+            assert.equal(
+                ledger().find((row) => row.event === "dispatch").reserveUsd,
+                (131072 * 0.625 + 6144 * 2.5) / 1e6,
+            );
+        },
+    );
+});
+
+test("the relay settles a call paid with the operator's key at its upstream cost", async () => {
+    const byok = {
+        cost: 0,
+        is_byok: true,
+        cost_details: { upstream_inference_cost: 0.0000041 },
+    };
+    await withRelay(
+        async () => complete(byok),
+        async ({ send, ledger }) => {
+            assert.equal((await send("byok")).status, 200);
+            const response = ledger().find(
+                (entry) => entry.event === "response",
+            );
+            assert.equal(response.cost, 0.0000041);
+            assert.equal(response.billing, "reported");
         },
     );
 });

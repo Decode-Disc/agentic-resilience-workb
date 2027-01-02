@@ -4,6 +4,7 @@ import type {
     MutationCtx,
     QueryCtx,
 } from "@convex/_generated/server";
+import type { SpendingLimit } from "@convex/domain/spendingLimit";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import type { FunctionReference } from "convex/server";
 import {
@@ -376,6 +377,7 @@ export type ModelAttemptReceipt = {
     dispatchOutcome?: "not_dispatched" | "response_received" | "unknown";
     httpStatus?: number;
     retryAfterAt?: number;
+    spendingLimit?: SpendingLimit;
     outputDiagnostic?: Doc<"providerCalls">["diagnostic"];
 };
 export type AgentModelRoute = ModelRoute &

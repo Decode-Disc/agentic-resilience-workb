@@ -528,7 +528,14 @@ export const overview = query({
                 : [];
         const stopReasons = [
             ...new Set([
-                ...(stop ? [sourcesStopReasonText(stop)] : []),
+                ...(stop
+                    ? [
+                          sourcesStopReasonText(
+                              stop,
+                              research.sources?.executionStop?.resumesAt,
+                          ),
+                      ]
+                    : []),
                 ...settlementNotes.map((note) => {
                     const cause = sourcesSettlementCause(note);
                     return cause ? sourcesSettlementReason(cause) : note;

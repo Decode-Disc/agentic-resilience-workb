@@ -23,6 +23,7 @@ import {
     SessionFailed,
 } from "@earendil-works/pi-durable";
 import type { FunctionReturnType } from "convex/server";
+import { historyCompaction } from "./modelCapacity";
 import {
     PI_MISSION_EXTENSION,
     PI_STATE_SECTION,
@@ -217,10 +218,9 @@ export async function runPiMission(
                 stream: {
                     maxRetries: settings.maxRetries,
                 },
-                compaction: {
-                    enabled: true,
-                    backgroundTokens: 0,
-                },
+                compaction: historyCompaction(
+                    configuredModel?.descriptor ?? model,
+                ),
             },
             onWake(value) {
                 slice.recordWake(value, generation.retryAfterAt());

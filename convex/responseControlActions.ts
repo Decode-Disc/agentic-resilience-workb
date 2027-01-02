@@ -132,6 +132,7 @@ export const execute = internalAction({
                 usage: response.usage,
                 latencyMs: response.latencyMs,
                 httpStatus: response.httpStatus,
+                spendingLimit: response.spendingLimit,
                 errorCode:
                     response.status === "unavailable"
                         ? response.reason

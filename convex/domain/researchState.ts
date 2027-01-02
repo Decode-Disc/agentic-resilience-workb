@@ -19,6 +19,11 @@ import {
     sourcesPreparationPhase,
 } from "./sources";
 import type { SourcesPreparationProgress } from "./sourcesContracts";
+import {
+    readSpendingLimitResumesAt,
+    SPENDING_LIMIT_REACHED,
+    spendingLimitSentence,
+} from "./spendingLimit";
 import { supportsResearchControl } from "./transitions";
 
 export type LoadedResearchStateFacts = {
@@ -105,7 +110,7 @@ async function readState(
                   .order("desc")
                   .first()
             : null;
-    const executionStop =
+    const stopFacts =
         mission?.status === "blocked" &&
         mission.blockCode !== SETTLEMENT_REQUESTED_CODE
             ? {
@@ -120,6 +125,15 @@ async function readState(
                     invocationId: retainedStop.invocationId ?? null,
                 }
               : null;
+    const resumesAt = stopFacts
+        ? await readSpendingLimitResumesAt(ctx, stopFacts)
+        : undefined;
+    const executionStop = stopFacts
+        ? {
+              ...stopFacts,
+              ...(resumesAt === undefined ? {} : { resumesAt }),
+          }
+        : null;
     const retainedDocuments = [];
     for (const document of preparation?.sourcesMission?.result?.documents ??
         []) {
@@ -210,6 +224,7 @@ export type SourcesStopReason =
     | "repeated_failure"
     | "time_limit"
     | "resource_limit"
+    | "spending_limit"
     | "not_recorded"
     | "technical_interruption";
 
@@ -219,6 +234,7 @@ export function sourcesStopReason(
 ): SourcesStopReason | null {
     const stop = state.sources?.executionStop;
     if (!stop) return null;
+    if (stop.blockCode === SPENDING_LIMIT_REACHED) return "spending_limit";
     const generation = generationInterruption(stop.blockCode ?? undefined);
     if (generation === "invalid_response") return "invalid_response";
     if (generation === "repeated_failure") return "repeated_failure";
@@ -233,7 +249,10 @@ export function sourcesStopReason(
 }
 
 /** Short analyst wording for a stop reason, without repeating the actor. */
-export function sourcesStopReasonText(reason: SourcesStopReason): string {
+export function sourcesStopReasonText(
+    reason: SourcesStopReason,
+    resumesAt?: number,
+): string {
     switch (reason) {
         case "invalid_response":
             return "Its model response could not be used.";
@@ -243,6 +262,8 @@ export function sourcesStopReasonText(reason: SourcesStopReason): string {
             return "Its time window ended.";
         case "resource_limit":
             return "It reached a technical limit.";
+        case "spending_limit":
+            return spendingLimitSentence(resumesAt);
         case "not_recorded":
             return "The reason was not recorded.";
         case "technical_interruption":
@@ -264,6 +285,8 @@ function sourcesCurrentStop(state: ResearchState): string | null {
             return `${actor} stopped because its time window ended.`;
         case "resource_limit":
             return `${actor} stopped at a technical limit. The recorded reason does not identify which resource was exhausted.`;
+        case "spending_limit":
+            return `${actor} stopped. ${spendingLimitSentence(state.sources?.executionStop?.resumesAt)}`;
         case "not_recorded":
             return `The reason for the ${agentName("sources")}'s stop was not recorded.`;
         case "technical_interruption":

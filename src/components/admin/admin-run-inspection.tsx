@@ -66,6 +66,7 @@ function toProviderCallProjection(call: ReceiptDoc): ProviderCall {
         usage: call.usage,
         reportedCost: call.reportedCost,
         errorCode: call.errorCode,
+        spendingLimit: call.spendingLimit,
         validationReason: call.diagnostic?.reason,
         preparationId: call.preparationId,
         sourceId: call.sourceId,

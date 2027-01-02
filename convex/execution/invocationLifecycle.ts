@@ -13,6 +13,7 @@ import {
     projectSourcesCompletionAdmission,
     projectSourcesOperationAdmission,
 } from "@convex/domain/sourcesAgent";
+import { SPENDING_LIMIT_REACHED } from "@convex/domain/spendingLimit";
 import { projectWorkbenchCompletionAdmission } from "@convex/domain/workbenchCompletionAdmission";
 import { workbenchInstructionMessageIds } from "@convex/domain/workbenchInstructions";
 import {
@@ -451,10 +452,13 @@ export async function relinquishUnknownCalls(
         )
         .collect();
     for (const invocation of started) {
-        if (!invocation.providerCallId || hasReceivedResponse(invocation))
-            continue;
+        if (!invocation.providerCallId) continue;
         const call = await ctx.db.get(invocation.providerCallId);
         if (call?.dispatchOutcome === "not_dispatched") continue;
+        // A summary refused for a reached budget still has a response, but its result cannot be adopted on resume.
+        const budgetRefusedSummary =
+            !!invocation.purpose && call?.errorCode === SPENDING_LIMIT_REACHED;
+        if (!budgetRefusedSummary && hasReceivedResponse(invocation)) continue;
         await ctx.db.patch(invocation._id, {
             status: "blocked",
             blockCode: RELINQUISHED_CALL,

@@ -18,6 +18,7 @@ import {
     preparationModelOutputLimit,
     resolveReasoningPreference,
 } from "@convex/integrations/modelCapacity";
+import { approvedModelPrices } from "@convex/modelRequestPolicy";
 import {
     readWorkbenchQualification,
     readWorkbenchQualificationDeadline,
@@ -406,6 +407,7 @@ export async function structuredModelCapacity(
             model: model.model,
             descriptor: model.descriptor,
         }),
+        prices: approvedModelPrices(model.descriptor),
     };
 }
 
@@ -479,6 +481,7 @@ export async function qualificationInvocationCapacity(
             model: model.model,
             descriptor: model.descriptor,
         }),
+        prices: approvedModelPrices(model.descriptor),
     };
     if (invocation?.generationBackend?.id === "pi-durable") {
         const request = await ctx.db
