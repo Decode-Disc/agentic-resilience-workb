@@ -431,9 +431,10 @@ async function authority(
             mission,
             request.input,
             runId,
-            // An acquisition reads the address its admission fixed.
+            // An acquisition reads the address its admission fixed; a search answers the need it was admitted for.
             isCommonConsultation(request.input.kind) ||
-                request.input.kind === "acquire_document"
+                request.input.kind === "acquire_document" ||
+                request.input.kind === "discover_sources_for_need"
                 ? request.pin
                 : request.effect?.pin,
         );
