@@ -2,14 +2,13 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import {
     documentaryControlFeedback,
-    documentaryControlIssue,
-    documentaryPermittedUses,
-    mergeRepeatedRestrictions,
+    documentaryControlFromReply,
 } from "@convex/domain/documentaryUsePolicy";
-import type {
-    DocumentaryContribution,
-    DocumentaryControlV3,
-    documentaryNeedValidator,
+import {
+    type DocumentaryContribution,
+    type DocumentaryControlV3,
+    type documentaryNeedValidator,
+    documentaryUseOrder,
 } from "@convex/domain/sourcesContracts";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
 import { skillResource } from "@convex/execution/agentSkills";
@@ -87,37 +86,22 @@ export async function examineDocumentaryContributions(
               `/agent-skills/${method}/references/documentary-method.md`,
           ).resource.content
         : null;
+    const use = z.enum(documentaryUseOrder);
     const schema = z.strictObject({
-        findings: z.strictObject(
-            Object.fromEntries(
-                input.contributions.map((contribution) => {
-                    const permittedUse = z.enum(
-                        documentaryPermittedUses(contribution.kind),
-                    );
-                    return [
-                        contribution.id,
-                        z.strictObject({
-                            conclusion: z.enum([
-                                "supported",
-                                "documentary_conflict",
-                                "not_established",
-                            ]),
-                            permittedUse,
-                            diagnostic: diagnostic.describe(
-                                "Explain which detail of the cited passage justifies the permitted use or its limitation.",
-                            ),
-                            needs: z.strictObject(
-                                Object.fromEntries(
-                                    contribution.needIds.map((id) => [
-                                        id,
-                                        permittedUse,
-                                    ]),
-                                ),
-                            ),
-                        }),
-                    ];
-                }),
-            ),
+        findings: z.array(
+            z.strictObject({
+                contributionId: z.string(),
+                conclusion: z.enum([
+                    "supported",
+                    "documentary_conflict",
+                    "not_established",
+                ]),
+                permittedUse: use,
+                diagnostic: diagnostic.describe(
+                    "Explain which detail of the cited passage justifies the permitted use or its limitation.",
+                ),
+                needs: z.array(z.strictObject({ needId: z.string(), use })),
+            }),
         ),
         restrictions: restrictions(
             method
@@ -140,7 +124,7 @@ export async function examineDocumentaryContributions(
                 : [
                       "Check fidelity, period, modality and attribution for the stated use. Compare only genuinely comparable statements and preserve differences in period, scope, units and definitions.",
                   ]),
-            "Return the findings object keyed by the exact contribution IDs. For each finding, key needs by that contribution's exact declared need IDs. Supported means the exact passage supports the contribution as phrased, including its attribution, period and modality. An issuer promise may be faithfully attributed while independent customer outcomes remain unestablished. Assess each declared need separately. Forecasts and attributed arguments cannot receive documentary factual use.",
+            "Return exactly one finding for every supplied contribution, identified by its exact ID in contributionId. In each finding, needs holds exactly one use for every need ID that contribution declares, identified by its exact ID in needId. Supported means the exact passage supports the contribution as phrased, including its attribution, period and modality. An issuer promise may be faithfully attributed while independent customer outcomes remain unestablished. Assess each declared need separately. Forecasts and attributed arguments cannot receive documentary factual use.",
             "Use documentary_conflict for comparable opposing evidence and not_established when the supplied reading cannot establish the proposition. Both conclusions require blocked use globally and for every need. Preserve useful independent contributions.",
             "Record restrictions in the restrictions field and limit only the affected contribution or need association. Use null needId for a contribution-wide restriction. Explain every narrower need use with a restriction targeting that need." +
                 (method ? " Keep independent reasons separate." : ""),
@@ -154,9 +138,8 @@ export async function examineDocumentaryContributions(
     });
     if (attempt.status === "failed") return attempt;
     const { value: reply, assistantOutput, ...receipt } = attempt;
-    const value = mergeRepeatedRestrictions(reply);
-    const issue = documentaryControlIssue(input.contributions, value);
-    if (issue)
+    const result = documentaryControlFromReply(input.contributions, reply);
+    if ("issue" in result)
         return {
             ...receipt,
             status: "failed",
@@ -164,12 +147,12 @@ export async function examineDocumentaryContributions(
             retryable: false,
             outputDiagnostic: {
                 ...rejectedOutputDiagnostic(
-                    issue.code,
+                    result.issue.code,
                     assistantOutput,
                     "stop",
                 ),
-                explanation: issue.explanation,
+                explanation: result.issue.explanation,
             },
         };
-    return { ...receipt, status: "succeeded", output: value };
+    return { ...receipt, status: "succeeded", output: result.control };
 }

@@ -59,6 +59,25 @@ export function streamingModelFetch(fetchFixture: typeof fetch): typeof fetch {
     };
 }
 
+/** Writes a documentary control as the examiner answers it: findings and need uses are lists, not keyed records. */
+export function examinerReply(
+    control: import("@convex/domain/sourcesContracts").DocumentaryControlV3,
+) {
+    return {
+        findings: Object.entries(control.findings).map(
+            ([contributionId, { needs, ...finding }]) => ({
+                contributionId,
+                ...finding,
+                needs: Object.entries(needs).map(([needId, use]) => ({
+                    needId,
+                    use,
+                })),
+            }),
+        ),
+        restrictions: control.restrictions,
+    };
+}
+
 /** Supplies supported context findings at the external documentary-model boundary. */
 export function documentaryReply(init?: RequestInit) {
     const wire = JSON.parse(String(init?.body));
@@ -73,26 +92,20 @@ export function documentaryReply(init?: RequestInit) {
                 index: 0,
                 message: {
                     role: "assistant",
-                    content: JSON.stringify({
-                        restrictions: [],
-                        findings: Object.fromEntries(
-                            contributions.map(({ id, needIds }) => [
-                                id,
-                                {
+                    content: JSON.stringify(
+                        examinerReply(
+                            scopedFixtureControl(
+                                contributions,
+                                contributions.map(({ id }) => ({
+                                    contributionId: id,
                                     conclusion: "supported",
                                     permittedUse: "context_only",
-                                    needs: Object.fromEntries(
-                                        needIds.map((needId) => [
-                                            needId,
-                                            "context_only",
-                                        ]),
-                                    ),
                                     diagnostic:
                                         "The exact quotation supports this context.",
-                                },
-                            ]),
+                                })),
+                            ),
                         ),
-                    }),
+                    ),
                 },
                 finish_reason: "stop",
             },
@@ -106,7 +119,7 @@ export function documentaryReply(init?: RequestInit) {
     });
 }
 
-/** Maps per-contribution fixture choices to the examiner's external result shape. */
+/** Maps per-contribution fixture choices to the retained control shape. */
 export function scopedFixtureControl(
     contributions: readonly Pick<
         import("@convex/domain/sourcesContracts").DocumentaryContribution,

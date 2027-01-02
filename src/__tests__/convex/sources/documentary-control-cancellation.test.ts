@@ -17,6 +17,7 @@ import type { Infer } from "convex/values";
 import { assert, expect, test, vi } from "vitest";
 import {
     documentaryReply,
+    examinerReply,
     providerFixtureResponse,
 } from "@/__tests__/setup/model-stream";
 import {
@@ -102,31 +103,34 @@ test.each([
                     index: 0,
                     message: {
                         role: "assistant",
-                        content: JSON.stringify({
-                            findings: {
-                                [id]: {
-                                    conclusion: "supported",
-                                    permittedUse: "attributed_argument_only",
-                                    diagnostic:
-                                        "Faithful to the publisher description.",
-                                    needs: {
-                                        "common-context":
+                        content: JSON.stringify(
+                            examinerReply({
+                                findings: {
+                                    [id]: {
+                                        conclusion: "supported",
+                                        permittedUse:
                                             "attributed_argument_only",
-                                        [outcomes]: "blocked",
+                                        diagnostic:
+                                            "Faithful to the publisher description.",
+                                        needs: {
+                                            "common-context":
+                                                "attributed_argument_only",
+                                            [outcomes]: "blocked",
+                                        },
                                     },
                                 },
-                            },
-                            restrictions: reasons.map((diagnostic) => ({
-                                targets: [
-                                    {
-                                        contributionId: id,
-                                        needId: outcomes,
-                                    },
-                                ],
-                                maximumUse: "blocked",
-                                diagnostic,
-                            })),
-                        }),
+                                restrictions: reasons.map((diagnostic) => ({
+                                    targets: [
+                                        {
+                                            contributionId: id,
+                                            needId: outcomes,
+                                        },
+                                    ],
+                                    maximumUse: "blocked",
+                                    diagnostic,
+                                })),
+                            }),
+                        ),
                     },
                     finish_reason: "stop",
                 },
