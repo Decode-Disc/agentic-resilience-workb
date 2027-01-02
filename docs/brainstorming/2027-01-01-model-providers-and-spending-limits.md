@@ -1,6 +1,6 @@
 # Model providers, Claude access and spending limits
 
-Date: January 1, 2027. Status: accepted design; the first delivery, Claude through OpenRouter, is implemented, and among paid checks only the Haiku trial call described below has been executed. The user accepted it on 2027-01-01. As each delivery is implemented, its current technical obligations move to [TECH](../../context/TECH.md) and [.env.example](../../.env.example), and its delivery state goes in [ROADMAP](../ROADMAP.md). This dated record keeps the evidence, the decision rationale and the handoff boundary.
+Date: January 1, 2027. Status: accepted design; the first delivery, Claude through OpenRouter, is implemented, and its paid checks with Haiku and Sonnet passed on January 2, 2027: the application's cost equalled OpenRouter's for every call compared. The second delivery, OpenCode Go, is not started. The user accepted it on 2027-01-01. As each delivery is implemented, its current technical obligations move to [TECH](../../context/TECH.md) and [.env.example](../../.env.example), and its delivery state goes in [ROADMAP](../ROADMAP.md). This dated record keeps the evidence, the decision rationale and the handoff boundary.
 
 ## Destination and boundaries
 
