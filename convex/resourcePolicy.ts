@@ -590,11 +590,12 @@ export const MIN_MODEL_CONTEXT_WINDOW_TOKENS = 32768;
  * Minimum administrator-chosen history summarization threshold for one model revision.
  * Kind: admission bound, not a generation cutoff or a token budget.
  * Unit: estimated request context tokens.
- * Scope: one prepared model revision. What always remains after a summary is the 20,000 most recent
- * tokens, a summary of at most 13,107 tokens, and instructions, tools and state; a lower threshold
- * would summarize again on nearly every call.
- * Source: `@earendil-works/pi-durable` `keepRecentTokens` default 20,000 and summary output cap
- * `floor(0.8 * 16,384) = 13,107`.
+ * Scope: one prepared model revision. A floor against absurd values, not a recommended size: after a
+ * summary, the recent messages, the summary, instructions, tools and state left requests of 47,611 to
+ * 67,865 tokens in the first Claude Haiku 5.5 dossier, so a size near this floor summarizes again
+ * every turn or two.
+ * Source: `@earendil-works/pi-durable` `keepRecentTokens` default 20,000, summary output cap
+ * `floor(0.8 * 16,384) = 13,107`, and the requests recorded in that dossier on January 2, 2027.
  * Exhaustion behavior: a lower number is refused as `invalid_model_configuration` before any write.
  */
 export const MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS = 64_000;

@@ -4,6 +4,8 @@ import { Label } from "@/components/ui/label";
 
 const HELPER_COPY =
     "Older messages are replaced by a summary when a request grows past this size. Leave empty to summarize only when the model's window is nearly full.";
+export const HISTORY_SUMMARY_WARNING_COPY =
+    "Summarizing early can cost evidence: passages already read may be lost. About 50,000 to 70,000 tokens remain after a summary, so a size close to that range summarizes again every turn or two. A summary that reaches its own length limit stops the research.";
 export const HISTORY_SUMMARY_TOO_HIGH_COPY =
     "This size is too close to the model's window. Enter a smaller number or leave it empty.";
 
@@ -50,28 +52,20 @@ export function HistorySummaryField({
     value,
     error,
     longRequestsAbove,
-    maximum,
     readOnly,
     onChange,
 }: {
     value: string;
     error: string | null;
     longRequestsAbove: number | null;
-    maximum: number | null;
     readOnly: boolean;
     onChange: (next: string) => void;
 }) {
-    const suggestion =
-        longRequestsAbove === null
-            ? null
-            : Math.floor(((longRequestsAbove + 1) * 4) / 5000) * 1000;
-    const showSuggestion =
-        suggestion !== null &&
-        suggestion >= MIN_HISTORY_SUMMARY_THRESHOLD_TOKENS &&
-        (maximum === null || suggestion <= maximum);
+    const sizeChosen = value.trim() !== "";
     const describedBy = [
         error ? "catalog-summary-error" : null,
         "catalog-summary-help",
+        sizeChosen ? "catalog-summary-warning" : null,
         longRequestsAbove !== null ? "catalog-summary-prices" : null,
     ]
         .filter(Boolean)
@@ -97,24 +91,19 @@ export function HistorySummaryField({
                 {HELPER_COPY}
             </p>
             {longRequestsAbove !== null ? (
-                <div
+                <p
                     id="catalog-summary-prices"
-                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span>
-                        Prices rise from{" "}
-                        {(longRequestsAbove + 1).toLocaleString("en-US")}{" "}
-                        tokens.
-                    </span>
-                    {showSuggestion ? (
-                        <button
-                            type="button"
-                            disabled={readOnly}
-                            onClick={() => onChange(String(suggestion))}
-                            className="font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            Use {suggestion.toLocaleString("en-US")}
-                        </button>
-                    ) : null}
-                </div>
+                    className="text-xs text-muted-foreground">
+                    Prices rise from{" "}
+                    {(longRequestsAbove + 1).toLocaleString("en-US")} tokens.
+                </p>
+            ) : null}
+            {sizeChosen ? (
+                <p
+                    id="catalog-summary-warning"
+                    className="text-xs text-foreground">
+                    {HISTORY_SUMMARY_WARNING_COPY}
+                </p>
             ) : null}
             {error ? (
                 <p

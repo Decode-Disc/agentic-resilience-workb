@@ -345,7 +345,6 @@ function ModelEditorDialog({
                         value={summary}
                         error={summaryError}
                         longRequestsAbove={longRequestsAbove}
-                        maximum={maximum}
                         readOnly={pending}
                         onChange={(next) => {
                             setSummary(next);

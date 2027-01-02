@@ -77,6 +77,8 @@ These were observed on the merged `main` at `ad113257`, in Pi 1.11.0, in OpenCod
 
 **Earlier history summaries (decided January 2, 2027).** Claude Haiku 5.5 costs five times more from 100,000 input tokens. Among 533 recorded agent calls of the local database, 111 (21%) reached that size. An administrator can therefore choose, per model, the size above which older history is summarized; without a choice, Pi still summarizes when the window is nearly full. The screen suggests 80% of the long-request boundary. The saving on a real Haiku dossier, and any effect of earlier summaries on answer quality, are not measured yet.
 
+**Suggested size withdrawn (January 2, 2027).** The first Haiku dossier ran with the suggested 80,000 tokens and failed. Requests still measured 47,611 to 67,865 tokens right after a summary, so the history was summarized five times in under five minutes; one summary reported a passage as never returned although it had been, and the fifth reached its output limit and stopped the preparation. The screen no longer suggests a size and states these effects as soon as one is entered. Haiku returns to summarizing only when its window is nearly full; the cost of that choice on a complete dossier is not measured yet.
+
 **Claude route.** Claude entries are pinned to the Anthropic endpoint through the existing provider pin, so a request cannot reach another host. The operator's key is set never to fall back to another provider or key.
 
 **Spending limit.** OpenRouter workspace budgets are the only dollar limit for dossiers: 90 dollars per month and 30 per week, BYOK included. The week resets on Monday at 00:00 UTC. The limit can be slightly exceeded because calls in flight finish and spending is counted with a delay. When it is reached:

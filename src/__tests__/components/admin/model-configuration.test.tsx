@@ -22,6 +22,7 @@ vi.mock("convex/react", async () => {
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
 import { AdminModels } from "@/components/admin/admin-models";
 import { AdminResponseControl } from "@/components/admin/admin-response-control";
+import { HISTORY_SUMMARY_WARNING_COPY } from "@/components/admin/history-summary-field";
 import { MODEL_REFRESH_FAILURE_COPY } from "@/lib/workspace/use-refresh-model-profiles";
 
 const priceQuote = {
@@ -1076,16 +1077,19 @@ test.each([
     expect(prepare).not.toHaveBeenCalled();
 });
 
-test("the suggested size for a long-request threshold of 99,999 fills the field", async () => {
+test("choosing a history size warns about its effects and no size is suggested", async () => {
     render(<AdminModels />);
     await fillAddDialog();
     fireEvent.click(screen.getByRole("button", { name: "Check prices" }));
     expect(
         await screen.findByText("Prices rise from 100,000 tokens."),
     ).toBeTruthy();
-    const field = screen.getByLabelText(
-        "Summarize history above",
-    ) as HTMLInputElement;
-    fireEvent.click(screen.getByRole("button", { name: "Use 80,000" }));
-    expect(field.value).toBe("80000");
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+    const field = screen.getByLabelText("Summarize history above");
+    expect(screen.queryByText(HISTORY_SUMMARY_WARNING_COPY)).toBeNull();
+    fireEvent.change(field, { target: { value: "80000" } });
+    const warning = screen.getByText(HISTORY_SUMMARY_WARNING_COPY);
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(
+        warning.id,
+    );
 });
