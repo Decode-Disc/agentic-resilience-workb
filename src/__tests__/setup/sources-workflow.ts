@@ -1,3 +1,5 @@
+// Loaded before the simulated clock starts: a mission module still loading uses up the Sources window without running.
+import "@convex/sourcesMission";
 import { internal } from "@convex/_generated/api";
 import { workflow } from "@convex/workflow";
 import { expect, vi } from "vitest";
