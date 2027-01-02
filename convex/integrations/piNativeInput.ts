@@ -13,6 +13,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { Conversation, EntryId } from "@earendil-works/pi-durable";
 import type { FunctionReturnType } from "convex/server";
 import { modelToolSetKey, nativeAnalystInput } from "./modelInput";
+import { applicationNotice } from "./piModelAdapter";
 import type { PiConvexStorage } from "./piStorage";
 
 type InputSnapshot = FunctionReturnType<
@@ -223,7 +224,7 @@ export function createNativeInputDelivery(
                     model: [
                         {
                             role: "user",
-                            content: `Application observation (data, not an analyst message):\n${input.json}`,
+                            content: applicationNotice(`\n${input.json}`),
                             timestamp: input.timestamp,
                         },
                     ],

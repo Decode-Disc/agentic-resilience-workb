@@ -5,10 +5,9 @@ import {
     type UnreadResult,
     unhandledResultIssues,
 } from "@convex/domain/framingAdvisories";
-import {
-    type framingContentValidator,
-    type undatedResultsNotOpened,
-    unresolvedEventInput,
+import type {
+    framingContentValidator,
+    undatedResultsNotOpened,
 } from "@convex/domain/framingContracts";
 import {
     requireFramingEditAuthority,
@@ -52,7 +51,6 @@ import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
 import { framingAdvisoryReadLimits } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
-import { validate } from "convex-helpers/validators";
 import { dropPredicateForChoice, isUnresolvedEvent } from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
@@ -317,6 +315,21 @@ async function reviewEvidence(
     }
 }
 
+/** The saved event as a save declares it, so that keeping it passes the same checks. */
+function savedEventInput(
+    saved: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
+) {
+    return saved.kind === "unresolved_event"
+        ? {
+              ...saved,
+              candidates: saved.candidates.map(({ references, ...event }) => ({
+                  ...event,
+                  basis: { kind: "public" as const, references },
+              })),
+          }
+        : saved;
+}
+
 /** Resolves authorization, framing validation and receipt capacity before a Workbench write. */
 export async function prepareWorkbenchFraming(
     ctx: MutationCtx,
@@ -365,12 +378,8 @@ export async function prepareWorkbenchFraming(
         ),
     };
     const savedBasis = currentRevision.eventBasis;
-    const inputBasis =
-        request.input.eventBasis ??
-        (savedBasis?.kind === "none" &&
-        currentRevision.content.scope === content.scope
-            ? savedBasis
-            : undefined);
+    const requestedBasis = request.input.eventBasis;
+    const keepsSavedEvent = requestedBasis.kind === "saved";
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
     if (savedBasis?.kind === "analyst" && savedBasis.clarifiedRevisionId) {
         const message = await ctx.db.get(savedBasis.messageId);
@@ -379,58 +388,37 @@ export async function prepareWorkbenchFraming(
         if (selectionId)
             confirmedChoice = (await ctx.db.get(selectionId))?.eventChoice;
     }
-    const carryChoice =
-        confirmedChoice &&
-        (!inputBasis || inputBasis.kind === "none") &&
-        savedBasis?.kind === "analyst"
+    // A later message cannot quote the words that identified the event, so the saved record is kept.
+    const keptAnalystEvent =
+        savedBasis?.kind === "analyst" &&
+        (keepsSavedEvent || (confirmedChoice && requestedBasis.kind === "none"))
             ? savedBasis
             : undefined;
-    const unresolved =
-        inputBasis?.kind === "unresolved_event" ? inputBasis : undefined;
-    const proposedBasis =
-        inputBasis?.kind === "unresolved_event" ? undefined : inputBasis;
-    const inheritSavedUnresolvedBasis = () => {
-        const saved = currentRevision.eventBasis;
-        if (
-            saved?.kind !== "unresolved_event" ||
-            !currentRevision.content.scope.trim() ||
-            stableStringify(currentRevision.content) !==
-                stableStringify(content)
-        )
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: "eventBasis",
-                    expected:
-                        "Supply a full unresolved_event basis with activityExcerpt, eventPhrase and candidates, or declare none for ordinary framing. Only unchanged unresolved_event revisions allow carry-forward.",
-                },
-            ]);
-        return saved;
-    };
-    let inheritedUnresolvedBasis:
-        | ReturnType<typeof inheritSavedUnresolvedBasis>
-        | undefined;
-    if (
-        !carryChoice &&
-        !proposedBasis &&
-        !(unresolved && "candidates" in unresolved)
-    )
-        inheritedUnresolvedBasis = inheritSavedUnresolvedBasis();
     await requireFramingEditAuthority(ctx, mission, {
         messageId: causingMessageId,
         proposed: content,
     });
-    if (
-        !unresolved &&
-        !proposedBasis &&
-        request.input.eventBasisRequired &&
-        currentRevision.content.scope !== content.scope
-    )
+    if (keepsSavedEvent && !savedBasis)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.kind",
+                expected:
+                    "No event is saved with the current scope. Declare none, analyst, public or unresolved_event.",
+            },
+        ]);
+    if (keepsSavedEvent && currentRevision.content.scope !== content.scope)
         throw executionError("framing_event_basis_required");
+    const inputBasis =
+        requestedBasis.kind === "saved"
+            ? savedBasis && savedEventInput(savedBasis)
+            : requestedBasis;
+    const unresolved =
+        inputBasis?.kind === "unresolved_event" ? inputBasis : undefined;
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
     const fieldIssues = framingDocumentaryFieldIssues(content);
     let contentCode: ExecutionErrorCode =
         "framing_documentary_reference_in_text";
-    if (!unresolved && !inheritedUnresolvedBasis) {
+    if (!unresolved) {
         for (const [i, question] of content.questions.entries()) {
             if (question.candidateIds === undefined) continue;
             if (!fieldIssues.length)
@@ -453,10 +441,11 @@ export async function prepareWorkbenchFraming(
         fieldIssues.push(capacityIssue);
     }
     try {
-        if (carryChoice) eventBasis = carryChoice;
-        else if (unresolved && validate(unresolvedEventInput, unresolved)) {
+        if (keptAnalystEvent) eventBasis = keptAnalystEvent;
+        else if (unresolved) {
             eventBasis = await prepareUnresolvedFraming(ctx, {
                 basis: unresolved,
+                keepsSavedEvent,
                 content,
                 current: currentRevision,
                 mission,
@@ -464,9 +453,7 @@ export async function prepareWorkbenchFraming(
                 messageId: causingMessageId,
                 citationPolicy,
             });
-        } else if (inheritedUnresolvedBasis) {
-            eventBasis = inheritedUnresolvedBasis;
-        } else if (proposedBasis?.kind === "analyst") {
+        } else if (inputBasis?.kind === "analyst") {
             const instructions = await conversationInstructions(ctx, mission);
             const message = instructions?.messages.find(
                 ({ messageId }) => messageId === causingMessageId,
@@ -477,12 +464,12 @@ export async function prepareWorkbenchFraming(
             const selectedChoice = selectedRevision?.eventChoice;
             if (
                 !message ||
-                !proposedBasis.excerpt.trim() ||
+                !inputBasis.excerpt.trim() ||
                 (message.eventSelectionRevisionId
                     ? !selectedChoice ||
                       selectedRevision?.runId !== run._id ||
-                      selectedChoice.label !== proposedBasis.excerpt
-                    : !message.text.includes(proposedBasis.excerpt))
+                      selectedChoice.label !== inputBasis.excerpt
+                    : !message.text.includes(inputBasis.excerpt))
             )
                 throw executionError("framing_event_basis_invalid", [
                     {
@@ -536,22 +523,22 @@ export async function prepareWorkbenchFraming(
                 choice?.alternativesRevisionId ??
                 (isUnresolvedEvent(previous) &&
                 Date.parse(message.receivedAt) > currentRevision.createdAt &&
-                proposedBasis.excerpt.trim().toLowerCase() !==
+                inputBasis.excerpt.trim().toLowerCase() !==
                     previous.eventPhrase.trim().toLowerCase()
                     ? currentRevision._id
                     : previous?.kind === "analyst" &&
                         previous.messageId === message.messageId &&
-                        previous.excerpt === proposedBasis.excerpt
+                        previous.excerpt === inputBasis.excerpt
                       ? previous.clarifiedRevisionId
                       : undefined);
             eventBasis = {
-                ...proposedBasis,
+                ...inputBasis,
                 messageId: message.messageId,
                 ...(clarifiedRevisionId ? { clarifiedRevisionId } : {}),
             };
-        } else if (proposedBasis?.kind === "public") {
+        } else if (inputBasis?.kind === "public") {
             eventBasis = await validateFramingPublicBasis(ctx, {
-                basis: proposedBasis,
+                basis: inputBasis,
                 current: currentRevision,
                 scope: content.scope,
                 mission,
@@ -559,10 +546,7 @@ export async function prepareWorkbenchFraming(
                 messageId: causingMessageId,
                 citationPolicy,
             });
-        } else {
-            // Only `none`, or no basis, remains.
-            eventBasis = proposedBasis;
-        }
+        } else eventBasis = { kind: "none" };
     } catch (error) {
         const issues = executionFailureIssues(error);
         if (!issues || !fieldIssues.length) throw error;

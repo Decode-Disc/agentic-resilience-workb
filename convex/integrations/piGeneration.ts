@@ -47,7 +47,7 @@ import {
     generationObservation,
 } from "./modelTransport";
 import { readReportedCost } from "./openRouterAccounting";
-import { stateAfterConversation, visiblePiProgress } from "./piModelAdapter";
+import { outgoingRequest, visiblePiProgress } from "./piModelAdapter";
 import type { PiSlice } from "./piSlice";
 import type { PiConvexStorage } from "./piStorage";
 import {
@@ -403,7 +403,7 @@ export function createPiGeneration({
                                 ]
                               : transcript.messages,
                       }
-                    : stateAfterConversation(model, transcript.messages);
+                    : outgoingRequest(model, transcript.messages);
                 const simulationRequest = simulation
                     ? preparePiSimulationRequest(outgoing.messages)
                     : undefined;

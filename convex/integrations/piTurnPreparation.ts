@@ -29,7 +29,7 @@ import {
     piMissionStateText,
 } from "./modelInput";
 import { NATIVE_MODEL_SERIALIZER } from "./modelRouting";
-import { piRequiredContextTokens } from "./piModelAdapter";
+import { applicationNotice, piRequiredContextTokens } from "./piModelAdapter";
 import type { createNativeInputDelivery } from "./piNativeInput";
 import type { createPiRetainedOperations } from "./piRetainedOperations";
 
@@ -242,8 +242,12 @@ export function createPiTurnPreparation({
                 await refresh();
                 const base =
                     state.correctionRequired && !state.staleInstructions
-                        ? "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal."
-                        : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.";
+                        ? applicationNotice(
+                              " the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal.",
+                          )
+                        : applicationNotice(
+                              " required mission context changed. Continue with the current required state and active instructions before completing.",
+                          );
                 const fact = resumedCallFact;
                 resumedCallFact = undefined;
                 return {

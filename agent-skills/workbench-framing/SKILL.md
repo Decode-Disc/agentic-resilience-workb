@@ -29,6 +29,7 @@ Continue factual checks while they could change the proposed program. Leave to r
 - `{{input:adjust_framing.eventBasis.kind=public}}`: a displayed passage identifies the event and the evidence resolves its relevance to the request.
 - `{{input:adjust_framing.eventBasis.kind=analyst}}`: the analyst identifies one event in their own words and that identification rests on their statement. Retain uncertainty about unconfirmed reports.
 - `{{input:adjust_framing.eventBasis.kind=unresolved_event}}`: the intended event remains ambiguous. Record every read, passage-backed interpretation you offer the analyst as a competing choice. Leave the candidate list empty if no passage supports one.
+- `{{input:adjust_framing.eventBasis.kind=saved}}`: the program already records its event and your revision leaves the scope unchanged. To change a question about one interpretation under a later message, read its passages again with the saved document's reading reference for that message and record `{{input:adjust_framing.eventBasis.kind=unresolved_event}}` instead.
 
 Keep routine earnings, financing or valuation commentary as economic context rather than a candidate, unless its text identifies a distinct workflow or corporate event that materially changes the program. Never add a candidate merely to attach a reference.
 

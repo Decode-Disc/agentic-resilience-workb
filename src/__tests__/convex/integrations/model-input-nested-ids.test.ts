@@ -87,7 +87,7 @@ test("Workbench v21 describes framing scope, candidate membership and the active
     });
 });
 
-test("initial and established v21 framing projections bind one active message and preserve the canonical stored input fields", async () => {
+test("the framing save keeps one strict declaration before and after the first saved program", async () => {
     const definition = getAgentDefinition("workbench_v1");
     const q = {
         id: "control",
@@ -96,8 +96,9 @@ test("initial and established v21 framing projections bind one active message an
         rationale: "Assess authority.",
         candidateIds: ["a", "b"],
     };
-    for (const initial of [true, false])
-        for (const single of [true, false]) {
+    for (const single of [true, false]) {
+        const declarations = [];
+        for (const scope of ["", "Ordering"]) {
             const messages = (single ? ["one"] : ["one", "two"]).map(
                 (messageId) => ({ messageId, text: "Investigate." }),
             );
@@ -105,11 +106,15 @@ test("initial and established v21 framing projections bind one active message an
                 framing: {
                     revision: 1,
                     fixed: false,
-                    scope: initial ? "" : "Ordering",
+                    scope,
                 },
                 conversationInstructions: { messages },
             }).adjust_framing;
             assert(tool?.inputZodSchema);
+            declarations.push({
+                description: tool.description,
+                schema: await agentOperationInputSchema(tool).jsonSchema,
+            });
             expect(tool.description).not.toContain("rationale");
             expect(
                 await agentOperationInputSchema(tool).jsonSchema,
@@ -163,7 +168,19 @@ test("initial and established v21 framing projections bind one active message an
                     ...input,
                     eventBasis: { kind: "unresolved_event" },
                 }).success,
-            ).toBe(!initial);
+            ).toBe(false);
+            expect(
+                tool.inputZodSchema.safeParse({
+                    ...input,
+                    eventBasis: undefined,
+                }).success,
+            ).toBe(false);
+            expect(
+                tool.inputZodSchema.safeParse({
+                    ...input,
+                    eventBasis: { kind: "saved" },
+                }).success,
+            ).toBe(true);
             expect(
                 tool.inputZodSchema.safeParse({
                     ...input,
@@ -182,12 +199,12 @@ test("initial and established v21 framing projections bind one active message an
                     },
                 });
         }
+        expect(declarations[1]).toEqual(declarations[0]);
+    }
     const canonical = adjustFramingInput.omit("expectedRevision");
     assert("json" in canonical);
     expect(
-        framingModelInputs.established.multiple.inputValidator.omit(
-            "messageId",
-        ),
+        framingModelInputs.multiple.inputValidator.omit("messageId"),
     ).toHaveProperty("json", canonical.json);
 });
 

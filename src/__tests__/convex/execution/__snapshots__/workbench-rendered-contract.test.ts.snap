@@ -100,7 +100,7 @@ Resolve relative paths against the skill's directory (parent of SKILL.md). Use a
   <skill>
     <name>workbench-framing</name>
     <description>Use when turning an analyst&apos;s research request into an activity and research program, whether the relevant event is identified or ambiguous. Do not use for a simple status lookup.</description>
-    <location>/agent-skills/research-methods-v24/workbench-framing/SKILL.md</location>
+    <location>/agent-skills/research-methods-v26/workbench-framing/SKILL.md</location>
   </skill>
 </available_skills>
 Before research starts, propose one relevant activity or workflow and save a useful research program with adjust_framing. Read the workbench-framing skill before proposing or revising a program: it holds the method for choosing the event, writing the questions and citing what you read.

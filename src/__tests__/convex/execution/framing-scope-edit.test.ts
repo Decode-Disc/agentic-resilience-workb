@@ -58,7 +58,7 @@ async function setupSavedProgram(
         },
         agentSave: async (
             content: typeof orderingProgram,
-            eventBasis?: { kind: "none" },
+            eventBasis: { kind: "none" | "saved" } = { kind: "saved" },
         ) => {
             const requestId = await t.mutation(
                 internal.execution.operations.enqueue,
@@ -70,9 +70,8 @@ async function setupSavedProgram(
                         kind: "adjust_framing",
                         messageId,
                         expectedRevision: (await program()).revision,
-                        eventBasisRequired: true,
                         content,
-                        ...(eventBasis ? { eventBasis } : {}),
+                        eventBasis,
                     },
                 },
             );
@@ -129,11 +128,11 @@ test("a Research partner scope change still requires its own event basis", async
     expect((await f.program()).content).toEqual(orderingProgram);
 });
 
-test.each<{
+const savedEvents: {
     kind: string;
-    basis: Parameters<typeof setupSavedProgram>[0];
+    basis: (messageId: Doc<"agentMessageDeliveries">["_id"]) => EventBasis;
     named: string;
-}>([
+}[] = [
     {
         kind: "public",
         basis: () => ({
@@ -166,7 +165,51 @@ test.each<{
         }),
         named: 'recorded: "the recent news", which could refer to Price increase or Partner opening.',
     },
-])("an analyst scope change asks the agent to judge the $kind event again", async ({
+];
+
+test.each(
+    savedEvents,
+)("a save that keeps the $kind event records it unchanged with the revised questions", async ({
+    basis,
+}) => {
+    const f = await setupSavedProgram(basis);
+    const before = (await f.program()).eventBasis;
+    // No saved question names a candidate, so the revised ones do not have to.
+    const revised = { ...extended, scope: orderingProgram.scope };
+
+    expect(await f.agentSave(revised)).toMatchObject({ kind: "success" });
+    expect(await f.program()).toMatchObject({
+        content: revised,
+        eventBasis: before,
+    });
+});
+
+test.each(
+    savedEvents,
+)("a save cannot keep the $kind event under another scope", async ({
+    basis,
+}) => {
+    const f = await setupSavedProgram(basis);
+    expect(await f.agentSave(billingProgram)).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_required",
+    });
+    expect((await f.program()).content).toEqual(orderingProgram);
+});
+
+test("a first program has no event to keep", async () => {
+    const f = await setupSavedProgram();
+    expect(await f.agentSave(extended)).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        issues: [expect.objectContaining({ path: "eventBasis.kind" })],
+    });
+    expect((await f.program()).content).toEqual(orderingProgram);
+});
+
+test.each(
+    savedEvents,
+)("an analyst scope change asks the agent to judge the $kind event again", async ({
     basis,
     named,
 }) => {

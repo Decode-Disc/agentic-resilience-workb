@@ -24,7 +24,7 @@ const documentaryPublicEvent = adoptedDocumentaryBasis.extend({
 });
 export const unresolvedEventInput = v.object({
     kind: v.literal("unresolved_event"),
-    activityExcerpt: v.optional(v.string()),
+    activityExcerpt: v.string(),
     eventPhrase: v.string(),
     candidates: v.array(
         v.object({
@@ -39,7 +39,8 @@ export const framingEventBasisInput = v.union(
     analystEvent,
     documentaryPublicEvent,
     unresolvedEventInput,
-    unresolvedEventInput.pick("kind"),
+    // Keeps the event of the current revision while the scope is unchanged.
+    v.object({ kind: v.literal("saved") }),
 );
 const unresolvedEvent = v.object({
     kind: v.literal("unresolved_event"),
@@ -131,7 +132,7 @@ export function hasFramingProgram(
     return Boolean(content?.scope.trim() && content.questions.length);
 }
 
-/** Shared initial-write distinction for model projection and business validation. */
+/** Whether a program has been written; the first acknowledgement runs only before one. */
 export function framingWriteState(
     content:
         | Pick<Infer<typeof framingContentValidator>, "scope">

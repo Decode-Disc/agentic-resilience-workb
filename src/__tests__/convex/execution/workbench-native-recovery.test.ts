@@ -75,6 +75,7 @@ test("a reopened final reply adopts once after an operation arrived before compl
                                         messageId: message._id,
                                         expectedRevision: framing.revision,
                                         content: framing.content,
+                                        eventBasis: { kind: "none" },
                                     },
                                 },
                             );

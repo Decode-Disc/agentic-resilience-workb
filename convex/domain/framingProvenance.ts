@@ -22,7 +22,6 @@ import type {
     framingWriteReceipt,
     unresolvedEventInput,
 } from "./framingContracts";
-import { framingWriteState } from "./framingContracts";
 import {
     displayedDocumentaryPassage,
     resolveDocumentaryPinCapture,
@@ -330,13 +329,6 @@ const ACTIVITY_EXCERPT_COPY =
     "Copy a nonblank activity excerpt exactly from the active analyst message, or preserve the unchanged authorized scope and its activity excerpt.";
 const SCOPE_INCLUDES_EXCERPT_COPY =
     "Include eventBasis.activityExcerpt verbatim in content.scope. Correct the scope wording rather than changing unrelated conditional hypotheses.";
-const MISSING_INITIAL_EXCERPT_COPY =
-    "Supply eventBasis.activityExcerpt with a nonblank verbatim excerpt of the active analyst request. Changing content.scope alone does not supply this missing field.";
-const CHANGED_SCOPE_COPY =
-    "Preserve the authorized scope, or supply an exact analyst activityExcerpt also included in the changed scope.";
-const NO_SAVED_ANCHOR_COPY =
-    "Supply a nonblank verbatim activityExcerpt from the active analyst request; the saved scope has no anchor to carry forward.";
-
 function framingBasisRefusal(
     path: string,
     expected: string,
@@ -349,10 +341,7 @@ type UnresolvedRevisionBasis = Extract<
     { kind: "unresolved_event" }
 >;
 
-/**
- * Validates the activity anchor of an unresolved event. A write that omits it on
- * an unchanged established scope takes the saved anchor.
- */
+/** Validates the activity anchor of an unresolved event; an unchanged scope keeps its saved anchor. */
 function requireActivityAnchor({
     activityExcerpt,
     content,
@@ -360,7 +349,7 @@ function requireActivityAnchor({
     original,
     previous,
 }: {
-    activityExcerpt: string | undefined;
+    activityExcerpt: string;
     content: Infer<typeof framingContentValidator>;
     current: Doc<"framingRevisions">;
     original: string;
@@ -368,39 +357,19 @@ function requireActivityAnchor({
 }): string {
     const scope = content.scope;
     const unchangedScope = current.content.scope === scope;
-    let resolved = activityExcerpt;
-    if (resolved === undefined) {
-        if (framingWriteState(current.content) === "initial") {
-            if (!scope.trim())
-                throw framingBasisRefusal(
-                    "content.scope",
-                    "Supply a nonblank scope.",
-                );
-            throw framingBasisRefusal(
-                "eventBasis.activityExcerpt",
-                MISSING_INITIAL_EXCERPT_COPY,
-            );
-        }
-        if (!unchangedScope)
-            throw framingBasisRefusal("content.scope", CHANGED_SCOPE_COPY);
-        if (!previous?.activityExcerpt?.trim())
-            throw framingBasisRefusal(
-                "eventBasis.activityExcerpt",
-                NO_SAVED_ANCHOR_COPY,
-            );
-        resolved = previous.activityExcerpt;
-    } else {
-        const inherited =
-            unchangedScope && resolved === previous?.activityExcerpt;
-        if (!resolved.trim() || (!inherited && !original.includes(resolved)))
-            throw framingBasisRefusal(
-                "eventBasis.activityExcerpt",
-                ACTIVITY_EXCERPT_COPY,
-            );
-    }
-    if (!scope.includes(resolved))
+    const inherited =
+        unchangedScope && activityExcerpt === previous?.activityExcerpt;
+    if (
+        !activityExcerpt.trim() ||
+        (!inherited && !original.includes(activityExcerpt))
+    )
+        throw framingBasisRefusal(
+            "eventBasis.activityExcerpt",
+            ACTIVITY_EXCERPT_COPY,
+        );
+    if (!scope.includes(activityExcerpt))
         throw framingBasisRefusal("content.scope", SCOPE_INCLUDES_EXCERPT_COPY);
-    return resolved;
+    return activityExcerpt;
 }
 
 /**
@@ -433,6 +402,8 @@ export async function prepareUnresolvedFraming(
     ctx: QueryCtx,
     args: FramingWriteAuthority & {
         basis: Infer<typeof unresolvedEventInput>;
+        /** The save keeps the recorded event, so it sent none of the basis fields that a refusal could name. */
+        keepsSavedEvent: boolean;
         content: Infer<typeof framingContentValidator>;
     },
 ) {
@@ -447,11 +418,11 @@ export async function prepareUnresolvedFraming(
         : undefined;
     const issues: { path: string; expected: string }[] = [];
     let code = "framing_event_basis_invalid";
-    function collect(error: unknown) {
+    function collect(error: unknown, replacement?: typeof issues) {
         const feedback = executionFailureIssues(error);
         if (!feedback) throw error;
         if (!issues.length) code = executionFailureCode(error) ?? code;
-        issues.push(...feedback);
+        issues.push(...(replacement ?? feedback));
     }
     let activityExcerpt = "";
     try {
@@ -532,7 +503,17 @@ export async function prepareUnresolvedFraming(
                     `${path}.basis.references`,
                 );
             } catch (error) {
-                collect(error);
+                collect(
+                    error,
+                    args.keepsSavedEvent
+                        ? [
+                              {
+                                  path: "eventBasis.kind",
+                                  expected: `The questions about candidate ${JSON.stringify(candidate.id)} changed and its recorded passages were read for an earlier message. Read them again through the availableMaterials reading reference of the active message, then declare unresolved_event with the new references.`,
+                              },
+                          ]
+                        : undefined,
+                );
             }
         }
         candidates.push(stored);
